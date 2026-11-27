@@ -230,3 +230,18 @@
 5. In a disposable project, use a CRLF manifest with comments/blank lines and verify surrounding bytes stay unchanged. Then open the imported resource and check the app with Flutter.
 
 - Still outstanding for D: Replace and user-facing undo, folder registration strategy, font family/weight/style registration, resolution variants in the editor, asset rename/reference preview, replace/delete/duplicate, session undo/trash cleanup, built-in image editing, transparency checkerboard/zoom, and font preview. Type-based defaults, drag-and-drop, Keep both, and post-import `flutter pub get` confirmation have not had a manual visual check; no Flutter package resolution was run. See `BUGS.md` and `QUESTIONS.md`.
+
+## Workstream E — launcher icon generator (partial checkpoint)
+
+### Scope and implementation
+
+- Inspected a fresh Flutter Android scaffold and confirmed the template manifest points to `@mipmap/ic_launcher` and includes the five legacy mipmap densities. The generator is intentionally limited to those raster files for this increment; it does not claim to update the adaptive icon used on Android 8+, or any other platform.
+- Added a Resource Manager tool with a PNG picker, read-only preview of all generated/replaced files, source-quality warnings, explicit apply, and a persisted revert action. Custom `android:icon` or distinct `android:roundIcon` references are rejected rather than guessed or edited.
+- Generation uses the existing Rust image crate, high-quality Lanczos3 resampling, alpha-preserving square output, transparent contain-padding for non-square sources, and bounded image decoding. The five template legacy dimensions are 48, 72, 96, 144, and 192 pixels for mdpi through xxxhdpi.
+- Apply stores exact previous bytes and SHA-256 checksums in `.sparrow/launcher-icons/`; stale previews are refused, revert is limited to the five expected targets, and revert refuses to replace generated files changed by the user. Backups are retained and not automatically cleaned.
+
+### Verification and known gaps
+
+- Six focused generator tests pass, covering preview without writes, source warnings, output dimensions, deterministic repeated bytes, apply/revert byte restoration, stale preview, later user edits, custom manifest references, and tampered backup paths.
+- `cargo check -p sparrow-app --locked` and targeted formatter/diff checks pass; only the pre-existing unused `Icon::Theme` warning remains. The full suite, GUI flow, APK build, and on-device behavior are not yet verified.
+- Remaining E work includes Android adaptive/themed layers and manifest integration, iOS/macOS, Windows, Web and Linux outputs, platform detection/add offers, mask/home-screen previews, broader custom-reference review, and full cross-platform acceptance. See `docs/android-launcher-icons.md`, `BUGS.md`, and `QUESTIONS.md`.

@@ -84,3 +84,9 @@
 - The full Resource Manager module has existing rustfmt drift; the check reported unrelated reflows across the file, so no broad formatting sweep was applied. Multi-selection UI, visual review, and actual Flutter consumption remain unverified.
 - The upstream `android/ui.resourcemanager/` source could not be fetched because DNS resolution timed out; the official Android Resource Manager guide was reviewed and confirms drag-and-drop and bulk import conventions.
 - No GUI drag-and-drop or conflict-choice interaction, Flutter build/pub-get, font registration, or real project test was run. Batch import offers non-destructive Skip and Keep both; Replace, undo, full asset management, and visual acceptance remain open; see `OVERNIGHT_LOG.md`, `BUGS.md`, and `QUESTIONS.md`.
+
+## Cycle E — Android legacy launcher icons (partial)
+
+- Six focused tests pass: read-only preview and warnings, five output dimensions, byte-identical repeated generation, restoration of existing and newly created files, stale-preview and user-edit protection, custom-manifest rejection, and backup-path tampering rejection.
+- `cargo check -p sparrow-app --locked` passes; targeted Rust formatting and `git diff --check` pass. The only compiler warning is the pre-existing unused `Icon::Theme` variant.
+- No GUI run, APK build, or device check was performed. Adaptive/themed Android icons, all non-Android outputs, platform-add offers, and shape/home-screen previews remain out of scope for this checkpoint; see `docs/android-launcher-icons.md` and `BUGS.md`.

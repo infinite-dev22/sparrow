@@ -3,6 +3,7 @@ use std::{
     collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
 };
+mod launcher_icons;
 mod view;
 
 pub use view::panel;

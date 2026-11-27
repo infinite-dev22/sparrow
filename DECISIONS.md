@@ -23,3 +23,8 @@
 - For Resource Manager imports, retain a reviewed `AssetImportPlan`, revalidate the destination and manifest before applying it, and never overwrite implicitly. Batch import defaults to Skip and offers Keep both with `_2`, `_3` suffixes for existing/duplicate names; legacy single-file helpers reject collisions. Replace remains deferred until undo/backup support exists. Destination folders append each selected filename.
 - Suggest Flutter import destinations from recognized file extensions only when the destination remains the default: homogeneous raster images, fonts, SVG/ICO icons, and common data files map to their matching `assets/` subfolders; mixed/unknown selections use `assets/`. Suggestions are editable and are not treated as font registration or content inspection.
 - For Flutter file-level asset declarations, include same-name files in sibling positive numeric `Nx` scale directories, even if the declared base file is absent, and group them by the base resource path with visible scale labels. Do not apply resolution-directory expansion to font declarations.
+
+## 2026-11-27
+
+- Start Workstream E with a deliberately partial Android legacy-icon slice: use the existing template `@mipmap/ic_launcher` reference and generate only the five legacy density PNGs. Do not imply this updates Android 8+ adaptive icons or other platforms; reject custom icon references until their edits can be reviewed and supported safely.
+- Keep icon generation native and dependency-free beyond the existing image crate. Preview is read-only; apply stores exact prior bytes and generated-file checksums in `.sparrow/launcher-icons/`, and revert refuses to overwrite a file whose generated checksum no longer matches.

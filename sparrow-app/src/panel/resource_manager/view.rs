@@ -23,11 +23,13 @@ use std::{rc::Rc, time::Duration};
 
 mod categories;
 mod import_form;
+mod launcher_icon_form;
 mod rename_form;
 mod thumbnail;
 
 use categories::resource_categories;
 use import_form::ImportForm;
+use launcher_icon_form::AndroidIconForm;
 use rename_form::RenameForm;
 use thumbnail::resource_thumbnail;
 
@@ -50,6 +52,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     let selected = create_rw_signal(None::<Resource>);
     let rename_form = RenameForm::new();
     let import = ImportForm::new();
+    let android_icons = AndroidIconForm::new();
     let alive = Rc::new(std::cell::Cell::new(true));
     let live = alive.clone();
     let scope = Scope::current();
@@ -135,6 +138,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     let file_explorer = window.file_explorer.clone();
     let reference = window.clone();
     let import_root = root.clone();
+    let icon_root = Rc::new(root.clone());
     stack((
         crate::panel::chrome::header(
             window.clone(),
@@ -152,6 +156,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                 config,
             )
             .ide_popout_menu(move || {
+                let action_icon_root = icon_root.clone();
                 Menu::new("")
                     .entry(MenuItem::new("Import Flutter asset…").action(
                         move || {
@@ -166,6 +171,9 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                                 "android/app/src/main/res/drawable/",
                             );
                         },
+                    ))
+                    .entry(MenuItem::new("Generate Android launcher icons…").action(
+                        move || android_icons.show(action_icon_root.as_ref().clone()),
                     ))
                     .entry(MenuItem::new("New color value…").action(move || {
                         import.show(Some(Kind::Color), "#FFFFFFFF", "accent");
@@ -535,7 +543,8 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                 .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
         }),
         rename_form.view(window.clone(), selected, refresh, scope),
-        import.view(window, import_root, module, refresh, scope),
+        import.view(window.clone(), import_root, module, refresh, scope),
+        android_icons.view(window, root, refresh, scope),
     ))
     .on_cleanup(move || alive.set(false))
     .style(|s| s.absolute().size_full().flex_col().font_size(13.0))
