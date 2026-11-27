@@ -85,28 +85,60 @@ fn walk(path: &Path, out: &mut Vec<PathBuf>, depth: usize) {
         }
     }
 }
-fn declared(root: &Path, path: &str) -> Vec<PathBuf> {
+fn resolution_scale(name: &str) -> Option<&str> {
+    let value = name.strip_suffix('x')?.parse::<f64>().ok()?;
+    (value.is_finite() && value > 0.0).then_some(name)
+}
+
+fn declared(root: &Path, path: &str, resolution_aware: bool) -> Vec<PathBuf> {
     let path = root.join(path);
     let mut files = Vec::new();
-    if path.is_file() {
-        files.push(path);
-    } else if let Ok(entries) = std::fs::read_dir(&path) {
-        for entry in entries.flatten() {
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            if kind.is_file() {
-                files.push(entry.path());
-            } else if kind.is_dir()
-                && entry.file_name().to_str().is_some_and(|name| {
-                    name.ends_with('x')
-                        && name.trim_end_matches('x').parse::<f64>().is_ok()
-                })
-            {
-                if let Ok(variants) = std::fs::read_dir(entry.path()) {
-                    for variant in variants.flatten() {
-                        if variant.file_type().is_ok_and(|kind| kind.is_file()) {
-                            files.push(variant.path());
+    if path.is_dir() {
+        if let Ok(entries) = std::fs::read_dir(&path) {
+            for entry in entries.flatten() {
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if kind.is_file() {
+                    files.push(entry.path());
+                } else if resolution_aware
+                    && kind.is_dir()
+                    && entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|name| resolution_scale(name).is_some())
+                {
+                    if let Ok(variants) = std::fs::read_dir(entry.path()) {
+                        for variant in variants.flatten() {
+                            if variant.file_type().is_ok_and(|kind| kind.is_file()) {
+                                files.push(variant.path());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        if path.is_file() {
+            files.push(path.clone());
+        }
+        if resolution_aware {
+            if let (Some(parent), Some(file_name)) = (path.parent(), path.file_name()) {
+                if let Ok(entries) = std::fs::read_dir(parent) {
+                    for entry in entries.flatten() {
+                        if !entry.file_type().is_ok_and(|kind| kind.is_dir())
+                            || !entry
+                                .file_name()
+                                .to_str()
+                                .is_some_and(|name| resolution_scale(name).is_some())
+                        {
+                            continue;
+                        }
+                        let variant = entry.path().join(file_name);
+                        if std::fs::symlink_metadata(&variant)
+                            .is_ok_and(|metadata| metadata.is_file())
+                        {
+                            files.push(variant);
                         }
                     }
                 }
@@ -129,7 +161,7 @@ pub fn scan(root: &Path) -> Result<Vec<Resource>, String> {
     {
         let value = asset.as_str().or_else(|| asset["path"].as_str());
         let Some(value) = value else { continue };
-        for path in declared(root, value) {
+        for path in declared(root, value, true) {
             let relative = path
                 .strip_prefix(root)
                 .unwrap_or(&path)
@@ -137,26 +169,21 @@ pub fn scan(root: &Path) -> Result<Vec<Resource>, String> {
                 .to_string();
             let name = relative
                 .split('/')
-                .filter(|part| !part.ends_with("x") || part.parse::<f64>().is_err())
+                .filter(|part| resolution_scale(part).is_none())
                 .collect::<Vec<_>>()
                 .join("/");
-            let name = if let Some(parent) = path
+            let qualifier = path
                 .parent()
                 .and_then(Path::file_name)
                 .and_then(|s| s.to_str())
-                .filter(|s| {
-                    s.ends_with('x')
-                        && s.trim_end_matches('x').parse::<f64>().is_ok()
-                }) {
-                relative.replace(&format!("/{parent}/"), "/")
-            } else {
-                name
-            };
+                .and_then(resolution_scale)
+                .map(|scale| format!("Flutter asset · {scale}"))
+                .unwrap_or_else(|| "Flutter asset".into());
             grouped
                 .entry((module.clone(), Kind::Asset, name))
                 .or_default()
                 .push(Variant {
-                    qualifier: "Flutter asset".into(),
+                    qualifier,
                     path,
                     value: String::new(),
                     line: 0,
@@ -167,7 +194,7 @@ pub fn scan(root: &Path) -> Result<Vec<Resource>, String> {
     for font in yaml["flutter"]["fonts"].as_sequence().into_iter().flatten() {
         for face in font["fonts"].as_sequence().into_iter().flatten() {
             if let Some(value) = face["asset"].as_str() {
-                for path in declared(root, value) {
+                for path in declared(root, value, false) {
                     grouped
                         .entry((
                             module.clone(),
@@ -1567,6 +1594,77 @@ mod tests {
         );
         assert!(color("#FFAA00").is_some());
         assert!(color("@color/accent").is_none());
+    }
+    #[test]
+    fn inventory_includes_resolution_variants_for_a_declared_file() {
+        let root = tempfile::tempdir().unwrap();
+        let r = root.path();
+        for scale in ["1.5x", "2.0x", "3.0x"] {
+            let directory = r.join("assets").join(scale);
+            std::fs::create_dir_all(&directory).unwrap();
+            std::fs::write(directory.join("icon.png"), "variant").unwrap();
+        }
+        std::fs::create_dir_all(r.join("assets/2.0x")).unwrap();
+        std::fs::write(r.join("assets/icon.png"), "base").unwrap();
+        std::fs::write(r.join("assets/2.0x/other.png"), "other").unwrap();
+        std::fs::write(
+            r.join("pubspec.yaml"),
+            "name: probe\nflutter:\n  assets:\n    - assets/icon.png\n",
+        )
+        .unwrap();
+        let inventory = scan(r).unwrap();
+        assert_eq!(inventory.len(), 1);
+        let asset = &inventory[0];
+        assert_eq!(asset.name, "assets/icon.png");
+        let variants = asset
+            .variants
+            .iter()
+            .map(|variant| {
+                (
+                    variant
+                        .path
+                        .strip_prefix(r)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned(),
+                    variant.qualifier.as_str(),
+                )
+            })
+            .collect::<HashSet<_>>();
+        assert_eq!(
+            variants,
+            HashSet::from([
+                ("assets/icon.png".to_string(), "Flutter asset"),
+                ("assets/1.5x/icon.png".to_string(), "Flutter asset · 1.5x"),
+                ("assets/2.0x/icon.png".to_string(), "Flutter asset · 2.0x"),
+                ("assets/3.0x/icon.png".to_string(), "Flutter asset · 3.0x"),
+            ])
+        );
+    }
+    #[test]
+    fn inventory_uses_resolution_variants_when_declared_base_is_missing() {
+        let root = tempfile::tempdir().unwrap();
+        let r = root.path();
+        for scale in ["2.0x", "3.0x"] {
+            let directory = r.join("assets").join(scale);
+            std::fs::create_dir_all(&directory).unwrap();
+            std::fs::write(directory.join("icon.png"), "variant").unwrap();
+        }
+        std::fs::write(
+            r.join("pubspec.yaml"),
+            "name: probe\nflutter:\n  assets:\n    - assets/icon.png\n",
+        )
+        .unwrap();
+        let inventory = scan(r).unwrap();
+        assert_eq!(inventory.len(), 1);
+        assert_eq!(inventory[0].name, "assets/icon.png");
+        assert_eq!(inventory[0].variants.len(), 2);
+        assert!(inventory[0].variants.iter().any(|variant| {
+            variant.qualifier == "Flutter asset · 2.0x"
+        }));
+        assert!(inventory[0].variants.iter().any(|variant| {
+            variant.qualifier == "Flutter asset · 3.0x"
+        }));
     }
     #[test]
     fn import_registers_asset_preserves_comments_and_refuses_escape_or_overwrite() {

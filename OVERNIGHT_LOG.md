@@ -3,6 +3,7 @@
 ## Baseline
 
 - 2026-11-25: Started from branch `sparrow`, which was 10 commits ahead of `origin/sparrow`; created `overnight/2026-11-25` without changing the existing branch.
+- 2026-11-27: Continued the master-prompt work from the existing checkpoint on new branch `overnight/2026-11-27`; the previous branch remains unchanged.
 - Pre-existing untracked path `scripts/wayland/` is intentionally preserved and excluded from this work.
 - Tool check: Rust 1.99.1, Cargo 1.99.1, Flutter 3.50.0; Google Chrome is installed. `Xvfb`, `xvfb-run`, `xdotool`, `cargo-nextest`, and Chromium are unavailable.
 - Available screen-free test tier: Tier 1 is available through Rust unit tests. Tier 2 was verified in B1 with the existing ignored headless Chrome/CDP test. Tier 3 cannot be used because Xvfb/xdotool are unavailable; Tier 4 remains unverified.
@@ -187,6 +188,7 @@
 - Before the first import checkpoint, asset import accepted manually entered source/destination paths, rejected traversal and collisions, and added a `flutter.assets` entry. The first checkpoint added a picker and reviewable single-file preview/apply; fonts were scanned but not registered by the import path.
 - Baseline `register_asset` validated with `serde_yaml` then inserted at a hard-coded indentation. A valid list with unusual indentation could become invalid YAML, and rebuilding the file normalized CRLF/no-final-newline formatting. The prior code had no D3 fixture covering add/remove/rename, comments, blank lines, unusual indentation, and an existing assets block.
 - The official Android Resource Manager guide confirms drag-and-drop and bulk import conventions. The requested upstream source directory could not be fetched because DNS/network resolution timed out; no Android Studio code was copied.
+- Flutter's official [asset and image guide](https://docs.flutter.dev/ui/assets/assets-and-images) confirms that listing a main asset includes its numeric-scale variants, and the main asset may be absent when variants exist.
 
 ### Plan
 
@@ -198,6 +200,7 @@
 6. Offer Keep both for existing and duplicate names using deterministic suffixes; retain Skip as the default and test collisions that appear after preview. — Implemented with `_2`, `_3`, and later suffixes before the extension.
 7. After applying an import that changes `pubspec.yaml`, offer `flutter pub get` with explicit confirmation; preserve copied files on decline/failure and avoid offering it for an unchanged manifest. — Implemented; command execution and GUI confirmation remain manual checks.
 8. Suggest type-specific destinations for homogeneous image/font/icon/data imports without overriding a customized destination. — Implemented using recognized extensions; mixed and unknown files retain `assets/`.
+9. Include same-name resolution-aware variants when `pubspec.yaml` declares a single asset file, support a missing base when variants exist, and show scale labels. — Implemented and covered by fixture tests.
 
 ### D implementation and verification
 
@@ -207,16 +210,20 @@
 - The open import dialog accepts dropped files as well as picker selections. Repeated drop events append unique local files to the current source selection, folder drops are rejected, and the user still must preview and apply; the Floem event is stopped before the app-level handler that opens dropped files in the editor. Focused importer tests cover deduplication, folder rejection, and preserving selection/manual paths.
 - After a successful import changes `pubspec.yaml`, the dialog offers `flutter pub get` with a separate confirmation action; it does not run automatically, and declining or a command failure leaves imported files in place. The action is available only when the import plan changes the manifest, and failures can be retried.
 - When the destination is still the default `assets/`, homogeneous recognized files suggest `assets/images/`, `assets/fonts/`, `assets/icons/`, or `assets/data/`; mixed and unknown selections retain `assets/`, and a custom destination is not overwritten. The rule is extension-based and does not inspect file contents or register fonts.
+- File-level Flutter asset declarations now discover same-name files in sibling positive numeric `Nx` scale folders and group them under the normalized base path; scale labels distinguish each file, and a missing base can still display its available variants. Font declarations do not use this expansion.
 - Focused verification: `cargo test -p sparrow-app --locked panel::resource_manager::tests:: -- --nocapture` — 9 passed, 0 failed. Coverage includes surgical add/rename/remove, duplicate idempotency, flow-style rejection, read-only preview, batch skip behavior, stale-manifest rejection before copying, post-preview collision, and existing inventory/import behavior.
 - Full verification after the batch extension: `cargo test -p sparrow-app --locked -- --quiet` — 505 passed, 0 failed, 17 ignored; doctests had 0 failures and 8 ignored. `cargo check -p sparrow-app --locked`, edited-dialog `rustfmt --check`, and `git diff --check` passed; the three warnings are pre-existing in `welcome.rs`, `text_input.rs`, and `branch_switcher.rs`.
 - Drag-and-drop follow-up: the two focused import-form tests pass, and `cargo test -p sparrow-app --locked -- --quiet` passes with 507 passed, 0 failed, and 17 ignored (8 doctests ignored). Import-form `rustfmt --check` and `git diff --check` pass; the same three pre-existing warnings remain.
 - Keep both follow-up: Resource Manager tests pass with coverage for existing `_2` names, duplicate incoming filenames, manifest registration of suffixed paths, and an occupied target created after preview; the two import-form tests, full app suite (509 passed, 17 ignored), and `cargo check -p sparrow-app --locked` pass. Keep both remains visually unverified.
 - UI visual/multi-selection behavior, post-import confirmation, and actual Flutter consumption were not tested; no `flutter pub get` was run. `rustfmt --check` on the full Resource Manager module reports broad pre-existing formatting drift, so no whole-file reformat was applied.
 - Type-aware destination tests pass (4 import-form tests); full verification passes with 512 tests, 0 failures, and 17 ignored (8 doctests ignored). `cargo check -p sparrow-app --locked`, targeted Rust formatting, and `git diff --check` pass. Three pre-existing compiler warnings remain; picker/drop visual behavior is unverified.
+- Resolution-aware single-file regression tests failed before the scanner change and now pass: `cargo test -p sparrow-app --locked panel::resource_manager::tests::inventory_ -- --nocapture` — 3 passed. Coverage includes 1.5x/2.0x/3.0x grouping, unrelated sibling exclusion, missing base fallback, and visible scale labels; visual presentation and Flutter packaging remain unverified.
+- Full validation after resolution discovery: `cargo test -p sparrow-app --locked -- --quiet` — 514 passed, 0 failed, 17 ignored; doctests: 9 ignored. `cargo check -p sparrow-app --locked` and `git diff --check` passed; the existing unused `Icon::Theme` warning remains.
+- Whole-file `rustfmt --check` still reports broad formatting drift in `resource_manager.rs`; no module-wide reformat was applied to avoid unrelated churn. Visual grouping and actual Flutter packaging remain unverified.
 
 ### D manual verification script (not run in this environment)
 
-1. Open a local Flutter project in Sparrow, open Resource Manager, choose Import, and drop multiple image files onto the open import dialog; verify the destination suggests `assets/images/`. Repeat with a font, icon, data file, mixed selection, and a custom destination, then repeat using Browse.
+1. Open a local Flutter project in Sparrow, open Resource Manager, choose Import, and drop multiple image files onto the open import dialog; verify the destination suggests `assets/images/`. Repeat with a font, icon, data file, mixed selection, and a custom destination, then repeat using Browse. In a disposable project declaring `assets/icon.png` directly, verify `2.0x/` and `3.0x/` siblings appear under one resource with scale labels; also check the documented missing-base fallback.
 2. Choose Preview changes; verify each destination and the added `flutter.assets` lines are listed, and no project file or manifest write occurs before Apply.
 3. Apply the import; verify the file appears under the destination, the manifest changes once, and the Resource Manager inventory refreshes. Confirm the form offers `flutter pub get` only when the manifest changed; choose Not now and verify imported files remain. Repeat in a disposable project and explicitly run it to verify the completion or retry status.
 4. Repeat with an occupied destination in Skip mode; verify it is listed as skipped and preserved byte-for-byte. Then choose Keep both and verify the preview uses the first free `_2`/`_3` suffix, the original remains unchanged, and the manifest registers only the imported suffixed paths. Confirm `flutter.assets` in flow style stops the import with an explanation.
