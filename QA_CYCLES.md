@@ -85,8 +85,9 @@
 - The upstream `android/ui.resourcemanager/` source could not be fetched because DNS resolution timed out; the official Android Resource Manager guide was reviewed and confirms drag-and-drop and bulk import conventions.
 - No GUI drag-and-drop or conflict-choice interaction, Flutter build/pub-get, font registration, or real project test was run. Batch import offers non-destructive Skip and Keep both; Replace, undo, full asset management, and visual acceptance remain open; see `OVERNIGHT_LOG.md`, `BUGS.md`, and `QUESTIONS.md`.
 
-## Cycle E — Android legacy launcher icons (partial)
+## Cycle E — Android legacy and adaptive launcher icons (partial)
 
-- Six focused tests pass: read-only preview and warnings, five output dimensions, byte-identical repeated generation, restoration of existing and newly created files, stale-preview and user-edit protection, custom-manifest rejection, and backup-path tampering rejection.
-- `cargo check -p sparrow-app --locked` passes; targeted Rust formatting and `git diff --check` pass. The only compiler warning is the pre-existing unused `Icon::Theme` variant.
-- No GUI run, APK build, or device check was performed. Adaptive/themed Android icons, all non-Android outputs, platform-add offers, and shape/home-screen previews remain out of scope for this checkpoint; see `docs/android-launcher-icons.md` and `BUGS.md`.
+- Regression test first failed against the legacy-only preview (5 files instead of 11), then passed after adding adaptive resources. Eight focused tests now cover read-only preview and warnings, legacy/adaptive dimensions, the 66dp safe-zone bounds, adaptive XML parsing, deterministic output, reversible apply, stale-plan/user-edit protection, custom-manifest rejection, backup-path validation, and legacy metadata compatibility.
+- Adaptive outputs are `mipmap-anydpi-v26/ic_launcher.xml` plus per-density foreground PNGs. The plan uses a fixed white background and explicitly warns that no pixel-level mask preview or monochrome layer is generated; version-1 legacy backup records remain accepted.
+- Full app suite: `cargo test -p sparrow-app --locked -- --quiet` — 522 passed, 0 failed, 17 ignored; doc tests: 9 ignored. `cargo check -p sparrow-app --locked`, targeted `rustfmt --check`, and `git diff --check` pass; one pre-existing unused `Icon::Theme` warning remains.
+- No GUI run, APK build, or device check was performed. Separate layer editing, monochrome/themed icons, all non-Android outputs, platform-add offers, and rendered shape previews remain open; see `docs/android-launcher-icons.md` and `BUGS.md`.

@@ -212,7 +212,7 @@ impl AndroidIconForm {
         stack((
             label(|| "Android launcher icons").style(|style| style.font_bold()),
             label(|| {
-                "This checkpoint replaces five legacy mipmap PNGs only; Android 8+ continues using its existing adaptive icon. Adaptive layers and other platforms are not generated yet."
+                "Generates five legacy mipmaps plus an Android 8+ adaptive icon with a derived foreground over white. No pixel preview, monochrome layer, or other platform assets yet."
             })
             .style(|style| style.text_ellipsis()),
             stack((

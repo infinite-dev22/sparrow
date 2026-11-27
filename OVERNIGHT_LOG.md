@@ -233,15 +233,22 @@
 
 ## Workstream E — launcher icon generator (partial checkpoint)
 
-### Scope and implementation
+### Audit and plan
 
-- Inspected a fresh Flutter Android scaffold and confirmed the template manifest points to `@mipmap/ic_launcher` and includes the five legacy mipmap densities. The generator is intentionally limited to those raster files for this increment; it does not claim to update the adaptive icon used on Android 8+, or any other platform.
-- Added a Resource Manager tool with a PNG picker, read-only preview of all generated/replaced files, source-quality warnings, explicit apply, and a persisted revert action. Custom `android:icon` or distinct `android:roundIcon` references are rejected rather than guessed or edited.
-- Generation uses the existing Rust image crate, high-quality Lanczos3 resampling, alpha-preserving square output, transparent contain-padding for non-square sources, and bounded image decoding. The five template legacy dimensions are 48, 72, 96, 144, and 192 pixels for mdpi through xxxhdpi.
-- Apply stores exact previous bytes and SHA-256 checksums in `.sparrow/launcher-icons/`; stale previews are refused, revert is limited to the five expected targets, and revert refuses to replace generated files changed by the user. Backups are retained and not automatically cleaned.
+- The first checkpoint inspected a fresh Flutter Android scaffold: its manifest uses `@mipmap/ic_launcher` and it includes five legacy mipmap densities, but no adaptive-icon resource. The existing generator already had read-only preview, exact-byte backup, generated-file checksums, and safe revert logic for those five PNGs.
+- Extend the same resource symbol with `mipmap-anydpi-v26/ic_launcher.xml`, keep legacy fallbacks, and derive one adaptive foreground from the selected PNG. Use a fixed white background and disclose that separate layer selection, pixel-level preview, and monochrome output are not part of this slice.
+- Track any newly created adaptive resource directory so rollback/revert can remove it only when empty; preserve compatibility with already-saved version-1 legacy backup records.
+- Add failing preview coverage, safe-zone and XML assertions, apply/revert coverage, then revise the dialog and handoff records. Keep custom manifest references and non-Android platform generation out of scope.
+
+### Implementation
+
+- The Resource Manager preview now lists five legacy PNGs, five adaptive foreground PNGs, and `mipmap-anydpi-v26/ic_launcher.xml`; it makes no project writes until the user applies. The manifest stays unchanged, with the standard Flutter icon reference selecting the API-26 adaptive resource and legacy raster resources serving older Android versions.
+- Adaptive foreground canvases are 108dp in each density folder; the chosen image is fitted into a centered 66dp square safe zone with transparent padding. The XML references that foreground and `@android:color/white`. The UI and preview warn that this is a derived layer, there is no pixel-rendered mask preview, and no monochrome/themed layer or custom background/foreground editor is available.
+- Apply metadata version 2 records generated file hashes and newly created adaptive directories; revert accepts version-1 records, restores exact previous bytes, refuses edited generated files, and removes only empty created directories. Existing custom `android:icon` and separate `android:roundIcon` references remain rejected.
+- Updated `docs/android-launcher-icons.md`, Flutter asset guidance, `DECISIONS.md`, `BUGS.md`, `QUESTIONS.md`, and `QA_CYCLES.md` with the current capabilities and remaining manual checks.
 
 ### Verification and known gaps
 
-- Six focused generator tests pass, covering preview without writes, source warnings, output dimensions, deterministic repeated bytes, apply/revert byte restoration, stale preview, later user edits, custom manifest references, and tampered backup paths.
-- `cargo check -p sparrow-app --locked` and targeted formatter/diff checks pass; only the pre-existing unused `Icon::Theme` warning remains. The full suite, GUI flow, APK build, and on-device behavior are not yet verified.
-- Remaining E work includes Android adaptive/themed layers and manifest integration, iOS/macOS, Windows, Web and Linux outputs, platform detection/add offers, mask/home-screen previews, broader custom-reference review, and full cross-platform acceptance. See `docs/android-launcher-icons.md`, `BUGS.md`, and `QUESTIONS.md`.
+- The new preview-count regression failed before implementation (5 files rather than 11). Eight focused generator tests pass, covering preview without writes, source warnings, legacy/adaptive dimensions, safe-zone bounds, adaptive XML, deterministic output, apply/revert restoration, stale preview, later user edits, custom manifest references, backup validation, and legacy metadata compatibility.
+- `cargo test -p sparrow-app --locked -- --quiet` passes: 522 passed, 0 failed, 17 ignored; doc tests: 9 ignored. `cargo check -p sparrow-app --locked`, targeted `rustfmt --check`, and `git diff --check` pass; the pre-existing unused `Icon::Theme` warning remains.
+- Remaining E work includes separate layer editing/background choices, monochrome/themed icons, rendered mask/home-screen preview, iOS/macOS, Windows, Web and Linux outputs, platform detection/add offers, and cross-platform acceptance. See `docs/android-launcher-icons.md`, `BUGS.md`, and `QUESTIONS.md`.

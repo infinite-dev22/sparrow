@@ -1,4 +1,4 @@
-//! Android legacy launcher icon generation and reversible project changes.
+//! Android legacy and adaptive launcher icon generation with reversible project changes.
 
 use image::{
     ImageFormat, Rgba, RgbaImage,
@@ -24,6 +24,17 @@ const OUTPUTS: [(&str, u32); 5] = [
     ("mipmap-xxhdpi", 144),
     ("mipmap-xxxhdpi", 192),
 ];
+// Adaptive layers are 108dp; density pixels are derived from Android's standard density scales.
+const ADAPTIVE_OUTPUTS: [(&str, u32, u32); 5] = [
+    ("mipmap-mdpi", 108, 66),
+    ("mipmap-hdpi", 162, 99),
+    ("mipmap-xhdpi", 216, 132),
+    ("mipmap-xxhdpi", 324, 198),
+    ("mipmap-xxxhdpi", 432, 264),
+];
+const ADAPTIVE_XML_PATH: &str =
+    "android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml";
+const ADAPTIVE_DIRECTORY: &str = "android/app/src/main/res/mipmap-anydpi-v26";
 const BACKUP_METADATA: &str = ".sparrow/launcher-icons/last-backup.json";
 static NEXT_BACKUP_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -40,7 +51,7 @@ struct PlannedFile {
     relative_path: PathBuf,
     before: Option<Vec<u8>>,
     after: Vec<u8>,
-    size: u32,
+    size: Option<u32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -49,6 +60,8 @@ struct BackupMetadata {
     backup_id: String,
     reverted: bool,
     files: Vec<BackupEntry>,
+    #[serde(default)]
+    created_directories: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -99,13 +112,16 @@ pub(super) fn preview_android_icon_plan(
             "The source is {width}×{height}; 1024×1024 is recommended, so some generated icons may look soft."
         ));
     }
+    warnings.push(
+        "The adaptive icon uses this PNG as a derived 66dp-safe-zone foreground over white; no pixel preview or monochrome layer is provided.".into(),
+    );
 
-    let mut files = Vec::with_capacity(OUTPUTS.len());
+    let mut files = Vec::with_capacity(OUTPUTS.len() + ADAPTIVE_OUTPUTS.len() + 1);
     for (density, size) in OUTPUTS {
         let relative_path = PathBuf::from("android/app/src/main/res")
             .join(density)
             .join("ic_launcher.png");
-        let target = root.join(&relative_path);
+        let target = safe_project_path(&root, &relative_path)?;
         let before = read_regular_file_or_missing(&target)?;
         let pixels = render_square(&source, size);
         let mut bytes = Cursor::new(Vec::new());
@@ -118,9 +134,45 @@ pub(super) fn preview_android_icon_plan(
             relative_path,
             before,
             after: bytes.into_inner(),
-            size,
+            size: Some(size),
         });
     }
+
+    for (density, size, safe_size) in ADAPTIVE_OUTPUTS {
+        let relative_path = PathBuf::from("android/app/src/main/res")
+            .join(density)
+            .join("ic_launcher_foreground.png");
+        let target = safe_project_path(&root, &relative_path)?;
+        let before = read_regular_file_or_missing(&target)?;
+        let pixels = render_contained(&source, size, safe_size);
+        let mut bytes = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(pixels)
+            .write_to(&mut bytes, ImageFormat::Png)
+            .map_err(|error| {
+                format!(
+                    "Could not encode the {size}×{size} adaptive foreground: {error}"
+                )
+            })?;
+        files.push(PlannedFile {
+            relative_path,
+            before,
+            after: bytes.into_inner(),
+            size: Some(size),
+        });
+    }
+
+    let relative_path = PathBuf::from(ADAPTIVE_XML_PATH);
+    let target = safe_project_path(&root, &relative_path)?;
+    let before = read_regular_file_or_missing(&target)?;
+    files.push(PlannedFile {
+        relative_path,
+        before,
+        after: format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<adaptive-icon xmlns:android=\"{ANDROID_NS}\">\n    <background android:drawable=\"@android:color/white\" />\n    <foreground android:drawable=\"@mipmap/ic_launcher_foreground\" />\n</adaptive-icon>\n"
+        )
+        .into_bytes(),
+        size: None,
+    });
 
     Ok(AndroidIconPlan {
         root,
@@ -136,16 +188,18 @@ impl AndroidIconPlan {
             .files
             .iter()
             .map(|file| {
+                let kind = file
+                    .size
+                    .map(|size| format!("{size}×{size} PNG"))
+                    .unwrap_or_else(|| "adaptive icon XML".into());
                 format!(
-                    "{}  ·  {} {}×{} PNG",
+                    "{}  ·  {} {kind}",
                     if file.before.is_some() {
                         "Replace"
                     } else {
                         "Create"
                     },
-                    file.relative_path.display(),
-                    file.size,
-                    file.size
+                    file.relative_path.display()
                 )
             })
             .collect::<Vec<_>>();
@@ -196,11 +250,17 @@ impl AndroidIconPlan {
             });
         }
 
+        let created_directories =
+            create_project_parent_directories(&self.root, &self.files)?;
         let metadata = BackupMetadata {
-            version: 1,
+            version: 2,
             backup_id: self.backup_id.clone(),
             reverted: false,
             files: entries,
+            created_directories: created_directories
+                .iter()
+                .map(|path| path_to_manifest(path))
+                .collect(),
         };
         safe_project_path(&self.root, Path::new(BACKUP_METADATA))?;
         let metadata_bytes = serde_json::to_vec_pretty(&metadata)
@@ -214,6 +274,7 @@ impl AndroidIconPlan {
                         &self.root,
                         &self.files,
                         &applied,
+                        &created_directories,
                         error,
                     ));
                 }
@@ -225,6 +286,7 @@ impl AndroidIconPlan {
                         &self.root,
                         &self.files,
                         &applied,
+                        &created_directories,
                         error,
                     ));
                 }
@@ -234,6 +296,7 @@ impl AndroidIconPlan {
                     &self.root,
                     &self.files,
                     &applied,
+                    &created_directories,
                     format!(
                         "{} changed after the preview. Preview the icon changes again before applying.",
                         file.relative_path.display()
@@ -245,6 +308,7 @@ impl AndroidIconPlan {
                     &self.root,
                     &self.files,
                     &applied,
+                    &created_directories,
                     format!("Could not write generated icons: {error}"),
                 ));
             }
@@ -259,6 +323,7 @@ impl AndroidIconPlan {
                         &self.root,
                         &self.files,
                         &applied,
+                        &created_directories,
                         error,
                     ));
                 }
@@ -268,6 +333,7 @@ impl AndroidIconPlan {
                 &self.root,
                 &self.files,
                 &applied,
+                &created_directories,
                 format!("Could not record the icon backup: {error}"),
             ));
         }
@@ -391,6 +457,7 @@ pub(super) fn revert_last_android_icons(root: &Path) -> Result<(), String> {
             format!("Could not update the icon backup record: {error}"),
         ));
     }
+    remove_created_directories(&root, &metadata.created_directories)?;
     Ok(())
 }
 
@@ -441,14 +508,24 @@ fn validate_android_project(root: &Path) -> Result<(), String> {
 }
 
 fn render_square(source: &RgbaImage, size: u32) -> RgbaImage {
+    render_contained(source, size, size)
+}
+
+fn render_contained(
+    source: &RgbaImage,
+    canvas_size: u32,
+    content_size: u32,
+) -> RgbaImage {
     let (width, height) = source.dimensions();
-    let scale = (size as f64 / width as f64).min(size as f64 / height as f64);
-    let width = ((width as f64 * scale).round() as u32).clamp(1, size);
-    let height = ((height as f64 * scale).round() as u32).clamp(1, size);
+    let scale = (content_size as f64 / width as f64)
+        .min(content_size as f64 / height as f64);
+    let width = ((width as f64 * scale).round() as u32).clamp(1, content_size);
+    let height = ((height as f64 * scale).round() as u32).clamp(1, content_size);
     let resized = imageops::resize(source, width, height, FilterType::Lanczos3);
-    let mut canvas = RgbaImage::from_pixel(size, size, Rgba([0, 0, 0, 0]));
-    let x = (size - width) / 2;
-    let y = (size - height) / 2;
+    let mut canvas =
+        RgbaImage::from_pixel(canvas_size, canvas_size, Rgba([0, 0, 0, 0]));
+    let x = (canvas_size - width) / 2;
+    let y = (canvas_size - height) / 2;
     imageops::overlay(&mut canvas, &resized, i64::from(x), i64::from(y));
     canvas
 }
@@ -542,10 +619,125 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     })
 }
 
+fn create_project_parent_directories(
+    root: &Path,
+    files: &[PlannedFile],
+) -> Result<Vec<PathBuf>, String> {
+    let mut created = Vec::new();
+    let result = (|| {
+        for file in files {
+            let Some(parent) = file.relative_path.parent() else {
+                return Err("The generated file has no parent directory.".into());
+            };
+            let mut relative = PathBuf::new();
+            for component in parent.components() {
+                let Component::Normal(name) = component else {
+                    return Err(
+                        "The generated file path is not project-relative.".into()
+                    );
+                };
+                relative.push(name);
+                let absolute = safe_project_path(root, &relative)?;
+                match fs::symlink_metadata(&absolute) {
+                    Ok(metadata)
+                        if metadata.file_type().is_symlink()
+                            || !metadata.is_dir() =>
+                    {
+                        return Err(format!(
+                            "{} is not a safe resource directory.",
+                            absolute.display()
+                        ));
+                    }
+                    Ok(_) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        match fs::create_dir(&absolute) {
+                            Ok(()) => created.push(relative.clone()),
+                            Err(error)
+                                if error.kind()
+                                    == std::io::ErrorKind::AlreadyExists =>
+                            {
+                                let metadata = fs::symlink_metadata(&absolute)
+                                    .map_err(|error| error.to_string())?;
+                                if metadata.file_type().is_symlink()
+                                    || !metadata.is_dir()
+                                {
+                                    return Err(format!(
+                                        "{} is not a safe resource directory.",
+                                        absolute.display()
+                                    ));
+                                }
+                            }
+                            Err(error) => {
+                                return Err(format!(
+                                    "Could not create {}: {error}",
+                                    absolute.display()
+                                ));
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        return Err(format!(
+                            "Could not inspect {}: {error}",
+                            absolute.display()
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        return match remove_project_directories(root, &created) {
+            Ok(()) => Err(error),
+            Err(cleanup_error) => Err(format!(
+                "{error}; directory cleanup also failed: {cleanup_error}"
+            )),
+        };
+    }
+    Ok(created)
+}
+
+fn remove_created_directories(
+    root: &Path,
+    directories: &[String],
+) -> Result<(), String> {
+    let paths = directories
+        .iter()
+        .map(|path| manifest_to_path(path))
+        .collect::<Result<Vec<_>, _>>()?;
+    remove_project_directories(root, &paths)
+}
+
+fn remove_project_directories(
+    root: &Path,
+    directories: &[PathBuf],
+) -> Result<(), String> {
+    for relative in directories.iter().rev() {
+        let target = safe_project_path(root, relative)?;
+        match fs::remove_dir(&target) {
+            Ok(()) => {}
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    || error.kind() == std::io::ErrorKind::DirectoryNotEmpty =>
+            {
+                // Keep directories that contain files the user added after generation.
+            }
+            Err(error) => {
+                return Err(format!(
+                    "Could not remove generated directory {}: {error}",
+                    target.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn rollback_plan(
     root: &Path,
     files: &[PlannedFile],
     applied: &[usize],
+    created_directories: &[PathBuf],
 ) -> Result<(), String> {
     for index in applied.iter().rev() {
         let file = &files[*index];
@@ -565,16 +757,17 @@ fn rollback_plan(
             })?,
         }
     }
-    Ok(())
+    remove_project_directories(root, created_directories)
 }
 
 fn rollback_plan_error(
     root: &Path,
     files: &[PlannedFile],
     applied: &[usize],
+    created_directories: &[PathBuf],
     error: String,
 ) -> String {
-    match rollback_plan(root, files, applied) {
+    match rollback_plan(root, files, applied, created_directories) {
         Ok(()) => error,
         Err(rollback_error) => {
             format!("{error}; rollback also failed: {rollback_error}")
@@ -640,21 +833,34 @@ fn path_to_manifest(path: &Path) -> String {
 }
 
 fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
-    if metadata.version != 1 || metadata.reverted {
+    if !matches!(metadata.version, 1 | 2) || metadata.reverted {
         return Err("There is no unreverted launcher icon change to restore.".into());
     }
-    if metadata.files.len() != OUTPUTS.len() {
+    let mut expected = OUTPUTS
+        .iter()
+        .map(|(density, _)| {
+            PathBuf::from("android/app/src/main/res")
+                .join(density)
+                .join("ic_launcher.png")
+        })
+        .collect::<Vec<_>>();
+    if metadata.version == 2 {
+        expected.extend(ADAPTIVE_OUTPUTS.iter().map(|(density, _, _)| {
+            PathBuf::from("android/app/src/main/res")
+                .join(density)
+                .join("ic_launcher_foreground.png")
+        }));
+        expected.push(PathBuf::from(ADAPTIVE_XML_PATH));
+    }
+    if metadata.files.len() != expected.len() {
         return Err(
             "The launcher icon backup record has an unexpected file count.".into(),
         );
     }
-    for (index, (entry, (density, _))) in
-        metadata.files.iter().zip(OUTPUTS).enumerate()
+    for (index, (entry, expected_path)) in
+        metadata.files.iter().zip(expected).enumerate()
     {
-        let expected = PathBuf::from("android/app/src/main/res")
-            .join(density)
-            .join("ic_launcher.png");
-        if manifest_to_path(&entry.relative_path)? != expected
+        if manifest_to_path(&entry.relative_path)? != expected_path
             || entry.backup_file != format!("before-{index}.bin")
         {
             return Err(
@@ -662,6 +868,18 @@ fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
                     .into(),
             );
         }
+    }
+    if metadata.created_directories.len() > 1
+        || metadata
+            .created_directories
+            .iter()
+            .any(|path| path != ADAPTIVE_DIRECTORY)
+        || (metadata.version == 1 && !metadata.created_directories.is_empty())
+    {
+        return Err(
+            "The launcher icon backup record contains an unexpected directory."
+                .into(),
+        );
     }
     Ok(())
 }
@@ -738,10 +956,11 @@ mod tests {
         let source = source_png(project.path(), 600, 400);
         let plan = preview_android_icon_plan(project.path(), &source).unwrap();
 
-        assert_eq!(plan.files.len(), 5);
-        assert_eq!(plan.warnings.len(), 2);
+        assert_eq!(plan.files.len(), 11);
+        assert_eq!(plan.warnings.len(), 3);
         assert!(plan.details().contains("mipmap-mdpi/ic_launcher.png"));
         assert!(plan.details().contains("mipmap-xxxhdpi/ic_launcher.png"));
+        assert!(plan.details().contains("mipmap-anydpi-v26/ic_launcher.xml"));
         assert!(
             plan.details()
                 .contains("centered on a transparent square canvas")
@@ -751,10 +970,68 @@ mod tests {
                 .iter()
                 .all(|(density, _)| !output_path(project.path(), density).exists())
         );
+        assert!(!project.path().join(ADAPTIVE_DIRECTORY).exists());
         for file in &plan.files {
-            let decoded = image::load_from_memory(&file.after).unwrap();
-            assert_eq!(decoded.dimensions(), (file.size, file.size));
+            if let Some(size) = file.size {
+                let decoded = image::load_from_memory(&file.after).unwrap();
+                assert_eq!(decoded.dimensions(), (size, size));
+            } else {
+                roxmltree::Document::parse(
+                    std::str::from_utf8(&file.after).unwrap(),
+                )
+                .unwrap();
+            }
         }
+    }
+
+    #[test]
+    fn adaptive_foreground_is_centered_inside_android_safe_zone() {
+        let project = project();
+        let source = source_png(project.path(), 1024, 1024);
+        let plan = preview_android_icon_plan(project.path(), &source).unwrap();
+        let foreground = plan
+            .files
+            .iter()
+            .find(|file| {
+                file.relative_path
+                    == Path::new("android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png")
+            })
+            .unwrap();
+        let image = image::load_from_memory(&foreground.after)
+            .unwrap()
+            .into_rgba8();
+
+        assert_eq!(image.dimensions(), (432, 432));
+        assert_eq!(image.get_pixel(83, 216).0[3], 0);
+        assert_eq!(image.get_pixel(84, 216).0[3], 255);
+        assert_eq!(image.get_pixel(347, 216).0[3], 255);
+        assert_eq!(image.get_pixel(348, 216).0[3], 0);
+        let adaptive_xml = plan
+            .files
+            .iter()
+            .find(|file| file.relative_path == Path::new(ADAPTIVE_XML_PATH))
+            .unwrap();
+        let document = roxmltree::Document::parse(
+            std::str::from_utf8(&adaptive_xml.after).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(document.root_element().tag_name().name(), "adaptive-icon");
+        let layers = document
+            .root_element()
+            .children()
+            .filter(|node| node.is_element())
+            .collect::<Vec<_>>();
+        assert_eq!(layers.len(), 2);
+        assert_eq!(layers[0].tag_name().name(), "background");
+        assert_eq!(
+            layers[0].attribute((ANDROID_NS, "drawable")),
+            Some("@android:color/white")
+        );
+        assert_eq!(layers[1].tag_name().name(), "foreground");
+        assert_eq!(
+            layers[1].attribute((ANDROID_NS, "drawable")),
+            Some("@mipmap/ic_launcher_foreground")
+        );
     }
 
     #[test]
@@ -792,10 +1069,24 @@ mod tests {
         assert!(has_revertible_android_icons(root));
         assert_eq!(image::image_dimensions(&existing).unwrap(), (48, 48));
         assert!(output_path(root, "mipmap-xxxhdpi").exists());
+        assert!(root.join(ADAPTIVE_XML_PATH).exists());
+        assert!(
+            root.join(
+                "android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png"
+            )
+            .exists()
+        );
         revert_last_android_icons(root).unwrap();
 
         assert_eq!(fs::read(existing).unwrap(), original);
         assert!(!output_path(root, "mipmap-xxxhdpi").exists());
+        assert!(!root.join(ADAPTIVE_XML_PATH).exists());
+        assert!(
+            !root
+                .join("android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png")
+                .exists()
+        );
+        assert!(!root.join(ADAPTIVE_DIRECTORY).exists());
         assert!(!has_revertible_android_icons(root));
     }
 
@@ -873,5 +1164,35 @@ mod tests {
                 .iter()
                 .all(|(density, _)| output_path(root, density).exists())
         );
+    }
+
+    #[test]
+    fn legacy_backup_records_without_directory_tracking_remain_supported() {
+        let files = OUTPUTS
+            .iter()
+            .enumerate()
+            .map(|(index, (density, _))| {
+                serde_json::json!({
+                    "relative_path": path_to_manifest(
+                        &PathBuf::from("android/app/src/main/res")
+                            .join(density)
+                            .join("ic_launcher.png")
+                    ),
+                    "backup_file": format!("before-{index}.bin"),
+                    "had_previous": true,
+                    "generated_sha256": "0".repeat(64),
+                })
+            })
+            .collect::<Vec<_>>();
+        let old_format = serde_json::json!({
+            "version": 1,
+            "backup_id": "legacy-backup",
+            "reverted": false,
+            "files": files,
+        });
+        let metadata: BackupMetadata = serde_json::from_value(old_format).unwrap();
+
+        assert!(metadata.created_directories.is_empty());
+        assert!(validate_backup_entries(&metadata).is_ok());
     }
 }

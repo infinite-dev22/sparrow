@@ -26,5 +26,6 @@
 
 ## 2026-11-27
 
-- Start Workstream E with a deliberately partial Android legacy-icon slice: use the existing template `@mipmap/ic_launcher` reference and generate only the five legacy density PNGs. Do not imply this updates Android 8+ adaptive icons or other platforms; reject custom icon references until their edits can be reviewed and supported safely.
-- Keep icon generation native and dependency-free beyond the existing image crate. Preview is read-only; apply stores exact prior bytes and generated-file checksums in `.sparrow/launcher-icons/`, and revert refuses to overwrite a file whose generated checksum no longer matches.
+- Keep Android launcher generation native and dependency-free beyond the existing image crate. Preserve the standard `@mipmap/ic_launcher` reference; provide five legacy density PNGs and an API-26 adaptive icon using a 108dp canvas, 66dp safe-zone foreground derived from the chosen PNG, and a white background. Do not claim a pixel preview, separate layer editing, or monochrome/themed icon support.
+- Keep preview read-only; apply stores exact prior bytes, generated-file checksums, and any newly created adaptive resource directory in `.sparrow/launcher-icons/`. Revert supports legacy version-1 backup records and refuses to overwrite a generated file whose checksum no longer matches; remove created directories only when empty.
+- Continue rejecting custom `android:icon` or separate `android:roundIcon` references, and do not imply support for non-Android platforms until those resource transformations are implemented and verified.
