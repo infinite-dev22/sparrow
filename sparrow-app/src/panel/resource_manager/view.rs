@@ -172,8 +172,10 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                             );
                         },
                     ))
-                    .entry(MenuItem::new("Generate Android launcher icons…").action(
-                        move || android_icons.show(action_icon_root.as_ref().clone()),
+                    .entry(MenuItem::new("Generate launcher icons…").action(
+                        move || {
+                            android_icons.show(action_icon_root.as_ref().clone())
+                        },
                     ))
                     .entry(MenuItem::new("New color value…").action(move || {
                         import.show(Some(Kind::Color), "#FFFFFFFF", "accent");

@@ -1,4 +1,4 @@
-//! Android legacy and adaptive launcher icon generation with reversible project changes.
+//! Android and Flutter Web launcher icon generation with reversible project changes.
 
 use image::{
     ImageFormat, Rgba, RgbaImage,
@@ -35,6 +35,15 @@ const ADAPTIVE_OUTPUTS: [(&str, u32, u32); 5] = [
 const ADAPTIVE_XML_PATH: &str =
     "android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml";
 const ADAPTIVE_DIRECTORY: &str = "android/app/src/main/res/mipmap-anydpi-v26";
+const WEB_OUTPUTS: [(&str, u32, bool); 5] = [
+    ("web/icons/Icon-192.png", 192, false),
+    ("web/icons/Icon-512.png", 512, false),
+    ("web/icons/Icon-maskable-192.png", 192, true),
+    ("web/icons/Icon-maskable-512.png", 512, true),
+    ("web/favicon.png", 16, false),
+];
+const WEB_ICON_DIRECTORY: &str = "web/icons";
+const WEB_MASKABLE_CONTENT_PERCENT: u32 = 56;
 const BACKUP_METADATA: &str = ".sparrow/launcher-icons/last-backup.json";
 static NEXT_BACKUP_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -44,6 +53,7 @@ pub(super) struct AndroidIconPlan {
     backup_id: String,
     files: Vec<PlannedFile>,
     warnings: Vec<String>,
+    web_background: Option<[u8; 3]>,
 }
 
 #[derive(Clone, Debug)]
@@ -62,6 +72,8 @@ struct BackupMetadata {
     files: Vec<BackupEntry>,
     #[serde(default)]
     created_directories: Vec<String>,
+    #[serde(default)]
+    web_outputs: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -116,7 +128,15 @@ pub(super) fn preview_android_icon_plan(
         "The adaptive icon uses this PNG as a derived 66dp-safe-zone foreground over white; no pixel preview or monochrome layer is provided.".into(),
     );
 
-    let mut files = Vec::with_capacity(OUTPUTS.len() + ADAPTIVE_OUTPUTS.len() + 1);
+    let web_background = web_icon_background(&root, &mut warnings);
+    if let Some([red, green, blue]) = web_background {
+        warnings.push(format!(
+            "Web maskable icons use the manifest background #{red:02X}{green:02X}{blue:02X} and a conservative 56% square safe inset; no rendered mask preview is provided."
+        ));
+    }
+    let mut files = Vec::with_capacity(
+        OUTPUTS.len() + ADAPTIVE_OUTPUTS.len() + 1 + WEB_OUTPUTS.len(),
+    );
     for (density, size) in OUTPUTS {
         let relative_path = PathBuf::from("android/app/src/main/res")
             .join(density)
@@ -174,11 +194,46 @@ pub(super) fn preview_android_icon_plan(
         size: None,
     });
 
+    if let Some(background) = web_background {
+        // The manifest safe zone is a centered circle 80% of the icon width. A square
+        // whose side is 56% has a diagonal below that diameter, keeping every corner
+        // of a square source inside the guaranteed circle (80% / sqrt(2) ≈ 56.57%).
+        for (path, size, maskable) in WEB_OUTPUTS {
+            let relative_path = PathBuf::from(path);
+            let target = safe_project_path(&root, &relative_path)?;
+            let before = read_regular_file_or_missing(&target)?;
+            let pixels = if maskable {
+                let content_size = size * WEB_MASKABLE_CONTENT_PERCENT / 100;
+                render_contained_on_background(
+                    &source,
+                    size,
+                    content_size,
+                    Rgba([background[0], background[1], background[2], 255]),
+                )
+            } else {
+                render_square(&source, size)
+            };
+            let mut bytes = Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgba8(pixels)
+                .write_to(&mut bytes, ImageFormat::Png)
+                .map_err(|error| {
+                    format!("Could not encode the {size}×{size} Web icon: {error}")
+                })?;
+            files.push(PlannedFile {
+                relative_path,
+                before,
+                after: bytes.into_inner(),
+                size: Some(size),
+            });
+        }
+    }
+
     Ok(AndroidIconPlan {
         root,
         backup_id: new_backup_id(),
         files,
         warnings,
+        web_background,
     })
 }
 
@@ -213,6 +268,15 @@ impl AndroidIconPlan {
 
     pub(super) fn apply(&self) -> Result<(), String> {
         validate_android_project(&self.root)?;
+        if self.web_background.is_some() {
+            let mut warnings = Vec::new();
+            if web_icon_background(&self.root, &mut warnings) != self.web_background
+            {
+                return Err(
+                    "Flutter Web icon references or background changed after the preview. Preview the icon changes again before applying.".into(),
+                );
+            }
+        }
         for file in &self.files {
             let target = safe_project_path(&self.root, &file.relative_path)?;
             if read_regular_file_or_missing(&target)? != file.before {
@@ -253,7 +317,7 @@ impl AndroidIconPlan {
         let created_directories =
             create_project_parent_directories(&self.root, &self.files)?;
         let metadata = BackupMetadata {
-            version: 2,
+            version: 3,
             backup_id: self.backup_id.clone(),
             reverted: false,
             files: entries,
@@ -261,6 +325,10 @@ impl AndroidIconPlan {
                 .iter()
                 .map(|path| path_to_manifest(path))
                 .collect(),
+            web_outputs: self
+                .files
+                .iter()
+                .any(|file| file.relative_path.starts_with("web")),
         };
         safe_project_path(&self.root, Path::new(BACKUP_METADATA))?;
         let metadata_bytes = serde_json::to_vec_pretty(&metadata)
@@ -507,6 +575,120 @@ fn validate_android_project(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn web_icon_background(root: &Path, warnings: &mut Vec<String>) -> Option<[u8; 3]> {
+    let web_directory = root.join("web");
+    match fs::symlink_metadata(&web_directory) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Ok(metadata) if !metadata.is_dir() || metadata.file_type().is_symlink() => {
+            warnings.push(
+                "Web icon generation skipped because the web directory is not a regular directory.".into(),
+            );
+            return None;
+        }
+        Err(error) => {
+            warnings.push(format!(
+                "Web icon generation skipped because the web directory could not be inspected: {error}"
+            ));
+            return None;
+        }
+        Ok(_) => {}
+    }
+
+    let read_web_file = |relative: &str| {
+        safe_project_path(root, Path::new(relative))
+            .and_then(|path| read_regular_file_or_missing(&path))
+    };
+    let manifest = match read_web_file("web/manifest.json") {
+        Ok(Some(bytes)) => bytes,
+        _ => {
+            warnings.push(
+                "Web icon generation skipped because the standard Flutter web manifest or icon references were not found.".into(),
+            );
+            return None;
+        }
+    };
+    let index = match read_web_file("web/index.html") {
+        Ok(Some(bytes)) => bytes,
+        _ => {
+            warnings.push(
+                "Web icon generation skipped because the standard Flutter web manifest or icon references were not found.".into(),
+            );
+            return None;
+        }
+    };
+    let manifest: serde_json::Value = match serde_json::from_slice(&manifest) {
+        Ok(manifest) => manifest,
+        Err(_) => {
+            warnings.push(
+                "Web icon generation skipped because web/manifest.json is not valid JSON.".into(),
+            );
+            return None;
+        }
+    };
+    let index = String::from_utf8_lossy(&index);
+    if !web_manifest_references_template_icons(&manifest)
+        || !index.contains("rel=\"apple-touch-icon\"")
+        || !index.contains("href=\"icons/Icon-192.png\"")
+        || !index.contains("rel=\"icon\"")
+        || !index.contains("href=\"favicon.png\"")
+    {
+        warnings.push(
+            "Web icon generation skipped because this project uses custom web icon references; no web files were changed.".into(),
+        );
+        return None;
+    }
+
+    manifest
+        .get("background_color")
+        .and_then(serde_json::Value::as_str)
+        .and_then(parse_web_background_color)
+        .or_else(|| {
+            warnings.push(
+                "Web icon generation skipped because web/manifest.json has no supported opaque hex background_color.".into(),
+            );
+            None
+        })
+}
+
+fn web_manifest_references_template_icons(manifest: &serde_json::Value) -> bool {
+    let Some(icons) = manifest.get("icons").and_then(serde_json::Value::as_array)
+    else {
+        return false;
+    };
+    WEB_OUTPUTS.iter().all(|(path, _, maskable)| {
+        if *path == "web/favicon.png" {
+            return true;
+        }
+        let manifest_path = path.strip_prefix("web/").unwrap_or(path);
+        icons.iter().any(|icon| {
+            if icon.get("src").and_then(serde_json::Value::as_str)
+                != Some(manifest_path)
+            {
+                return false;
+            }
+            let purposes = icon
+                .get("purpose")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("any");
+            purposes
+                .split_ascii_whitespace()
+                .any(|purpose| purpose == if *maskable { "maskable" } else { "any" })
+        })
+    })
+}
+
+fn parse_web_background_color(color: &str) -> Option<[u8; 3]> {
+    let hex = color.strip_prefix('#')?;
+    if hex.len() != 6 {
+        return None;
+    }
+    Some([
+        u8::from_str_radix(&hex[0..2], 16).ok()?,
+        u8::from_str_radix(&hex[2..4], 16).ok()?,
+        u8::from_str_radix(&hex[4..6], 16).ok()?,
+    ])
+}
+
 fn render_square(source: &RgbaImage, size: u32) -> RgbaImage {
     render_contained(source, size, size)
 }
@@ -516,14 +698,27 @@ fn render_contained(
     canvas_size: u32,
     content_size: u32,
 ) -> RgbaImage {
+    render_contained_on_background(
+        source,
+        canvas_size,
+        content_size,
+        Rgba([0, 0, 0, 0]),
+    )
+}
+
+fn render_contained_on_background(
+    source: &RgbaImage,
+    canvas_size: u32,
+    content_size: u32,
+    background: Rgba<u8>,
+) -> RgbaImage {
     let (width, height) = source.dimensions();
     let scale = (content_size as f64 / width as f64)
         .min(content_size as f64 / height as f64);
     let width = ((width as f64 * scale).round() as u32).clamp(1, content_size);
     let height = ((height as f64 * scale).round() as u32).clamp(1, content_size);
     let resized = imageops::resize(source, width, height, FilterType::Lanczos3);
-    let mut canvas =
-        RgbaImage::from_pixel(canvas_size, canvas_size, Rgba([0, 0, 0, 0]));
+    let mut canvas = RgbaImage::from_pixel(canvas_size, canvas_size, background);
     let x = (canvas_size - width) / 2;
     let y = (canvas_size - height) / 2;
     imageops::overlay(&mut canvas, &resized, i64::from(x), i64::from(y));
@@ -833,7 +1028,7 @@ fn path_to_manifest(path: &Path) -> String {
 }
 
 fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
-    if !matches!(metadata.version, 1 | 2) || metadata.reverted {
+    if !matches!(metadata.version, 1 | 2 | 3) || metadata.reverted {
         return Err("There is no unreverted launcher icon change to restore.".into());
     }
     let mut expected = OUTPUTS
@@ -844,13 +1039,21 @@ fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
                 .join("ic_launcher.png")
         })
         .collect::<Vec<_>>();
-    if metadata.version == 2 {
+    if metadata.version >= 2 {
         expected.extend(ADAPTIVE_OUTPUTS.iter().map(|(density, _, _)| {
             PathBuf::from("android/app/src/main/res")
                 .join(density)
                 .join("ic_launcher_foreground.png")
         }));
         expected.push(PathBuf::from(ADAPTIVE_XML_PATH));
+    }
+    if metadata.version == 3 && metadata.web_outputs {
+        expected.extend(WEB_OUTPUTS.iter().map(|(path, _, _)| PathBuf::from(path)));
+    } else if metadata.version < 3 && metadata.web_outputs {
+        return Err(
+            "The launcher icon backup record has an unexpected Web output flag."
+                .into(),
+        );
     }
     if metadata.files.len() != expected.len() {
         return Err(
@@ -869,12 +1072,27 @@ fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
             );
         }
     }
-    if metadata.created_directories.len() > 1
+    if metadata.created_directories.len() > 2
         || metadata
             .created_directories
             .iter()
-            .any(|path| path != ADAPTIVE_DIRECTORY)
+            .enumerate()
+            .any(|(index, path)| {
+                (path != ADAPTIVE_DIRECTORY
+                    && (metadata.version != 3 || path != WEB_ICON_DIRECTORY))
+                    || metadata.created_directories[..index].contains(path)
+            })
         || (metadata.version == 1 && !metadata.created_directories.is_empty())
+        || (metadata.version == 2
+            && metadata
+                .created_directories
+                .iter()
+                .any(|path| path != ADAPTIVE_DIRECTORY))
+        || (metadata.version == 3
+            && metadata
+                .created_directories
+                .iter()
+                .any(|path| path == WEB_ICON_DIRECTORY && !metadata.web_outputs))
     {
         return Err(
             "The launcher icon backup record contains an unexpected directory."
@@ -935,6 +1153,32 @@ mod tests {
         directory
     }
 
+    fn project_with_web() -> tempfile::TempDir {
+        let directory = project();
+        let root = directory.path();
+        fs::create_dir_all(root.join("web/icons")).unwrap();
+        fs::write(
+            root.join("web/manifest.json"),
+            r##"{
+  "background_color": "#0175C2",
+  "icons": [
+    {"src":"icons/Icon-192.png","sizes":"192x192","type":"image/png"},
+    {"src":"icons/Icon-512.png","sizes":"512x512","type":"image/png"},
+    {"src":"icons/Icon-maskable-192.png","sizes":"192x192","type":"image/png","purpose":"maskable"},
+    {"src":"icons/Icon-maskable-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}
+  ]
+}"##,
+        )
+        .unwrap();
+        fs::write(
+            root.join("web/index.html"),
+            r#"<link rel="apple-touch-icon" href="icons/Icon-192.png">
+<link rel="icon" type="image/png" href="favicon.png"/>"#,
+        )
+        .unwrap();
+        directory
+    }
+
     fn source_png(directory: &Path, width: u32, height: u32) -> PathBuf {
         let path = directory.join("source.png");
         RgbaImage::from_pixel(width, height, Rgba([40, 100, 180, 255]))
@@ -982,6 +1226,188 @@ mod tests {
                 .unwrap();
             }
         }
+    }
+
+    #[test]
+    fn standard_web_template_outputs_are_previewed_with_safe_maskable_icons() {
+        let project = project_with_web();
+        let source = source_png(project.path(), 1024, 1024);
+        let plan = preview_android_icon_plan(project.path(), &source).unwrap();
+        let web_paths = [
+            "web/icons/Icon-192.png",
+            "web/icons/Icon-512.png",
+            "web/icons/Icon-maskable-192.png",
+            "web/icons/Icon-maskable-512.png",
+            "web/favicon.png",
+        ];
+
+        assert_eq!(plan.files.len(), 16);
+        for path in web_paths {
+            assert!(plan.details().contains(path), "preview should list {path}");
+            assert!(!project.path().join(path).exists());
+        }
+        for file in plan
+            .files
+            .iter()
+            .filter(|file| file.relative_path.starts_with("web"))
+        {
+            let image = image::load_from_memory(&file.after).unwrap().into_rgba8();
+            assert_eq!(image.width(), image.height());
+            if file.relative_path.ends_with("Icon-maskable-192.png") {
+                assert_eq!(image.dimensions(), (192, 192));
+                assert_eq!(image.get_pixel(0, 0).0, [1, 117, 194, 255]);
+                assert_eq!(image.get_pixel(35, 96).0, [1, 117, 194, 255]);
+                assert_eq!(image.get_pixel(50, 96).0, [40, 100, 180, 255]);
+            } else if file.relative_path.ends_with("Icon-maskable-512.png") {
+                assert_eq!(image.dimensions(), (512, 512));
+                assert_eq!(image.get_pixel(0, 0).0, [1, 117, 194, 255]);
+                assert_eq!(image.get_pixel(106, 256).0, [1, 117, 194, 255]);
+                assert_eq!(image.get_pixel(125, 256).0, [40, 100, 180, 255]);
+            } else if file.relative_path.ends_with("Icon-192.png") {
+                assert_eq!(image.dimensions(), (192, 192));
+            } else if file.relative_path.ends_with("Icon-512.png") {
+                assert_eq!(image.dimensions(), (512, 512));
+            } else {
+                assert_eq!(image.dimensions(), (16, 16));
+            }
+        }
+    }
+
+    #[test]
+    fn custom_web_icon_references_skip_web_outputs_without_blocking_android() {
+        let project = project_with_web();
+        let manifest_path = project.path().join("web/manifest.json");
+        let original_manifest = fs::read_to_string(&manifest_path).unwrap();
+        fs::write(
+            &manifest_path,
+            original_manifest.replace("icons/Icon-192.png", "icons/custom.png"),
+        )
+        .unwrap();
+        let source = source_png(project.path(), 1024, 1024);
+
+        let plan = preview_android_icon_plan(project.path(), &source).unwrap();
+
+        assert_eq!(plan.files.len(), 11);
+        assert!(plan.details().contains("Web icon generation skipped"));
+        assert!(
+            plan.files
+                .iter()
+                .all(|file| !file.relative_path.starts_with("web"))
+        );
+    }
+
+    #[test]
+    fn unsupported_web_background_skips_web_outputs_without_blocking_android() {
+        let project = project_with_web();
+        let manifest_path = project.path().join("web/manifest.json");
+        let manifest = fs::read_to_string(&manifest_path).unwrap();
+        fs::write(&manifest_path, manifest.replace("#0175C2", "white")).unwrap();
+        let source = source_png(project.path(), 1024, 1024);
+
+        let plan = preview_android_icon_plan(project.path(), &source).unwrap();
+
+        assert_eq!(plan.files.len(), 11);
+        assert!(
+            plan.details()
+                .contains("no supported opaque hex background_color")
+        );
+        assert!(
+            plan.files
+                .iter()
+                .all(|file| !file.relative_path.starts_with("web"))
+        );
+    }
+
+    #[test]
+    fn apply_refuses_web_references_changed_after_preview() {
+        let project = project_with_web();
+        let root = project.path();
+        let source = source_png(root, 1024, 1024);
+        let plan = preview_android_icon_plan(root, &source).unwrap();
+        let index_path = root.join("web/index.html");
+        let index = fs::read_to_string(&index_path).unwrap();
+        fs::write(
+            &index_path,
+            index.replace("favicon.png", "custom-favicon.png"),
+        )
+        .unwrap();
+
+        let error = plan.apply().unwrap_err();
+
+        assert!(error.contains("Web icon references or background changed"));
+        assert!(!output_path(root, "mipmap-mdpi").exists());
+        assert!(!root.join("web/icons/Icon-192.png").exists());
+    }
+
+    #[test]
+    fn apply_refuses_web_background_changed_after_preview() {
+        let project = project_with_web();
+        let root = project.path();
+        let source = source_png(root, 1024, 1024);
+        let plan = preview_android_icon_plan(root, &source).unwrap();
+        let manifest_path = root.join("web/manifest.json");
+        let manifest = fs::read_to_string(&manifest_path).unwrap();
+        fs::write(&manifest_path, manifest.replace("#0175C2", "#FFFFFF")).unwrap();
+
+        let error = plan.apply().unwrap_err();
+
+        assert!(error.contains("Web icon references or background changed"));
+        assert!(!output_path(root, "mipmap-mdpi").exists());
+        assert!(!root.join("web/icons/Icon-192.png").exists());
+    }
+
+    #[test]
+    fn apply_and_revert_restore_web_icon_files_and_existing_manifest_bytes() {
+        let project = project_with_web();
+        let root = project.path();
+        let source = source_png(root, 1024, 1024);
+        let existing_icon = root.join("web/icons/Icon-192.png");
+        let original_icon = b"existing web icon";
+        let original_manifest = fs::read(root.join("web/manifest.json")).unwrap();
+        fs::write(&existing_icon, original_icon).unwrap();
+
+        preview_android_icon_plan(root, &source)
+            .unwrap()
+            .apply()
+            .unwrap();
+
+        assert_eq!(image::image_dimensions(&existing_icon).unwrap(), (192, 192));
+        assert!(root.join("web/icons/Icon-maskable-512.png").exists());
+        assert!(root.join("web/favicon.png").exists());
+        revert_last_android_icons(root).unwrap();
+
+        assert_eq!(fs::read(existing_icon).unwrap(), original_icon);
+        assert_eq!(
+            fs::read(root.join("web/manifest.json")).unwrap(),
+            original_manifest
+        );
+        assert!(!root.join("web/icons/Icon-512.png").exists());
+        assert!(!root.join("web/icons/Icon-maskable-512.png").exists());
+        assert!(!root.join("web/favicon.png").exists());
+    }
+
+    #[test]
+    fn revert_refuses_to_overwrite_a_web_icon_changed_after_generation() {
+        let project = project_with_web();
+        let root = project.path();
+        let source = source_png(root, 1024, 1024);
+        preview_android_icon_plan(root, &source)
+            .unwrap()
+            .apply()
+            .unwrap();
+        let changed_icon = root.join("web/icons/Icon-512.png");
+        fs::write(&changed_icon, b"user edit").unwrap();
+
+        let error = revert_last_android_icons(root).unwrap_err();
+
+        assert!(
+            error.contains("web/icons/Icon-512.png changed after icon generation")
+        );
+        assert_eq!(fs::read(changed_icon).unwrap(), b"user edit");
+        assert!(
+            root.join("android/app/src/main/res/mipmap-mdpi/ic_launcher.png")
+                .exists()
+        );
     }
 
     #[test]

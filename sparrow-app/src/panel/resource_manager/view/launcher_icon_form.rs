@@ -1,4 +1,4 @@
-//! Preview, apply, and revert for Android legacy launcher icons.
+//! Preview, apply, and revert for Android and Flutter Web launcher icons.
 
 use crate::{
     config::color::SparrowColor,
@@ -122,7 +122,7 @@ impl AndroidIconForm {
             }
             if let Some(icon_plan) = plan.get_untracked() {
                 busy.set(true);
-                message.set("Generating Android launcher icons…".into());
+                message.set("Generating launcher icons…".into());
                 let send = floem::ext_event::create_ext_action(scope, move |result| {
                     busy.set(false);
                     match result {
@@ -130,7 +130,7 @@ impl AndroidIconForm {
                             plan.set(None);
                             can_revert.set(true);
                             message.set(
-                                "Android legacy icons updated. Use Revert to restore the previous files.".into(),
+                                "Launcher icons updated. Use Revert to restore the previous files.".into(),
                             );
                             refresh.update(|generation| *generation += 1);
                         }
@@ -192,14 +192,14 @@ impl AndroidIconForm {
                 return;
             };
             busy.set(true);
-            message.set("Restoring the previous Android icons…".into());
+            message.set("Restoring the previous launcher icons…".into());
             let send = floem::ext_event::create_ext_action(scope, move |result| {
                 busy.set(false);
                 match result {
                     Ok(()) => {
                         can_revert.set(false);
                         message.set(
-                            "The previous Android icon files were restored.".into(),
+                            "The previous launcher icon files were restored.".into(),
                         );
                         refresh.update(|generation| *generation += 1);
                     }
@@ -210,9 +210,10 @@ impl AndroidIconForm {
         });
 
         stack((
-            label(|| "Android launcher icons").style(|style| style.font_bold()),
+            label(|| "Android and Web launcher icons")
+                .style(|style| style.font_bold()),
             label(|| {
-                "Generates five legacy mipmaps plus an Android 8+ adaptive icon with a derived foreground over white. No pixel preview, monochrome layer, or other platform assets yet."
+                "Generates Android legacy/adaptive icons and standard Flutter Web icons when the template references are present. Web maskable art uses the manifest background color; custom Web references are skipped. iOS/macOS/Windows/Linux, layer editing, monochrome icons, and mask preview are not supported yet."
             })
             .style(|style| style.text_ellipsis()),
             stack((

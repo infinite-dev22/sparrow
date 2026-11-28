@@ -26,6 +26,7 @@
 
 ## 2026-11-27
 
-- Keep Android launcher generation native and dependency-free beyond the existing image crate. Preserve the standard `@mipmap/ic_launcher` reference; provide five legacy density PNGs and an API-26 adaptive icon using a 108dp canvas, 66dp safe-zone foreground derived from the chosen PNG, and a white background. Do not claim a pixel preview, separate layer editing, or monochrome/themed icon support.
-- Keep preview read-only; apply stores exact prior bytes, generated-file checksums, and any newly created adaptive resource directory in `.sparrow/launcher-icons/`. Revert supports legacy version-1 backup records and refuses to overwrite a generated file whose checksum no longer matches; remove created directories only when empty.
-- Continue rejecting custom `android:icon` or separate `android:roundIcon` references, and do not imply support for non-Android platforms until those resource transformations are implemented and verified.
+- Keep launcher generation native and dependency-free beyond the existing image crate. Preserve Android's standard `@mipmap/ic_launcher` reference; provide five legacy density PNGs and an API-26 adaptive icon with a derived 66dp-safe-zone foreground over white.
+- When the Flutter Web manifest/index use standard template references and an opaque `#RRGGBB` background, include the app icons, maskable variants, and favicon in the same plan without rewriting HTML or JSON. Keep maskable artwork inside the central 80% circle using a conservative 56% square inset; custom references or unsupported colors skip Web only.
+- Keep preview read-only; apply stores exact prior bytes, generated-file checksums, and any created output directories in `.sparrow/launcher-icons/`. Revert refuses changed generated files, removes created directories only when empty, and accepts prior version-1 and version-2 Android backup records.
+- Continue rejecting custom Android `android:icon` or separate `android:roundIcon` references. iOS/desktop outputs, missing-platform setup, separate layer editing, monochrome/themed icons, and rendered mask previews remain unsupported.
