@@ -1,0 +1,829 @@
+//! Reviewed, reversible file changes for Resource Manager project tools.
+
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::Write,
+    path::{Component, Path, PathBuf},
+};
+
+#[derive(Clone, Debug)]
+pub(super) struct ProjectFileChange {
+    pub(super) relative_path: PathBuf,
+    pub(super) before: Option<Vec<u8>>,
+    pub(super) after: Vec<u8>,
+}
+
+#[derive(Clone, Debug, Serialize, serde::Deserialize)]
+pub(super) struct BackupEntry {
+    pub(super) relative_path: String,
+    pub(super) backup_file: String,
+    pub(super) had_previous: bool,
+    pub(super) generated_sha256: String,
+}
+
+pub(super) fn apply_project_changes<T, F>(
+    root: &Path,
+    metadata_relative: &Path,
+    backup_directory: &Path,
+    backup_id: &str,
+    files: &[ProjectFileChange],
+    label: &str,
+    make_metadata: F,
+) -> Result<(), String>
+where
+    T: Serialize,
+    F: FnOnce(Vec<BackupEntry>, Vec<String>) -> Result<T, String>,
+{
+    if files.is_empty() {
+        return Err(format!("There are no {label} changes to apply."));
+    }
+    validate_backup_id(backup_id, label)?;
+    validate_unique_paths(files)?;
+
+    for file in files {
+        let target = safe_project_path(root, &file.relative_path)?;
+        if read_regular_file_or_missing(&target)? != file.before {
+            return Err(format!(
+                "{} changed after the preview. Preview the {label} changes again before applying.",
+                file.relative_path.display()
+            ));
+        }
+    }
+
+    create_safe_directories(root, backup_directory)?;
+    let backup_root_relative = backup_directory.join(backup_id);
+    let backup_root = safe_project_path(root, &backup_root_relative)?;
+    match fs::symlink_metadata(&backup_root) {
+        Ok(_) => {
+            return Err(format!(
+                "The {label} backup already exists; preview the changes again."
+            ));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(format!(
+                "Could not inspect the {label} backup directory: {error}"
+            ));
+        }
+    }
+    fs::create_dir(&backup_root)
+        .map_err(|error| format!("Could not create the {label} backup: {error}"))?;
+
+    let mut entries = Vec::with_capacity(files.len());
+    for (index, file) in files.iter().enumerate() {
+        let backup_file = format!("before-{index}.bin");
+        if let Some(before) = &file.before {
+            if let Err(error) = fs::write(backup_root.join(&backup_file), before) {
+                return Err(format!("Could not save a {label} backup: {error}"));
+            }
+        }
+        entries.push(BackupEntry {
+            relative_path: path_to_manifest(&file.relative_path),
+            backup_file,
+            had_previous: file.before.is_some(),
+            generated_sha256: digest(&file.after),
+        });
+    }
+
+    let created_directories = match create_project_parent_directories(root, files) {
+        Ok(created) => created,
+        Err(error) => return Err(error),
+    };
+    let created_directory_names = created_directories
+        .iter()
+        .map(|path| path_to_manifest(path))
+        .collect::<Vec<_>>();
+    let metadata = match make_metadata(entries, created_directory_names) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            let _ = remove_project_directories(root, &created_directories);
+            return Err(error);
+        }
+    };
+    let metadata_bytes = match serde_json::to_vec_pretty(&metadata) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let _ = remove_project_directories(root, &created_directories);
+            return Err(format!("Could not record the {label} backup: {error}"));
+        }
+    };
+
+    let mut applied = Vec::new();
+    for (index, file) in files.iter().enumerate() {
+        let target = match safe_project_path(root, &file.relative_path) {
+            Ok(target) => target,
+            Err(error) => {
+                return Err(rollback_apply_error(
+                    root,
+                    files,
+                    &applied,
+                    &created_directories,
+                    label,
+                    error,
+                ));
+            }
+        };
+        let current = match read_regular_file_or_missing(&target) {
+            Ok(current) => current,
+            Err(error) => {
+                return Err(rollback_apply_error(
+                    root,
+                    files,
+                    &applied,
+                    &created_directories,
+                    label,
+                    error,
+                ));
+            }
+        };
+        if current != file.before {
+            return Err(rollback_apply_error(
+                root,
+                files,
+                &applied,
+                &created_directories,
+                label,
+                format!(
+                    "{} changed after the preview. Preview the {label} changes again before applying.",
+                    file.relative_path.display()
+                ),
+            ));
+        }
+        if let Err(error) = atomic_write(&target, &file.after) {
+            return Err(rollback_apply_error(
+                root,
+                files,
+                &applied,
+                &created_directories,
+                label,
+                format!("Could not write generated {label}: {error}"),
+            ));
+        }
+        applied.push(index);
+    }
+
+    let metadata_path = match safe_project_path(root, metadata_relative) {
+        Ok(path) => path,
+        Err(error) => {
+            return Err(rollback_apply_error(
+                root,
+                files,
+                &applied,
+                &created_directories,
+                label,
+                error,
+            ));
+        }
+    };
+    if let Err(error) = atomic_write(&metadata_path, &metadata_bytes) {
+        return Err(rollback_apply_error(
+            root,
+            files,
+            &applied,
+            &created_directories,
+            label,
+            format!("Could not record the {label} backup: {error}"),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn revert_project_changes(
+    root: &Path,
+    metadata_relative: &Path,
+    backup_directory: &Path,
+    backup_id: &str,
+    entries: &[BackupEntry],
+    created_directories: &[String],
+    updated_metadata: &[u8],
+    label: &str,
+) -> Result<(), String> {
+    validate_backup_id(backup_id, label)?;
+    let backup_root = safe_project_path(root, &backup_directory.join(backup_id))?;
+    let backup_metadata = fs::symlink_metadata(&backup_root).map_err(|error| {
+        format!("Could not inspect the saved {label} backup: {error}")
+    })?;
+    if backup_metadata.file_type().is_symlink() || !backup_metadata.is_dir() {
+        return Err(format!(
+            "The saved {label} backup is not a regular directory."
+        ));
+    }
+
+    let mut restore = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let relative_path = manifest_to_path(&entry.relative_path, label)?;
+        let target = safe_project_path(root, &relative_path)?;
+        let generated = read_regular_file_or_missing(&target)?.ok_or_else(|| {
+            format!(
+                "{} is missing; refusing to revert over a changed project.",
+                entry.relative_path
+            )
+        })?;
+        if digest(&generated) != entry.generated_sha256 {
+            return Err(format!(
+                "{} changed after {label} generation; refusing to overwrite the user's edit.",
+                entry.relative_path
+            ));
+        }
+        let before =
+            if entry.had_previous {
+                if entry.backup_file != format!("before-{}.bin", restore.len()) {
+                    return Err(format!(
+                        "The saved {label} backup has an unexpected file entry."
+                    ));
+                }
+                let backup_file = safe_project_path(
+                    root,
+                    &backup_directory.join(backup_id).join(&entry.backup_file),
+                )?;
+                Some(read_regular_file_or_missing(&backup_file)?.ok_or_else(
+                    || format!("A saved {label} backup file is missing."),
+                )?)
+            } else {
+                if entry.backup_file != format!("before-{}.bin", restore.len()) {
+                    return Err(format!(
+                        "The saved {label} backup has an unexpected file entry."
+                    ));
+                }
+                None
+            };
+        restore.push((relative_path, generated, before));
+    }
+    let metadata_path = safe_project_path(root, metadata_relative)?;
+
+    let mut restored = Vec::new();
+    for (index, (relative_path, _, before)) in restore.iter().enumerate() {
+        let target = match safe_project_path(root, relative_path) {
+            Ok(target) => target,
+            Err(error) => {
+                return Err(rollback_restore_error(
+                    root, &restore, &restored, label, error,
+                ));
+            }
+        };
+        let result = match before {
+            Some(bytes) => atomic_write(&target, bytes),
+            None => fs::remove_file(&target).map_err(|error| error.to_string()),
+        };
+        if let Err(error) = result {
+            return Err(rollback_restore_error(
+                root,
+                &restore,
+                &restored,
+                label,
+                format!("Could not restore {label}: {error}"),
+            ));
+        }
+        restored.push(index);
+    }
+    if let Err(error) = atomic_write(&metadata_path, updated_metadata) {
+        return Err(rollback_restore_error(
+            root,
+            &restore,
+            &restored,
+            label,
+            format!("Could not update the {label} backup record: {error}"),
+        ));
+    }
+    remove_created_directories(root, created_directories, label)
+}
+
+fn validate_backup_id(backup_id: &str, label: &str) -> Result<(), String> {
+    if backup_id.is_empty()
+        || !backup_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    {
+        return Err(format!("The {label} backup id is invalid."));
+    }
+    Ok(())
+}
+
+fn validate_unique_paths(files: &[ProjectFileChange]) -> Result<(), String> {
+    for (index, file) in files.iter().enumerate() {
+        validate_relative_path(&file.relative_path)?;
+        if files[..index]
+            .iter()
+            .any(|previous| previous.relative_path == file.relative_path)
+        {
+            return Err(format!(
+                "{} appears more than once in the project change plan.",
+                file.relative_path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_relative_path(relative: &Path) -> Result<(), String> {
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err(
+            "The generated file path is not a safe project-relative path.".into(),
+        );
+    }
+    Ok(())
+}
+
+fn safe_project_path(root: &Path, relative: &Path) -> Result<PathBuf, String> {
+    validate_relative_path(relative)?;
+    let target = root.join(relative);
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        let Component::Normal(name) = component else {
+            return Err(
+                "The generated file path is not a safe project-relative path."
+                    .into(),
+            );
+        };
+        current.push(name);
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                return Err(format!(
+                    "Refusing to follow a project symlink at {}.",
+                    current.display()
+                ));
+            }
+            Ok(metadata) if current != target && !metadata.is_dir() => {
+                return Err(format!("{} is not a directory.", current.display()));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(format!(
+                    "Could not inspect {}: {error}",
+                    current.display()
+                ));
+            }
+        }
+    }
+    Ok(target)
+}
+
+fn read_regular_file_or_missing(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            Err(format!("{} is not a regular file.", path.display()))
+        }
+        Ok(_) => fs::read(path)
+            .map(Some)
+            .map_err(|error| format!("Could not read {}: {error}", path.display())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("Could not inspect {}: {error}", path.display())),
+    }
+}
+
+fn create_safe_directories(root: &Path, relative: &Path) -> Result<(), String> {
+    let mut current = PathBuf::new();
+    for component in relative.components() {
+        let Component::Normal(name) = component else {
+            return Err("The backup path is not project-relative.".into());
+        };
+        current.push(name);
+        let absolute = safe_project_path(root, &current)?;
+        match fs::symlink_metadata(&absolute) {
+            Ok(metadata)
+                if metadata.file_type().is_symlink() || !metadata.is_dir() =>
+            {
+                return Err(format!(
+                    "{} is not a safe directory.",
+                    absolute.display()
+                ));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&absolute).map_err(|error| {
+                    format!("Could not create {}: {error}", absolute.display())
+                })?;
+            }
+            Err(error) => {
+                return Err(format!(
+                    "Could not inspect {}: {error}",
+                    absolute.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn create_project_parent_directories(
+    root: &Path,
+    files: &[ProjectFileChange],
+) -> Result<Vec<PathBuf>, String> {
+    let mut created = Vec::new();
+    let result = (|| {
+        for file in files {
+            let parent = file.relative_path.parent().ok_or_else(|| {
+                "The generated file has no parent directory.".to_string()
+            })?;
+            let mut relative = PathBuf::new();
+            for component in parent.components() {
+                let Component::Normal(name) = component else {
+                    return Err(
+                        "The generated file path is not project-relative.".into()
+                    );
+                };
+                relative.push(name);
+                let absolute = safe_project_path(root, &relative)?;
+                match fs::symlink_metadata(&absolute) {
+                    Ok(metadata)
+                        if metadata.file_type().is_symlink()
+                            || !metadata.is_dir() =>
+                    {
+                        return Err(format!(
+                            "{} is not a safe resource directory.",
+                            absolute.display()
+                        ));
+                    }
+                    Ok(_) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        match fs::create_dir(&absolute) {
+                            Ok(()) => created.push(relative.clone()),
+                            Err(error)
+                                if error.kind()
+                                    == std::io::ErrorKind::AlreadyExists =>
+                            {
+                                let metadata = fs::symlink_metadata(&absolute)
+                                    .map_err(|error| error.to_string())?;
+                                if metadata.file_type().is_symlink()
+                                    || !metadata.is_dir()
+                                {
+                                    return Err(format!(
+                                        "{} is not a safe resource directory.",
+                                        absolute.display()
+                                    ));
+                                }
+                            }
+                            Err(error) => {
+                                return Err(format!(
+                                    "Could not create {}: {error}",
+                                    absolute.display()
+                                ));
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        return Err(format!(
+                            "Could not inspect {}: {error}",
+                            absolute.display()
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        return match remove_project_directories(root, &created) {
+            Ok(()) => Err(error),
+            Err(cleanup_error) => Err(format!(
+                "{error}; directory cleanup also failed: {cleanup_error}"
+            )),
+        };
+    }
+    Ok(created)
+}
+
+fn remove_created_directories(
+    root: &Path,
+    directories: &[String],
+    label: &str,
+) -> Result<(), String> {
+    let paths = directories
+        .iter()
+        .map(|path| manifest_to_path(path, label))
+        .collect::<Result<Vec<_>, _>>()?;
+    remove_project_directories(root, &paths)
+}
+
+fn remove_project_directories(
+    root: &Path,
+    directories: &[PathBuf],
+) -> Result<(), String> {
+    for relative in directories.iter().rev() {
+        let target = safe_project_path(root, relative)?;
+        match fs::remove_dir(&target) {
+            Ok(()) => {}
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    || error.kind() == std::io::ErrorKind::DirectoryNotEmpty => {}
+            Err(error) => {
+                return Err(format!(
+                    "Could not remove generated directory {}: {error}",
+                    target.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| "The target file has no parent directory.".to_string())?;
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)
+        .map_err(|error| format!("Could not prepare {}: {error}", path.display()))?;
+    temporary
+        .write_all(bytes)
+        .map_err(|error| format!("Could not write {}: {error}", path.display()))?;
+    temporary
+        .as_file()
+        .sync_all()
+        .map_err(|error| format!("Could not flush {}: {error}", path.display()))?;
+    temporary.persist(path).map(|_| ()).map_err(|error| {
+        format!("Could not replace {}: {}", path.display(), error.error)
+    })
+}
+
+fn rollback_apply(
+    root: &Path,
+    files: &[ProjectFileChange],
+    applied: &[usize],
+    created_directories: &[PathBuf],
+    label: &str,
+) -> Result<(), String> {
+    for index in applied.iter().rev() {
+        let file = &files[*index];
+        let target = safe_project_path(root, &file.relative_path)?;
+        if read_regular_file_or_missing(&target)?.as_deref()
+            != Some(file.after.as_slice())
+        {
+            return Err(format!(
+                "{} changed during {label} generation; it was not overwritten during rollback.",
+                file.relative_path.display()
+            ));
+        }
+        match &file.before {
+            Some(bytes) => atomic_write(&target, bytes)?,
+            None => fs::remove_file(&target).map_err(|error| {
+                format!("Could not remove {}: {error}", target.display())
+            })?,
+        }
+    }
+    remove_project_directories(root, created_directories)
+}
+
+fn rollback_apply_error(
+    root: &Path,
+    files: &[ProjectFileChange],
+    applied: &[usize],
+    created_directories: &[PathBuf],
+    label: &str,
+    error: String,
+) -> String {
+    match rollback_apply(root, files, applied, created_directories, label) {
+        Ok(()) => error,
+        Err(rollback_error) => {
+            format!("{error}; rollback also failed: {rollback_error}")
+        }
+    }
+}
+
+fn rollback_restore(
+    root: &Path,
+    files: &[(PathBuf, Vec<u8>, Option<Vec<u8>>)],
+    restored: &[usize],
+    label: &str,
+) -> Result<(), String> {
+    for index in restored.iter().rev() {
+        let (relative, generated, before) = &files[*index];
+        let target = safe_project_path(root, relative)?;
+        if read_regular_file_or_missing(&target)?.as_deref() != before.as_deref() {
+            return Err(format!(
+                "{} changed during {label} restoration; it was not overwritten during rollback.",
+                relative.display()
+            ));
+        }
+        atomic_write(&target, generated)?;
+    }
+    Ok(())
+}
+
+fn rollback_restore_error(
+    root: &Path,
+    files: &[(PathBuf, Vec<u8>, Option<Vec<u8>>)],
+    restored: &[usize],
+    label: &str,
+    error: String,
+) -> String {
+    match rollback_restore(root, files, restored, label) {
+        Ok(()) => error,
+        Err(rollback_error) => {
+            format!("{error}; rollback also failed: {rollback_error}")
+        }
+    }
+}
+
+fn path_to_manifest(path: &Path) -> String {
+    path.components()
+        .filter_map(|component| match component {
+            Component::Normal(value) => Some(value.to_string_lossy()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn manifest_to_path(path: &str, label: &str) -> Result<PathBuf, String> {
+    let relative = PathBuf::from(path);
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err(format!(
+            "The {label} backup contains an unsafe project path."
+        ));
+    }
+    Ok(relative)
+}
+
+fn digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const METADATA: &str = ".sparrow/test-tool/last-backup.json";
+    const BACKUPS: &str = ".sparrow/test-tool/backups";
+
+    fn change(
+        relative_path: &str,
+        before: Option<&[u8]>,
+        after: &[u8],
+    ) -> ProjectFileChange {
+        ProjectFileChange {
+            relative_path: PathBuf::from(relative_path),
+            before: before.map(<[u8]>::to_vec),
+            after: after.to_vec(),
+        }
+    }
+
+    fn apply(
+        root: &Path,
+        files: &[ProjectFileChange],
+        entries: &mut Vec<BackupEntry>,
+        directories: &mut Vec<String>,
+    ) -> Result<(), String> {
+        apply_project_changes(
+            root,
+            Path::new(METADATA),
+            Path::new(BACKUPS),
+            "test-1",
+            files,
+            "test files",
+            |new_entries, new_directories| {
+                *entries = new_entries.clone();
+                *directories = new_directories.clone();
+                Ok(
+                    serde_json::json!({"version": 1, "backup_id": "test-1", "reverted": false, "files": new_entries, "created_directories": new_directories}),
+                )
+            },
+        )
+    }
+
+    #[test]
+    fn transaction_applies_and_reverts_with_custom_storage_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("existing")).unwrap();
+        fs::write(root.join("existing/old.txt"), b"before").unwrap();
+        let files = vec![
+            change("existing/old.txt", Some(b"before"), b"after"),
+            change("new/nested/file.txt", None, b"created"),
+        ];
+        let mut entries = Vec::new();
+        let mut directories = Vec::new();
+        apply(root, &files, &mut entries, &mut directories).unwrap();
+        assert_eq!(fs::read(root.join("existing/old.txt")).unwrap(), b"after");
+        assert_eq!(
+            fs::read(root.join("new/nested/file.txt")).unwrap(),
+            b"created"
+        );
+        assert!(root.join(METADATA).is_file());
+        assert!(root.join(BACKUPS).join("test-1/before-0.bin").is_file());
+        assert_eq!(directories, vec!["new", "new/nested"]);
+
+        let updated_metadata = serde_json::to_vec(&serde_json::json!({
+            "version": 1,
+            "backup_id": "test-1",
+            "reverted": true,
+            "files": &entries,
+            "created_directories": &directories,
+        }))
+        .unwrap();
+        revert_project_changes(
+            root,
+            Path::new(METADATA),
+            Path::new(BACKUPS),
+            "test-1",
+            &entries,
+            &directories,
+            &updated_metadata,
+            "test files",
+        )
+        .unwrap();
+        assert_eq!(fs::read(root.join("existing/old.txt")).unwrap(), b"before");
+        assert!(!root.join("new/nested/file.txt").exists());
+        assert!(!root.join("new/nested").exists());
+    }
+
+    #[test]
+    fn stale_snapshot_and_duplicate_paths_are_rejected_before_writing() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("assets")).unwrap();
+        fs::write(root.join("assets/icon.png"), b"changed").unwrap();
+        let stale = vec![change("assets/icon.png", Some(b"old"), b"generated")];
+        let mut entries = Vec::new();
+        let mut directories = Vec::new();
+        assert!(
+            apply(root, &stale, &mut entries, &mut directories)
+                .unwrap_err()
+                .contains("changed after the preview")
+        );
+        assert!(!root.join(METADATA).exists());
+        assert!(!root.join(BACKUPS).exists());
+
+        let duplicate = vec![
+            change("assets/icon.png", Some(b"changed"), b"one"),
+            change("assets/icon.png", Some(b"changed"), b"two"),
+        ];
+        assert!(
+            apply(root, &duplicate, &mut entries, &mut directories)
+                .unwrap_err()
+                .contains("more than once")
+        );
+        assert_eq!(fs::read(root.join("assets/icon.png")).unwrap(), b"changed");
+    }
+
+    #[test]
+    fn apply_rolls_back_earlier_writes_without_overwriting_a_later_change() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::write(root.join("first.txt"), b"before first").unwrap();
+        fs::write(root.join("second.txt"), b"before second").unwrap();
+        let files = vec![
+            change("first.txt", Some(b"before first"), b"generated first"),
+            change("second.txt", Some(b"before second"), b"generated second"),
+        ];
+
+        let result = apply_project_changes(
+            root,
+            Path::new(METADATA),
+            Path::new(BACKUPS),
+            "rollback-1",
+            &files,
+            "test files",
+            |_, _| {
+                fs::write(root.join("second.txt"), b"external change").unwrap();
+                Ok(serde_json::json!({"version": 1}))
+            },
+        );
+
+        assert!(result.unwrap_err().contains("changed after the preview"));
+        assert_eq!(fs::read(root.join("first.txt")).unwrap(), b"before first");
+        assert_eq!(
+            fs::read(root.join("second.txt")).unwrap(),
+            b"external change"
+        );
+    }
+
+    #[test]
+    fn revert_refuses_to_overwrite_a_modified_generated_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let files = vec![change("generated/file.txt", None, b"generated")];
+        let mut entries = Vec::new();
+        let mut directories = Vec::new();
+        apply(root, &files, &mut entries, &mut directories).unwrap();
+        fs::write(root.join("generated/file.txt"), b"user edit").unwrap();
+        let result = revert_project_changes(
+            root,
+            Path::new(METADATA),
+            Path::new(BACKUPS),
+            "test-1",
+            &entries,
+            &directories,
+            b"{}",
+            "test files",
+        );
+        assert!(result.unwrap_err().contains("refusing to overwrite"));
+        assert_eq!(
+            fs::read(root.join("generated/file.txt")).unwrap(),
+            b"user edit"
+        );
+    }
+}

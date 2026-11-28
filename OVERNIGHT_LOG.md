@@ -280,3 +280,25 @@
 - Apple outputs use version-4 backup metadata and the existing no-clobber/checksum/revert transaction. Android/Web versions 1–3 remain accepted, and an iOS-only project no longer requires an Android folder.
 - Twenty-six focused launcher-icon tests pass; the full app suite passes with 540 passed, 0 failed, 17 ignored (9 doctests ignored). `cargo check -p sparrow-app --locked` passes; only the pre-existing unused `Icon::Theme` warning remains.
 - No visual or platform build verification was possible on this Linux host. The Apple human-check steps and remaining target gaps are recorded in `docs/android-launcher-icons.md`, `BUGS.md`, and `QUESTIONS.md`.
+
+## Workstream H — Splash screen generator audit and plan
+
+### Audit
+
+- No splash-specific source file, UI action, project config, or generated output exists in Sparrow. Resource Manager exposes launcher-icon generation and import actions; its icon generation is currently implemented in `resource_manager/launcher_icons.rs`.
+- The existing icon planner builds `PlannedFile` snapshots and target-specific validation; its `LauncherIconPlan::apply`, backup metadata, atomic write/rollback helpers, and revert path are all icon-coupled. Revert is checksum-guarded and versioned metadata supports Android/Web/Apple history, but no generic transaction API is available to splash generation.
+- A fresh Flutter 3.50 project at `target/sparrow-splash-probe` confirms the Android `drawable/launch_background.xml` and `drawable-v21/launch_background.xml` templates, both referenced from `values/styles.xml` and `values-night/styles.xml`; iOS `Base.lproj/LaunchScreen.storyboard` and `UILaunchStoryboardName=LaunchScreen` in `Info.plist`; Web `index.html` loads `flutter_bootstrap.js` asynchronously. Desktop projects have no standard splash hook in this checkpoint.
+- The standard iOS storyboard uses a centered `LaunchImage` image view and white background; Android 12+ system splash configuration is not present in the default project template. Web can host a custom managed block, but its bootstrap script must remain untouched.
+
+### Plan (current checkpoint)
+
+1. Extract the common file transaction (relative-path snapshots, no-write preview, stale-input checks, backups, atomic apply/rollback, checksum-guarded revert) behind configurable per-tool metadata and backup locations. **Complete:** `project_changes.rs` owns this transaction.
+2. Keep launcher-icon output generation and platform checks in `launcher_icons.rs`; migrate only its shared transaction operations and preserve version-1–4 backup compatibility. **Foundation complete:** icon apply/revert use the shared engine; the existing versioned metadata schema and validation remain in place. H1's pre-overwrite drift warning/diff behavior is still open.
+3. Add direct shared-engine regression tests, then run all existing launcher tests and the app suite to ensure E behavior is unchanged. **Complete:** Resource Manager and full app test results are recorded below.
+4. Add H1's pre-overwrite generated-file drift detection to both tools, then use the engine for the splash checkpoint and implement H2–H7 with verified template fixtures and explicit unsupported-state messaging. **Next:** drift review plus splash generation remain open.
+
+### Current status
+
+- The shared transaction foundation is implemented and launcher icons are migrated without changing the icon backup schema; direct tests cover apply/revert, stale plans, partial rollback, and modified-output refusal. H1 still requires a pre-overwrite warning and diff when a previously generated file has drifted; checksums currently protect revert, not a later overwrite.
+- `cargo test -p sparrow-app --locked panel::resource_manager:: -- --quiet`: 53 passed. `cargo test -p sparrow-app --locked -- --quiet`: 544 passed, 0 failed, 17 ignored; 9 doctests ignored. One pre-existing `Icon::Theme` warning remains.
+- No splash-specific output writer or UI has been implemented. H2–H7, the Flutter fixture's automated platform outputs, visual review, Android/iOS/Web builds, and device/browser cold-start behavior remain outstanding; the scaffold at `target/sparrow-splash-probe` is ignored test material.

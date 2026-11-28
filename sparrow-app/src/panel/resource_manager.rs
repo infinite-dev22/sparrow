@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 mod launcher_icons;
+mod project_changes;
 mod view;
 
 pub use view::panel;

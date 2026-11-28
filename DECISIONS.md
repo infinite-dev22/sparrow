@@ -33,3 +33,10 @@
 - Auto-include only existing iOS/macOS projects whose `AppIcon` asset catalogs and Xcode `ASSETCATALOG_COMPILER_APPICON_NAME` settings match the verified Flutter template. Derive PNG dimensions from each catalog entry and leave `Contents.json` unchanged; skip custom catalog shapes instead of guessing.
 - Default iOS alpha removal on through a visible switch; flatten onto white and allow opting out with a clear warning. Preserve source alpha in macOS output.
 - Version the icon backup metadata for Apple outputs while keeping Android/Web records from versions 1–3 restorable. Apple catalog bytes are preview snapshots: if they change before Apply, require a fresh preview.
+
+## 2026-11-28
+
+- Start Workstream H by extracting the reviewable project-file transaction (snapshot validation, backup, atomic apply/rollback, checksum-guarded revert) into a Resource Manager shared module; do not duplicate or weaken launcher-icon safeguards.
+- Keep the existing `.sparrow/launcher-icons` metadata schema and versions 1–4 readable during the extraction. Make transaction storage paths configurable so splash generation can use its own `.sparrow/splash/` metadata and backups.
+- For the splash generator, target only verified standard Flutter Android, iOS, and Web templates; do not modify Flutter bootstrap tokens/scripts, add native platform code, or guess flavor-specific targets. Keep preview read-only and abort stale plans before writing.
+- Defer image editor controls, platform auto-add, Android 12+ native splash artwork claims, iOS dark assets, and desktop splash behavior until their paths and rendering rules are verified; show explicit unsupported/approximation notices instead.

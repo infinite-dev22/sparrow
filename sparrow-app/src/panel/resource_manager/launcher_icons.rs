@@ -1,15 +1,17 @@
 //! Flutter Android, Apple and Web launcher generation with reversible project changes.
 
+use super::project_changes::{
+    BackupEntry, ProjectFileChange, apply_project_changes, revert_project_changes,
+};
 use image::{
     ImageFormat, Rgba, RgbaImage,
     imageops::{self, FilterType},
     io::{Limits, Reader},
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{Cursor, Write},
+    io::Cursor,
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
@@ -73,6 +75,7 @@ const MACOS_ICON_FILES: [&str; 7] = [
     "app_icon_1024.png",
 ];
 const BACKUP_METADATA: &str = ".sparrow/launcher-icons/last-backup.json";
+const BACKUP_DIRECTORY: &str = ".sparrow/launcher-icons/backups";
 static NEXT_BACKUP_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug)]
@@ -117,14 +120,6 @@ struct BackupMetadata {
     macos_outputs: bool,
     #[serde(default)]
     web_outputs: bool,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-struct BackupEntry {
-    relative_path: String,
-    backup_file: String,
-    had_previous: bool,
-    generated_sha256: String,
 }
 
 #[cfg(test)]
@@ -316,128 +311,42 @@ impl LauncherIconPlan {
             }
         }
 
-        let backup_root = backup_root(&self.root, &self.backup_id)?;
-        create_safe_directory(&self.root.join(".sparrow"))?;
-        create_safe_directory(&self.root.join(".sparrow/launcher-icons"))?;
-        create_safe_directory(&self.root.join(".sparrow/launcher-icons/backups"))?;
-        if backup_root.exists() {
-            return Err(
-                "The icon backup already exists; preview the changes again.".into(),
-            );
-        }
-        create_safe_directory(&backup_root)?;
-
-        let mut entries = Vec::with_capacity(self.files.len());
-        for (index, file) in self.files.iter().enumerate() {
-            let backup_file = format!("before-{index}.bin");
-            if let Some(before) = &file.before {
-                fs::write(backup_root.join(&backup_file), before).map_err(
-                    |error| format!("Could not save an icon backup: {error}"),
-                )?;
-            }
-            entries.push(BackupEntry {
-                relative_path: path_to_manifest(&file.relative_path),
-                backup_file,
-                had_previous: file.before.is_some(),
-                generated_sha256: digest(&file.after),
-            });
-        }
-
-        let created_directories =
-            create_project_parent_directories(&self.root, &self.files)?;
-        let metadata = BackupMetadata {
-            version: 4,
-            backup_id: self.backup_id.clone(),
-            reverted: false,
-            files: entries,
-            created_directories: created_directories
-                .iter()
-                .map(|path| path_to_manifest(path))
-                .collect(),
-            android_outputs: self.android_outputs,
-            ios_outputs: self.ios_catalog.is_some(),
-            macos_outputs: self.macos_catalog.is_some(),
-            web_outputs: self
-                .files
-                .iter()
-                .any(|file| file.relative_path.starts_with("web")),
-        };
-        safe_project_path(&self.root, Path::new(BACKUP_METADATA))?;
-        let metadata_bytes = serde_json::to_vec_pretty(&metadata)
-            .map_err(|error| format!("Could not record the icon backup: {error}"))?;
-        let mut applied = Vec::new();
-        for (index, file) in self.files.iter().enumerate() {
-            let target = match safe_project_path(&self.root, &file.relative_path) {
-                Ok(target) => target,
-                Err(error) => {
-                    return Err(rollback_plan_error(
-                        &self.root,
-                        &self.files,
-                        &applied,
-                        &created_directories,
-                        error,
-                    ));
-                }
-            };
-            let current = match read_regular_file_or_missing(&target) {
-                Ok(current) => current,
-                Err(error) => {
-                    return Err(rollback_plan_error(
-                        &self.root,
-                        &self.files,
-                        &applied,
-                        &created_directories,
-                        error,
-                    ));
-                }
-            };
-            if current != file.before {
-                return Err(rollback_plan_error(
-                    &self.root,
-                    &self.files,
-                    &applied,
-                    &created_directories,
-                    format!(
-                        "{} changed after the preview. Preview the icon changes again before applying.",
-                        file.relative_path.display()
-                    ),
-                ));
-            }
-            if let Err(error) = atomic_write(&target, &file.after) {
-                return Err(rollback_plan_error(
-                    &self.root,
-                    &self.files,
-                    &applied,
-                    &created_directories,
-                    format!("Could not write generated icons: {error}"),
-                ));
-            }
-            applied.push(index);
-        }
-
-        let metadata_path =
-            match safe_project_path(&self.root, Path::new(BACKUP_METADATA)) {
-                Ok(path) => path,
-                Err(error) => {
-                    return Err(rollback_plan_error(
-                        &self.root,
-                        &self.files,
-                        &applied,
-                        &created_directories,
-                        error,
-                    ));
-                }
-            };
-        if let Err(error) = atomic_write(&metadata_path, &metadata_bytes) {
-            return Err(rollback_plan_error(
-                &self.root,
-                &self.files,
-                &applied,
-                &created_directories,
-                format!("Could not record the icon backup: {error}"),
-            ));
-        }
-        Ok(())
+        let files = self
+            .files
+            .iter()
+            .map(|file| ProjectFileChange {
+                relative_path: file.relative_path.clone(),
+                before: file.before.clone(),
+                after: file.after.clone(),
+            })
+            .collect::<Vec<_>>();
+        apply_project_changes(
+            &self.root,
+            Path::new(BACKUP_METADATA),
+            Path::new(BACKUP_DIRECTORY),
+            &self.backup_id,
+            &files,
+            "icon",
+            |files, created_directories| {
+                let metadata = BackupMetadata {
+                    version: 4,
+                    backup_id: self.backup_id.clone(),
+                    reverted: false,
+                    files,
+                    created_directories,
+                    android_outputs: self.android_outputs,
+                    ios_outputs: self.ios_catalog.is_some(),
+                    macos_outputs: self.macos_catalog.is_some(),
+                    web_outputs: self
+                        .files
+                        .iter()
+                        .any(|file| file.relative_path.starts_with("web")),
+                };
+                serde_json::to_value(metadata).map_err(|error| {
+                    format!("Could not record the icon backup: {error}")
+                })
+            },
+        )
     }
 }
 
@@ -478,94 +387,20 @@ pub(super) fn revert_last_launcher_icons(root: &Path) -> Result<(), String> {
     if metadata.version < 4 || metadata.android_outputs {
         validate_android_project(&root)?;
     }
-    let backup_root = backup_root(&root, &metadata.backup_id)?;
-    let backup_metadata = fs::symlink_metadata(&backup_root).map_err(|error| {
-        format!("Could not inspect the saved launcher icon backup: {error}")
-    })?;
-    if backup_metadata.file_type().is_symlink() || !backup_metadata.is_dir() {
-        return Err(
-            "The saved launcher icon backup is not a regular directory.".into()
-        );
-    }
-
-    let mut restore = Vec::with_capacity(metadata.files.len());
-    for entry in &metadata.files {
-        let relative_path = manifest_to_path(&entry.relative_path)?;
-        let target = safe_project_path(&root, &relative_path)?;
-        let generated = read_regular_file_or_missing(&target)?.ok_or_else(|| {
-            format!(
-                "{} is missing; refusing to revert over a changed project.",
-                entry.relative_path
-            )
-        })?;
-        if digest(&generated) != entry.generated_sha256 {
-            return Err(format!(
-                "{} changed after icon generation; refusing to overwrite the user's edit.",
-                entry.relative_path
-            ));
-        }
-        let before = if entry.had_previous {
-            let backup_file = safe_project_path(
-                &root,
-                &Path::new(".sparrow/launcher-icons/backups")
-                    .join(&metadata.backup_id)
-                    .join(&entry.backup_file),
-            )?;
-            Some(read_regular_file_or_missing(&backup_file)?.ok_or_else(|| {
-                "A saved launcher icon backup file is missing.".to_string()
-            })?)
-        } else {
-            None
-        };
-        restore.push((relative_path, generated, before));
-    }
-
-    let mut restored = Vec::new();
-    for (index, (relative_path, _, before)) in restore.iter().enumerate() {
-        let target = match safe_project_path(&root, relative_path) {
-            Ok(target) => target,
-            Err(error) => {
-                return Err(rollback_restore_error(
-                    &root, &restore, &restored, error,
-                ));
-            }
-        };
-        let result = match before {
-            Some(bytes) => atomic_write(&target, bytes),
-            None => fs::remove_file(&target).map_err(|error| error.to_string()),
-        };
-        if let Err(error) = result {
-            let rollback = rollback_restore(&root, &restore, &restored);
-            return match rollback {
-                Ok(()) => Err(format!("Could not restore launcher icons: {error}")),
-                Err(rollback_error) => Err(format!(
-                    "Could not restore launcher icons: {error}; rollback also failed: {rollback_error}"
-                )),
-            };
-        }
-        restored.push(index);
-    }
-
     metadata.reverted = true;
     let bytes = serde_json::to_vec_pretty(&metadata).map_err(|error| {
         format!("Could not update the icon backup record: {error}")
     })?;
-    let metadata_path = match safe_project_path(&root, Path::new(BACKUP_METADATA)) {
-        Ok(path) => path,
-        Err(error) => {
-            return Err(rollback_restore_error(&root, &restore, &restored, error));
-        }
-    };
-    if let Err(error) = atomic_write(&metadata_path, &bytes) {
-        return Err(rollback_restore_error(
-            &root,
-            &restore,
-            &restored,
-            format!("Could not update the icon backup record: {error}"),
-        ));
-    }
-    remove_created_directories(&root, &metadata.created_directories)?;
-    Ok(())
+    revert_project_changes(
+        &root,
+        Path::new(BACKUP_METADATA),
+        Path::new(BACKUP_DIRECTORY),
+        &metadata.backup_id,
+        &metadata.files,
+        &metadata.created_directories,
+        &bytes,
+        "icon",
+    )
 }
 
 #[cfg(test)]
@@ -1240,228 +1075,6 @@ fn safe_project_path(root: &Path, relative: &Path) -> Result<PathBuf, String> {
     Ok(target)
 }
 
-fn create_safe_directory(path: &Path) -> Result<(), String> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-            Err(format!("{} is not a safe directory.", path.display()))
-        }
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            fs::create_dir(path).map_err(|error| {
-                format!("Could not create {}: {error}", path.display())
-            })
-        }
-        Err(error) => Err(format!("Could not inspect {}: {error}", path.display())),
-    }
-}
-
-fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| "The target file has no parent directory.".to_string())?;
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)
-        .map_err(|error| format!("Could not prepare {}: {error}", path.display()))?;
-    temporary
-        .write_all(bytes)
-        .map_err(|error| format!("Could not write {}: {error}", path.display()))?;
-    temporary
-        .as_file()
-        .sync_all()
-        .map_err(|error| format!("Could not flush {}: {error}", path.display()))?;
-    temporary.persist(path).map(|_| ()).map_err(|error| {
-        format!("Could not replace {}: {}", path.display(), error.error)
-    })
-}
-
-fn create_project_parent_directories(
-    root: &Path,
-    files: &[PlannedFile],
-) -> Result<Vec<PathBuf>, String> {
-    let mut created = Vec::new();
-    let result = (|| {
-        for file in files {
-            let Some(parent) = file.relative_path.parent() else {
-                return Err("The generated file has no parent directory.".into());
-            };
-            let mut relative = PathBuf::new();
-            for component in parent.components() {
-                let Component::Normal(name) = component else {
-                    return Err(
-                        "The generated file path is not project-relative.".into()
-                    );
-                };
-                relative.push(name);
-                let absolute = safe_project_path(root, &relative)?;
-                match fs::symlink_metadata(&absolute) {
-                    Ok(metadata)
-                        if metadata.file_type().is_symlink()
-                            || !metadata.is_dir() =>
-                    {
-                        return Err(format!(
-                            "{} is not a safe resource directory.",
-                            absolute.display()
-                        ));
-                    }
-                    Ok(_) => {}
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                        match fs::create_dir(&absolute) {
-                            Ok(()) => created.push(relative.clone()),
-                            Err(error)
-                                if error.kind()
-                                    == std::io::ErrorKind::AlreadyExists =>
-                            {
-                                let metadata = fs::symlink_metadata(&absolute)
-                                    .map_err(|error| error.to_string())?;
-                                if metadata.file_type().is_symlink()
-                                    || !metadata.is_dir()
-                                {
-                                    return Err(format!(
-                                        "{} is not a safe resource directory.",
-                                        absolute.display()
-                                    ));
-                                }
-                            }
-                            Err(error) => {
-                                return Err(format!(
-                                    "Could not create {}: {error}",
-                                    absolute.display()
-                                ));
-                            }
-                        }
-                    }
-                    Err(error) => {
-                        return Err(format!(
-                            "Could not inspect {}: {error}",
-                            absolute.display()
-                        ));
-                    }
-                }
-            }
-        }
-        Ok(())
-    })();
-    if let Err(error) = result {
-        return match remove_project_directories(root, &created) {
-            Ok(()) => Err(error),
-            Err(cleanup_error) => Err(format!(
-                "{error}; directory cleanup also failed: {cleanup_error}"
-            )),
-        };
-    }
-    Ok(created)
-}
-
-fn remove_created_directories(
-    root: &Path,
-    directories: &[String],
-) -> Result<(), String> {
-    let paths = directories
-        .iter()
-        .map(|path| manifest_to_path(path))
-        .collect::<Result<Vec<_>, _>>()?;
-    remove_project_directories(root, &paths)
-}
-
-fn remove_project_directories(
-    root: &Path,
-    directories: &[PathBuf],
-) -> Result<(), String> {
-    for relative in directories.iter().rev() {
-        let target = safe_project_path(root, relative)?;
-        match fs::remove_dir(&target) {
-            Ok(()) => {}
-            Err(error)
-                if error.kind() == std::io::ErrorKind::NotFound
-                    || error.kind() == std::io::ErrorKind::DirectoryNotEmpty =>
-            {
-                // Keep directories that contain files the user added after generation.
-            }
-            Err(error) => {
-                return Err(format!(
-                    "Could not remove generated directory {}: {error}",
-                    target.display()
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn rollback_plan(
-    root: &Path,
-    files: &[PlannedFile],
-    applied: &[usize],
-    created_directories: &[PathBuf],
-) -> Result<(), String> {
-    for index in applied.iter().rev() {
-        let file = &files[*index];
-        let target = safe_project_path(root, &file.relative_path)?;
-        if read_regular_file_or_missing(&target)?.as_deref()
-            != Some(file.after.as_slice())
-        {
-            return Err(format!(
-                "{} changed during icon generation; it was not overwritten during rollback.",
-                file.relative_path.display()
-            ));
-        }
-        match &file.before {
-            Some(bytes) => atomic_write(&target, bytes)?,
-            None => fs::remove_file(&target).map_err(|error| {
-                format!("Could not remove {}: {error}", target.display())
-            })?,
-        }
-    }
-    remove_project_directories(root, created_directories)
-}
-
-fn rollback_plan_error(
-    root: &Path,
-    files: &[PlannedFile],
-    applied: &[usize],
-    created_directories: &[PathBuf],
-    error: String,
-) -> String {
-    match rollback_plan(root, files, applied, created_directories) {
-        Ok(()) => error,
-        Err(rollback_error) => {
-            format!("{error}; rollback also failed: {rollback_error}")
-        }
-    }
-}
-
-fn rollback_restore(
-    root: &Path,
-    files: &[(PathBuf, Vec<u8>, Option<Vec<u8>>)],
-    restored: &[usize],
-) -> Result<(), String> {
-    for index in restored.iter().rev() {
-        let (relative, generated, before) = &files[*index];
-        let target = safe_project_path(root, relative)?;
-        if read_regular_file_or_missing(&target)?.as_deref() != before.as_deref() {
-            return Err(format!(
-                "{} changed during icon restoration; it was not overwritten during rollback.",
-                relative.display()
-            ));
-        }
-        atomic_write(&target, generated)?;
-    }
-    Ok(())
-}
-
-fn rollback_restore_error(
-    root: &Path,
-    files: &[(PathBuf, Vec<u8>, Option<Vec<u8>>)],
-    restored: &[usize],
-    error: String,
-) -> String {
-    match rollback_restore(root, files, restored) {
-        Ok(()) => error,
-        Err(rollback_error) => {
-            format!("{error}; rollback also failed: {rollback_error}")
-        }
-    }
-}
-
 fn backup_root(root: &Path, backup_id: &str) -> Result<PathBuf, String> {
     if backup_id.is_empty()
         || !backup_id
@@ -1470,12 +1083,10 @@ fn backup_root(root: &Path, backup_id: &str) -> Result<PathBuf, String> {
     {
         return Err("The launcher icon backup id is invalid.".into());
     }
-    safe_project_path(
-        root,
-        &Path::new(".sparrow/launcher-icons/backups").join(backup_id),
-    )
+    safe_project_path(root, &Path::new(BACKUP_DIRECTORY).join(backup_id))
 }
 
+#[cfg(test)]
 fn path_to_manifest(path: &Path) -> String {
     path.components()
         .filter_map(|component| match component {
@@ -1594,13 +1205,6 @@ fn manifest_to_path(path: &str) -> Result<PathBuf, String> {
         return Err("The icon backup contains an unsafe project path.".into());
     }
     Ok(relative)
-}
-
-fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 fn new_backup_id() -> String {
