@@ -1,4 +1,4 @@
-//! Android and Flutter Web launcher icon generation with reversible project changes.
+//! Flutter Android, Apple and Web launcher generation with reversible project changes.
 
 use image::{
     ImageFormat, Rgba, RgbaImage,
@@ -44,15 +44,46 @@ const WEB_OUTPUTS: [(&str, u32, bool); 5] = [
 ];
 const WEB_ICON_DIRECTORY: &str = "web/icons";
 const WEB_MASKABLE_CONTENT_PERCENT: u32 = 56;
+const IOS_APPICON_SET: &str = "ios/Runner/Assets.xcassets/AppIcon.appiconset";
+const MACOS_APPICON_SET: &str = "macos/Runner/Assets.xcassets/AppIcon.appiconset";
+const IOS_ICON_FILES: [&str; 15] = [
+    "Icon-App-20x20@2x.png",
+    "Icon-App-20x20@3x.png",
+    "Icon-App-29x29@1x.png",
+    "Icon-App-29x29@2x.png",
+    "Icon-App-29x29@3x.png",
+    "Icon-App-40x40@2x.png",
+    "Icon-App-40x40@3x.png",
+    "Icon-App-60x60@2x.png",
+    "Icon-App-60x60@3x.png",
+    "Icon-App-20x20@1x.png",
+    "Icon-App-40x40@1x.png",
+    "Icon-App-76x76@1x.png",
+    "Icon-App-76x76@2x.png",
+    "Icon-App-83.5x83.5@2x.png",
+    "Icon-App-1024x1024@1x.png",
+];
+const MACOS_ICON_FILES: [&str; 7] = [
+    "app_icon_16.png",
+    "app_icon_32.png",
+    "app_icon_64.png",
+    "app_icon_128.png",
+    "app_icon_256.png",
+    "app_icon_512.png",
+    "app_icon_1024.png",
+];
 const BACKUP_METADATA: &str = ".sparrow/launcher-icons/last-backup.json";
 static NEXT_BACKUP_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug)]
-pub(super) struct AndroidIconPlan {
+pub(super) struct LauncherIconPlan {
     root: PathBuf,
     backup_id: String,
     files: Vec<PlannedFile>,
     warnings: Vec<String>,
+    android_outputs: bool,
+    ios_catalog: Option<AppleCatalogSnapshot>,
+    macos_catalog: Option<AppleCatalogSnapshot>,
     web_background: Option<[u8; 3]>,
 }
 
@@ -64,6 +95,12 @@ struct PlannedFile {
     size: Option<u32>,
 }
 
+#[derive(Clone, Debug)]
+struct AppleCatalogSnapshot {
+    contents: Vec<u8>,
+    project_settings: Vec<u8>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct BackupMetadata {
     version: u32,
@@ -72,6 +109,12 @@ struct BackupMetadata {
     files: Vec<BackupEntry>,
     #[serde(default)]
     created_directories: Vec<String>,
+    #[serde(default)]
+    android_outputs: bool,
+    #[serde(default)]
+    ios_outputs: bool,
+    #[serde(default)]
+    macos_outputs: bool,
     #[serde(default)]
     web_outputs: bool,
 }
@@ -84,14 +127,22 @@ struct BackupEntry {
     generated_sha256: String,
 }
 
-pub(super) fn preview_android_icon_plan(
+#[cfg(test)]
+fn preview_android_icon_plan(
     root: &Path,
     source: &Path,
-) -> Result<AndroidIconPlan, String> {
+) -> Result<LauncherIconPlan, String> {
+    preview_launcher_icon_plan(root, source, true)
+}
+
+pub(super) fn preview_launcher_icon_plan(
+    root: &Path,
+    source: &Path,
+    remove_ios_alpha: bool,
+) -> Result<LauncherIconPlan, String> {
     let root = root
         .canonicalize()
         .map_err(|error| format!("Could not open the Flutter project: {error}"))?;
-    validate_android_project(&root)?;
 
     let mut reader = Reader::open(source)
         .and_then(|reader| reader.with_guessed_format())
@@ -124,9 +175,18 @@ pub(super) fn preview_android_icon_plan(
             "The source is {width}×{height}; 1024×1024 is recommended, so some generated icons may look soft."
         ));
     }
-    warnings.push(
-        "The adaptive icon uses this PNG as a derived 66dp-safe-zone foreground over white; no pixel preview or monochrome layer is provided.".into(),
-    );
+
+    let android_outputs = android_icon_target_available(&root, &mut warnings);
+    if android_outputs {
+        warnings.push(
+            "The adaptive icon uses this PNG as a derived 66dp-safe-zone foreground over white; no pixel preview or monochrome layer is provided.".into(),
+        );
+    }
+
+    let (ios_catalog, ios_files) =
+        apple_icon_outputs(&root, "ios", &source, remove_ios_alpha, &mut warnings)?;
+    let (macos_catalog, macos_files) =
+        apple_icon_outputs(&root, "macos", &source, false, &mut warnings)?;
 
     let web_background = web_icon_background(&root, &mut warnings);
     if let Some([red, green, blue]) = web_background {
@@ -134,65 +194,12 @@ pub(super) fn preview_android_icon_plan(
             "Web maskable icons use the manifest background #{red:02X}{green:02X}{blue:02X} and a conservative 56% square safe inset; no rendered mask preview is provided."
         ));
     }
-    let mut files = Vec::with_capacity(
-        OUTPUTS.len() + ADAPTIVE_OUTPUTS.len() + 1 + WEB_OUTPUTS.len(),
-    );
-    for (density, size) in OUTPUTS {
-        let relative_path = PathBuf::from("android/app/src/main/res")
-            .join(density)
-            .join("ic_launcher.png");
-        let target = safe_project_path(&root, &relative_path)?;
-        let before = read_regular_file_or_missing(&target)?;
-        let pixels = render_square(&source, size);
-        let mut bytes = Cursor::new(Vec::new());
-        image::DynamicImage::ImageRgba8(pixels)
-            .write_to(&mut bytes, ImageFormat::Png)
-            .map_err(|error| {
-                format!("Could not encode the {size}×{size} icon: {error}")
-            })?;
-        files.push(PlannedFile {
-            relative_path,
-            before,
-            after: bytes.into_inner(),
-            size: Some(size),
-        });
+    let mut files = Vec::new();
+    if android_outputs {
+        files.extend(android_icon_files(&root, &source)?);
     }
-
-    for (density, size, safe_size) in ADAPTIVE_OUTPUTS {
-        let relative_path = PathBuf::from("android/app/src/main/res")
-            .join(density)
-            .join("ic_launcher_foreground.png");
-        let target = safe_project_path(&root, &relative_path)?;
-        let before = read_regular_file_or_missing(&target)?;
-        let pixels = render_contained(&source, size, safe_size);
-        let mut bytes = Cursor::new(Vec::new());
-        image::DynamicImage::ImageRgba8(pixels)
-            .write_to(&mut bytes, ImageFormat::Png)
-            .map_err(|error| {
-                format!(
-                    "Could not encode the {size}×{size} adaptive foreground: {error}"
-                )
-            })?;
-        files.push(PlannedFile {
-            relative_path,
-            before,
-            after: bytes.into_inner(),
-            size: Some(size),
-        });
-    }
-
-    let relative_path = PathBuf::from(ADAPTIVE_XML_PATH);
-    let target = safe_project_path(&root, &relative_path)?;
-    let before = read_regular_file_or_missing(&target)?;
-    files.push(PlannedFile {
-        relative_path,
-        before,
-        after: format!(
-            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<adaptive-icon xmlns:android=\"{ANDROID_NS}\">\n    <background android:drawable=\"@android:color/white\" />\n    <foreground android:drawable=\"@mipmap/ic_launcher_foreground\" />\n</adaptive-icon>\n"
-        )
-        .into_bytes(),
-        size: None,
-    });
+    files.extend(ios_files);
+    files.extend(macos_files);
 
     if let Some(background) = web_background {
         // The manifest safe zone is a centered circle 80% of the icon width. A square
@@ -228,16 +235,30 @@ pub(super) fn preview_android_icon_plan(
         }
     }
 
-    Ok(AndroidIconPlan {
+    if files.is_empty() {
+        return Err(if warnings.is_empty() {
+            "No supported Android, iOS, macOS or Flutter Web icon target was found in this project.".into()
+        } else {
+            format!(
+                "No supported launcher icon targets were found. {}",
+                warnings.join(" ")
+            )
+        });
+    }
+
+    Ok(LauncherIconPlan {
         root,
         backup_id: new_backup_id(),
         files,
         warnings,
+        android_outputs,
+        ios_catalog,
+        macos_catalog,
         web_background,
     })
 }
 
-impl AndroidIconPlan {
+impl LauncherIconPlan {
     pub(super) fn details(&self) -> String {
         let mut lines = self
             .files
@@ -267,7 +288,15 @@ impl AndroidIconPlan {
     }
 
     pub(super) fn apply(&self) -> Result<(), String> {
-        validate_android_project(&self.root)?;
+        if self.android_outputs {
+            validate_android_project(&self.root)?;
+        }
+        if let Some(snapshot) = &self.ios_catalog {
+            validate_apple_catalog_snapshot(&self.root, "ios", snapshot)?;
+        }
+        if let Some(snapshot) = &self.macos_catalog {
+            validate_apple_catalog_snapshot(&self.root, "macos", snapshot)?;
+        }
         if self.web_background.is_some() {
             let mut warnings = Vec::new();
             if web_icon_background(&self.root, &mut warnings) != self.web_background
@@ -317,7 +346,7 @@ impl AndroidIconPlan {
         let created_directories =
             create_project_parent_directories(&self.root, &self.files)?;
         let metadata = BackupMetadata {
-            version: 3,
+            version: 4,
             backup_id: self.backup_id.clone(),
             reverted: false,
             files: entries,
@@ -325,6 +354,9 @@ impl AndroidIconPlan {
                 .iter()
                 .map(|path| path_to_manifest(path))
                 .collect(),
+            android_outputs: self.android_outputs,
+            ios_outputs: self.ios_catalog.is_some(),
+            macos_outputs: self.macos_catalog.is_some(),
             web_outputs: self
                 .files
                 .iter()
@@ -409,7 +441,7 @@ impl AndroidIconPlan {
     }
 }
 
-pub(super) fn has_revertible_android_icons(root: &Path) -> bool {
+pub(super) fn has_revertible_launcher_icons(root: &Path) -> bool {
     let Ok(root) = root.canonicalize() else {
         return false;
     };
@@ -425,11 +457,15 @@ pub(super) fn has_revertible_android_icons(root: &Path) -> bool {
         })
 }
 
-pub(super) fn revert_last_android_icons(root: &Path) -> Result<(), String> {
+#[cfg(test)]
+fn has_revertible_android_icons(root: &Path) -> bool {
+    has_revertible_launcher_icons(root)
+}
+
+pub(super) fn revert_last_launcher_icons(root: &Path) -> Result<(), String> {
     let root = root
         .canonicalize()
         .map_err(|error| format!("Could not open the Flutter project: {error}"))?;
-    validate_android_project(&root)?;
     let metadata_path = safe_project_path(&root, Path::new(BACKUP_METADATA))?;
     let bytes = fs::read(&metadata_path).map_err(|error| {
         format!("No saved launcher icon backup is available: {error}")
@@ -439,6 +475,9 @@ pub(super) fn revert_last_android_icons(root: &Path) -> Result<(), String> {
             format!("The launcher icon backup record is invalid: {error}")
         })?;
     validate_backup_entries(&metadata)?;
+    if metadata.version < 4 || metadata.android_outputs {
+        validate_android_project(&root)?;
+    }
     let backup_root = backup_root(&root, &metadata.backup_id)?;
     let backup_metadata = fs::symlink_metadata(&backup_root).map_err(|error| {
         format!("Could not inspect the saved launcher icon backup: {error}")
@@ -529,8 +568,16 @@ pub(super) fn revert_last_android_icons(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
+fn revert_last_android_icons(root: &Path) -> Result<(), String> {
+    revert_last_launcher_icons(root)
+}
+
 fn validate_android_project(root: &Path) -> Result<(), String> {
-    let manifest = root.join("android/app/src/main/AndroidManifest.xml");
+    let manifest = safe_project_path(
+        root,
+        Path::new("android/app/src/main/AndroidManifest.xml"),
+    )?;
     let source = fs::read_to_string(&manifest).map_err(|_| {
         "This project has no standard Android app manifest. Add Android support or open an Android Flutter app.".to_string()
     })?;
@@ -558,7 +605,8 @@ fn validate_android_project(root: &Path) -> Result<(), String> {
         ));
     }
     for (density, _) in OUTPUTS {
-        let directory = root.join("android/app/src/main/res").join(density);
+        let relative = Path::new("android/app/src/main/res").join(density);
+        let directory = safe_project_path(root, &relative)?;
         let metadata = fs::symlink_metadata(&directory).map_err(|_| {
             format!(
                 "The standard Android resource directory {} is missing.",
@@ -571,6 +619,412 @@ fn validate_android_project(root: &Path) -> Result<(), String> {
                 directory.display()
             ));
         }
+    }
+    Ok(())
+}
+
+fn android_icon_target_available(root: &Path, warnings: &mut Vec<String>) -> bool {
+    let directory = root.join("android");
+    match fs::symlink_metadata(&directory) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return false,
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            warnings.push(
+                "Android icon generation skipped because the android path is not a regular directory.".into(),
+            );
+            return false;
+        }
+        Err(error) => {
+            warnings.push(format!(
+                "Android icon generation skipped because android could not be inspected: {error}"
+            ));
+            return false;
+        }
+        Ok(_) => {}
+    }
+    match validate_android_project(root) {
+        Ok(()) => true,
+        Err(error) => {
+            warnings.push(format!("Android icon generation skipped: {error}"));
+            false
+        }
+    }
+}
+
+fn android_icon_files(
+    root: &Path,
+    source: &RgbaImage,
+) -> Result<Vec<PlannedFile>, String> {
+    let mut files = Vec::with_capacity(OUTPUTS.len() + ADAPTIVE_OUTPUTS.len() + 1);
+    for (density, size) in OUTPUTS {
+        let relative_path = PathBuf::from("android/app/src/main/res")
+            .join(density)
+            .join("ic_launcher.png");
+        let target = safe_project_path(root, &relative_path)?;
+        let before = read_regular_file_or_missing(&target)?;
+        let pixels = render_square(source, size);
+        let mut bytes = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(pixels)
+            .write_to(&mut bytes, ImageFormat::Png)
+            .map_err(|error| {
+                format!("Could not encode the {size}×{size} icon: {error}")
+            })?;
+        files.push(PlannedFile {
+            relative_path,
+            before,
+            after: bytes.into_inner(),
+            size: Some(size),
+        });
+    }
+
+    for (density, size, safe_size) in ADAPTIVE_OUTPUTS {
+        let relative_path = PathBuf::from("android/app/src/main/res")
+            .join(density)
+            .join("ic_launcher_foreground.png");
+        let target = safe_project_path(root, &relative_path)?;
+        let before = read_regular_file_or_missing(&target)?;
+        let pixels = render_contained(source, size, safe_size);
+        let mut bytes = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(pixels)
+            .write_to(&mut bytes, ImageFormat::Png)
+            .map_err(|error| {
+                format!(
+                    "Could not encode the {size}×{size} adaptive foreground: {error}"
+                )
+            })?;
+        files.push(PlannedFile {
+            relative_path,
+            before,
+            after: bytes.into_inner(),
+            size: Some(size),
+        });
+    }
+
+    let relative_path = PathBuf::from(ADAPTIVE_XML_PATH);
+    let target = safe_project_path(root, &relative_path)?;
+    let before = read_regular_file_or_missing(&target)?;
+    files.push(PlannedFile {
+        relative_path,
+        before,
+        after: format!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<adaptive-icon xmlns:android=\"{ANDROID_NS}\">\n    <background android:drawable=\"@android:color/white\" />\n    <foreground android:drawable=\"@mipmap/ic_launcher_foreground\" />\n</adaptive-icon>\n"
+        )
+        .into_bytes(),
+        size: None,
+    });
+    Ok(files)
+}
+
+fn apple_icon_outputs(
+    root: &Path,
+    platform: &str,
+    source: &RgbaImage,
+    remove_ios_alpha: bool,
+    warnings: &mut Vec<String>,
+) -> Result<(Option<AppleCatalogSnapshot>, Vec<PlannedFile>), String> {
+    let (catalog, project_file, expected_files, platform_name) = match platform {
+        "ios" => (
+            IOS_APPICON_SET,
+            "ios/Runner.xcodeproj/project.pbxproj",
+            &IOS_ICON_FILES[..],
+            "iOS",
+        ),
+        "macos" => (
+            MACOS_APPICON_SET,
+            "macos/Runner.xcodeproj/project.pbxproj",
+            &MACOS_ICON_FILES[..],
+            "macOS",
+        ),
+        _ => return Err(format!("Unsupported Apple icon platform: {platform}")),
+    };
+    let platform_directory = root.join(platform);
+    match fs::symlink_metadata(&platform_directory) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((None, Vec::new()));
+        }
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            warnings.push(format!(
+                "{platform_name} icon generation skipped because the {platform} path is not a regular directory."
+            ));
+            return Ok((None, Vec::new()));
+        }
+        Err(error) => {
+            warnings.push(format!(
+                "{platform_name} icon generation skipped because its platform directory could not be inspected: {error}"
+            ));
+            return Ok((None, Vec::new()));
+        }
+        Ok(_) => {}
+    }
+
+    let catalog_directory = match safe_project_path(root, Path::new(catalog)) {
+        Ok(path) => path,
+        Err(error) => {
+            warnings.push(format!(
+                "{platform_name} icon generation skipped because its AppIcon catalog is unsafe: {error}"
+            ));
+            return Ok((None, Vec::new()));
+        }
+    };
+    match fs::symlink_metadata(&catalog_directory) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+        _ => {
+            warnings.push(format!(
+                "{platform_name} icon generation skipped because the standard AppIcon catalog was not found."
+            ));
+            return Ok((None, Vec::new()));
+        }
+    }
+    let contents_path = Path::new(catalog).join("Contents.json");
+    let contents = match read_safe_project_file(root, &contents_path) {
+        Ok(Some(bytes)) => bytes,
+        _ => {
+            warnings.push(format!(
+                "{platform_name} icon generation skipped because AppIcon/Contents.json could not be read."
+            ));
+            return Ok((None, Vec::new()));
+        }
+    };
+    let project_settings = match read_safe_project_file(
+        root,
+        Path::new(project_file),
+    ) {
+        Ok(Some(bytes)) => bytes,
+        _ => {
+            warnings.push(format!(
+                "{platform_name} icon generation skipped because the Xcode Runner project settings could not be read."
+            ));
+            return Ok((None, Vec::new()));
+        }
+    };
+    let settings_text = String::from_utf8_lossy(&project_settings);
+    let setting_lines = settings_text
+        .lines()
+        .filter(|line| line.contains("ASSETCATALOG_COMPILER_APPICON_NAME"))
+        .collect::<Vec<_>>();
+    if setting_lines.is_empty()
+        || setting_lines
+            .iter()
+            .any(|line| !line.trim_end().ends_with("= AppIcon;"))
+    {
+        warnings.push(format!(
+            "{platform_name} icon generation skipped because Runner does not select the standard AppIcon catalog."
+        ));
+        return Ok((None, Vec::new()));
+    }
+
+    let dimensions = match parse_apple_catalog_dimensions(
+        &contents,
+        platform,
+        expected_files,
+    ) {
+        Ok(dimensions) => dimensions,
+        Err(reason) => {
+            warnings.push(format!(
+                "{platform_name} icon generation skipped: custom {platform_name} AppIcon catalogs are not supported (nonstandard: {reason})."
+            ));
+            return Ok((None, Vec::new()));
+        }
+    };
+    if platform == "ios" {
+        if remove_ios_alpha {
+            warnings.push(
+                "iOS icons are flattened onto white to remove transparency; turn off Remove iOS transparency to preserve alpha.".into(),
+            );
+        } else {
+            warnings.push(
+                "iOS icon transparency is preserved; verify opaque icons are used for App Store submission.".into(),
+            );
+        }
+    }
+
+    let mut files = Vec::with_capacity(expected_files.len());
+    for filename in expected_files {
+        let size = dimensions
+            .iter()
+            .find(|(name, _)| name == filename)
+            .map(|(_, size)| *size)
+            .ok_or_else(|| {
+                format!("The {platform_name} AppIcon entry {filename} is missing.")
+            })?;
+        let relative_path = Path::new(catalog).join(filename);
+        let target = match safe_project_path(root, &relative_path) {
+            Ok(target) => target,
+            Err(error) => {
+                warnings.push(format!(
+                    "{platform_name} icon generation skipped because an AppIcon output path is unsafe: {error}"
+                ));
+                return Ok((None, Vec::new()));
+            }
+        };
+        let before = match read_regular_file_or_missing(&target) {
+            Ok(before) => before,
+            Err(error) => {
+                warnings.push(format!(
+                    "{platform_name} icon generation skipped because an AppIcon output could not be inspected: {error}"
+                ));
+                return Ok((None, Vec::new()));
+            }
+        };
+        let pixels = if platform == "ios" && remove_ios_alpha {
+            render_contained_on_background(
+                source,
+                size,
+                size,
+                Rgba([255, 255, 255, 255]),
+            )
+        } else {
+            render_square(source, size)
+        };
+        let mut bytes = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(pixels)
+            .write_to(&mut bytes, ImageFormat::Png)
+            .map_err(|error| {
+                format!("Could not encode the {size}×{size} {platform_name} icon: {error}")
+            })?;
+        files.push(PlannedFile {
+            relative_path,
+            before,
+            after: bytes.into_inner(),
+            size: Some(size),
+        });
+    }
+
+    Ok((
+        Some(AppleCatalogSnapshot {
+            contents,
+            project_settings,
+        }),
+        files,
+    ))
+}
+
+fn parse_apple_catalog_dimensions(
+    contents: &[u8],
+    platform: &str,
+    expected_files: &[&str],
+) -> Result<Vec<(String, u32)>, String> {
+    let manifest: serde_json::Value = serde_json::from_slice(contents)
+        .map_err(|_| "Contents.json is not valid JSON".to_string())?;
+    let images = manifest
+        .get("images")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| "the images list is missing".to_string())?;
+    let mut sizes = Vec::<(String, u32)>::new();
+    for image in images {
+        let filename = image
+            .get("filename")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| "an image entry has no filename".to_string())?;
+        if !expected_files.contains(&filename) {
+            return Err(format!("unrecognized image filename {filename}"));
+        }
+        if Path::new(filename).components().count() != 1
+            || !filename.ends_with(".png")
+        {
+            return Err(format!("unsafe image filename {filename}"));
+        }
+        let idiom = image
+            .get("idiom")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| format!("{filename} has no idiom"))?;
+        let valid_idiom = if platform == "ios" {
+            matches!(idiom, "iphone" | "ipad" | "ios-marketing")
+        } else {
+            idiom == "mac"
+        };
+        if !valid_idiom {
+            return Err(format!("{filename} uses unsupported idiom {idiom}"));
+        }
+        let point_size = image
+            .get("size")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| format!("{filename} has no point size"))?;
+        let (width, height) = point_size
+            .split_once('x')
+            .ok_or_else(|| format!("{filename} has an invalid point size"))?;
+        let width = width
+            .parse::<f64>()
+            .map_err(|_| format!("{filename} has an invalid point width"))?;
+        let height = height
+            .parse::<f64>()
+            .map_err(|_| format!("{filename} has an invalid point height"))?;
+        if !width.is_finite()
+            || !height.is_finite()
+            || width <= 0.0
+            || width != height
+        {
+            return Err(format!("{filename} is not a positive square size"));
+        }
+        let scale = image
+            .get("scale")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|scale| scale.strip_suffix('x'))
+            .and_then(|scale| scale.parse::<f64>().ok())
+            .ok_or_else(|| format!("{filename} has an invalid scale"))?;
+        let pixel_size = width * scale;
+        let rounded_size = pixel_size.round();
+        if !scale.is_finite()
+            || scale <= 0.0
+            || !pixel_size.is_finite()
+            || (pixel_size - rounded_size).abs() > 0.000_001
+            || !(1.0..=2048.0).contains(&rounded_size)
+        {
+            return Err(format!("{filename} has an unsupported pixel size"));
+        }
+        let pixel_size = rounded_size as u32;
+        if let Some((_, previous_size)) =
+            sizes.iter().find(|(previous, _)| previous == filename)
+        {
+            if *previous_size != pixel_size {
+                return Err(format!("{filename} is declared at conflicting sizes"));
+            }
+        } else {
+            sizes.push((filename.to_string(), pixel_size));
+        }
+    }
+    for filename in expected_files {
+        if !sizes.iter().any(|(name, _)| name == filename) {
+            return Err(format!("the {filename} image entry is missing"));
+        }
+    }
+    Ok(sizes)
+}
+
+fn read_safe_project_file(
+    root: &Path,
+    relative: &Path,
+) -> Result<Option<Vec<u8>>, String> {
+    let path = safe_project_path(root, relative)?;
+    read_regular_file_or_missing(&path)
+}
+
+fn validate_apple_catalog_snapshot(
+    root: &Path,
+    platform: &str,
+    snapshot: &AppleCatalogSnapshot,
+) -> Result<(), String> {
+    let (catalog, project_file, platform_name) = match platform {
+        "ios" => (
+            IOS_APPICON_SET,
+            "ios/Runner.xcodeproj/project.pbxproj",
+            "iOS",
+        ),
+        "macos" => (
+            MACOS_APPICON_SET,
+            "macos/Runner.xcodeproj/project.pbxproj",
+            "macOS",
+        ),
+        _ => return Err(format!("Unsupported Apple icon platform: {platform}")),
+    };
+    let contents_path = Path::new(catalog).join("Contents.json");
+    let contents = read_safe_project_file(root, &contents_path)?;
+    let project_settings = read_safe_project_file(root, Path::new(project_file))?;
+    if contents.as_deref() != Some(snapshot.contents.as_slice())
+        || project_settings.as_deref() != Some(snapshot.project_settings.as_slice())
+    {
+        return Err(format!(
+            "The {platform_name} AppIcon catalog changed after the preview, or Runner settings changed. Preview the icon changes again before applying."
+        ));
     }
     Ok(())
 }
@@ -722,6 +1176,11 @@ fn render_contained_on_background(
     let x = (canvas_size - width) / 2;
     let y = (canvas_size - height) / 2;
     imageops::overlay(&mut canvas, &resized, i64::from(x), i64::from(y));
+    if background.0[3] == 255 {
+        for pixel in canvas.pixels_mut() {
+            pixel.0[3] = 255;
+        }
+    }
     canvas
 }
 
@@ -1028,24 +1487,35 @@ fn path_to_manifest(path: &Path) -> String {
 }
 
 fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
-    if !matches!(metadata.version, 1 | 2 | 3) || metadata.reverted {
+    if !matches!(metadata.version, 1 | 2 | 3 | 4) || metadata.reverted {
         return Err("There is no unreverted launcher icon change to restore.".into());
     }
-    let mut expected = OUTPUTS
-        .iter()
-        .map(|(density, _)| {
+    if metadata.version < 4
+        && (metadata.android_outputs
+            || metadata.ios_outputs
+            || metadata.macos_outputs)
+    {
+        return Err(
+            "The launcher icon backup record has unexpected platform output flags."
+                .into(),
+        );
+    }
+    let has_android_outputs = metadata.version < 4 || metadata.android_outputs;
+    let mut expected = Vec::new();
+    if has_android_outputs {
+        expected.extend(OUTPUTS.iter().map(|(density, _)| {
             PathBuf::from("android/app/src/main/res")
                 .join(density)
                 .join("ic_launcher.png")
-        })
-        .collect::<Vec<_>>();
-    if metadata.version >= 2 {
-        expected.extend(ADAPTIVE_OUTPUTS.iter().map(|(density, _, _)| {
-            PathBuf::from("android/app/src/main/res")
-                .join(density)
-                .join("ic_launcher_foreground.png")
         }));
-        expected.push(PathBuf::from(ADAPTIVE_XML_PATH));
+        if metadata.version >= 2 {
+            expected.extend(ADAPTIVE_OUTPUTS.iter().map(|(density, _, _)| {
+                PathBuf::from("android/app/src/main/res")
+                    .join(density)
+                    .join("ic_launcher_foreground.png")
+            }));
+            expected.push(PathBuf::from(ADAPTIVE_XML_PATH));
+        }
     }
     if metadata.version == 3 && metadata.web_outputs {
         expected.extend(WEB_OUTPUTS.iter().map(|(path, _, _)| PathBuf::from(path)));
@@ -1054,6 +1524,26 @@ fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
             "The launcher icon backup record has an unexpected Web output flag."
                 .into(),
         );
+    }
+    if metadata.version == 4 {
+        if metadata.ios_outputs {
+            expected.extend(
+                IOS_ICON_FILES
+                    .iter()
+                    .map(|filename| Path::new(IOS_APPICON_SET).join(filename)),
+            );
+        }
+        if metadata.macos_outputs {
+            expected.extend(
+                MACOS_ICON_FILES
+                    .iter()
+                    .map(|filename| Path::new(MACOS_APPICON_SET).join(filename)),
+            );
+        }
+        if metadata.web_outputs {
+            expected
+                .extend(WEB_OUTPUTS.iter().map(|(path, _, _)| PathBuf::from(path)));
+        }
     }
     if metadata.files.len() != expected.len() {
         return Err(
@@ -1072,27 +1562,19 @@ fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
             );
         }
     }
+    let allows_adaptive_directory = metadata.version >= 2 && has_android_outputs;
+    let allows_web_directory = metadata.version >= 3 && metadata.web_outputs;
     if metadata.created_directories.len() > 2
         || metadata
             .created_directories
             .iter()
             .enumerate()
             .any(|(index, path)| {
-                (path != ADAPTIVE_DIRECTORY
-                    && (metadata.version != 3 || path != WEB_ICON_DIRECTORY))
+                ((path != ADAPTIVE_DIRECTORY || !allows_adaptive_directory)
+                    && (path != WEB_ICON_DIRECTORY || !allows_web_directory))
                     || metadata.created_directories[..index].contains(path)
             })
         || (metadata.version == 1 && !metadata.created_directories.is_empty())
-        || (metadata.version == 2
-            && metadata
-                .created_directories
-                .iter()
-                .any(|path| path != ADAPTIVE_DIRECTORY))
-        || (metadata.version == 3
-            && metadata
-                .created_directories
-                .iter()
-                .any(|path| path == WEB_ICON_DIRECTORY && !metadata.web_outputs))
     {
         return Err(
             "The launcher icon backup record contains an unexpected directory."
@@ -1177,6 +1659,446 @@ mod tests {
         )
         .unwrap();
         directory
+    }
+
+    const IOS_ICON_CATALOG: [(&str, &str, &str, &str); 19] = [
+        ("Icon-App-20x20@2x.png", "20x20", "2x", "iphone"),
+        ("Icon-App-20x20@3x.png", "20x20", "3x", "iphone"),
+        ("Icon-App-29x29@1x.png", "29x29", "1x", "iphone"),
+        ("Icon-App-29x29@2x.png", "29x29", "2x", "iphone"),
+        ("Icon-App-29x29@3x.png", "29x29", "3x", "iphone"),
+        ("Icon-App-40x40@2x.png", "40x40", "2x", "iphone"),
+        ("Icon-App-40x40@3x.png", "40x40", "3x", "iphone"),
+        ("Icon-App-60x60@2x.png", "60x60", "2x", "iphone"),
+        ("Icon-App-60x60@3x.png", "60x60", "3x", "iphone"),
+        ("Icon-App-20x20@1x.png", "20x20", "1x", "ipad"),
+        ("Icon-App-20x20@2x.png", "20x20", "2x", "ipad"),
+        ("Icon-App-29x29@1x.png", "29x29", "1x", "ipad"),
+        ("Icon-App-29x29@2x.png", "29x29", "2x", "ipad"),
+        ("Icon-App-40x40@1x.png", "40x40", "1x", "ipad"),
+        ("Icon-App-40x40@2x.png", "40x40", "2x", "ipad"),
+        ("Icon-App-76x76@1x.png", "76x76", "1x", "ipad"),
+        ("Icon-App-76x76@2x.png", "76x76", "2x", "ipad"),
+        ("Icon-App-83.5x83.5@2x.png", "83.5x83.5", "2x", "ipad"),
+        (
+            "Icon-App-1024x1024@1x.png",
+            "1024x1024",
+            "1x",
+            "ios-marketing",
+        ),
+    ];
+
+    const MACOS_ICON_CATALOG: [(&str, &str, &str, &str); 10] = [
+        ("app_icon_16.png", "16x16", "1x", "mac"),
+        ("app_icon_32.png", "16x16", "2x", "mac"),
+        ("app_icon_32.png", "32x32", "1x", "mac"),
+        ("app_icon_64.png", "32x32", "2x", "mac"),
+        ("app_icon_128.png", "128x128", "1x", "mac"),
+        ("app_icon_256.png", "128x128", "2x", "mac"),
+        ("app_icon_256.png", "256x256", "1x", "mac"),
+        ("app_icon_512.png", "256x256", "2x", "mac"),
+        ("app_icon_512.png", "512x512", "1x", "mac"),
+        ("app_icon_1024.png", "512x512", "2x", "mac"),
+    ];
+
+    fn write_apple_catalog(
+        root: &Path,
+        platform: &str,
+        entries: &[(&str, &str, &str, &str)],
+    ) {
+        let project_path = root.join(format!("{platform}/Runner.xcodeproj"));
+        fs::create_dir_all(&project_path).unwrap();
+        fs::write(
+            project_path.join("project.pbxproj"),
+            "ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;\nASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;\nASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;\n",
+        )
+        .unwrap();
+        let catalog = root
+            .join(platform)
+            .join("Runner/Assets.xcassets/AppIcon.appiconset");
+        fs::create_dir_all(&catalog).unwrap();
+        let images = entries
+            .iter()
+            .map(|(filename, size, scale, idiom)| {
+                serde_json::json!({
+                    "filename": filename,
+                    "size": size,
+                    "scale": scale,
+                    "idiom": idiom,
+                })
+            })
+            .collect::<Vec<_>>();
+        let contents = serde_json::json!({
+            "images": images,
+            "info": {"version": 1, "author": "xcode"},
+        });
+        fs::write(
+            catalog.join("Contents.json"),
+            serde_json::to_vec_pretty(&contents).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn project_with_apple() -> tempfile::TempDir {
+        let directory = project();
+        write_apple_catalog(directory.path(), "ios", &IOS_ICON_CATALOG);
+        write_apple_catalog(directory.path(), "macos", &MACOS_ICON_CATALOG);
+        directory
+    }
+
+    fn project_with_apple_only() -> tempfile::TempDir {
+        let directory = tempfile::tempdir().unwrap();
+        write_apple_catalog(directory.path(), "ios", &IOS_ICON_CATALOG);
+        directory
+    }
+
+    fn alpha_source_png(directory: &Path) -> PathBuf {
+        let path = directory.join("alpha-source.png");
+        RgbaImage::from_pixel(1024, 1024, Rgba([40, 100, 180, 128]))
+            .save(&path)
+            .unwrap();
+        path
+    }
+
+    #[test]
+    fn apple_template_catalog_outputs_are_previewed_without_rewriting_catalogs() {
+        let project = project_with_apple();
+        let root = project.path();
+        let source = source_png(root, 1024, 1024);
+        let ios_contents = fs::read(
+            root.join("ios/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json"),
+        )
+        .unwrap();
+        let macos_contents =
+            fs::read(root.join(
+                "macos/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json",
+            ))
+            .unwrap();
+
+        let plan = preview_android_icon_plan(root, &source).unwrap();
+
+        assert_eq!(plan.files.len(), 33);
+        assert_eq!(
+            plan.files
+                .iter()
+                .filter(|file| file.relative_path.starts_with("ios/"))
+                .count(),
+            15
+        );
+        assert_eq!(
+            plan.files
+                .iter()
+                .filter(|file| file.relative_path.starts_with("macos/"))
+                .count(),
+            7
+        );
+        for (filename, points, scale, _) in IOS_ICON_CATALOG {
+            let size = (points.split_once('x').unwrap().0.parse::<f64>().unwrap()
+                * scale.strip_suffix('x').unwrap().parse::<f64>().unwrap())
+                as u32;
+            let path = Path::new(IOS_APPICON_SET).join(filename);
+            let file = plan
+                .files
+                .iter()
+                .find(|file| file.relative_path == path)
+                .unwrap();
+            assert_eq!(
+                image::load_from_memory(&file.after).unwrap().dimensions(),
+                (size, size),
+                "incorrect catalog-derived dimensions for {}",
+                path.display()
+            );
+        }
+        for (filename, points, scale, _) in MACOS_ICON_CATALOG {
+            let size = (points.split_once('x').unwrap().0.parse::<f64>().unwrap()
+                * scale.strip_suffix('x').unwrap().parse::<f64>().unwrap())
+                as u32;
+            let path = Path::new(MACOS_APPICON_SET).join(filename);
+            let file = plan
+                .files
+                .iter()
+                .find(|file| file.relative_path == path)
+                .unwrap();
+            assert_eq!(
+                image::load_from_memory(&file.after).unwrap().dimensions(),
+                (size, size),
+                "incorrect catalog-derived dimensions for {}",
+                path.display()
+            );
+        }
+        for (path, dimensions) in [
+            (
+                "ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-83.5x83.5@2x.png",
+                167,
+            ),
+            (
+                "ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png",
+                1024,
+            ),
+            (
+                "macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_16.png",
+                16,
+            ),
+            (
+                "macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_1024.png",
+                1024,
+            ),
+        ] {
+            let file = plan
+                .files
+                .iter()
+                .find(|file| file.relative_path.as_path() == Path::new(path))
+                .unwrap();
+            assert_eq!(
+                image::load_from_memory(&file.after).unwrap().dimensions(),
+                (dimensions, dimensions),
+                "incorrect dimensions for {path}"
+            );
+            assert!(!root.join(path).exists());
+        }
+        assert_eq!(
+            fs::read(root.join(
+                "ios/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json"
+            ))
+            .unwrap(),
+            ios_contents
+        );
+        assert_eq!(
+            fs::read(root.join(
+                "macos/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json"
+            ))
+            .unwrap(),
+            macos_contents
+        );
+    }
+
+    #[test]
+    fn custom_apple_catalog_is_skipped_without_blocking_android_outputs() {
+        let project = project_with_apple();
+        let root = project.path();
+        let catalog =
+            root.join("ios/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json");
+        let contents = fs::read_to_string(&catalog).unwrap();
+        fs::write(
+            &catalog,
+            contents.replace("Icon-App-20x20@2x.png", "custom-app-icon.png"),
+        )
+        .unwrap();
+        let source = source_png(root, 1024, 1024);
+
+        let plan = preview_android_icon_plan(root, &source).unwrap();
+
+        assert_eq!(plan.files.len(), 18);
+        assert!(plan.details().contains("custom iOS AppIcon catalog"));
+        assert!(
+            plan.files
+                .iter()
+                .all(|file| !file.relative_path.starts_with("ios/"))
+        );
+    }
+
+    #[test]
+    fn custom_apple_build_setting_skips_only_that_platform() {
+        let project = project_with_apple();
+        let root = project.path();
+        let settings_path = root.join("ios/Runner.xcodeproj/project.pbxproj");
+        let settings = fs::read_to_string(&settings_path).unwrap();
+        fs::write(
+            &settings_path,
+            settings.replace("= AppIcon;", "= CustomAppIcon;"),
+        )
+        .unwrap();
+        let source = source_png(root, 1024, 1024);
+
+        let plan = preview_android_icon_plan(root, &source).unwrap();
+
+        assert_eq!(plan.files.len(), 18);
+        assert!(
+            plan.details()
+                .contains("Runner does not select the standard AppIcon catalog")
+        );
+        assert!(
+            plan.files
+                .iter()
+                .all(|file| !file.relative_path.starts_with("ios/"))
+        );
+        assert!(
+            plan.files
+                .iter()
+                .any(|file| file.relative_path.starts_with("macos/"))
+        );
+    }
+
+    #[test]
+    fn unsafe_apple_output_skips_that_platform_without_blocking_others() {
+        let project = project_with_apple();
+        let root = project.path();
+        let unsafe_output = root.join(
+            "ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@2x.png",
+        );
+        fs::create_dir(&unsafe_output).unwrap();
+        let source = source_png(root, 1024, 1024);
+
+        let plan = preview_android_icon_plan(root, &source).unwrap();
+
+        assert_eq!(plan.files.len(), 18);
+        assert!(plan.details().contains("iOS icon generation skipped because an AppIcon output could not be inspected"));
+        assert!(unsafe_output.is_dir());
+        assert!(
+            plan.files
+                .iter()
+                .all(|file| !file.relative_path.starts_with("ios/"))
+        );
+        assert!(
+            plan.files
+                .iter()
+                .any(|file| file.relative_path.starts_with("macos/"))
+        );
+    }
+
+    #[test]
+    fn apply_refuses_apple_catalog_changes_after_preview() {
+        let project = project_with_apple();
+        let root = project.path();
+        let source = source_png(root, 1024, 1024);
+        let plan = preview_android_icon_plan(root, &source).unwrap();
+        let catalog =
+            root.join("ios/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json");
+        let contents = fs::read_to_string(&catalog).unwrap();
+        fs::write(
+            &catalog,
+            contents.replace("\"author\": \"xcode\"", "\"author\": \"custom\""),
+        )
+        .unwrap();
+
+        let error = plan.apply().unwrap_err();
+
+        assert!(error.contains("iOS AppIcon catalog changed after the preview"));
+        assert!(!output_path(root, "mipmap-mdpi").exists());
+        assert!(!root
+            .join("ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@2x.png")
+            .exists());
+    }
+
+    #[test]
+    fn apply_and_revert_restore_apple_icons_and_preserve_catalog_bytes() {
+        let project = project_with_apple();
+        let root = project.path();
+        let source = source_png(root, 1024, 1024);
+        let existing_icon = root.join(
+            "ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@2x.png",
+        );
+        let original_icon = b"previous iOS icon";
+        fs::write(&existing_icon, original_icon).unwrap();
+        let contents_path =
+            root.join("ios/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json");
+        let original_contents = fs::read(&contents_path).unwrap();
+
+        preview_android_icon_plan(root, &source)
+            .unwrap()
+            .apply()
+            .unwrap();
+
+        assert_eq!(image::image_dimensions(&existing_icon).unwrap(), (40, 40));
+        assert!(
+            root.join(
+                "macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_1024.png"
+            )
+            .exists()
+        );
+        revert_last_android_icons(root).unwrap();
+
+        assert_eq!(fs::read(existing_icon).unwrap(), original_icon);
+        assert_eq!(fs::read(contents_path).unwrap(), original_contents);
+        assert!(!root
+            .join("ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png")
+            .exists());
+        assert!(!root
+            .join("macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_1024.png")
+            .exists());
+    }
+
+    #[test]
+    fn revert_refuses_to_overwrite_an_edited_apple_icon() {
+        let project = project_with_apple();
+        let root = project.path();
+        let source = source_png(root, 1024, 1024);
+        preview_android_icon_plan(root, &source)
+            .unwrap()
+            .apply()
+            .unwrap();
+        let changed_icon = root.join(
+            "ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@3x.png",
+        );
+        fs::write(&changed_icon, b"user edit").unwrap();
+
+        let error = revert_last_android_icons(root).unwrap_err();
+
+        assert!(error.contains("changed after icon generation"));
+        assert_eq!(fs::read(changed_icon).unwrap(), b"user edit");
+        assert!(output_path(root, "mipmap-mdpi").exists());
+    }
+
+    #[test]
+    fn ios_only_project_can_preview_apple_icons_without_android_support() {
+        let project = project_with_apple_only();
+        let source = source_png(project.path(), 1024, 1024);
+
+        let plan = preview_android_icon_plan(project.path(), &source);
+
+        assert!(plan.is_ok(), "Apple-only project was rejected: {plan:?}");
+        assert_eq!(plan.unwrap().files.len(), 15);
+    }
+
+    #[test]
+    fn macos_only_project_can_preview_icons_without_android_support() {
+        let project = tempfile::tempdir().unwrap();
+        write_apple_catalog(project.path(), "macos", &MACOS_ICON_CATALOG);
+        let source = source_png(project.path(), 1024, 1024);
+
+        let plan = preview_launcher_icon_plan(project.path(), &source, true);
+
+        assert!(plan.is_ok(), "macOS-only project was rejected: {plan:?}");
+        assert_eq!(plan.unwrap().files.len(), 7);
+    }
+
+    #[test]
+    fn ios_alpha_is_removed_by_default_and_can_be_preserved() {
+        let project = project_with_apple_only();
+        let source = alpha_source_png(project.path());
+        let plan = preview_android_icon_plan(project.path(), &source).unwrap();
+        let ios_icon = plan
+            .files
+            .iter()
+            .find(|file| file.relative_path.ends_with("Icon-App-20x20@2x.png"))
+            .unwrap();
+
+        assert_eq!(
+            image::load_from_memory(&ios_icon.after)
+                .unwrap()
+                .into_rgba8()
+                .get_pixel(20, 20)
+                .0[3],
+            255
+        );
+        let preserved =
+            preview_launcher_icon_plan(project.path(), &source, false).unwrap();
+        let preserved_icon = preserved
+            .files
+            .iter()
+            .find(|file| file.relative_path.ends_with("Icon-App-20x20@2x.png"))
+            .unwrap();
+        let preserved_alpha = image::load_from_memory(&preserved_icon.after)
+            .unwrap()
+            .into_rgba8()
+            .get_pixel(20, 20)
+            .0[3];
+        assert!((127..=128).contains(&preserved_alpha));
+        assert!(
+            preserved
+                .details()
+                .contains("iOS icon transparency is preserved")
+        );
     }
 
     fn source_png(directory: &Path, width: u32, height: u32) -> PathBuf {
@@ -1620,5 +2542,60 @@ mod tests {
 
         assert!(metadata.created_directories.is_empty());
         assert!(validate_backup_entries(&metadata).is_ok());
+    }
+
+    #[test]
+    fn android_web_backup_versions_two_and_three_remain_supported() {
+        for (version, web_outputs) in [(2, false), (3, false), (3, true)] {
+            let mut paths = OUTPUTS
+                .iter()
+                .map(|(density, _)| {
+                    PathBuf::from("android/app/src/main/res")
+                        .join(density)
+                        .join("ic_launcher.png")
+                })
+                .collect::<Vec<_>>();
+            paths.extend(ADAPTIVE_OUTPUTS.iter().map(|(density, _, _)| {
+                PathBuf::from("android/app/src/main/res")
+                    .join(density)
+                    .join("ic_launcher_foreground.png")
+            }));
+            paths.push(PathBuf::from(ADAPTIVE_XML_PATH));
+            if web_outputs {
+                paths.extend(
+                    WEB_OUTPUTS.iter().map(|(path, _, _)| PathBuf::from(path)),
+                );
+            }
+            let files = paths
+                .iter()
+                .enumerate()
+                .map(|(index, path)| BackupEntry {
+                    relative_path: path_to_manifest(path),
+                    backup_file: format!("before-{index}.bin"),
+                    had_previous: true,
+                    generated_sha256: "0".repeat(64),
+                })
+                .collect();
+            let mut created_directories = vec![ADAPTIVE_DIRECTORY.to_string()];
+            if web_outputs {
+                created_directories.push(WEB_ICON_DIRECTORY.to_string());
+            }
+            let metadata = BackupMetadata {
+                version,
+                backup_id: "old-format".into(),
+                reverted: false,
+                files,
+                created_directories,
+                android_outputs: false,
+                ios_outputs: false,
+                macos_outputs: false,
+                web_outputs,
+            };
+
+            assert!(
+                validate_backup_entries(&metadata).is_ok(),
+                "version {version}"
+            );
+        }
     }
 }

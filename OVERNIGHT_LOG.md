@@ -253,4 +253,30 @@
 - Android-checkpoint validation: `cargo test -p sparrow-app --locked -- --quiet` passed with 522 passed, 0 failed, 17 ignored; doc tests: 9 ignored. `cargo check`, targeted formatting, and `git diff --check` passed; the pre-existing unused `Icon::Theme` warning remained.
 - Web follow-up detects standard Flutter Web manifest/index references and adds the referenced 192/512 app icons, two maskable variants, and favicon to the same reviewed file plan. Maskable outputs use the manifest's supported opaque `#RRGGBB` background and a conservative 56% square safe inset. Custom references or unsupported colors skip Web; apply revalidates the previewed references/background, does not rewrite JSON/HTML, and records Web output paths/checksums and created directories in version-3 metadata while retaining version-1/2 compatibility.
 - Fifteen focused launcher-icon tests pass, including standard Web output sizing and safe inset, custom-reference/color handling, stale configuration refusal, byte-preserving apply/revert, and edited-output refusal. Full app validation: `cargo test -p sparrow-app --locked -- --quiet` — 529 passed, 0 failed, 17 ignored; doctests: 9 ignored. `cargo check -p sparrow-app --locked`, targeted `rustfmt --check`, and `git diff --check` pass; one pre-existing unused `Icon::Theme` warning remains.
-- No GUI run, `flutter build apk`, `flutter build web`, or device check was performed. Remaining E work includes iOS/macOS, Windows, and Linux outputs, missing-platform setup, separate layer editing/background selection, monochrome/themed icons, rendered mask/home-screen preview, and cross-platform acceptance. See `docs/android-launcher-icons.md`, `BUGS.md`, and `QUESTIONS.md`.
+- No GUI run, `flutter build apk`, `flutter build web`, Xcode build, or device check was performed. Remaining E work includes Windows/Linux outputs, platform selection/missing-platform setup, iOS 18 appearances, separate layer editing/background selection, monochrome/themed icons, rendered mask/home-screen preview, and cross-platform acceptance. See `docs/android-launcher-icons.md`, `BUGS.md`, and `QUESTIONS.md`.
+
+### E audit and plan — iOS/macOS icon catalogs
+
+#### Audit
+
+- The current Resource Manager accepts one PNG and previews/applies/reverts Android legacy/adaptive icons plus standard Flutter Web icons. Its path safety, backup checksums, rollback and metadata validation live in `launcher_icons.rs`; no platform checklist or iOS/macOS generator exists.
+- The generated Flutter 3.50 scaffold at `target/sparrow-icon-probe` has `ios/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json` with 19 image slots (including 1024×1024 marketing), and `macos/Runner/Assets.xcassets/AppIcon.appiconset/Contents.json` with 10 slots backed by seven unique PNG files. Both `project.pbxproj` files set `ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon` for their Runner configurations.
+- Apple’s current Xcode asset-catalog guide says iOS can derive variants from one 1024×1024 source, while macOS requires each size. Flutter’s current scaffold already uses an all-sizes iOS set; preserve its filenames/entries and derive each pixel size from the existing `size` and `scale` values rather than rewriting `Contents.json`.
+- The same generated scaffold’s Windows `Runner.rc` references `resources\\app_icon.ico`; the Linux runner has no corresponding standard icon resource hook. These platforms are not part of this Apple increment.
+- `toggle_row` is the established accessible, reactive switch. The current machine is Linux, so Xcode/iOS/macOS builds and live device checks are unavailable; automated fixture tests can validate dimensions, alpha and reversible writes.
+
+#### Plan (implemented; manual checks remain)
+
+1. Parse and validate the standard iOS/macOS `AppIcon` catalog and matching Xcode build-setting name; skip nonstandard catalogs with a clear warning and leave their files untouched.
+2. Generate each PNG at the pixel dimensions declared by `Contents.json`, keep that JSON byte-identical, and preserve all current Android/Web outputs. Add a visible, default-on iOS alpha-removal switch; when enabled, flatten iOS outputs onto white.
+3. Extend the reversible icon metadata schema and validation to cover Apple output files while retaining prior Android-only version-1/2/3 backup compatibility. Revalidate catalog snapshots before Apply and include generated Apple files in checksum/drift refusal.
+4. Add fixture coverage for iOS/macOS dimensions, iOS alpha modes, custom catalogs, stale catalog edits, idempotency, exact-byte restore, and Android/Web regressions; update UI help, decisions, QA notes and the human verification script.
+5. Keep platform selection/missing-platform offers, Windows/Linux output, iOS 18 appearances, mask/home-screen preview, and actual Apple builds outside this checkpoint; report them as remaining E work.
+
+#### Implementation and verification
+
+- Apple targets are included only when the Flutter standard `AppIcon` filenames/idioms and Runner `ASSETCATALOG_COMPILER_APPICON_NAME` agree. Dimensions come from `Contents.json`; the catalog and project settings remain byte-identical and are revalidated before Apply. Custom targets are skipped without touching their outputs.
+- iOS writes its 15 unique template images; macOS writes its seven unique images. The default-on dialog switch composites iOS pixels onto white to remove alpha; switching it off preserves source alpha with a preview warning. macOS preserves alpha.
+- Apple outputs use version-4 backup metadata and the existing no-clobber/checksum/revert transaction. Android/Web versions 1–3 remain accepted, and an iOS-only project no longer requires an Android folder.
+- Twenty-six focused launcher-icon tests pass; the full app suite passes with 540 passed, 0 failed, 17 ignored (9 doctests ignored). `cargo check -p sparrow-app --locked` passes; only the pre-existing unused `Icon::Theme` warning remains.
+- No visual or platform build verification was possible on this Linux host. The Apple human-check steps and remaining target gaps are recorded in `docs/android-launcher-icons.md`, `BUGS.md`, and `QUESTIONS.md`.

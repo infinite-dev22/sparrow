@@ -1,10 +1,10 @@
-//! Preview, apply, and revert for Android and Flutter Web launcher icons.
+//! Preview, apply, and revert for Flutter Android, Apple and Web launcher icons.
 
 use crate::{
     config::color::SparrowColor,
     panel::resource_manager::launcher_icons::{
-        AndroidIconPlan, has_revertible_android_icons, preview_android_icon_plan,
-        revert_last_android_icons,
+        LauncherIconPlan, has_revertible_launcher_icons, preview_launcher_icon_plan,
+        revert_last_launcher_icons,
     },
     widgets::file_picker::{FileDialogOptions, open_file},
     widgets::{IconButtonStyle, icon_button, sparrow_scroll},
@@ -24,10 +24,11 @@ pub(super) struct AndroidIconForm {
     open: RwSignal<bool>,
     source: RwSignal<Option<PathBuf>>,
     source_label: RwSignal<String>,
-    plan: RwSignal<Option<AndroidIconPlan>>,
+    plan: RwSignal<Option<LauncherIconPlan>>,
     busy: RwSignal<bool>,
     can_revert: RwSignal<bool>,
     message: RwSignal<String>,
+    remove_ios_alpha: RwSignal<bool>,
 }
 
 impl AndroidIconForm {
@@ -40,6 +41,7 @@ impl AndroidIconForm {
             busy: create_rw_signal(false),
             can_revert: create_rw_signal(false),
             message: create_rw_signal(String::new()),
+            remove_ios_alpha: create_rw_signal(true),
         }
     }
 
@@ -48,8 +50,9 @@ impl AndroidIconForm {
         self.source_label.set(String::new());
         self.plan.set(None);
         self.message.set(String::new());
+        self.remove_ios_alpha.set(true);
         self.can_revert
-            .set(root.as_deref().is_some_and(has_revertible_android_icons));
+            .set(root.as_deref().is_some_and(has_revertible_launcher_icons));
         self.open.set(true);
     }
 
@@ -68,6 +71,7 @@ impl AndroidIconForm {
             busy,
             can_revert,
             message,
+            remove_ios_alpha,
         } = self;
         let config = window.common.config;
         let browse = icon_button(
@@ -102,6 +106,7 @@ impl AndroidIconForm {
         .disabled(move || busy.get());
 
         let preview_root = root.clone();
+        let ios_alpha_setting = remove_ios_alpha;
         let preview = crate::widgets::compact_button(
             move || {
                 if busy.get() {
@@ -145,7 +150,7 @@ impl AndroidIconForm {
             }
 
             let Some(root) = preview_root.clone() else {
-                message.set("Open a local Flutter project with Android support first.".into());
+                message.set("Open a local Flutter project with a supported platform first.".into());
                 return;
             };
             let Some(icon) = source.get_untracked() else {
@@ -155,10 +160,11 @@ impl AndroidIconForm {
             busy.set(true);
             message.set("Preparing a read-only preview…".into());
             let requested_icon = icon.clone();
+            let remove_ios_alpha = ios_alpha_setting.get_untracked();
             let current_source = source;
             let send = floem::ext_event::create_ext_action(
                 scope,
-                move |result: Result<AndroidIconPlan, String>| {
+                move |result: Result<LauncherIconPlan, String>| {
                     busy.set(false);
                     if current_source.get_untracked().as_ref() != Some(&requested_icon) {
                         return;
@@ -176,7 +182,11 @@ impl AndroidIconForm {
                 },
             );
             std::thread::spawn(move || {
-                send(preview_android_icon_plan(&root, &icon));
+                send(preview_launcher_icon_plan(
+                    &root,
+                    &icon,
+                    remove_ios_alpha,
+                ));
             });
         });
 
@@ -206,16 +216,31 @@ impl AndroidIconForm {
                     Err(error) => message.set(error),
                 }
             });
-            std::thread::spawn(move || send(revert_last_android_icons(&root)));
+            std::thread::spawn(move || send(revert_last_launcher_icons(&root)));
         });
 
+        let alpha_plan = plan;
+        let alpha_message = message;
+        let remove_ios_alpha = crate::widgets::toggle_row(
+            "Remove iOS transparency",
+            Some("Flatten generated iOS icons onto white; enabled by default for App Store submission."),
+            remove_ios_alpha,
+            move |_| {
+                alpha_plan.set(None);
+                alpha_message.set("Preview the generated files before applying.".into());
+            },
+            config,
+        )
+        .disabled(move || busy.get());
+
         stack((
-            label(|| "Android and Web launcher icons")
+            label(|| "Cross-platform launcher icons")
                 .style(|style| style.font_bold()),
             label(|| {
-                "Generates Android legacy/adaptive icons and standard Flutter Web icons when the template references are present. Web maskable art uses the manifest background color; custom Web references are skipped. iOS/macOS/Windows/Linux, layer editing, monochrome icons, and mask preview are not supported yet."
+                "Generates Android/Web icons and fills standard iOS/macOS AppIcon catalogs. iOS alpha removal is enabled by default. Custom catalogs are skipped; Windows/Linux output, platform selection, iOS 18 variants, layer editing, monochrome icons, and mask preview are not supported yet."
             })
             .style(|style| style.text_ellipsis()),
+            remove_ios_alpha,
             stack((
                 label(move || {
                     source_label.with(|path| {
@@ -231,7 +256,11 @@ impl AndroidIconForm {
             ))
             .style(|style| style.width_full().height(32.0).items_center().gap(8.0)),
             sparrow_scroll(label(move || {
-                plan.with(|plan| plan.as_ref().map(AndroidIconPlan::details).unwrap_or_default())
+                plan.with(|plan| {
+                    plan.as_ref()
+                        .map(LauncherIconPlan::details)
+                        .unwrap_or_default()
+                })
             }))
             .style(move |style| {
                 style
