@@ -38,5 +38,6 @@
 
 - Start Workstream H by extracting the reviewable project-file transaction (snapshot validation, backup, atomic apply/rollback, checksum-guarded revert) into a Resource Manager shared module; do not duplicate or weaken launcher-icon safeguards.
 - Keep the existing `.sparrow/launcher-icons` metadata schema and versions 1–4 readable during the extraction. Make transaction storage paths configurable so splash generation can use its own `.sparrow/splash/` metadata and backups.
+- Before a later generation overwrites a previously generated file, compare it with the recorded checksum and show the current-to-proposed diff in preview; text outputs get a bounded line diff, while binary outputs show checksums/sizes rather than pretending a byte dump is useful.
 - For the splash generator, target only verified standard Flutter Android, iOS, and Web templates; do not modify Flutter bootstrap tokens/scripts, add native platform code, or guess flavor-specific targets. Keep preview read-only and abort stale plans before writing.
 - Defer image editor controls, platform auto-add, Android 12+ native splash artwork claims, iOS dark assets, and desktop splash behavior until their paths and rendering rules are verified; show explicit unsupported/approximation notices instead.

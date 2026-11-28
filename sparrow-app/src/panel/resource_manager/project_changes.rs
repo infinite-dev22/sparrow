@@ -1,6 +1,6 @@
 //! Reviewed, reversible file changes for Resource Manager project tools.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -21,6 +21,75 @@ pub(super) struct BackupEntry {
     pub(super) backup_file: String,
     pub(super) had_previous: bool,
     pub(super) generated_sha256: String,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct GeneratedFileDrift {
+    pub(super) relative_path: PathBuf,
+    pub(super) diff: String,
+}
+
+#[derive(Deserialize)]
+struct PreviousGeneration {
+    #[serde(default)]
+    reverted: bool,
+    #[serde(default)]
+    files: Vec<BackupEntry>,
+}
+
+pub(super) fn preview_generated_file_drift(
+    root: &Path,
+    metadata_relative: &Path,
+    files: &[ProjectFileChange],
+) -> Result<Vec<GeneratedFileDrift>, String> {
+    let metadata_path = safe_project_path(root, metadata_relative)?;
+    let Some(metadata_bytes) = read_regular_file_or_missing(&metadata_path)? else {
+        return Ok(Vec::new());
+    };
+    let metadata: PreviousGeneration = serde_json::from_slice(&metadata_bytes)
+        .map_err(|error| {
+            format!("The previous generated-file record is invalid: {error}")
+        })?;
+    if metadata.reverted {
+        return Ok(Vec::new());
+    }
+
+    let mut drift = Vec::new();
+    for entry in metadata.files {
+        let relative_path =
+            manifest_to_path(&entry.relative_path, "generated-file")?;
+        let Some(file) = files
+            .iter()
+            .find(|file| file.relative_path == relative_path)
+        else {
+            continue;
+        };
+        if entry.generated_sha256.len() != 64
+            || !entry
+                .generated_sha256
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(format!(
+                "The previous generated-file checksum for {} is invalid.",
+                relative_path.display()
+            ));
+        }
+        let current_sha256 = file.before.as_deref().map(digest);
+        if current_sha256.as_deref() == Some(entry.generated_sha256.as_str()) {
+            continue;
+        }
+        drift.push(GeneratedFileDrift {
+            relative_path: relative_path.clone(),
+            diff: generated_file_diff(
+                &relative_path,
+                file.before.as_deref(),
+                &file.after,
+                &entry.generated_sha256,
+            ),
+        });
+    }
+    Ok(drift)
 }
 
 pub(super) fn apply_project_changes<T, F>(
@@ -652,6 +721,104 @@ fn digest(bytes: &[u8]) -> String {
         .collect()
 }
 
+fn generated_file_diff(
+    relative_path: &Path,
+    current: Option<&[u8]>,
+    proposed: &[u8],
+    expected_sha256: &str,
+) -> String {
+    let path = path_to_manifest(relative_path);
+    let Some(current) = current else {
+        if let Some(proposed_text) = readable_text(proposed) {
+            let mut output =
+                format!("--- current: {path} (missing)\n+++ proposed: {path}\n");
+            for line in proposed_text.lines().take(80) {
+                output.push_str(&format!("+{line}\n"));
+            }
+            return output;
+        }
+        return format!(
+            "Binary diff unavailable for {path}.\n  Previously generated SHA-256: {expected_sha256}\n  Current: missing\n  Proposed SHA-256: {} ({} bytes)",
+            digest(proposed),
+            proposed.len()
+        );
+    };
+
+    if let (Some(current_text), Some(proposed_text)) =
+        (readable_text(current), readable_text(proposed))
+    {
+        return text_diff(&path, current_text, proposed_text);
+    }
+
+    format!(
+        "Binary diff unavailable for {path}.\n  Previously generated SHA-256: {expected_sha256}\n  Current SHA-256: {} ({} bytes)\n  Proposed SHA-256: {} ({} bytes)",
+        digest(current),
+        current.len(),
+        digest(proposed),
+        proposed.len()
+    )
+}
+
+fn readable_text(bytes: &[u8]) -> Option<&str> {
+    if bytes.len() > 32 * 1024 {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    text.chars()
+        .all(|character| {
+            !character.is_control() || matches!(character, '\n' | '\r' | '\t')
+        })
+        .then_some(text)
+}
+
+fn text_diff(path: &str, current: &str, proposed: &str) -> String {
+    let current_lines = current.lines().collect::<Vec<_>>();
+    let proposed_lines = proposed.lines().collect::<Vec<_>>();
+    let mut prefix = 0;
+    while prefix < current_lines.len()
+        && prefix < proposed_lines.len()
+        && current_lines[prefix] == proposed_lines[prefix]
+    {
+        prefix += 1;
+    }
+    let mut suffix = 0;
+    while suffix < current_lines.len().saturating_sub(prefix)
+        && suffix < proposed_lines.len().saturating_sub(prefix)
+        && current_lines[current_lines.len() - suffix - 1]
+            == proposed_lines[proposed_lines.len() - suffix - 1]
+    {
+        suffix += 1;
+    }
+
+    let mut output = format!("--- current: {path}\n+++ proposed: {path}\n");
+    for line in current_lines[..prefix].iter().rev().take(3).rev() {
+        output.push_str(&format!(" {line}\n"));
+    }
+    let current_end = current_lines.len() - suffix;
+    let proposed_end = proposed_lines.len() - suffix;
+    let mut count = 0;
+    for line in &current_lines[prefix..current_end] {
+        if count == 80 {
+            output.push_str("… diff truncated …\n");
+            return output;
+        }
+        output.push_str(&format!("-{line}\n"));
+        count += 1;
+    }
+    for line in &proposed_lines[prefix..proposed_end] {
+        if count == 80 {
+            output.push_str("… diff truncated …\n");
+            return output;
+        }
+        output.push_str(&format!("+{line}\n"));
+        count += 1;
+    }
+    for line in current_lines[current_end..].iter().take(3) {
+        output.push_str(&format!(" {line}\n"));
+    }
+    output
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -767,6 +934,64 @@ mod tests {
                 .contains("more than once")
         );
         assert_eq!(fs::read(root.join("assets/icon.png")).unwrap(), b"changed");
+    }
+
+    #[test]
+    fn preview_reports_drift_against_the_active_generated_file_record() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let generated =
+            vec![change("generated/file.txt", None, b"generated\nversion")];
+        let mut entries = Vec::new();
+        let mut directories = Vec::new();
+        apply(root, &generated, &mut entries, &mut directories).unwrap();
+        fs::write(root.join("generated/file.txt"), b"hand-edited\nversion").unwrap();
+
+        let proposed = vec![change(
+            "generated/file.txt",
+            Some(b"hand-edited\nversion"),
+            b"new\nversion",
+        )];
+        let drift =
+            preview_generated_file_drift(root, Path::new(METADATA), &proposed)
+                .unwrap();
+        assert_eq!(drift.len(), 1);
+        assert_eq!(drift[0].relative_path, Path::new("generated/file.txt"));
+        assert!(drift[0].diff.contains("-hand-edited"));
+        assert!(drift[0].diff.contains("+new"));
+
+        let metadata_path = root.join(METADATA);
+        let mut metadata: serde_json::Value =
+            serde_json::from_slice(&fs::read(&metadata_path).unwrap()).unwrap();
+        metadata["reverted"] = serde_json::json!(true);
+        fs::write(&metadata_path, serde_json::to_vec(&metadata).unwrap()).unwrap();
+        assert!(
+            preview_generated_file_drift(root, Path::new(METADATA), &proposed)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn preview_summarizes_a_deleted_generated_binary() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let original = [0, 1, 2, 3];
+        let generated = vec![change("generated/image.bin", None, &original)];
+        let mut entries = Vec::new();
+        let mut directories = Vec::new();
+        apply(root, &generated, &mut entries, &mut directories).unwrap();
+        fs::remove_file(root.join("generated/image.bin")).unwrap();
+
+        let proposed = vec![change("generated/image.bin", None, &[4, 5, 6])];
+        let drift =
+            preview_generated_file_drift(root, Path::new(METADATA), &proposed)
+                .unwrap();
+
+        assert_eq!(drift.len(), 1);
+        assert!(drift[0].diff.contains(&digest(&original)));
+        assert!(drift[0].diff.contains("Current: missing"));
+        assert!(drift[0].diff.contains("Proposed SHA-256"));
     }
 
     #[test]

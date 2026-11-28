@@ -1,7 +1,8 @@
 //! Flutter Android, Apple and Web launcher generation with reversible project changes.
 
 use super::project_changes::{
-    BackupEntry, ProjectFileChange, apply_project_changes, revert_project_changes,
+    BackupEntry, GeneratedFileDrift, ProjectFileChange, apply_project_changes,
+    preview_generated_file_drift, revert_project_changes,
 };
 use image::{
     ImageFormat, Rgba, RgbaImage,
@@ -84,6 +85,7 @@ pub(super) struct LauncherIconPlan {
     backup_id: String,
     files: Vec<PlannedFile>,
     warnings: Vec<String>,
+    drift: Vec<GeneratedFileDrift>,
     android_outputs: bool,
     ios_catalog: Option<AppleCatalogSnapshot>,
     macos_catalog: Option<AppleCatalogSnapshot>,
@@ -241,11 +243,26 @@ pub(super) fn preview_launcher_icon_plan(
         });
     }
 
+    let transaction_files = files
+        .iter()
+        .map(|file| ProjectFileChange {
+            relative_path: file.relative_path.clone(),
+            before: file.before.clone(),
+            after: file.after.clone(),
+        })
+        .collect::<Vec<_>>();
+    let drift = preview_generated_file_drift(
+        &root,
+        Path::new(BACKUP_METADATA),
+        &transaction_files,
+    )?;
+
     Ok(LauncherIconPlan {
         root,
         backup_id: new_backup_id(),
         files,
         warnings,
+        drift,
         android_outputs,
         ios_catalog,
         macos_catalog,
@@ -274,6 +291,13 @@ impl LauncherIconPlan {
                 )
             })
             .collect::<Vec<_>>();
+        lines.extend(self.drift.iter().map(|drift| {
+            format!(
+                "Warning: {} changed since Sparrow generated it.\n{}",
+                drift.relative_path.display(),
+                drift.diff
+            )
+        }));
         lines.extend(
             self.warnings
                 .iter()
@@ -1362,6 +1386,35 @@ mod tests {
             .save(&path)
             .unwrap();
         path
+    }
+
+    #[test]
+    fn preview_warns_and_shows_diffs_for_hand_edited_generated_files() {
+        let project = project();
+        let root = project.path();
+        let source = source_png(root, 64, 64);
+        preview_launcher_icon_plan(root, &source, true)
+            .unwrap()
+            .apply()
+            .unwrap();
+
+        let edited_png = output_path(root, "mipmap-mdpi");
+        fs::write(&edited_png, b"user-edited image bytes").unwrap();
+        let edited_xml = root.join(ADAPTIVE_XML_PATH);
+        fs::write(&edited_xml, b"<resources><!-- keep my edit --></resources>")
+            .unwrap();
+
+        let details = preview_launcher_icon_plan(root, &source, true)
+            .unwrap()
+            .details();
+
+        assert!(details.contains("changed since Sparrow generated it"));
+        assert!(details.contains("mipmap-mdpi/ic_launcher.png"));
+        assert!(details.contains("Binary diff unavailable"));
+        assert!(details.contains("mipmap-anydpi-v26/ic_launcher.xml"));
+        assert!(details.contains("--- current"));
+        assert!(details.contains("+++ proposed"));
+        assert!(details.contains("keep my edit"));
     }
 
     #[test]

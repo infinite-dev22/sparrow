@@ -104,3 +104,11 @@
 - Shared-engine regression coverage includes configurable metadata/backup paths, existing and newly created files, stale snapshots, duplicate paths, partial-apply rollback without overwriting an external change, and refusal to revert a user-edited generated file.
 - `cargo test -p sparrow-app --locked panel::resource_manager:: -- --quiet`: 53 passed, 0 failed. Full app suite: 544 passed, 0 failed, 17 ignored; 9 doctests ignored. One pre-existing `Icon::Theme` dead-code warning remains.
 - This checkpoint completes the shared-engine foundation only, not all of H1: pre-overwrite drift warnings and diffs for previously generated files are still required for both tools. The splash writer, creator UI, previews, config persistence, platform offers, and Android/iOS/Web builds remain unimplemented; manual native and browser launch checks are outstanding.
+
+## Cycle H2 — generated-file drift previews
+
+- Regression test `preview_warns_and_shows_diffs_for_hand_edited_generated_files` failed before the change because the second launcher preview had no drift warning. It now edits an Android PNG and adaptive XML between generations and verifies warning text, a binary checksum/size summary, and a current-to-proposed text diff.
+- Shared transaction tests: `cargo test -p sparrow-app --locked panel::resource_manager::project_changes::tests -- --nocapture` — 6 passed. They cover active-record drift reporting, deleted binary outputs, and confirm reverted records are ignored.
+- Launcher icon tests: `cargo test -p sparrow-app --locked panel::resource_manager::launcher_icons::tests:: -- --nocapture` — 27 passed, including compatibility with launcher metadata versions 1–4.
+- Full app suite: `cargo test -p sparrow-app --locked -- --quiet` — 547 passed, 0 failed, 17 ignored; 9 doctests ignored. `cargo check -p sparrow-app --locked`, targeted Rust formatting, and `git diff --check` passed; the existing unused `Icon::Theme` warning remains.
+- Text diff output is bounded and shown before Apply; binary outputs report old/current/proposed SHA-256 values and byte sizes. No GUI review was possible, and splash generation has not yet been implemented, so this is not end-to-end verification for that future tool.
