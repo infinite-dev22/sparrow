@@ -1,5 +1,8 @@
 # Questions for human review
 
+- G baseline follow-up: when a safe virtual-display environment is available, collect 10 cold-start runs and report median/worst process-to-first-visible and process-to-workbench-ready times, panel-resize p95 frame time, typing/scroll latency, and idle CPU. Default until then: do not launch or capture on the real desktop, do not claim a baseline, and do not redesign the preloader.
+- G logo-source follow-up: `Colored.svg` was not present at `/home/infinite/Downloads/Colored.svg` or in the repository. Default: use Sparrow's bundled `icons/sparrow/sparrow_logo.svg` provisionally after checking the original artwork; structural details match the prompt but exact identity with the missing file is unverified.
+
 - No user decision is required for the current A-workstream fix. The requested unattended defaults are being followed.
 - Human-only checks will be recorded here if later workstreams need a live account, real device, platform-specific build, or visual review; safe defaults will be used so the run can continue.
 - Human review: run the numbered A manual verification script in `OVERNIGHT_LOG.md`; default until then is that the shared component is source-tested but not visually accepted.

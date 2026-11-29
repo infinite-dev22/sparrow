@@ -377,3 +377,26 @@
 - The plan snapshots source bytes and catalog metadata, uses the shared backup/drift/apply/revert transaction for the storyboard, generated PNGs, and `.sparrow/splash.json`, and restores transparent slots/template content mode on Clear. A persisted managed-set flag allows selecting another image after Clear; old settings without these fields still deserialize.
 - The new clear-then-reselect regression failed before that flag was added and passes afterward. Focused splash suite: 23 passed; full app suite: 573 passed, 0 failed, 17 ignored (9 doctests ignored). `cargo check -p sparrow-app --locked`, targeted `rustfmt --check`, and `git diff --check` pass; only the pre-existing unused `Icon::Theme` warning remains.
 - No GUI/artwork preview, Xcode build, iOS device check, or Android build was run. Android/Web artwork, iOS dark appearance/layout controls, rendered OS composition, and flavor support remain open; the manual matrix is in `docs/android-splash-backgrounds.md` and `QUESTIONS.md`.
+
+## Cycle H9 checkpoint
+
+- Committed the optional iOS launch-image checkpoint as `a1e17734` on `overnight/2026-11-27`. The isolated `preview_warns_and_shows_diffs_for_hand_edited_generated_files` test passed on rerun after one earlier non-reproducing failure; the full 573-test suite and `cargo check` had also passed.
+
+## Workstream G — startup preloader refresh (audit and plan; baseline unavailable)
+
+### Audit
+
+- `app::launch` initializes logging, the single-instance socket, the database, global settings, and file watchers before `AppData::create_windows` registers the initial window. The startup window therefore does not appear at process start.
+- `app/startup.rs` renders a 290×200 undecorated transparent window with the theme background, static bundled Sparrow SVG, and a 30 ms timer that pulses a halo size. It starts a login-shell environment read, opens the workbench on success (after an additional 140 ms) or after a 3 s timeout, and cancels pending work when closed. The new workbench view is constructed before the splash window is closed 90 ms later.
+- This sequence indicates no separate configuration/plugin/workspace progress model: `WindowTabData::new` restores workspace state and starts the proxy and Dart LSP while constructing the workbench, but these milestones are not sent to the startup view. There is no first-frame-ready signal or startup timing instrumentation in the inspected paths.
+- Existing motion is a pulsing halo rather than a logo animation; startup error/retry and log actions are absent. The 140 ms delay is not backed by a measured readiness requirement and must not be changed before a baseline is collected.
+- `Colored.svg` is absent from the repository and `/home/infinite/Downloads/Colored.svg`. The bundled `icons/sparrow/sparrow_logo.svg` has the stated `646.164 × 656.207` viewBox, 27 path elements, 21 distinct fills, equal fill/stroke values on all paths, and an `Untitled-2` title plus metadata. It is a provisional candidate, not proven byte/geometry-identical to the missing source.
+- Baseline is `UNVERIFIED`: Xvfb, `xvfb-run`, and `xdotool` are unavailable; this session is on the real Wayland desktop and the unattended protocol prohibits launching/capturing Sparrow there. No process-to-visible/workbench timings, resize frame time, editor latency, scroll smoothness, or idle CPU measurements were collected.
+
+### Plan (not implemented pending baseline)
+
+1. Establish a safe virtual-display or deterministic Tier 4 harness; record 10 cold starts and median/worst process-to-first-visible and process-to-workbench-ready times, plus resize p95 frame time, typing/scroll latency, and idle CPU. Keep the existing animation unchanged until this exists.
+2. Verify whether the supplied original logo can be made available; otherwise explicitly retain the bundled SVG as the provisional source. Strip metadata only from a generated/bundled preloader copy, set a proper title, and generate facet data from SVG at build time rather than hand-copying paths.
+3. Audit the pinned Floem renderer/animation APIs and run a measured rendering spike before choosing per-facet painting versus stacked views. Add a deterministic clock and pure spring/progress state tests before UI integration.
+4. Model only observable startup milestones; show indeterminate progress where actual readiness is unknown. Add reduced-motion support, preview controls, failure/retry behavior, frame capture/contact sheets, and performance tests only after the baseline and renderer choice.
+5. Re-run the manual baseline and acceptance matrix; report all missing OS-specific reduced-motion checks and any unavailable UI automation as `UNVERIFIED`.
