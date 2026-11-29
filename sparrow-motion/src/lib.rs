@@ -286,6 +286,14 @@ pub enum MotionToken {
     Emphasized,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum MotionPhase {
+    Enter,
+    Exit,
+}
+
+const EXIT_PHASE_SCALE: f64 = 0.7;
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum SystemMotionPreference {
     Reduce,
@@ -318,9 +326,22 @@ pub enum MotionProfile {
 
 impl MotionToken {
     pub fn profile(self, settings: MotionSettings) -> MotionProfile {
+        self.profile_for(MotionPhase::Enter, settings)
+    }
+
+    pub fn profile_for(
+        self,
+        phase: MotionPhase,
+        settings: MotionSettings,
+    ) -> MotionProfile {
+        let phase_scale = match phase {
+            MotionPhase::Enter => 1.0,
+            MotionPhase::Exit => EXIT_PHASE_SCALE,
+        };
+
         if settings.reduce_motion() {
             return MotionProfile::ReducedFade {
-                duration_seconds: 0.1,
+                duration_seconds: 0.1 * phase_scale,
             };
         }
 
@@ -330,7 +351,7 @@ impl MotionToken {
             Self::Emphasized => (0.36, 0.9),
         };
         MotionProfile::Spring(SpringConfig {
-            response_seconds,
+            response_seconds: response_seconds * phase_scale,
             damping_ratio,
             position_epsilon: 0.001,
             velocity_epsilon: 0.01,
@@ -520,6 +541,55 @@ mod tests {
                 SystemMotionPreference::Unavailable
             );
         }
+    }
+
+    #[test]
+    fn exit_profiles_are_faster_than_enter_profiles() {
+        let settings = MotionSettings::default();
+        for token in [
+            MotionToken::Micro,
+            MotionToken::Standard,
+            MotionToken::Emphasized,
+        ] {
+            let MotionProfile::Spring(enter) =
+                token.profile_for(MotionPhase::Enter, settings)
+            else {
+                panic!("normal motion should use a spring");
+            };
+            let MotionProfile::Spring(exit) =
+                token.profile_for(MotionPhase::Exit, settings)
+            else {
+                panic!("normal motion should use a spring");
+            };
+
+            assert!(exit.response_seconds() < enter.response_seconds());
+            assert_eq!(exit.damping_ratio(), enter.damping_ratio());
+            assert_eq!(token.profile(settings), MotionProfile::Spring(enter));
+        }
+    }
+
+    #[test]
+    fn reduced_motion_exit_fade_is_faster_than_enter_fade() {
+        let settings = MotionSettings {
+            system_preference: SystemMotionPreference::Reduce,
+            app_reduce_motion: false,
+        };
+        let MotionProfile::ReducedFade {
+            duration_seconds: enter,
+        } = MotionToken::Standard.profile_for(MotionPhase::Enter, settings)
+        else {
+            panic!("reduced motion should use a fade");
+        };
+        let MotionProfile::ReducedFade {
+            duration_seconds: exit,
+        } = MotionToken::Standard.profile_for(MotionPhase::Exit, settings)
+        else {
+            panic!("reduced motion should use a fade");
+        };
+
+        assert!(exit < enter);
+        assert!((enter - 0.1).abs() < f64::EPSILON);
+        assert!((exit - 0.07).abs() < f64::EPSILON);
     }
 
     #[test]

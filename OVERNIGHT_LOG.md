@@ -487,3 +487,9 @@
 - Verified that the Settings modal builds generic rows from `UIConfig::FIELDS` and `UIConfig::DESCS`; the `ui.reduce-motion` boolean is user-configurable under Settings > Appearance > Workbench and already states that existing animations do not consume it.
 - Added a catalog regression for the preference's generated field entry, page owner, section, and storage-only description. No second control was added, and no UI animation or platform-reader behavior was changed.
 - The regression covers source/catalog wiring only. Desktop visual review and persistence through an actual Settings interaction remain unverified; safe performance baselines still gate motion integration.
+
+### I2 follow-up — directional token profiles
+
+- Added `MotionPhase::{Enter, Exit}` to the UI-independent token model. `profile()` remains backward-compatible and returns the entry profile; `profile_for(Exit, ...)` uses a provisional 0.7 response/duration scale, including a 70 ms reduced-motion fade.
+- Added deterministic tests for faster exit profiles across all tokens and reduced-motion fade timing. A repository search confirmed no application code consumes these profiles, so no UI motion changed.
+- This is an unvalidated starting point rather than a tuned animation claim; visual review and performance budgets remain gated on a safe baseline.

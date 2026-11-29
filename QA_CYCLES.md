@@ -67,6 +67,11 @@
 - Added `reduce_motion_setting_is_exposed_under_appearance_workbench` to protect its settings owner, section, and storage-only disclosure. This validates catalog wiring, not desktop rendering or persistence.
 - Existing motion behavior and OS-reader wiring remain unchanged; safe performance baselines and target-platform reader checks still gate integration.
 
+### I2 follow-up — directional token profiles
+
+- Added explicit `MotionPhase::{Enter, Exit}` profiles. Existing `MotionToken::profile` remains entry-compatible; exit spring response and reduced-motion fade duration are provisionally 70% of entry values, with damping and settled targets unchanged.
+- Added tests covering all three tokens and the reduced-fade duration. Profiles remain unconsumed by the UI; no active animation behavior or baseline claim changed.
+
 ## Cycle A — dropdowns
 
 - Baseline reproduction: added a focused test expecting active option B to select index 1; baseline list selection was `None` and the test failed before the fix.
