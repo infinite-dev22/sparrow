@@ -3,7 +3,7 @@
 ## Cycle G0 — startup preloader audit (baseline unavailable)
 
 - Audited `app::launch`, `AppData::create_windows`, `app/startup.rs`, `WindowTabData::new`, and the Floem event/view API. Startup currently waits for login-shell environment (3 s timeout, plus 140 ms after success), constructs the workbench, then closes the pulsing-halo startup window 90 ms later; workspace/proxy/Dart-LSP readiness is not reported to it.
-- No baseline timings or interaction measurements were collected. `Xvfb`, `xvfb-run`, and `xdotool` are absent, and no real desktop window was launched or captured. Future baseline requirements and G implementation steps are recorded in `OVERNIGHT_LOG.md`; all visual/performance claims remain `UNVERIFIED`.
+- No baseline timings or interaction measurements were collected. `Xvfb`, `xvfb-run`, `xdotool`, Weston, and Cage are absent; Xwayland is present but would use the real Wayland compositor, so no desktop window was launched or captured. Floem's interactive inspector is not a deterministic automation hook; implementing Tier 4 remains the safe fallback. Future baseline requirements and G implementation steps are recorded in `OVERNIGHT_LOG.md`; all visual/performance claims remain `UNVERIFIED`.
 - Verified the bundled logo's viewBox, 27 path count, 21 fill colors, and fill/stroke equality; `Colored.svg` itself was unavailable, so exact source identity remains unverified.
 - H9 checkpoint is committed as `a1e17734`. A focused launcher drift test had one earlier reported failure but passed on isolated rerun; no reproducible failure remains. Documentation-only G0 updates require no test run.
 

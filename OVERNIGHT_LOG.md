@@ -392,6 +392,7 @@
 - Existing motion is a pulsing halo rather than a logo animation; startup error/retry and log actions are absent. The 140 ms delay is not backed by a measured readiness requirement and must not be changed before a baseline is collected.
 - `Colored.svg` is absent from the repository and `/home/infinite/Downloads/Colored.svg`. The bundled `icons/sparrow/sparrow_logo.svg` has the stated `646.164 × 656.207` viewBox, 27 path elements, 21 distinct fills, equal fill/stroke values on all paths, and an `Untitled-2` title plus metadata. It is a provisional candidate, not proven byte/geometry-identical to the missing source.
 - Baseline is `UNVERIFIED`: Xvfb, `xvfb-run`, and `xdotool` are unavailable; this session is on the real Wayland desktop and the unattended protocol prohibits launching/capturing Sparrow there. No process-to-visible/workbench timings, resize frame time, editor latency, scroll smoothness, or idle CPU measurements were collected.
+- Follow-up environment check: Xwayland is installed, but Xvfb, `xdotool`, Weston, and Cage are not. Using Xwayland here would still put Sparrow on the current real Wayland compositor, so it is not a safe virtual display. Floem's pinned interactive inspector can capture views for manual inspection but does not expose the requested deterministic control interface; Tier 4 must be implemented before it can serve as the fallback. No application window was launched, and no baseline or visual claims are made.
 
 ### Plan (not implemented pending baseline)
 

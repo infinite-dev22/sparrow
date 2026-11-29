@@ -1,6 +1,6 @@
 # Questions for human review
 
-- G baseline follow-up: when a safe virtual-display environment is available, collect 10 cold-start runs and report median/worst process-to-first-visible and process-to-workbench-ready times, panel-resize p95 frame time, typing/scroll latency, and idle CPU. Default until then: do not launch or capture on the real desktop, do not claim a baseline, and do not redesign the preloader.
+- G baseline follow-up: when a safe virtual-display environment or a feature-gated deterministic UI automation harness is available, collect 10 cold-start runs and report median/worst process-to-first-visible and process-to-workbench-ready times, panel-resize p95 frame time, typing/scroll latency, and idle CPU. Xwayland is installed but would use the current real Wayland compositor; Xvfb, xdotool, Weston, and Cage are unavailable. Default until a safe harness exists: do not launch or capture on the real desktop, do not claim a baseline, and do not redesign the preloader.
 - G logo-source follow-up: `Colored.svg` was not present at `/home/infinite/Downloads/Colored.svg` or in the repository. Default: use Sparrow's bundled `icons/sparrow/sparrow_logo.svg` provisionally after checking the original artwork; structural details match the prompt but exact identity with the missing file is unverified.
 
 - No user decision is required for the current A-workstream fix. The requested unattended defaults are being followed.

@@ -52,6 +52,6 @@
 
 ## 2026-11-29
 
-- Start Workstream G with an audit only. Do not redesign or add animation until a safe startup/interaction baseline is available; this environment has no Xvfb/xdotool, and the unattended-run rules prohibit launching or capturing Sparrow on the real desktop.
+- Start Workstream G with an audit only. Do not redesign or add animation until a safe startup/interaction baseline is available; Xvfb, xdotool, Weston, and Cage are unavailable, and using the installed Xwayland would still create windows through the real Wayland compositor, which the unattended-run rules prohibit.
 - Treat startup timings as `UNVERIFIED` until 10 safe runs record process-to-first-visible and process-to-workbench-ready times, alongside resize frame time, editor typing/scroll latency, and idle CPU. Do not remove the current 140 ms shell-environment handoff delay before measuring its effect.
 - `Colored.svg` is absent from the repository and the referenced Downloads path. Provisionally use `icons/sparrow/sparrow_logo.svg` as the candidate: it matches the specified viewBox, 27 path elements, 21-color palette, and fill/stroke equality, but identity with the missing attachment is not established.
