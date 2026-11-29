@@ -25,7 +25,7 @@ No panel-resize frame time, editor typing/scroll latency, idle CPU, or startup-t
 
 `sparrow-motion` is a standard-library-only workspace crate. It provides an analytic one-dimensional damped spring with the master prompt's mass-1 stiffness/damping equations, a caller-injected monotonic clock, a deterministic `ManualClock`, velocity-preserving retargeting, and settle detection. Its provisional tokens are `micro` (0.14 s, critical), `standard` (0.28 s, critical), and `emphasized` (0.36 s, damping ratio 0.9); the last permits only a very small overshoot. Reduced-motion profiles resolve to a 100 ms opacity/color fade and contain no spatial spring.
 
-These token values are initial engineering defaults, not user-tested tuning. The crate is not wired into Sparrow UI. OS Reduce Motion detection, the in-app setting, motion lab, component transitions, contact sheets, virtual-display scenarios, and performance budgets are not implemented. Do not mark Workstream I complete based on this checkpoint.
+These token values are initial engineering defaults, not user-tested tuning. The engine's `MotionSettings` combines system and in-app Reduce Motion preferences with an OR gate, so either preference selects the reduced fade. Platform readers and the persisted in-app setting are not implemented or connected; callers must not substitute an assumed OS value. The crate is not wired into Sparrow UI. Motion lab, component transitions, contact sheets, virtual-display scenarios, and performance budgets are also not implemented. Do not mark Workstream I complete based on this checkpoint.
 
 ### Engine verification
 

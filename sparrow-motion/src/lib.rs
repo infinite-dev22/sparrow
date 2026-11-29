@@ -286,6 +286,18 @@ pub enum MotionToken {
     Emphasized,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct MotionSettings {
+    pub system_reduce_motion: bool,
+    pub app_reduce_motion: bool,
+}
+
+impl MotionSettings {
+    pub fn reduce_motion(self) -> bool {
+        self.system_reduce_motion || self.app_reduce_motion
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MotionProfile {
     Spring(SpringConfig),
@@ -296,8 +308,8 @@ pub enum MotionProfile {
 }
 
 impl MotionToken {
-    pub fn profile(self, reduce_motion: bool) -> MotionProfile {
-        if reduce_motion {
+    pub fn profile(self, settings: MotionSettings) -> MotionProfile {
+        if settings.reduce_motion() {
             return MotionProfile::ReducedFade {
                 duration_seconds: 0.1,
             };
@@ -462,10 +474,23 @@ mod tests {
             MotionToken::Emphasized,
         ] {
             assert!(matches!(
-                token.profile(true),
+                token.profile(MotionSettings {
+                    system_reduce_motion: true,
+                    app_reduce_motion: false,
+                }),
                 MotionProfile::ReducedFade { .. }
             ));
-            assert!(matches!(token.profile(false), MotionProfile::Spring(_)));
+            assert!(matches!(
+                token.profile(MotionSettings {
+                    system_reduce_motion: false,
+                    app_reduce_motion: true,
+                }),
+                MotionProfile::ReducedFade { .. }
+            ));
+            assert!(matches!(
+                token.profile(MotionSettings::default()),
+                MotionProfile::Spring(_)
+            ));
         }
     }
 
