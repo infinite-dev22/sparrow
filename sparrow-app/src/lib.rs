@@ -77,6 +77,8 @@ pub mod vcs_credentials;
 pub mod background_tasks;
 
 mod ui_test_guard;
+#[cfg(all(feature = "ui-automation", debug_assertions, unix))]
+mod ui_automation;
 pub mod widgets;
 
 // Keep the original module paths available to existing callers.

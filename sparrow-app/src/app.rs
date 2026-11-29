@@ -97,6 +97,10 @@ struct Cli {
     /// Don't return instantly when opened in a terminal
     #[clap(short, long, action)]
     wait: bool,
+    /// Enable the debug-only local UI automation socket.
+    #[cfg(all(feature = "ui-automation", debug_assertions, unix))]
+    #[clap(long, hide = true, value_name = "SOCKET")]
+    ui_automation_socket: Option<PathBuf>,
 
     /// Additional local color/icon theme package directories.
     #[clap(
@@ -535,7 +539,8 @@ impl AppData {
 
         view_id.request_focus();
 
-        view.window_scale(move || window_scale.get())
+        let view = view
+            .window_scale(move || window_scale.get())
             .keyboard_navigable()
             .on_event(EventListener::KeyUp, move |event| {
                 // Floem sends keys directly to the focused field, without
@@ -678,7 +683,10 @@ impl AppData {
                     }
                 }
             })
-            .debug_name("App View")
+            .debug_name("App View");
+        #[cfg(all(feature = "ui-automation", debug_assertions, unix))]
+        crate::ui_automation::attach_view(view.id());
+        view
     }
 }
 
@@ -1133,6 +1141,17 @@ pub fn launch() {
         plugin_paths,
     };
 
+    #[cfg(all(feature = "ui-automation", debug_assertions, unix))]
+    let ui_automation_server = cli.ui_automation_socket.and_then(|path| {
+        match crate::ui_automation::start(path) {
+            Ok(server) => Some(server),
+            Err(error) => {
+                eprintln!("Failed to start UI automation socket: {error:#}");
+                None
+            }
+        }
+    });
+
     let app = app_data.create_windows(db.clone(), cli.paths, inherit_shell);
 
     {
@@ -1264,7 +1283,7 @@ pub fn launch() {
         });
     }
 
-    app.on_event(move |event| match event {
+    let app = app.on_event(move |event| match event {
         floem::AppEvent::WillTerminate => {
             crate::widgets::file_picker::close_active();
             #[cfg(target_os = "linux")]
@@ -1281,8 +1300,10 @@ pub fn launch() {
                 app_data.new_window(None);
             }
         }
-    })
-        .run();
+    });
+    app.run();
+    #[cfg(all(feature = "ui-automation", debug_assertions, unix))]
+    drop(ui_automation_server);
 }
 
 /// Uses a login shell to load the correct shell environment for the current user.

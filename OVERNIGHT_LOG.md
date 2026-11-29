@@ -401,3 +401,10 @@
 3. Audit the pinned Floem renderer/animation APIs and run a measured rendering spike before choosing per-facet painting versus stacked views. Add a deterministic clock and pure spring/progress state tests before UI integration.
 4. Model only observable startup milestones; show indeterminate progress where actual readiness is unknown. Add reduced-motion support, preview controls, failure/retry behavior, frame capture/contact sheets, and performance tests only after the baseline and renderer choice.
 5. Re-run the manual baseline and acceptance matrix; report all missing OS-specific reduced-motion checks and any unavailable UI automation as `UNVERIFIED`.
+
+## Cycle G1 — Tier 4 automation foundation (partial)
+
+- Added `sparrow-app/src/ui_automation.rs`, gated by the non-default `ui-automation` Cargo feature, debug assertions, and Unix. `app.rs` starts its newline-delimited JSON Unix socket only when the hidden `--ui-automation-socket` option is supplied and attaches the request bridge to the workbench root.
+- The socket requires a pre-existing non-symlink private parent directory (no group/other permissions), is set to mode `0600`, and is removed when Sparrow exits. Requests and typed text are bounded; malformed requests, unregistered controls, missing clock/capture handlers, and timeouts return explicit errors.
+- Added protocol-only tests for command parsing, registered-action dispatch, oversized request rejection, capture-path validation, and socket-pair request/response. Focused suite: 5 passed. Full feature-enabled `sparrow-app` suite: 578 passed, 0 failed, 17 ignored; 9 doctests ignored. Feature-enabled/default `sparrow-app` checks and the root `sparrow` check with the dependency feature passed. Only the pre-existing unused `Icon::Theme` warning remains.
+- `docs/ui-automation.md` documents the current state and build invocation. No component actions, deterministic clock, or PNG rendering are connected; this is not yet a usable scenario harness and produced no startup/interaction measurements. No Sparrow window was launched or captured, and all G performance and visual claims remain `UNVERIFIED`.

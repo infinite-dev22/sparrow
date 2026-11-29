@@ -7,6 +7,13 @@
 - Verified the bundled logo's viewBox, 27 path count, 21 fill colors, and fill/stroke equality; `Colored.svg` itself was unavailable, so exact source identity remains unverified.
 - H9 checkpoint is committed as `a1e17734`. A focused launcher drift test had one earlier reported failure but passed on isolated rerun; no reproducible failure remains. Documentation-only G0 updates require no test run.
 
+## Cycle G1 — Tier 4 automation foundation (partial)
+
+- Added the disabled-by-default `ui-automation` feature for Unix debug builds. An explicitly requested local socket is created only under a pre-existing private directory, uses mode `0600`, has bounded newline-delimited JSON requests, and is removed on app shutdown.
+- The socket can dispatch to registered semantic actions and expose the attached Floem view tree; currently only the application root has semantic metadata. No app controls, deterministic clock, or PNG renderer are registered, so click/hover/type work only for future registered views and clock/capture return explicit unavailable errors.
+- Focused protocol suite: `cargo test -p sparrow-app --locked --features ui-automation ui_automation::tests -- --nocapture` — 5 passed. Full feature-enabled suite: `cargo test -p sparrow-app --locked --features ui-automation -- --quiet` — 578 passed, 0 failed, 17 ignored; all 9 doctests ignored. Feature-enabled/default app checks and the root `sparrow` check with the dependency feature passed. Only the pre-existing unused `Icon::Theme` warning remains.
+- No app window, screen capture, startup metric, or interaction baseline was produced. Tier 4 remains incomplete and G is still blocked on a safe, usable harness or virtual display; see `docs/ui-automation.md` and `QUESTIONS.md`.
+
 ## Cycle A — dropdowns
 
 - Baseline reproduction: added a focused test expecting active option B to select index 1; baseline list selection was `None` and the test failed before the fix.

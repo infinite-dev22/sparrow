@@ -93,6 +93,7 @@ default        = ["updater", "vendored-fonts"]
 portable       = ["sparrow-core/portable"]
 updater        = []
 vendored-fonts = []
+ui-automation  = []
 
 [dev-dependencies]
 criterion = "0.5"
