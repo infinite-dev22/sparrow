@@ -26,6 +26,7 @@ indexmap           = { workspace = true }
 interprocess       = { workspace = true }
 itertools          = { workspace = true }
 sparrow-core         = { workspace = true }
+sparrow-motion       = { path = "../sparrow-motion" }
 sparrow-proxy        = { workspace = true }
 sparrow-rpc          = { workspace = true }
 lapce-xi-rope      = { workspace = true }
@@ -76,6 +77,7 @@ raw-window-handle = "0.6"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+ashpd = { version = "0.11.0", default-features = false, features = ["async-std"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = "0.62.2"
@@ -97,6 +99,7 @@ ui-automation  = []
 
 [dev-dependencies]
 criterion = "0.5"
+futures-lite = "2"
 
 [[bench]]
 name    = "visual_line"

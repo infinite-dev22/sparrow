@@ -35,6 +35,7 @@ pub mod rename;
 pub mod workspace_undo;
 pub(crate) mod project_appearance;
 pub mod settings;
+pub mod system_motion;
 pub mod snippet;
 pub mod source_control;
 pub mod status;
