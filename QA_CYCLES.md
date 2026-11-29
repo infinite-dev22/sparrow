@@ -54,6 +54,13 @@
 - No Apple Rust target is installed on this Linux host, so the macOS branch was not compiled or run. The ignored macOS reader test, OS-setting comparison, and AppKit change notification watcher remain outstanding; the reader is not connected to startup, `MotionSettings`, or UI animation.
 - `preview_warns_and_shows_diffs_for_hand_edited_generated_files` failed once in an isolated run because the expected warning text was absent; the unchanged test passed on immediate isolated rerun and in the full serial suite. The failure was not reproduced, and no launcher-icon code was changed.
 
+### I0 follow-up — source-level motion and timer inventory
+
+- Rechecked explicit Floem animation APIs: three `.transition(...)` calls across two files (`widgets/panel_title_bar.rs`, `widgets/text_input.rs`) and one repeating keyframe animation (`panel/flutter_test_view/tree.rs`); background-task progress is an additional paint-only interpolation/sweep. Added the editor's configured delayed hover information and clarified which other UI surfaces have no explicit transition/keyframe call in the reviewed sources.
+- Classified search/file-picker debounce, settings persistence debounce, tooltip delay, Resource Manager/Flutter Performance/Logcat/device polling, focus-after-layout, startup handoff timers, and opt-in test observation separately from animation. No UI animation was changed; the baseline gate remains.
+- The earlier isolated launcher-icon drift test failure did not reproduce in five consecutive focused runs: `for attempt in 1 2 3 4 5; do cargo test -p sparrow-app --locked preview_warns_and_shows_diffs_for_hand_edited_generated_files -- --nocapture || exit; done` — 5/5 passed. No source change was indicated; `Icon::Theme` remains the pre-existing warning.
+- Documentation-only update; the focused regression was run five times, while the full suite/build were not rerun. `git diff --check` passed.
+
 ## Cycle A — dropdowns
 
 - Baseline reproduction: added a focused test expecting active option B to select index 1; baseline list selection was `None` and the test failed before the fix.

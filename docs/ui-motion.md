@@ -2,7 +2,7 @@
 
 ## Static audit
 
-The audit searched Sparrow's Rust sources for Floem transitions, keyframes/animation builders, paint requests, and scheduled callbacks. The current visible motion found in source is:
+The audit searched Sparrow's Rust sources for explicit Floem transitions, keyframes/animation builders, paint requests, and scheduled callbacks. The current visible motion found in source is:
 
 | Surface | Existing behavior | Implementation |
 |---|---|---|
@@ -12,10 +12,22 @@ The audit searched Sparrow's Rust sources for Floem transitions, keyframes/anima
 | Panel title actions | The action group reveals/collapses on hover using a vertical scale. | `widgets/panel_title_bar.rs`: 140 ms ease-in-out transition. |
 | Floating text-field label | The label moves between resting/floated insets when focus/value changes. | `widgets/text_input.rs`: 150 ms ease-in-out transitions. |
 | Tooltips | A tooltip is created after a 600 ms hover delay; dismissal is immediate, without an entrance/exit transition. | `widgets/tooltip.rs`. |
+| Editor hover information | Hover information is requested after the configured delay; this is a delayed response, not an animated entrance. | `editor.rs` reads `editor.hover_delay` and schedules `update_hover`. |
 
-Explicit Floem `.transition(...)` calls currently occur in `panel_title_bar.rs` and `text_input.rs`; a repeating keyframe animation is used in the Flutter test tree. Other inspected interactive surfaces—menus, dropdowns, dialogs, tabs, panels, lists/trees, search results, toasts/notifications, and drag/drop—update through their normal reactive state and have no explicit transition in those APIs. This is a source inventory, not visual acceptance of every screen.
+The exact source search found three `.transition(...)` calls across two files (`panel_title_bar.rs` and `text_input.rs`) and one `.animation(...).keyframe(...).repeat(...)` call site (`panel/flutter_test_view/tree.rs`). Background-task progress has its own paint-only interpolation/sweep. The inventory below separates other prominent interaction surfaces from those animated effects; it records explicit source behavior, not visual acceptance.
 
-The source search found many other scheduled callbacks, primarily for focus after layout, debouncing, process/service polling, file watching, and cleanup. Those were not treated as visual animation. Startup also has a 3 s shell-environment timeout, a 140 ms delay after a successful shell read, and a 90 ms delayed splash-window close after creating the workbench window; these are startup handoff delays, not measured readiness signals.
+| Surface | Existing behavior found in source | Evidence |
+|---|---|---|
+| Menus, dropdowns, popovers | Open/close, selection, and hover styling update reactively; no explicit transition or keyframe call was found. | `widgets/dropdown.rs`, `widgets/popup_menu.rs`, `widgets/menu_button.rs`. |
+| Dialogs and Settings | Show/hide and page/content changes are immediate; no explicit transition or keyframe call was found. | `settings/modal.rs`, `settings/view.rs`, `widgets/dialog_frame.rs`. |
+| Panels, tabs, split resize | Panel/tab state and splitter movement are direct; no explicit motion transition was found. The panel-title action group is the separate exception above. | `panel/`, `app/workspace_tabs.rs`, `main_split.rs`. |
+| Lists and trees | Selection, expansion, and hover backgrounds update immediately; the running-test icon is the sole repeating keyframe found. | `panel/flutter_test_view/tree.rs`, `widgets/file_picker/tree.rs`. |
+| Search and command results | Input/result updates and keyboard selection are immediate; query dispatch uses debounce timers rather than visual interpolation. | `project_search/view.rs`, `search_everywhere/view.rs`. |
+| Notifications | Notification groups/cards expand or dismiss immediately; no animated toast or card transition was found. | `panel/workflow_tools/notifications.rs`. |
+| Resource thumbnails and device preview | Resource preview state and device/orientation changes update without a Sparrow transition; no thumbnail fade or animated rotation was found. | `panel/resource_manager/view.rs`, `panel/mobile_preview/view.rs`. |
+| Drag and drop | The reviewed handlers update the target state directly; no explicit transition or keyframe call was found. | Relevant import/drop handlers under `panel/resource_manager/`. |
+
+Other timed callbacks affect responsiveness but are not animation: the editor's configurable hover delay, 600 ms tooltip delay, 120–160 ms search debounce, 140 ms file-picker search debounce, 500 ms settings persistence debounce, Resource Manager refresh, Flutter Performance sampling, Logcat clock/stream polling, and Running Devices process polling. Focus-after-layout callbacks and `ui_test_guard`'s 100 ms observation pulse are also not user-facing motion (`ui_test_guard` is opt-in test instrumentation). Startup separately has a 3 s shell-environment timeout, a 140 ms delay after successful shell read, and a 90 ms delayed splash-window close after workbench construction; none is a measured readiness signal.
 
 ## Baseline and limits
 

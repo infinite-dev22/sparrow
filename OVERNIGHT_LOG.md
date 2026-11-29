@@ -474,3 +474,10 @@
 - Deterministic mapping tests verify enabled → `Reduce` and disabled → `NoPreference`. Focused motion tests: 4 passed, 1 ignored; locked app check passed; serial full app suite: 578 passed, 0 failed, 18 ignored, with 9 ignored doctests. Targeted `rustfmt --check` and `git diff --check` passed. The pre-existing unused `Icon::Theme` warning remains.
 - No Apple Rust target is installed here, so the macOS-specific branch has not been compiled or run. The ignored live reader test, macOS Accessibility setting comparison, and change notifications remain unverified; no startup, policy, or UI integration was added.
 - The launcher-icon hand-edited-output regression failed once during a standalone invocation, then passed on immediate rerun and in the full serial suite without a code change. Treat as not reproduced, while preserving this QA result for follow-up.
+
+### I0 follow-up — source-level motion and timer inventory
+
+- Rechecked the current app sources for explicit Floem transitions and keyframe/animation builders. Found three `.transition(...)` calls across two files (`widgets/panel_title_bar.rs` and `widgets/text_input.rs`), one repeating test-status keyframe (`panel/flutter_test_view/tree.rs`), and the existing paint-only task progress interpolation/sweep.
+- Expanded `docs/ui-motion.md` to record delayed editor hover information, the reviewed surfaces without explicit transition/keyframe calls, and the distinction between animation and responsiveness timers (search/file-picker debounces, settings persistence, tooltip delay, service polling, focus handoffs, and startup delays). The opt-in `ui_test_guard` pulse is test instrumentation, not normal UI motion.
+- Repeated the previously failing launcher-icon drift regression five times after the earlier isolated failure: all five passed. The failure remains unreproduced; no launcher code was changed. The only build warning is the pre-existing unused `Icon::Theme` variant.
+- Documentation-only changes; no UI behavior, animation, or baseline claim was changed. The focused regression passed five runs; the full suite/build were not rerun. `git diff --check` passed.
