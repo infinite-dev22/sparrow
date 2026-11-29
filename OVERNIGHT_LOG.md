@@ -332,3 +332,48 @@
 - `docs/android-splash-backgrounds.md` documents the color-flash rationale, readiness guidance, official Android reference, and manual copy/no-write checks. `BUGS.md`, `DECISIONS.md`, `QUESTIONS.md`, and `QA_CYCLES.md` record the partial scope and remaining manual verification.
 - Focused `cargo test -p sparrow-app --locked panel::resource_manager::view::splash_form::tests -- --nocapture`: 3 passed. `rustfmt --edition 2024` completed; one pre-existing unused `Icon::Theme` warning remains.
 - Desktop clipboard interaction, visual layout, a Flutter app integration/build, and native platform behavior were not run.
+
+## Cycle H7 — opt-in legacy launcher icon on splash
+
+### Audit and plan
+
+- The splash background generator retained the system icon for Android 12+ but had no way to show the same project icon in pre-12 launch drawables. The app manifest must stay unchanged, custom icon references must not be guessed, and generated outputs must remain previewable and reversible.
+- Flutter launcher resources resolve to density bitmaps on older releases and can resolve to an adaptive drawable on API 26+. Android layer gravity is available starting at API 23, so a single `<bitmap>` layer is not compatible across all pre-12 resource resolutions.
+- Add an off-by-default option requiring `android:icon="@mipmap/ic_launcher"`; use bitmap items for API 21–22, drawable items in `drawable-v23` for API 23–30, and a background-only `drawable-v31` variant so the Android 12 system icon is not duplicated. Snapshot the manifest and reject Apply if it changes after preview; retain marker-scoped removal and the shared transaction for opt-out/revert.
+
+### Implementation and verification
+
+- The form persists the option with backward-compatible settings defaults. Preview keeps `AndroidManifest.xml` read-only, rejects nonstandard icon references, checks the manifest snapshot immediately before Apply, and proposes the API-specific resource variants only when needed. Turning the option off removes only Sparrow-managed icon layers; revert restores all original bytes.
+- Updated `docs/android-splash-backgrounds.md`, `BUGS.md`, `DECISIONS.md`, `QUESTIONS.md`, and `QA_CYCLES.md` with the API matrix, safety limits, test coverage, and manual acceptance steps.
+- Focused `cargo test -p sparrow-app --locked panel::resource_manager::splash_screens::tests -- --nocapture`: 16 passed, 0 failed. Full `cargo test -p sparrow-app --locked -- --quiet`: 566 passed, 0 failed, 17 ignored; 9 doctests ignored. `cargo check -p sparrow-app --locked`, targeted `rustfmt --check`, and `git diff --check` passed. Coverage includes API-specific outputs, standard/custom manifest references, stale-manifest refusal, disable cleanup, old settings, and byte-exact apply/revert. Only the pre-existing unused `Icon::Theme` warning remains.
+- Android builds, emulator/device testing across API levels, desktop toggle/layout review, and visual confirmation that Android 12+ does not duplicate its system icon were not run on this Linux host.
+
+## Cycle H8 — deprecated metadata guard and iOS guidance
+
+### Audit and plan
+
+- The generator did not inspect `AndroidManifest.xml` unless the launcher-icon option was enabled, so a project could retain Flutter's deprecated `io.flutter.embedding.android.SplashScreenDrawable` metadata unnoticed. Flutter's migration guide says the old value is unused and can cause a crash; because this tool's Android manifest is intentionally read-only, preview should refuse and require manual removal.
+- The iOS form described supported files and unsupported artwork, but did not surface Apple's guidance to keep launch screens static, mirror the first app screen, and avoid text. The current generator only changes the background, so the note must not imply it builds launch artwork.
+
+### Implementation and verification
+
+- Added namespace-aware XML validation for the deprecated metadata. Preview refuses with a manual-removal instruction and leaves the manifest unchanged; when the optional icon is selected, the existing specific custom-reference error keeps precedence.
+- Added the Apple launch-screen note to the form and preview details, and updated the splash guide with official Apple/Flutter references and a disposable-project check.
+- The deprecated-metadata regression failed against the unguarded planner (which returned `Ok(SplashPlan)`), then passed after the guard was restored. Focused test: 1 passed; splash suite: 17 passed, 0 failed. Full app suite: 567 passed, 0 failed, 17 ignored; 9 doctests ignored. `cargo check -p sparrow-app --locked`, targeted `rustfmt --check`, and `git diff --check` passed; only the pre-existing unused `Icon::Theme` warning remains.
+- GUI, native builds, and device checks remain unverified on this Linux host; see `QUESTIONS.md` and `docs/android-splash-backgrounds.md`.
+
+## Cycle H9 — optional centered iOS launch image
+
+### Audit and plan
+
+- The Flutter 3.50 scaffold at `target/sparrow-splash-probe` contains the standard `LaunchImage.imageset` with universal 1x/2x/3x PNG slots. `LaunchScreen.storyboard` declares a 168×185-point image, centers its image view with Auto Layout constraints, and uses `contentMode="center"`; the template PNGs are transparent 1×1 placeholders.
+- The current splash form supports colors and the optional Android launcher icon but no artwork. The shared transaction already snapshots generated file bytes, detects later edits, and restores them on Revert.
+- Add one optional PNG for the existing iOS `LaunchImage` slot only. Keep the image centered and aspect-fit, preserve alpha, derive 1x/2x/3x pixel sizes from the scaffold's 168×185-point declaration, preserve `Contents.json`, and reject non-template image-set structures. Store the selected source path with backward-compatible splash settings; preview, apply, drift checks, and Revert must include every changed image/storyboard file. Do not claim Android or Web artwork support.
+- Flutter's current Web initialization docs expose `onEntrypointLoaded` but not a documented first-frame callback; the commonly used `flutter-first-frame` event is explicitly undocumented. Web output remains deferred rather than relying on that event.
+
+### Implementation and verification
+
+- Added the optional PNG chooser and clear action to the splash form. Preview accepts only the verified centered iOS `LaunchImage` view and standard 1x/2x/3x catalog, rejects non-placeholder first-use assets, and preserves `Contents.json`; output sizes are derived from the verified 168×185-point template image. PNG input is bounded to 25 MiB, 12,000 pixels per dimension, and 96 MiB decoded allocation; aspect-fit Lanczos resampling preserves alpha and uses Sparrow's 1.25× heuristic for the 3x softness warning.
+- The plan snapshots source bytes and catalog metadata, uses the shared backup/drift/apply/revert transaction for the storyboard, generated PNGs, and `.sparrow/splash.json`, and restores transparent slots/template content mode on Clear. A persisted managed-set flag allows selecting another image after Clear; old settings without these fields still deserialize.
+- The new clear-then-reselect regression failed before that flag was added and passes afterward. Focused splash suite: 23 passed; full app suite: 573 passed, 0 failed, 17 ignored (9 doctests ignored). `cargo check -p sparrow-app --locked`, targeted `rustfmt --check`, and `git diff --check` pass; only the pre-existing unused `Icon::Theme` warning remains.
+- No GUI/artwork preview, Xcode build, iOS device check, or Android build was run. Android/Web artwork, iOS dark appearance/layout controls, rendered OS composition, and flavor support remain open; the manual matrix is in `docs/android-splash-backgrounds.md` and `QUESTIONS.md`.

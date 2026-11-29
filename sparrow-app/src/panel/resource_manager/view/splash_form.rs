@@ -4,9 +4,12 @@ use crate::{
     config::color::SparrowColor,
     panel::resource_manager::splash_screens::{
         SplashPlan, has_revertible_splash, load_splash_settings,
-        preview_splash_plan, revert_last_splash,
+        preview_splash_plan_with_options, revert_last_splash,
     },
-    widgets::{TextField, m3_from_config, sparrow_scroll},
+    widgets::file_picker::{FileDialogOptions, open_file},
+    widgets::{
+        IconButtonStyle, TextField, icon_button, m3_from_config, sparrow_scroll,
+    },
     window_tab::WindowTabData,
 };
 use floem::{
@@ -47,6 +50,9 @@ pub(super) struct SplashForm {
     open: RwSignal<bool>,
     light_background: RwSignal<String>,
     dark_background: RwSignal<String>,
+    use_launcher_icon: RwSignal<bool>,
+    ios_image: RwSignal<Option<PathBuf>>,
+    ios_image_label: RwSignal<String>,
     plan: RwSignal<Option<SplashPlan>>,
     busy: RwSignal<bool>,
     can_revert: RwSignal<bool>,
@@ -59,6 +65,11 @@ impl SplashForm {
             open: create_rw_signal(false),
             light_background: create_rw_signal("#FFFFFF".into()),
             dark_background: create_rw_signal(String::new()),
+            use_launcher_icon: create_rw_signal(false),
+            ios_image: create_rw_signal(None),
+            ios_image_label: create_rw_signal(
+                "No custom iOS launch image selected.".into(),
+            ),
             plan: create_rw_signal(None),
             busy: create_rw_signal(false),
             can_revert: create_rw_signal(false),
@@ -68,17 +79,34 @@ impl SplashForm {
 
     pub(super) fn show(self, root: Option<PathBuf>) {
         self.plan.set(None);
+        self.ios_image.set(None);
+        self.ios_image_label
+            .set("No custom iOS launch image selected.".into());
         let message = match root.as_deref() {
             Some(root) => match load_splash_settings(root) {
                 Ok(Some(settings)) => {
+                    let image_path = settings.ios_image_path.map(PathBuf::from);
+                    self.ios_image_label.set(
+                        image_path
+                            .as_ref()
+                            .map(|path| path.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| {
+                                "No custom iOS launch image selected.".into()
+                            }),
+                    );
+                    self.ios_image.set(image_path);
                     self.light_background.set(settings.light_background);
                     self.dark_background.set(settings.dark_background);
-                    "Restored the saved splash colors. Preview before applying."
-                        .into()
+                    self.use_launcher_icon.set(settings.use_launcher_icon);
+                    "Restored saved splash settings. Preview before applying.".into()
                 }
                 Ok(None) => {
                     self.light_background.set("#FFFFFF".into());
                     self.dark_background.set(String::new());
+                    self.use_launcher_icon.set(false);
+                    self.ios_image.set(None);
+                    self.ios_image_label
+                        .set("No custom iOS launch image selected.".into());
                     "Set a light color and optionally a dark color, then preview every generated file."
                         .into()
                 }
@@ -104,6 +132,9 @@ impl SplashForm {
             open,
             light_background,
             dark_background,
+            use_launcher_icon,
+            ios_image,
+            ios_image_label,
             plan,
             busy,
             can_revert,
@@ -115,11 +146,59 @@ impl SplashForm {
         create_effect(move |_| {
             light_background.get();
             dark_background.get();
+            use_launcher_icon.get();
+            ios_image.get();
             watched_plan.set(None);
         });
 
         let preview_root = root.clone();
         let project_is_open = preview_root.is_some();
+        let browse_ios_image = icon_button(
+            || crate::config::icon::SparrowIcons::DIRECTORY,
+            || "Browse iOS launch PNG",
+            config,
+            IconButtonStyle::default,
+        )
+        .on_click_stop(move |_| {
+            open_file(
+                FileDialogOptions::new()
+                    .title("Choose a centered iOS launch image")
+                    .allowed_types(vec![floem::file::FileSpec {
+                        name: "PNG image",
+                        extensions: &["png"],
+                    }]),
+                config,
+                move |info| {
+                    if let Some(path) =
+                        info.and_then(|info| info.path().first().cloned())
+                    {
+                        ios_image_label.set(path.to_string_lossy().into_owned());
+                        ios_image.set(Some(path));
+                        plan.set(None);
+                        message.set(
+                            "Preview the iOS image and generated files before applying."
+                                .into(),
+                        );
+                    }
+                },
+            );
+        })
+        .disabled(move || busy.get());
+        let clear_ios_image = crate::widgets::compact_button(
+            || "Clear iOS image",
+            crate::widgets::ButtonKind::Outlined,
+            config,
+        )
+        .disabled(move || busy.get() || ios_image.with(|path| path.is_none()))
+        .on_click_stop(move |_| {
+            ios_image.set(None);
+            ios_image_label.set("No custom iOS launch image selected.".into());
+            plan.set(None);
+            message.set(
+                "Preview to clear the managed iOS launch image; Apply to confirm."
+                    .into(),
+            );
+        });
         let preview = crate::widgets::compact_button(
             move || {
                 if busy.get() {
@@ -168,21 +247,30 @@ impl SplashForm {
             };
             let light = light_background.get_untracked();
             let dark = dark_background.get_untracked();
+            let launcher_icon = use_launcher_icon.get_untracked();
+            let image = ios_image.get_untracked();
             busy.set(true);
             message.set("Preparing a read-only splash preview…".into());
             let requested_light = light.clone();
             let requested_dark = dark.clone();
+            let requested_launcher_icon = launcher_icon;
+            let requested_image = image.clone();
             let current_light = light_background;
             let current_dark = dark_background;
+            let current_launcher_icon = use_launcher_icon;
+            let current_image = ios_image;
             let send = floem::ext_event::create_ext_action(
                 scope,
                 move |result: Result<SplashPlan, String>| {
                     busy.set(false);
                     if current_light.get_untracked() != requested_light
                         || current_dark.get_untracked() != requested_dark
+                        || current_launcher_icon.get_untracked()
+                            != requested_launcher_icon
+                        || current_image.get_untracked() != requested_image
                     {
                         message.set(
-                            "Color values changed while preparing the preview; review them and preview again."
+                            "Splash settings changed while preparing the preview; review them and preview again."
                                 .into(),
                         );
                         return;
@@ -202,7 +290,13 @@ impl SplashForm {
                 },
             );
             std::thread::spawn(move || {
-                send(preview_splash_plan(&root, &light, &dark));
+                send(preview_splash_plan_with_options(
+                    &root,
+                    &light,
+                    &dark,
+                    launcher_icon,
+                    image.as_deref(),
+                ));
             });
         });
 
@@ -217,6 +311,7 @@ impl SplashForm {
             let Some(root) = revert_root.clone() else {
                 return;
             };
+            let settings_root = root.clone();
             busy.set(true);
             message.set("Restoring previous splash files…".into());
             let send = floem::ext_event::create_ext_action(scope, move |result| {
@@ -225,6 +320,31 @@ impl SplashForm {
                     Ok(()) => {
                         can_revert.set(false);
                         plan.set(None);
+                        match load_splash_settings(&settings_root) {
+                            Ok(Some(settings)) => {
+                                let image_path =
+                                    settings.ios_image_path.map(PathBuf::from);
+                                ios_image_label.set(
+                                    image_path
+                                        .as_ref()
+                                        .map(|path| {
+                                            path.to_string_lossy().into_owned()
+                                        })
+                                        .unwrap_or_else(|| {
+                                            "No custom iOS launch image selected."
+                                                .into()
+                                        }),
+                                );
+                                ios_image.set(image_path);
+                            }
+                            Ok(None) => {
+                                ios_image.set(None);
+                                ios_image_label.set(
+                                    "No custom iOS launch image selected.".into(),
+                                );
+                            }
+                            Err(_) => {}
+                        }
                         message
                             .set("The previous splash files were restored.".into());
                         refresh.update(|generation| *generation += 1);
@@ -270,9 +390,20 @@ impl SplashForm {
             label(|| "Flutter splash backgrounds")
                 .style(|style| style.font_bold()),
             label(|| {
-                "Requires the verified Android template; also sets the light background for a standard iOS LaunchScreen when present. iOS-only projects, iOS dark colors, Web, desktop, artwork, and flavor/scheme-specific outputs are not supported yet. Preview lists detected platform folders."
+                "Requires the verified Android template; also supports the standard iOS LaunchScreen background and optional centered PNG. Android/Web artwork, iOS-only projects, desktop, and flavors are not supported yet."
             })
             .style(|style| style.text_ellipsis()),
+            label(|| {
+                "iOS: keep launch screens static, resemble the first screen, and avoid text; image slots are 1x/2x/3x and aspect-fit."
+            })
+            .style(|style| style.text_ellipsis()),
+            stack((
+                label(move || ios_image_label.get())
+                    .style(|style| style.flex_grow(1.0_f32).text_ellipsis()),
+                browse_ios_image,
+                clear_ios_image,
+            ))
+            .style(|style| style.width_full().items_center().gap(8.0)),
             label(|| "App hand-off examples (copy only; Sparrow does not edit app code)")
                 .style(|style| style.font_bold()),
             stack((
@@ -293,6 +424,14 @@ impl SplashForm {
                 copy_androidx,
             ))
             .style(|style| style.width_full().items_center().gap(8.0)),
+            crate::widgets::toggle_row(
+                "Use project launcher icon",
+                Some("Center it on Android 11 and earlier; Android 12+ already uses the launcher icon."),
+                use_launcher_icon,
+                |_| {},
+                config,
+            )
+            .disabled(move || busy.get()),
             stack((
                 label(|| "Light #RRGGBB")
                     .style(|style| style.width(130.0).items_center()),

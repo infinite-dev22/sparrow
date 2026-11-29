@@ -142,3 +142,23 @@
 - UI and docs explicitly state these are copy-only hand-off examples: Sparrow edits no Dart/native app code, the AndroidX dependency/import and Activity integration are project-specific, and the splash should wait for meaningful work rather than an arbitrary timer. The Android reference was verified against the current Android Developers splash-screen documentation.
 - Focused form tests: 3 passed, covering color formatting, invalid-color rejection, and the AndroidX lifecycle hook. `rustfmt --edition 2024` completed; the existing unused `Icon::Theme` warning remains.
 - Clipboard/UI behavior, actual app integration, and native builds were not exercised; follow the H6 manual check in `docs/android-splash-backgrounds.md`.
+
+## Cycle H7 — opt-in legacy launcher icon on splash
+
+- Added an opt-in switch that reuses only the standard manifest's `@mipmap/ic_launcher` reference. Generated Android variants use bitmap resources for API 21–22, drawable resources for API 23–30 (including adaptive icons), and a background-only API-31 resource to avoid adding a duplicate over Android 12+'s system icon; the manifest is snapshot-checked but never changed.
+- Focused splash planner tests: 16 passed, 0 failed. Full app suite: 566 passed, 0 failed, 17 ignored; 9 doctests ignored. `cargo check -p sparrow-app --locked`, targeted Rust formatting, and `git diff --check` passed. Coverage includes standard/custom references, stale-manifest refusal, API-specific layer outputs, option-off cleanup, backward-compatible settings, and byte-exact apply/revert; only the pre-existing unused `Icon::Theme` warning remains.
+- Android builds, emulator/device behavior across API levels, visual toggle review, and clipboard/UI checks remain unverified on this Linux host; see the expanded manual matrix in `docs/android-splash-backgrounds.md`.
+
+## Cycle H8 — deprecated metadata guard and iOS guidance
+
+- Regression `preview_refuses_deprecated_flutter_splash_metadata_without_writing` was added first and failed because preview accepted the deprecated Android entry. The XML-aware preflight now refuses it, leaves `AndroidManifest.xml` byte-identical, and creates no `.sparrow` settings or backup files; the existing custom-icon validation remains the more specific error when that option is enabled.
+- The splash form and preview now state Apple's static launch-screen guidance (mirror the first screen and avoid text) and disclose that Sparrow only changes the iOS background in this checkpoint. The manual guide links Apple's and Flutter's current guidance and describes the refusal.
+- The deprecated-metadata regression failed against the unguarded planner (which returned `Ok(SplashPlan)`), then passed after the guard was restored. Focused test: 1 passed; splash suite: 17 passed, 0 failed. Full app suite: 567 passed, 0 failed, 17 ignored; 9 doctests ignored. `cargo check -p sparrow-app --locked`, targeted `rustfmt --check`, and `git diff --check` passed; only the pre-existing unused `Icon::Theme` warning remains.
+- GUI, Android/iOS builds, and device checks remain unverified; follow H8 in `QUESTIONS.md` and the manual checklist in `docs/android-splash-backgrounds.md`.
+
+## Cycle H9 — optional centered iOS launch image
+
+- Added an optional PNG chooser for the standard centered iOS `LaunchImage` view. The planner verifies `Info.plist`, storyboard centering, catalog slots, and first-use transparent placeholders; generates alpha-preserving aspect-fit 1x/2x/3x images at the verified 168×185-point template size; uses Sparrow's 1.25× heuristic for the 3x upscaling warning; and leaves `Contents.json` unchanged.
+- Source bytes and the asset-catalog snapshot are checked again before Apply. Generated PNGs, storyboard mode, selected path, and managed-set state use the existing reversible transaction; Clear restores transparent slots and the centered template content mode, and repeated selection after Clear remains allowed.
+- The clear-then-reselect regression failed before the persisted managed-set flag and passes afterward. Focused splash tests: 23 passed. Full `cargo test -p sparrow-app --locked -- --quiet`: 573 passed, 0 failed, 17 ignored; 9 doctests ignored. `cargo check -p sparrow-app --locked`, targeted `rustfmt --check`, and `git diff --check` passed; only the pre-existing unused `Icon::Theme` warning remains.
+- No GUI/artwork preview, Xcode build, iOS device check, or Android build was run. Android/Web artwork, dark iOS assets, layout controls, generated Web hooks, flavor support, and rendered platform composition remain open; see H9 in `QUESTIONS.md` and `docs/android-splash-backgrounds.md`.

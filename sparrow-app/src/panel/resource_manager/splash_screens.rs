@@ -5,9 +5,16 @@ use super::project_changes::{
     preview_generated_file_drift, read_regular_file_or_missing,
     revert_project_changes, safe_project_path,
 };
+use image::{
+    ImageFormat, Rgba, RgbaImage,
+    imageops::{self, FilterType},
+    io::{Limits, Reader},
+};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
+    io::Cursor,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
@@ -19,14 +26,40 @@ const SETTINGS: &str = ".sparrow/splash.json";
 const MANAGED_MARKER: &str = "<!-- Sparrow splash screen: managed -->";
 const IOS_MANAGED_MARKER: &str =
     "<!-- Sparrow splash screen: managed iOS background -->";
+const IOS_IMAGE_MARKER: &str =
+    "<!-- Sparrow splash screen: managed iOS image content mode -->";
+const LAUNCHER_ICON_MARKER: &str = "<!-- Sparrow splash screen: launcher icon -->";
+const IOS_LAUNCH_IMAGE_SET: &str = "ios/Runner/Assets.xcassets/LaunchImage.imageset";
+// Flutter's template declares 168×185 pt; output pixels are points × 1x/2x/3x.
+const IOS_LAUNCH_IMAGES: [(&str, u32, u32); 3] = [
+    ("LaunchImage.png", 168, 185),
+    ("LaunchImage@2x.png", 336, 370),
+    ("LaunchImage@3x.png", 504, 555),
+];
+const MAX_IOS_SPLASH_PNG_BYTES: u64 = 25 * 1024 * 1024;
+const ANDROID_NS: &str = "http://schemas.android.com/apk/res/android";
+const DEPRECATED_SPLASH_METADATA: &str =
+    "io.flutter.embedding.android.SplashScreenDrawable";
 const COLOR_NAME: &str = "sparrow_splash_background";
 static NEXT_BACKUP_ID: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone, Copy)]
+enum LauncherIconLayer {
+    Bitmap,
+    Drawable,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct SplashSettings {
     version: u32,
     pub(super) light_background: String,
     pub(super) dark_background: String,
+    #[serde(default)]
+    pub(super) use_launcher_icon: bool,
+    #[serde(default)]
+    pub(super) ios_image_path: Option<String>,
+    #[serde(default)]
+    ios_image_managed: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -44,12 +77,71 @@ pub(super) struct SplashPlan {
     backup_id: String,
     files: Vec<ProjectFileChange>,
     drift: Vec<GeneratedFileDrift>,
+    launcher_icon_manifest: Option<Vec<u8>>,
+    ios_launch_image_catalog: Option<Vec<u8>>,
+    source_image_snapshot: Option<(PathBuf, [u8; 32])>,
+    warnings: Vec<String>,
 }
 
-pub(super) fn preview_splash_plan(
+enum IosImageSelection<'a> {
+    #[cfg(test)]
+    Saved,
+    Explicit(Option<&'a Path>),
+}
+
+#[cfg(test)]
+fn preview_splash_plan(
     root: &Path,
     light_color: &str,
     dark_color: &str,
+) -> Result<SplashPlan, String> {
+    preview_splash_plan_with_selection(
+        root,
+        light_color,
+        dark_color,
+        false,
+        IosImageSelection::Saved,
+    )
+}
+
+#[cfg(test)]
+pub(super) fn preview_splash_plan_with_launcher_icon(
+    root: &Path,
+    light_color: &str,
+    dark_color: &str,
+    use_launcher_icon: bool,
+) -> Result<SplashPlan, String> {
+    preview_splash_plan_with_selection(
+        root,
+        light_color,
+        dark_color,
+        use_launcher_icon,
+        IosImageSelection::Saved,
+    )
+}
+
+pub(super) fn preview_splash_plan_with_options(
+    root: &Path,
+    light_color: &str,
+    dark_color: &str,
+    use_launcher_icon: bool,
+    ios_image_path: Option<&Path>,
+) -> Result<SplashPlan, String> {
+    preview_splash_plan_with_selection(
+        root,
+        light_color,
+        dark_color,
+        use_launcher_icon,
+        IosImageSelection::Explicit(ios_image_path),
+    )
+}
+
+fn preview_splash_plan_with_selection(
+    root: &Path,
+    light_color: &str,
+    dark_color: &str,
+    use_launcher_icon: bool,
+    image_selection: IosImageSelection<'_>,
 ) -> Result<SplashPlan, String> {
     let light_color = validate_color(light_color)?;
     let dark_color = if dark_color.trim().is_empty() {
@@ -64,19 +156,42 @@ pub(super) fn preview_splash_plan(
     if !root.join("pubspec.yaml").is_file() {
         return Err("Open a Flutter project with a pubspec.yaml file first.".into());
     }
-    load_splash_settings(&root)?;
+    let previous_settings = load_splash_settings(&root)?;
+    let ios_image_path = match image_selection {
+        #[cfg(test)]
+        IosImageSelection::Saved => previous_settings
+            .as_ref()
+            .and_then(|settings| settings.ios_image_path.as_deref())
+            .map(PathBuf::from),
+        IosImageSelection::Explicit(path) => path.map(Path::to_path_buf),
+    };
+    let clear_previous_ios_image = ios_image_path.is_none()
+        && previous_settings
+            .as_ref()
+            .is_some_and(|settings| settings.ios_image_path.is_some());
+    let allow_managed_image_replacement =
+        previous_settings.as_ref().is_some_and(|settings| {
+            settings.ios_image_managed || settings.ios_image_path.is_some()
+        });
     if !platform_folder_present(&root, "android") {
         return Err(format!(
             "The Android platform folder is required, and this tool does not add missing platforms. Detected platform folders: {}.",
             platform_folder_summary(&root)
         ));
     }
-
     let resource_root = Path::new("android/app/src/main/res");
     let legacy_drawable = resource_root.join("drawable/launch_background.xml");
     let v21_drawable = resource_root.join("drawable-v21/launch_background.xml");
+    let v23_drawable = resource_root.join("drawable-v23/launch_background.xml");
+    let v31_drawable = resource_root.join("drawable-v31/launch_background.xml");
     let base_styles = resource_root.join("values/styles.xml");
     let night_styles = resource_root.join("values-night/styles.xml");
+    let launcher_icon_manifest = if use_launcher_icon {
+        Some(validate_project_launcher_icon(&root)?)
+    } else {
+        None
+    };
+    validate_no_deprecated_splash_metadata(&root)?;
     let legacy = required_file(&root, &legacy_drawable)?;
     let v21 = required_file(&root, &v21_drawable)?;
     validate_launch_theme(&required_file(&root, &base_styles)?, "light")?;
@@ -86,14 +201,54 @@ pub(super) fn preview_splash_plan(
         changed_file(
             &root,
             legacy_drawable,
-            update_layer_background(&legacy, "@android:color/white")?,
+            update_layer_background(
+                &legacy,
+                "@android:color/white",
+                use_launcher_icon,
+                LauncherIconLayer::Bitmap,
+            )?,
         )?,
         changed_file(
             &root,
             v21_drawable,
-            update_layer_background(&v21, "?android:colorBackground")?,
+            update_layer_background(
+                &v21,
+                "?android:colorBackground",
+                use_launcher_icon,
+                LauncherIconLayer::Bitmap,
+            )?,
         )?,
     ];
+    let v23_path = safe_project_path(&root, &v23_drawable)?;
+    let v23_existing = read_regular_file_or_missing(&v23_path)?;
+    if use_launcher_icon || v23_existing.is_some() {
+        let v23_source = v23_existing.as_deref().unwrap_or(&v21);
+        files.push(changed_file(
+            &root,
+            v23_drawable,
+            update_layer_background(
+                v23_source,
+                "?android:colorBackground",
+                use_launcher_icon,
+                LauncherIconLayer::Drawable,
+            )?,
+        )?);
+    }
+    let v31_path = safe_project_path(&root, &v31_drawable)?;
+    let v31_existing = read_regular_file_or_missing(&v31_path)?;
+    if use_launcher_icon || v31_existing.is_some() {
+        let v31_source = v31_existing.as_deref().unwrap_or(&v21);
+        files.push(changed_file(
+            &root,
+            v31_drawable,
+            update_layer_background(
+                v31_source,
+                "?android:colorBackground",
+                false,
+                LauncherIconLayer::Drawable,
+            )?,
+        )?);
+    }
 
     let colors_path = resource_root.join("values/sparrow_splash_colors.xml");
     let night_colors_path =
@@ -122,14 +277,51 @@ pub(super) fn preview_splash_plan(
         files.push(changed_file(&root, path, api_31_styles(parent))?);
     }
 
-    if let Some(ios_background) = ios_background_file(&root, &light_color)? {
+    let image_mode = if ios_image_path.is_some() {
+        Some(true)
+    } else if clear_previous_ios_image {
+        Some(false)
+    } else {
+        None
+    };
+    if image_mode.is_some() && !platform_folder_present(&root, "ios") {
+        return Err(
+            "A custom launch image requires the standard Flutter iOS platform folder; no iOS files were changed.".into(),
+        );
+    }
+    if let Some(ios_background) =
+        ios_background_file(&root, &light_color, image_mode)?
+    {
         files.push(ios_background);
+    }
+
+    let mut image_warnings = Vec::new();
+    let mut ios_launch_image_catalog = None;
+    let mut source_image_snapshot = None;
+    if let Some(should_generate) = image_mode {
+        let (image_files, catalog, source, warning) = ios_launch_image_files(
+            &root,
+            ios_image_path.as_deref(),
+            should_generate,
+            allow_managed_image_replacement,
+        )?;
+        files.extend(image_files);
+        ios_launch_image_catalog = Some(catalog);
+        source_image_snapshot = source;
+        image_warnings = warning;
     }
 
     let settings = SplashSettings {
         version: 1,
         light_background: light_color,
         dark_background: dark_color.unwrap_or_default(),
+        use_launcher_icon,
+        ios_image_path: source_image_snapshot
+            .as_ref()
+            .map(|(path, _)| path.to_string_lossy().into_owned()),
+        ios_image_managed: allow_managed_image_replacement
+            || source_image_snapshot.is_some()
+            || clear_previous_ios_image,
     };
     let settings_bytes = serde_json::to_vec_pretty(&settings)
         .map_err(|error| format!("Could not encode splash settings: {error}"))?;
@@ -145,12 +337,17 @@ pub(super) fn preview_splash_plan(
         backup_id: new_backup_id(),
         files,
         drift,
+        launcher_icon_manifest,
+        ios_launch_image_catalog,
+        source_image_snapshot,
+        warnings: image_warnings,
     })
 }
 
 fn ios_background_file(
     root: &Path,
     light_color: &str,
+    image_mode: Option<bool>,
 ) -> Result<Option<ProjectFileChange>, String> {
     let ios_root = safe_project_path(root, Path::new("ios"))?;
     match fs::symlink_metadata(&ios_root) {
@@ -170,8 +367,212 @@ fn ios_background_file(
     let storyboard = required_ios_file(root, storyboard_path)?;
     let info_plist = required_ios_file(root, Path::new("ios/Runner/Info.plist"))?;
     validate_ios_launch_reference(&info_plist)?;
-    let updated = update_ios_background(&storyboard, light_color)?;
+    let updated = update_ios_background(&storyboard, light_color, image_mode)?;
     changed_file(root, storyboard_path.to_path_buf(), updated).map(Some)
+}
+
+fn ios_launch_image_files(
+    root: &Path,
+    source_path: Option<&Path>,
+    generate: bool,
+    allow_managed_replacement: bool,
+) -> Result<
+    (
+        Vec<ProjectFileChange>,
+        Vec<u8>,
+        Option<(PathBuf, [u8; 32])>,
+        Vec<String>,
+    ),
+    String,
+> {
+    let catalog_path = Path::new(IOS_LAUNCH_IMAGE_SET).join("Contents.json");
+    let catalog = required_ios_file(root, &catalog_path)?;
+    validate_ios_launch_image_catalog(&catalog)?;
+
+    let (source, snapshot) = if generate {
+        let source_path = source_path.ok_or_else(|| {
+            "Choose a PNG launch image before generating iOS artwork.".to_string()
+        })?;
+        let (source, canonical_path, digest) = read_ios_splash_png(source_path)?;
+        (Some(source), Some((canonical_path, digest)))
+    } else {
+        (None, None)
+    };
+
+    let mut warnings = Vec::new();
+    if let Some(source) = &source {
+        let (width, height) = source.dimensions();
+        let scale = (IOS_LAUNCH_IMAGES[2].1 as f64 / width as f64)
+            .min(IOS_LAUNCH_IMAGES[2].2 as f64 / height as f64);
+        if scale > 1.25 {
+            warnings.push(format!(
+                "The selected image is {width}×{height}; it will be upscaled by about {scale:.1}× for the largest iOS launch-image slot and may look soft."
+            ));
+        }
+    }
+
+    let mut files = Vec::with_capacity(IOS_LAUNCH_IMAGES.len());
+    for (filename, width, height) in IOS_LAUNCH_IMAGES {
+        let relative_path = Path::new(IOS_LAUNCH_IMAGE_SET).join(filename);
+        let target = safe_project_path(root, &relative_path)?;
+        let before = read_regular_file_or_missing(&target)?;
+        if !allow_managed_replacement {
+            if let Some(bytes) = before.as_deref() {
+                validate_empty_flutter_launch_placeholder(filename, bytes)?;
+            }
+        }
+        let image = source
+            .as_ref()
+            .map(|source| fit_launch_image(source, width, height))
+            .unwrap_or_else(|| {
+                RgbaImage::from_pixel(width, height, Rgba([0, 0, 0, 0]))
+            });
+        let mut encoded = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image)
+            .write_to(&mut encoded, ImageFormat::Png)
+            .map_err(|error| {
+                format!("Could not encode the iOS launch image {filename}: {error}")
+            })?;
+        files.push(ProjectFileChange {
+            relative_path,
+            before,
+            after: encoded.into_inner(),
+        });
+    }
+
+    Ok((files, catalog, snapshot, warnings))
+}
+
+fn validate_ios_launch_image_catalog(bytes: &[u8]) -> Result<(), String> {
+    let catalog: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|error| {
+            format!("The iOS LaunchImage asset catalog is invalid JSON: {error}.")
+        })?;
+    let images = catalog
+        .get("images")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| {
+            "The iOS LaunchImage catalog has no images array.".to_string()
+        })?;
+    if images.len() != IOS_LAUNCH_IMAGES.len() {
+        return Err(
+            "The iOS LaunchImage catalog is customized; Sparrow left it untouched."
+                .into(),
+        );
+    }
+    for ((filename, _, _), image) in IOS_LAUNCH_IMAGES.iter().zip(images) {
+        if image.get("idiom").and_then(serde_json::Value::as_str)
+            != Some("universal")
+            || image.get("filename").and_then(serde_json::Value::as_str)
+                != Some(*filename)
+            || image.get("scale").and_then(serde_json::Value::as_str)
+                != Some(match *filename {
+                    "LaunchImage.png" => "1x",
+                    "LaunchImage@2x.png" => "2x",
+                    _ => "3x",
+                })
+        {
+            return Err(
+                "The iOS LaunchImage catalog is customized; Sparrow left it untouched."
+                    .into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn read_ios_splash_png(
+    path: &Path,
+) -> Result<(RgbaImage, PathBuf, [u8; 32]), String> {
+    let (canonical_path, bytes) = read_ios_splash_source_bytes(path)?;
+    let mut reader = Reader::new(Cursor::new(bytes.as_slice()))
+        .with_guessed_format()
+        .map_err(|error| format!("Could not inspect the selected PNG: {error}."))?;
+    if reader.format() != Some(ImageFormat::Png) {
+        return Err("Choose a PNG image for the iOS launch image.".into());
+    }
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(12_000);
+    limits.max_image_height = Some(12_000);
+    limits.max_alloc = Some(96 * 1024 * 1024);
+    reader.limits(limits);
+    let source = reader
+        .decode()
+        .map_err(|error| format!("Could not decode the iOS launch PNG: {error}."))?
+        .into_rgba8();
+    if source.width() == 0 || source.height() == 0 {
+        return Err("The selected iOS launch PNG has no image pixels.".into());
+    }
+    let digest = Sha256::digest(&bytes).into();
+    Ok((source, canonical_path, digest))
+}
+
+fn read_ios_splash_source_bytes(path: &Path) -> Result<(PathBuf, Vec<u8>), String> {
+    let metadata = fs::symlink_metadata(path).map_err(|error| {
+        format!("Could not inspect the selected iOS launch image: {error}.")
+    })?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err(
+            "The selected iOS launch image must be a regular PNG file.".into()
+        );
+    }
+    if metadata.len() > MAX_IOS_SPLASH_PNG_BYTES {
+        return Err("The selected iOS launch PNG must be 25 MiB or smaller.".into());
+    }
+    let canonical_path = path.canonicalize().map_err(|error| {
+        format!("Could not resolve the selected iOS launch image: {error}.")
+    })?;
+    let bytes = fs::read(&canonical_path).map_err(|error| {
+        format!("Could not read the selected iOS launch image: {error}.")
+    })?;
+    if bytes.len() as u64 > MAX_IOS_SPLASH_PNG_BYTES {
+        return Err("The selected iOS launch PNG must be 25 MiB or smaller.".into());
+    }
+    Ok((canonical_path, bytes))
+}
+
+fn validate_empty_flutter_launch_placeholder(
+    filename: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let image = image::load_from_memory_with_format(bytes, ImageFormat::Png)
+        .map_err(|_| {
+            format!(
+                "The iOS {filename} slot is not the verified empty Flutter placeholder; Sparrow left it untouched."
+            )
+        })?
+        .into_rgba8();
+    if image.dimensions() != (1, 1) || image.get_pixel(0, 0).0[3] != 0 {
+        return Err(format!(
+            "The iOS {filename} slot already contains custom artwork; Sparrow left it untouched."
+        ));
+    }
+    Ok(())
+}
+
+fn fit_launch_image(source: &RgbaImage, width: u32, height: u32) -> RgbaImage {
+    // Fit inside each density-scaled canvas; transparent padding prevents cropping.
+    let (source_width, source_height) = source.dimensions();
+    let scale = (width as f64 / source_width as f64)
+        .min(height as f64 / source_height as f64);
+    let content_width =
+        ((source_width as f64 * scale).round() as u32).clamp(1, width);
+    let content_height =
+        ((source_height as f64 * scale).round() as u32).clamp(1, height);
+    let resized = imageops::resize(
+        source,
+        content_width,
+        content_height,
+        FilterType::Lanczos3,
+    );
+    let mut canvas = RgbaImage::from_pixel(width, height, Rgba([0, 0, 0, 0]));
+    imageops::overlay(
+        &mut canvas,
+        &resized,
+        i64::from((width - content_width) / 2),
+        i64::from((height - content_height) / 2),
+    );
+    canvas
 }
 
 fn required_ios_file(root: &Path, relative: &Path) -> Result<Vec<u8>, String> {
@@ -201,6 +602,7 @@ fn validate_ios_launch_reference(bytes: &[u8]) -> Result<(), String> {
 fn update_ios_background(
     bytes: &[u8],
     light_color: &str,
+    image_mode: Option<bool>,
 ) -> Result<Vec<u8>, String> {
     let text = std::str::from_utf8(bytes)
         .map_err(|_| "The iOS launch storyboard is not valid UTF-8.".to_string())?;
@@ -287,7 +689,127 @@ fn update_ios_background(
         color_start
     };
     updated.replace_range(replace_start..color_end, &replacement);
+    if let Some(include_image) = image_mode {
+        updated = update_ios_image_content_mode(&updated, include_image)?;
+    }
     Ok(updated.into_bytes())
+}
+
+fn update_ios_image_content_mode(
+    text: &str,
+    include_image: bool,
+) -> Result<String, String> {
+    let mut image_views = text.match_indices("<imageView ");
+    let Some((image_view_start, _)) = image_views.next() else {
+        return Err(
+            "The iOS launch storyboard has no standard LaunchImage view.".into(),
+        );
+    };
+    if image_views.next().is_some() {
+        return Err(
+            "The iOS launch storyboard has multiple image views; Sparrow left it untouched."
+                .into(),
+        );
+    }
+    let image_view_end = text[image_view_start..]
+        .find('>')
+        .map(|offset| image_view_start + offset)
+        .ok_or_else(|| "The iOS launch image view is malformed.".to_string())?;
+    let image_view = &text[image_view_start..=image_view_end];
+    if !image_view.contains("image=\"LaunchImage\"")
+        || !text.contains("firstAttribute=\"centerX\"")
+        || !text.contains("firstAttribute=\"centerY\"")
+    {
+        return Err(
+            "The iOS LaunchImage view is not the standard centered template view; Sparrow left it untouched."
+                .into(),
+        );
+    }
+    let marker_count = text.matches(IOS_IMAGE_MARKER).count();
+    if marker_count > 1 {
+        return Err(
+            "The iOS launch storyboard has duplicate Sparrow image markers.".into(),
+        );
+    }
+    let marker_before = text[..image_view_start]
+        .trim_end()
+        .ends_with(IOS_IMAGE_MARKER);
+    if marker_count == 1 && !marker_before {
+        return Err(
+            "The iOS launch image marker moved from its template view; Sparrow left the storyboard untouched."
+                .into(),
+        );
+    }
+
+    let mode_attribute = "contentMode=\"";
+    let mode_value_start = image_view
+        .find(mode_attribute)
+        .map(|offset| image_view_start + offset + mode_attribute.len());
+    let current_mode = mode_value_start.and_then(|start| {
+        text[start..=image_view_end]
+            .find('"')
+            .map(|end| &text[start..start + end])
+    });
+    if include_image {
+        if marker_before {
+            if current_mode != Some("scaleAspectFit") {
+                return Err(
+                    "The Sparrow-managed iOS image content mode was edited; restore it or Revert before previewing again."
+                        .into(),
+                );
+            }
+            return Ok(text.to_owned());
+        }
+        if current_mode != Some("center") {
+            return Err(
+                "The iOS LaunchImage content mode is customized; Sparrow left the storyboard untouched."
+                    .into(),
+            );
+        }
+        let mut updated = text.to_owned();
+        let value_start =
+            mode_value_start.expect("center content mode was validated");
+        let value_end = value_start + current_mode.unwrap().len();
+        updated.replace_range(value_start..value_end, "scaleAspectFit");
+        let tag_start = updated
+            .find("<imageView ")
+            .expect("the image view was validated");
+        let line_start = updated[..tag_start]
+            .rfind('\n')
+            .map_or(0, |offset| offset + 1);
+        let prefix = updated[line_start..tag_start].to_owned();
+        let marker = if prefix.chars().all(char::is_whitespace) {
+            format!("{IOS_IMAGE_MARKER}\n{prefix}")
+        } else {
+            format!("\n{IOS_IMAGE_MARKER}\n")
+        };
+        updated.insert_str(tag_start, &marker);
+        Ok(updated)
+    } else {
+        if !marker_before || current_mode != Some("scaleAspectFit") {
+            return Err(
+                "The iOS launch image is no longer Sparrow-managed; it was left untouched."
+                    .into(),
+            );
+        }
+        let mut updated = text.to_owned();
+        let value_start =
+            mode_value_start.expect("managed content mode was validated");
+        let value_end = value_start + current_mode.unwrap().len();
+        updated.replace_range(value_start..value_end, "center");
+        let tag_start = updated
+            .find("<imageView ")
+            .expect("the image view was validated");
+        let marker_start = updated[..tag_start]
+            .rfind(IOS_IMAGE_MARKER)
+            .expect("marker_before was validated");
+        let marker_line_start = updated[..marker_start]
+            .rfind('\n')
+            .map_or(0, |offset| offset + 1);
+        let indent = updated[marker_line_start..marker_start].to_owned();
+        updated.replace_range(marker_line_start..tag_start, &indent);
+        Ok(updated)
+    }
 }
 
 fn validate_color(value: &str) -> Result<String, String> {
@@ -306,6 +828,39 @@ fn required_file(root: &Path, relative: &Path) -> Result<Vec<u8>, String> {
             relative.display()
         )
     })
+}
+
+fn validate_project_launcher_icon(root: &Path) -> Result<Vec<u8>, String> {
+    let manifest =
+        required_file(root, Path::new("android/app/src/main/AndroidManifest.xml"))?;
+    let text = std::str::from_utf8(&manifest)
+        .map_err(|_| "The Android manifest is not valid UTF-8.".to_string())?;
+    if !text.contains("android:icon=\"@mipmap/ic_launcher\"") {
+        return Err(
+            "Using the project launcher icon requires the standard android:icon=\"@mipmap/ic_launcher\" reference; the manifest was left untouched.".into(),
+        );
+    }
+    Ok(manifest)
+}
+
+fn validate_no_deprecated_splash_metadata(root: &Path) -> Result<(), String> {
+    let manifest =
+        required_file(root, Path::new("android/app/src/main/AndroidManifest.xml"))?;
+    let text = std::str::from_utf8(&manifest)
+        .map_err(|_| "The Android manifest is not valid UTF-8.".to_string())?;
+    let document = roxmltree::Document::parse(text).map_err(|error| {
+        format!("The Android manifest is not valid XML: {error}.")
+    })?;
+    if document.descendants().any(|node| {
+        node.has_tag_name("meta-data")
+            && node.attribute((ANDROID_NS, "name"))
+                == Some(DEPRECATED_SPLASH_METADATA)
+    }) {
+        return Err(
+            "The Android manifest contains deprecated Flutter SplashScreenDrawable metadata, which Flutter no longer uses and can cause a crash. Remove that meta-data manually, then preview again; AndroidManifest.xml was left untouched.".into(),
+        );
+    }
+    Ok(())
 }
 
 fn changed_file(
@@ -363,6 +918,8 @@ fn validate_launch_theme(bytes: &[u8], mode: &str) -> Result<(), String> {
 fn update_layer_background(
     bytes: &[u8],
     expected_default: &str,
+    use_launcher_icon: bool,
+    icon_layer: LauncherIconLayer,
 ) -> Result<Vec<u8>, String> {
     let text = std::str::from_utf8(bytes)
         .map_err(|_| "An Android launch drawable is not valid UTF-8.".to_string())?;
@@ -372,6 +929,33 @@ fn update_layer_background(
                 .into(),
         );
     }
+    if text.matches(LAUNCHER_ICON_MARKER).count() > 1 {
+        return Err(
+            "An Android launch drawable has duplicate Sparrow icon markers.".into(),
+        );
+    }
+    let mut updated = text.to_owned();
+    if let Some(marker_start) = updated.find(LAUNCHER_ICON_MARKER) {
+        let line_start = updated[..marker_start]
+            .rfind('\n')
+            .map_or(0, |index| index + 1);
+        let item_end = updated[marker_start..]
+            .find("</item>")
+            .map(|offset| marker_start + offset + "</item>".len())
+            .or_else(|| {
+                updated[marker_start..]
+                    .find("/>")
+                    .map(|offset| marker_start + offset + "/>".len())
+            })
+            .ok_or_else(|| {
+                "The Sparrow launcher-icon layer is malformed; no files were changed.".to_string()
+            })?;
+        let line_end = updated[item_end..]
+            .find('\n')
+            .map_or(updated.len(), |offset| item_end + offset + 1);
+        updated.replace_range(line_start..line_end, "");
+    }
+    let text = updated.as_str();
     let item_start = text.find("<item").ok_or_else(|| {
         "An Android launch drawable has no background item.".to_string()
     })?;
@@ -399,9 +983,39 @@ fn update_layer_background(
     if current != expected_default && current != "@color/sparrow_splash_background" {
         return Err("The Android launch background is customized; Sparrow left it untouched.".into());
     }
-    let mut updated = text.to_owned();
+    let already_references_launcher_icon = text
+        .contains("android:src=\"@mipmap/ic_launcher\"")
+        || text.contains("android:drawable=\"@mipmap/ic_launcher\"");
     updated
         .replace_range(value_start..value_end, "@color/sparrow_splash_background");
+    if use_launcher_icon {
+        if already_references_launcher_icon {
+            return Err(
+                "The Android launch drawable already references the launcher icon outside Sparrow's managed layer; it was left untouched.".into(),
+            );
+        }
+        let item_start = updated.find("<item").ok_or_else(|| {
+            "An Android launch drawable has no background item.".to_string()
+        })?;
+        let item_end = updated[item_start..]
+            .find("/>")
+            .map(|offset| item_start + offset + 2)
+            .ok_or_else(|| {
+                "The Android launch background item is malformed.".to_string()
+            })?;
+        let icon_item = match icon_layer {
+            LauncherIconLayer::Bitmap => {
+                "<item>\n        <bitmap\n            android:gravity=\"center\"\n            android:src=\"@mipmap/ic_launcher\" />\n    </item>"
+            }
+            LauncherIconLayer::Drawable => {
+                "<item\n        android:drawable=\"@mipmap/ic_launcher\"\n        android:gravity=\"center\" />"
+            }
+        };
+        updated.insert_str(
+            item_end,
+            &format!("\n    {LAUNCHER_ICON_MARKER}\n    {icon_item}"),
+        );
+    }
     Ok(updated.into_bytes())
 }
 
@@ -538,15 +1152,28 @@ impl SplashPlan {
             })
             .collect::<Vec<_>>();
         lines.extend(self.files.iter().map(|file| {
-            format!(
-                "Proposed contents — {}\n{}",
-                file.relative_path.display(),
-                String::from_utf8_lossy(&file.after)
-            )
+            if file.relative_path.extension().is_some_and(|ext| ext == "png") {
+                format!(
+                    "Proposed PNG output — {} ({} bytes; review the scale and image warnings below).",
+                    file.relative_path.display(),
+                    file.after.len()
+                )
+            } else {
+                format!(
+                    "Proposed contents — {}\n{}",
+                    file.relative_path.display(),
+                    String::from_utf8_lossy(&file.after)
+                )
+            }
         }));
         lines.push(
             "Android 12+ uses the existing launcher icon; only its system background color is customized.".into(),
         );
+        if self.launcher_icon_manifest.is_some() {
+            lines.push(
+                "Android 11 and earlier center the project's @mipmap/ic_launcher: APIs 21–22 use bitmap resources, APIs 23–30 use drawable resources, and API 31+ relies on the system launcher icon without a duplicate layer. AndroidManifest.xml is not changed.".into(),
+            );
+        }
         lines.push(
             "Build prerequisite: Android compile SDK 31 or newer; Sparrow does not change SDK settings.".into(),
         );
@@ -566,11 +1193,27 @@ impl SplashPlan {
                 == Path::new("ios/Runner/Base.lproj/LaunchScreen.storyboard")
         }) {
             lines.push(
-                "iOS uses the light color for every appearance; dark-mode colors and image artwork are not supported.".into(),
+                "Apple recommends a static launch screen that mirrors the first app screen and avoids text; this tool only changes the background and optional centered image. iOS uses the light color for every appearance; separate dark-mode colors are not supported.".into(),
             );
         }
+        if self.ios_launch_image_catalog.is_some() {
+            if self.source_image_snapshot.is_some() {
+                lines.push(
+                    "The selected PNG is centered and aspect-fit into the existing iOS LaunchImage 1x/2x/3x slots, preserving transparency; Contents.json is unchanged. Android and Web artwork are not generated.".into(),
+                );
+            } else {
+                lines.push(
+                    "The custom iOS launch image is being cleared to transparent template-sized assets; Revert restores the previous images and storyboard.".into(),
+                );
+            }
+        }
         lines.push(
-            "Web, image artwork, separate Android splash icons, and flavor-specific projects are not supported yet.".into(),
+            "Web artwork, separate Android splash artwork, and flavor-specific projects are not supported yet.".into(),
+        );
+        lines.extend(
+            self.warnings
+                .iter()
+                .map(|warning| format!("Warning: {warning}")),
         );
         lines.extend(self.drift.iter().map(|drift| {
             format!(
@@ -583,6 +1226,39 @@ impl SplashPlan {
     }
 
     pub(super) fn apply(&self) -> Result<(), String> {
+        if let Some(expected_manifest) = &self.launcher_icon_manifest {
+            let manifest_path = safe_project_path(
+                &self.root,
+                Path::new("android/app/src/main/AndroidManifest.xml"),
+            )?;
+            let current_manifest = read_regular_file_or_missing(&manifest_path)?;
+            if current_manifest.as_deref() != Some(expected_manifest.as_slice()) {
+                return Err(
+                    "The Android manifest changed after preview; review the launcher icon reference and preview again.".into(),
+                );
+            }
+        }
+        if let Some(expected_catalog) = &self.ios_launch_image_catalog {
+            let catalog_path = safe_project_path(
+                &self.root,
+                &Path::new(IOS_LAUNCH_IMAGE_SET).join("Contents.json"),
+            )?;
+            let current_catalog = read_regular_file_or_missing(&catalog_path)?;
+            if current_catalog.as_deref() != Some(expected_catalog.as_slice()) {
+                return Err(
+                    "The iOS LaunchImage catalog changed after preview; review its slots and preview again.".into(),
+                );
+            }
+        }
+        if let Some((source_path, expected_digest)) = &self.source_image_snapshot {
+            let (_, source_bytes) = read_ios_splash_source_bytes(source_path)?;
+            let current_digest: [u8; 32] = Sha256::digest(&source_bytes).into();
+            if &current_digest != expected_digest {
+                return Err(
+                    "The selected iOS launch PNG changed after preview; preview again to review the new image.".into(),
+                );
+            }
+        }
         apply_project_changes(
             &self.root,
             Path::new(METADATA),
@@ -620,6 +1296,11 @@ mod tests {
             fs::create_dir_all(res.join(directory)).unwrap();
         }
         fs::write(
+            root.join("android/app/src/main/AndroidManifest.xml"),
+            "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"><application android:icon=\"@mipmap/ic_launcher\" /></manifest>\n",
+        )
+        .unwrap();
+        fs::write(
             res.join("drawable/launch_background.xml"),
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<layer-list xmlns:android=\"http://schemas.android.com/apk/res/android\">\n    <item android:drawable=\"@android:color/white\" />\n</layer-list>\n",
         )
@@ -645,7 +1326,7 @@ mod tests {
         fs::create_dir_all(ios.join("Base.lproj")).unwrap();
         fs::write(
             ios.join("Base.lproj/LaunchScreen.storyboard"),
-            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<document type=\"com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB\" version=\"3.0\" launchScreen=\"YES\"><scenes><scene><objects><viewController><view key=\"view\"><subviews><imageView image=\"LaunchImage\"></imageView></subviews><color key=\"backgroundColor\" red=\"1\" green=\"1\" blue=\"1\" alpha=\"1\" colorSpace=\"custom\" customColorSpace=\"sRGB\"/></view></viewController></objects></scene></scenes><resources><image name=\"LaunchImage\" width=\"168\" height=\"185\"/></resources></document>\n",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n<document type=\"com.apple.InterfaceBuilder3.CocoaTouch.Storyboard.XIB\" version=\"3.0\" launchScreen=\"YES\"><scenes><scene><objects><viewController><view key=\"view\"><subviews><imageView image=\"LaunchImage\" contentMode=\"center\"></imageView></subviews><constraints><constraint firstAttribute=\"centerX\"/><constraint firstAttribute=\"centerY\"/></constraints><color key=\"backgroundColor\" red=\"1\" green=\"1\" blue=\"1\" alpha=\"1\" colorSpace=\"custom\" customColorSpace=\"sRGB\"/></view></viewController></objects></scene></scenes><resources><image name=\"LaunchImage\" width=\"168\" height=\"185\"/></resources></document>\n",
         )
         .unwrap();
         fs::write(
@@ -654,6 +1335,45 @@ mod tests {
         )
         .unwrap();
         project
+    }
+
+    fn add_ios_launch_image_set(root: &Path) {
+        let imageset = root.join("ios/Runner/Assets.xcassets/LaunchImage.imageset");
+        fs::create_dir_all(&imageset).unwrap();
+        fs::write(
+            imageset.join("Contents.json"),
+            r#"{"images":[{"idiom":"universal","filename":"LaunchImage.png","scale":"1x"},{"idiom":"universal","filename":"LaunchImage@2x.png","scale":"2x"},{"idiom":"universal","filename":"LaunchImage@3x.png","scale":"3x"}],"info":{"version":1,"author":"xcode"}}"#,
+        )
+        .unwrap();
+        let mut placeholder = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            1,
+            1,
+            image::Rgba([0, 0, 0, 0]),
+        ))
+        .write_to(&mut placeholder, image::ImageFormat::Png)
+        .unwrap();
+        for filename in [
+            "LaunchImage.png",
+            "LaunchImage@2x.png",
+            "LaunchImage@3x.png",
+        ] {
+            fs::write(imageset.join(filename), placeholder.get_ref()).unwrap();
+        }
+    }
+
+    fn write_launch_source(root: &Path) -> PathBuf {
+        let source_path = root.join("launch-logo.png");
+        let mut source_png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            40,
+            20,
+            image::Rgba([255, 0, 0, 255]),
+        ))
+        .write_to(&mut source_png, image::ImageFormat::Png)
+        .unwrap();
+        fs::write(&source_path, source_png.get_ref()).unwrap();
+        source_path
     }
 
     #[test]
@@ -675,7 +1395,8 @@ mod tests {
         assert!(details.contains("Android 12+ uses the existing launcher icon"));
         assert!(details.contains("compile SDK 31 or newer"));
         assert!(details.contains("iOS uses the light color for every appearance"));
-        assert!(details.contains("Web, image artwork"));
+        assert!(details.contains("Apple recommends a static launch screen that mirrors the first app screen and avoids text"));
+        assert!(details.contains("Web artwork, separate Android splash artwork"));
         assert_eq!(
             fs::read(
                 root.join("android/app/src/main/res/drawable/launch_background.xml")
@@ -737,7 +1458,10 @@ mod tests {
                 .iter()
                 .any(|file| { file.relative_path.starts_with("ios") })
         );
-        assert!(plan.details().contains("Web, image artwork"));
+        assert!(
+            plan.details()
+                .contains("Web artwork, separate Android splash artwork")
+        );
     }
 
     #[test]
@@ -777,6 +1501,28 @@ mod tests {
     }
 
     #[test]
+    fn preview_refuses_deprecated_flutter_splash_metadata_without_writing() {
+        let project = project();
+        let root = project.path();
+        let manifest = root.join("android/app/src/main/AndroidManifest.xml");
+        let deprecated = concat!(
+            "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">",
+            "<application><activity>",
+            "<meta-data android:name=\"io.flutter.embedding.android.SplashScreenDrawable\" ",
+            "android:resource=\"@drawable/legacy_splash\" />",
+            "</activity></application></manifest>\n",
+        );
+        fs::write(&manifest, deprecated).unwrap();
+
+        let error = preview_splash_plan(root, "#112233", "").unwrap_err();
+
+        assert!(error.contains("deprecated Flutter SplashScreenDrawable metadata"));
+        assert!(error.contains("AndroidManifest.xml was left untouched"));
+        assert_eq!(fs::read_to_string(manifest).unwrap(), deprecated);
+        assert!(!root.join(".sparrow").exists());
+    }
+
+    #[test]
     fn preview_rejects_non_opaque_or_malformed_colors() {
         let project = project();
         let result = preview_splash_plan(project.path(), "#11223344", "#445566");
@@ -805,7 +1551,11 @@ mod tests {
     fn apply_and_revert_restore_the_android_template_byte_for_byte() {
         let project = project();
         let root = project.path();
-        let plan = preview_splash_plan(root, "#112233", "#445566").unwrap();
+        let manifest =
+            fs::read(root.join("android/app/src/main/AndroidManifest.xml")).unwrap();
+        let plan =
+            preview_splash_plan_with_launcher_icon(root, "#112233", "#445566", true)
+                .unwrap();
         let original = plan
             .files
             .iter()
@@ -824,10 +1574,24 @@ mod tests {
             load_splash_settings(root).unwrap().unwrap().dark_background,
             "#445566"
         );
+        assert!(
+            load_splash_settings(root)
+                .unwrap()
+                .unwrap()
+                .use_launcher_icon
+        );
+        assert_eq!(
+            fs::read(root.join("android/app/src/main/AndroidManifest.xml")).unwrap(),
+            manifest
+        );
 
         revert_last_splash(root).unwrap();
 
         assert!(!has_revertible_splash(root));
+        assert_eq!(
+            fs::read(root.join("android/app/src/main/AndroidManifest.xml")).unwrap(),
+            manifest
+        );
         for (relative, bytes) in original {
             match bytes {
                 Some(bytes) => {
@@ -867,6 +1631,159 @@ mod tests {
     }
 
     #[test]
+    fn preview_adds_centered_project_launcher_icon_without_manifest_edits() {
+        let project = project();
+        let root = project.path();
+        let manifest =
+            fs::read(root.join("android/app/src/main/AndroidManifest.xml")).unwrap();
+
+        let plan = preview_splash_plan_with_launcher_icon(root, "#112233", "", true)
+            .unwrap();
+        let drawables = plan
+            .files
+            .iter()
+            .filter(|file| file.relative_path.ends_with("launch_background.xml"))
+            .collect::<Vec<_>>();
+
+        assert_eq!(drawables.len(), 4);
+        for drawable in drawables {
+            let proposed = String::from_utf8_lossy(&drawable.after);
+            assert!(proposed.contains("@color/sparrow_splash_background"));
+            if drawable
+                .relative_path
+                .starts_with("android/app/src/main/res/drawable-v31")
+            {
+                assert!(!proposed.contains(LAUNCHER_ICON_MARKER));
+                assert!(!proposed.contains("@mipmap/ic_launcher"));
+            } else {
+                assert!(proposed.contains(LAUNCHER_ICON_MARKER));
+                assert!(proposed.contains("android:gravity=\"center\""));
+                assert!(
+                    proposed.contains("android:src=\"@mipmap/ic_launcher\"")
+                        || proposed
+                            .contains("android:drawable=\"@mipmap/ic_launcher\"")
+                );
+                if drawable
+                    .relative_path
+                    .starts_with("android/app/src/main/res/drawable-v23")
+                {
+                    assert!(
+                        proposed
+                            .contains("android:drawable=\"@mipmap/ic_launcher\"")
+                    );
+                    assert!(!proposed.contains("<bitmap"));
+                } else {
+                    assert!(proposed.contains("<bitmap"));
+                }
+            }
+        }
+        assert!(plan.details().contains("APIs 21–22 use bitmap resources"));
+        assert!(
+            plan.details()
+                .contains("API 31+ relies on the system launcher icon")
+        );
+        assert!(plan.files.iter().all(|file| {
+            file.relative_path
+                != Path::new("android/app/src/main/AndroidManifest.xml")
+                && !String::from_utf8_lossy(&file.after)
+                    .contains("SplashScreenDrawable")
+        }));
+        assert_eq!(
+            fs::read(root.join("android/app/src/main/AndroidManifest.xml")).unwrap(),
+            manifest
+        );
+        assert!(!root.join(".sparrow").exists());
+    }
+
+    #[test]
+    fn disabling_launcher_icon_removes_only_the_sparrow_managed_layer() {
+        let project = project();
+        let root = project.path();
+        preview_splash_plan_with_launcher_icon(root, "#112233", "", true)
+            .unwrap()
+            .apply()
+            .unwrap();
+
+        let plan = preview_splash_plan(root, "#112233", "").unwrap();
+        for drawable in plan
+            .files
+            .iter()
+            .filter(|file| file.relative_path.ends_with("launch_background.xml"))
+        {
+            let proposed = String::from_utf8_lossy(&drawable.after);
+            assert!(!proposed.contains(LAUNCHER_ICON_MARKER));
+            assert!(proposed.contains("@color/sparrow_splash_background"));
+        }
+        plan.apply().unwrap();
+
+        let repeated = preview_splash_plan(root, "#112233", "").unwrap();
+        assert!(repeated.files.iter().all(|file| {
+            fs::read(root.join(&file.relative_path)).unwrap().as_slice()
+                == file.after.as_slice()
+        }));
+    }
+
+    #[test]
+    fn launcher_icon_apply_refuses_a_manifest_changed_after_preview() {
+        let project = project();
+        let root = project.path();
+        let plan = preview_splash_plan_with_launcher_icon(root, "#112233", "", true)
+            .unwrap();
+        fs::write(
+            root.join("android/app/src/main/AndroidManifest.xml"),
+            "<manifest><application android:icon=\"@mipmap/custom_icon\" /></manifest>\n",
+        )
+        .unwrap();
+
+        let error = plan.apply().unwrap_err();
+
+        assert!(error.contains("manifest changed after preview"));
+        assert!(!root.join(".sparrow/splash/last-backup.json").exists());
+        assert!(
+            !fs::read_to_string(
+                root.join("android/app/src/main/res/drawable/launch_background.xml")
+            )
+            .unwrap()
+            .contains(LAUNCHER_ICON_MARKER)
+        );
+    }
+
+    #[test]
+    fn launcher_icon_option_rejects_nonstandard_manifest_without_writing() {
+        let project = project();
+        let root = project.path();
+        let manifest = root.join("android/app/src/main/AndroidManifest.xml");
+        let customized = "<manifest><application android:icon=\"@mipmap/custom_icon\" /></manifest>\n";
+        fs::write(&manifest, customized).unwrap();
+
+        let error =
+            preview_splash_plan_with_launcher_icon(root, "#112233", "", true)
+                .unwrap_err();
+
+        assert!(error.contains("standard android:icon=\"@mipmap/ic_launcher\""));
+        assert_eq!(fs::read_to_string(manifest).unwrap(), customized);
+        assert!(!root.join(".sparrow").exists());
+    }
+
+    #[test]
+    fn launcher_icon_option_defaults_off_for_older_saved_settings() {
+        let project = project();
+        let root = project.path();
+        let settings_path = root.join(SETTINGS);
+        fs::create_dir_all(settings_path.parent().unwrap()).unwrap();
+        fs::write(
+            &settings_path,
+            r##"{"version":1,"light_background":"#112233","dark_background":""}"##,
+        )
+        .unwrap();
+
+        let settings = load_splash_settings(root).unwrap().unwrap();
+
+        assert!(!settings.use_launcher_icon);
+        assert!(settings.ios_image_path.is_none());
+    }
+
+    #[test]
     fn preview_reports_hand_edited_generated_xml_before_a_later_apply() {
         let project = project();
         let root = project.path();
@@ -887,5 +1804,244 @@ mod tests {
         assert!(details.contains("changed since Sparrow generated it"));
         assert!(details.contains("local customization"));
         assert!(details.contains("#ABCDEF"));
+    }
+
+    #[test]
+    fn preview_generates_centered_ios_launch_images_at_template_scale_sizes() {
+        let project = project();
+        let root = project.path();
+        add_ios_launch_image_set(root);
+        let source_path = write_launch_source(root);
+        let settings_path = root.join(SETTINGS);
+        fs::create_dir_all(settings_path.parent().unwrap()).unwrap();
+        let settings = serde_json::json!({
+            "version": 1,
+            "light_background": "#112233",
+            "dark_background": "",
+            "use_launcher_icon": false,
+            "ios_image_path": source_path,
+        });
+        let settings_bytes = serde_json::to_vec_pretty(&settings).unwrap();
+        fs::write(&settings_path, &settings_bytes).unwrap();
+        let contents_path = root
+            .join("ios/Runner/Assets.xcassets/LaunchImage.imageset/Contents.json");
+        let original_contents = fs::read(&contents_path).unwrap();
+
+        let plan = preview_splash_plan(root, "#112233", "").unwrap();
+
+        for (filename, width, height) in [
+            ("LaunchImage.png", 168, 185),
+            ("LaunchImage@2x.png", 336, 370),
+            ("LaunchImage@3x.png", 504, 555),
+        ] {
+            let relative =
+                Path::new("ios/Runner/Assets.xcassets/LaunchImage.imageset")
+                    .join(filename);
+            let file = plan
+                .files
+                .iter()
+                .find(|file| file.relative_path == relative)
+                .unwrap_or_else(|| panic!("missing planned image {filename}"));
+            let image = image::load_from_memory(&file.after).unwrap().to_rgba8();
+            assert_eq!(image.dimensions(), (width, height));
+            assert_eq!(image.get_pixel(0, 0).0[3], 0);
+            assert_eq!(image.get_pixel(width / 2, height / 2).0, [255, 0, 0, 255]);
+        }
+        let storyboard = plan.files.iter().find(|file| {
+            file.relative_path
+                == Path::new("ios/Runner/Base.lproj/LaunchScreen.storyboard")
+        });
+        let storyboard = String::from_utf8_lossy(&storyboard.unwrap().after);
+        assert!(storyboard.contains("contentMode=\"scaleAspectFit\""));
+        assert!(storyboard.contains(
+            "<!-- Sparrow splash screen: managed iOS image content mode -->"
+        ));
+        assert!(plan.details().contains("will be upscaled"));
+        assert!(!plan.files.iter().any(|file| {
+            file.relative_path
+                .ends_with("LaunchImage.imageset/Contents.json")
+        }));
+        assert_eq!(fs::read(contents_path).unwrap(), original_contents);
+        assert_eq!(fs::read(settings_path).unwrap(), settings_bytes);
+    }
+
+    #[test]
+    fn ios_launch_image_apply_and_revert_restore_every_file_byte_for_byte() {
+        let project = project();
+        let root = project.path();
+        add_ios_launch_image_set(root);
+        let source_path = write_launch_source(root);
+        let storyboard_path =
+            root.join("ios/Runner/Base.lproj/LaunchScreen.storyboard");
+        let original_storyboard = fs::read(&storyboard_path).unwrap();
+        let image_paths = IOS_LAUNCH_IMAGES
+            .map(|(filename, _, _)| Path::new(IOS_LAUNCH_IMAGE_SET).join(filename));
+        let original_images = image_paths
+            .iter()
+            .map(|path| fs::read(root.join(path)).unwrap())
+            .collect::<Vec<_>>();
+
+        preview_splash_plan_with_options(
+            root,
+            "#112233",
+            "",
+            false,
+            Some(&source_path),
+        )
+        .unwrap()
+        .apply()
+        .unwrap();
+        assert!(
+            String::from_utf8_lossy(&fs::read(&storyboard_path).unwrap())
+                .contains("contentMode=\"scaleAspectFit\"")
+        );
+
+        revert_last_splash(root).unwrap();
+
+        assert_eq!(fs::read(&storyboard_path).unwrap(), original_storyboard);
+        for (path, original) in image_paths.iter().zip(original_images) {
+            assert_eq!(fs::read(root.join(path)).unwrap(), original);
+        }
+        assert!(!root.join(SETTINGS).exists());
+    }
+
+    #[test]
+    fn clearing_managed_ios_launch_image_restores_transparent_slots_and_mode() {
+        let project = project();
+        let root = project.path();
+        add_ios_launch_image_set(root);
+        let source_path = write_launch_source(root);
+        preview_splash_plan_with_options(
+            root,
+            "#112233",
+            "",
+            false,
+            Some(&source_path),
+        )
+        .unwrap()
+        .apply()
+        .unwrap();
+
+        let clear =
+            preview_splash_plan_with_options(root, "#112233", "", false, None)
+                .unwrap();
+        let clear_images = clear
+            .files
+            .iter()
+            .filter(|file| {
+                file.relative_path.starts_with(IOS_LAUNCH_IMAGE_SET)
+                    && file
+                        .relative_path
+                        .extension()
+                        .is_some_and(|ext| ext == "png")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(clear_images.len(), IOS_LAUNCH_IMAGES.len());
+        for file in clear_images {
+            let image = image::load_from_memory(&file.after).unwrap().to_rgba8();
+            assert!(image.pixels().all(|pixel| pixel.0[3] == 0));
+        }
+        let storyboard = clear.files.iter().find(|file| {
+            file.relative_path
+                == Path::new("ios/Runner/Base.lproj/LaunchScreen.storyboard")
+        });
+        let storyboard = String::from_utf8_lossy(&storyboard.unwrap().after);
+        assert!(storyboard.contains("contentMode=\"center\""));
+        assert!(!storyboard.contains(IOS_IMAGE_MARKER));
+        clear.apply().unwrap();
+
+        let settings = load_splash_settings(root).unwrap().unwrap();
+        assert!(settings.ios_image_path.is_none());
+        assert!(settings.ios_image_managed);
+
+        let replacement = preview_splash_plan_with_options(
+            root,
+            "#112233",
+            "",
+            false,
+            Some(&source_path),
+        );
+        assert!(replacement.is_ok());
+    }
+
+    #[test]
+    fn ios_launch_image_refuses_custom_existing_assets_without_writing() {
+        let project = project();
+        let root = project.path();
+        add_ios_launch_image_set(root);
+        let source_path = write_launch_source(root);
+        let custom_image_path =
+            root.join(IOS_LAUNCH_IMAGE_SET).join("LaunchImage.png");
+        let mut custom_png = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            2,
+            2,
+            image::Rgba([255, 0, 0, 255]),
+        ))
+        .write_to(&mut custom_png, image::ImageFormat::Png)
+        .unwrap();
+        fs::write(&custom_image_path, custom_png.get_ref()).unwrap();
+        let original = fs::read(&custom_image_path).unwrap();
+
+        let error = preview_splash_plan_with_options(
+            root,
+            "#112233",
+            "",
+            false,
+            Some(&source_path),
+        )
+        .unwrap_err();
+
+        assert!(error.contains("already contains custom artwork"));
+        assert_eq!(fs::read(custom_image_path).unwrap(), original);
+        assert!(!root.join(".sparrow").exists());
+    }
+
+    #[test]
+    fn ios_launch_preview_refuses_a_catalog_changed_before_apply() {
+        let project = project();
+        let root = project.path();
+        add_ios_launch_image_set(root);
+        let source_path = write_launch_source(root);
+        let plan = preview_splash_plan_with_options(
+            root,
+            "#112233",
+            "",
+            false,
+            Some(&source_path),
+        )
+        .unwrap();
+        let catalog_path = root.join(IOS_LAUNCH_IMAGE_SET).join("Contents.json");
+        fs::write(&catalog_path, "{}\n").unwrap();
+
+        let error = plan.apply().unwrap_err();
+
+        assert!(error.contains("catalog changed after preview"));
+        assert!(!root.join(METADATA).exists());
+    }
+
+    #[test]
+    fn ios_launch_preview_refuses_source_changes_before_apply() {
+        let project = project();
+        let root = project.path();
+        add_ios_launch_image_set(root);
+        let source_path = write_launch_source(root);
+        let plan = preview_splash_plan_with_options(
+            root,
+            "#112233",
+            "",
+            false,
+            Some(&source_path),
+        )
+        .unwrap();
+        fs::write(&source_path, b"changed after preview").unwrap();
+
+        let error = plan.apply().unwrap_err();
+
+        assert!(
+            error.contains("could not decode")
+                || error.contains("changed after preview")
+        );
+        assert!(!root.join(METADATA).exists());
     }
 }
