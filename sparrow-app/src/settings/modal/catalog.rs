@@ -225,3 +225,24 @@ pub(super) fn section(page: Page, field: &str) -> &'static str {
         _ => "",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Appearance, owner, section};
+    use crate::config::ui::UIConfig;
+
+    #[test]
+    fn reduce_motion_setting_is_exposed_under_appearance_workbench() {
+        let field_index = UIConfig::FIELDS
+            .iter()
+            .position(|field| *field == "reduce_motion")
+            .expect("reduce_motion should be included in the settings catalog");
+
+        assert_eq!(owner("ui", "reduce-motion"), Appearance);
+        assert_eq!(section(Appearance, "reduce-motion"), "Workbench");
+        assert!(
+            UIConfig::DESCS[field_index]
+                .contains("current animations do not yet consume it")
+        );
+    }
+}

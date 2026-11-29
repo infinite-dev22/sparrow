@@ -61,6 +61,12 @@
 - The earlier isolated launcher-icon drift test failure did not reproduce in five consecutive focused runs: `for attempt in 1 2 3 4 5; do cargo test -p sparrow-app --locked preview_warns_and_shows_diffs_for_hand_edited_generated_files -- --nocapture || exit; done` — 5/5 passed. No source change was indicated; `Icon::Theme` remains the pre-existing warning.
 - Documentation-only update; the focused regression was run five times, while the full suite/build were not rerun. `git diff --check` passed.
 
+### I2 follow-up — reduced-motion settings catalog
+
+- Confirmed the Settings modal generates setting rows from `UIConfig::FIELDS`/`DESCS`; `ui.reduce-motion` is therefore exposed as a boolean under Settings > Appearance > Workbench without a bespoke control.
+- Added `reduce_motion_setting_is_exposed_under_appearance_workbench` to protect its settings owner, section, and storage-only disclosure. This validates catalog wiring, not desktop rendering or persistence.
+- Existing motion behavior and OS-reader wiring remain unchanged; safe performance baselines and target-platform reader checks still gate integration.
+
 ## Cycle A — dropdowns
 
 - Baseline reproduction: added a focused test expecting active option B to select index 1; baseline list selection was `None` and the test failed before the fix.

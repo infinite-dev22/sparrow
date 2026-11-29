@@ -481,3 +481,9 @@
 - Expanded `docs/ui-motion.md` to record delayed editor hover information, the reviewed surfaces without explicit transition/keyframe calls, and the distinction between animation and responsiveness timers (search/file-picker debounces, settings persistence, tooltip delay, service polling, focus handoffs, and startup delays). The opt-in `ui_test_guard` pulse is test instrumentation, not normal UI motion.
 - Repeated the previously failing launcher-icon drift regression five times after the earlier isolated failure: all five passed. The failure remains unreproduced; no launcher code was changed. The only build warning is the pre-existing unused `Icon::Theme` variant.
 - Documentation-only changes; no UI behavior, animation, or baseline claim was changed. The focused regression passed five runs; the full suite/build were not rerun. `git diff --check` passed.
+
+### I2 follow-up — reduced-motion settings catalog
+
+- Verified that the Settings modal builds generic rows from `UIConfig::FIELDS` and `UIConfig::DESCS`; the `ui.reduce-motion` boolean is user-configurable under Settings > Appearance > Workbench and already states that existing animations do not consume it.
+- Added a catalog regression for the preference's generated field entry, page owner, section, and storage-only description. No second control was added, and no UI animation or platform-reader behavior was changed.
+- The regression covers source/catalog wiring only. Desktop visual review and persistence through an actual Settings interaction remain unverified; safe performance baselines still gate motion integration.
