@@ -20,6 +20,14 @@
 - The focused launcher drift regression that previously failed once passed on isolated rerun: `cargo test -p sparrow-app --locked preview_warns_and_shows_diffs_for_hand_edited_generated_files -- --nocapture` — 1 passed. No failure is currently reproducible.
 - No code or startup behavior changed, and no desktop window was launched. G remains blocked until a custom offscreen view renderer or safe virtual display is validated; all timing/visual claims remain `UNVERIFIED`.
 
+## Cycle I0/I2 — motion audit and deterministic engine (partial)
+
+- Static source inventory found startup halo pulsing, background-task progress animation, Flutter running-test rotation, panel-title action reveal, and floating text-field label transitions. Tooltips use a 600 ms show delay but no entrance animation. No UI motion was changed; the inventory and timer distinctions are in `docs/ui-motion.md`.
+- No safe virtual display or deterministic visual harness is available, so resize/typing/scroll/idle-CPU baselines and visual acceptance were not collected. OS Reduce Motion support and platform behavior remain unverified; UI integration is gated on safe baselines.
+- Added `sparrow-motion`, a standard-library-only workspace crate with analytic underdamped/critical/overdamped solutions, caller-injected monotonic clock, `ManualClock`, velocity-preserving retargeting, settle detection, provisional tokens, and a reduced-motion fade profile. It is not wired into app UI.
+- `cargo test -p sparrow-motion --locked` — 8 passed; includes the 0.5 s / 0.7 damping reference coefficients, all damping branches, expected underdamped overshoot, retarget continuity, settling, invalid/backwards time, and reduced-motion selection. `cargo check -p sparrow-motion --locked` passed.
+- `cargo check -p sparrow-app --locked` passed with only the pre-existing unused `Icon::Theme` warning. No desktop app was launched; see `docs/ui-motion.md` for limits and manual follow-up.
+
 ## Cycle A — dropdowns
 
 - Baseline reproduction: added a focused test expecting active option B to select index 1; baseline list selection was `None` and the test failed before the fix.

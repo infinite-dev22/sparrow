@@ -415,3 +415,19 @@
 - Tier 2 offscreen rendering is therefore unavailable in this checkout as-is. The existing Tier 4 socket still has no registered app controls, deterministic clock, or capture implementation; this investigation did not launch Sparrow or touch the real desktop.
 - Re-ran the earlier reported `preview_warns_and_shows_diffs_for_hand_edited_generated_files` regression in isolation: 1 passed. The earlier failure is not reproduced; the pre-existing unused `Icon::Theme` warning remains.
 - Keep G's baseline and visual claims `UNVERIFIED`. Before changing the preloader, either implement and validate a truly offscreen renderer/test harness or provide a safe private virtual display; do not substitute synthetic timings for window-visible or interaction measurements.
+
+## Workstream I — source audit and motion-engine foundation (partial)
+
+### I0 audit
+
+- Searched Floem transition/keyframe/animation APIs and scheduled callbacks. The source inventory in `docs/ui-motion.md` records five current visible effects: startup halo, background-task progress, running-test rotation, panel-title action reveal, and floating text-field label movement. Shared tooltips are delayed 600 ms and dismissed without an entrance/exit transition.
+- Many other scheduled callbacks are focus handoffs, debounces, polling, file watching, or cleanup, not visual effects. The startup 3 s shell timeout, 140 ms success handoff, and 90 ms delayed splash close were recorded separately from readiness measurements.
+- No safe display/harness exists for resize p95, typing/scroll latency, idle CPU, or startup-to-visible baselines. Current UI motion was left unchanged; all visual/performance claims remain `UNVERIFIED`.
+
+### I2 deterministic engine
+
+- Added dependency-free workspace crate `sparrow-motion`. It solves underdamped, critically damped, and overdamped one-dimensional springs analytically, maps response/damping ratio to the mass-1 stiffness/damping coefficients, accepts an injected monotonic clock, and includes deterministic `ManualClock` stepping.
+- Retargeting advances first and preserves position/velocity; the engine settles within configurable position/velocity tolerances and reports when another frame is no longer needed. Provisional `micro` (0.14 s), `standard` (0.28 s), and `emphasized` (0.36 s, ζ=0.9) tokens resolve to a 100 ms opacity/color fade when reduced motion is requested.
+- `cargo test -p sparrow-motion --locked`: 8 passed, 0 failed. Coverage includes the 0.5 s / 0.7 reference values (`k≈157.9`, `c≈17.6`), critical and overdamped no-overshoot behavior, predicted underdamped peak overshoot, retarget continuity, settle/no-more-frames, reduced-motion profiles, and invalid/backwards time. `cargo check -p sparrow-motion --locked` passed.
+- `cargo check -p sparrow-app --locked` passed with only the existing unused `Icon::Theme` warning. No UI dependency or animation integration was added, so no frame-time or behavior claim is made.
+- Remaining I work includes safe measured baselines, OS Reduce Motion detection and app setting, UI token integration, Motion Lab, frame dumps/contact sheets, perf budgets, and visual/platform verification. Token values remain unvalidated starting points; see `docs/ui-motion.md` and `QUESTIONS.md`.

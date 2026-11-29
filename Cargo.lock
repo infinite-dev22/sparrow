@@ -5076,6 +5076,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sparrow-motion"
+version = "0.4.6"
+
+[[package]]
 name = "sparrow-proxy"
 version = "0.4.6"
 dependencies = [

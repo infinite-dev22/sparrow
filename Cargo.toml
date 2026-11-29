@@ -21,7 +21,7 @@ name = "sparrow-proxy"
 path = "sparrow-proxy/src/bin/sparrow-proxy.rs"
 
 [workspace]
-members = ["sparrow-app", "sparrow-proxy", "sparrow-rpc", "sparrow-core"]
+members = ["sparrow-app", "sparrow-proxy", "sparrow-rpc", "sparrow-core", "sparrow-motion"]
 
 [workspace.package]
 version      = "0.4.6"
