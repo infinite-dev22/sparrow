@@ -14,6 +14,12 @@
 - Focused protocol suite: `cargo test -p sparrow-app --locked --features ui-automation ui_automation::tests -- --nocapture` — 5 passed. Full feature-enabled suite: `cargo test -p sparrow-app --locked --features ui-automation -- --quiet` — 578 passed, 0 failed, 17 ignored; all 9 doctests ignored. Feature-enabled/default app checks and the root `sparrow` check with the dependency feature passed. Only the pre-existing unused `Icon::Theme` warning remains.
 - No app window, screen capture, startup metric, or interaction baseline was produced. Tier 4 remains incomplete and G is still blocked on a safe, usable harness or virtual display; see `docs/ui-automation.md` and `QUESTIONS.md`.
 
+### G1 follow-up — pinned Floem rendering support
+
+- The pinned Floem workspace has no `test` crate. Its tiny-skia backend imports `softbuffer::Context` and `Surface`; `src/window_handle.rs` captures through the ordinary window paint lifecycle. No supported offscreen Floem view-to-PNG path was found, so Tier 2 cannot currently provide G frames or a substitute startup baseline.
+- The focused launcher drift regression that previously failed once passed on isolated rerun: `cargo test -p sparrow-app --locked preview_warns_and_shows_diffs_for_hand_edited_generated_files -- --nocapture` — 1 passed. No failure is currently reproducible.
+- No code or startup behavior changed, and no desktop window was launched. G remains blocked until a custom offscreen view renderer or safe virtual display is validated; all timing/visual claims remain `UNVERIFIED`.
+
 ## Cycle A — dropdowns
 
 - Baseline reproduction: added a focused test expecting active option B to select index 1; baseline list selection was `None` and the test failed before the fix.

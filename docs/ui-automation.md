@@ -29,6 +29,7 @@ The current protocol accepts these operations:
 - `click`, `hover`, and `type` dispatch only to views with a registered automation action. No application controls are registered yet.
 - `advance_clock` and `capture_png` require a registered handler; Sparrow does not currently register either, so these operations return an explicit error. No screenshot is written by the current implementation.
 - This is a Tier 4 transport and registry foundation, **not yet a usable scenario harness**. It cannot provide G-workstream frame captures or startup/interaction measurements. No real desktop or display server should be used as a substitute for the missing safe test tiers.
+- The pinned Floem checkout has no `test` workspace member or supported offscreen view-to-PNG entry point. Its tiny-skia backend uses softbuffer surfaces, and Floem's inspector capture follows the normal window paint lifecycle. Tier 2 therefore remains unavailable without a separately validated offscreen renderer; the socket foundation does not change that limitation.
 
 Protocol-only regression tests, which do not start Sparrow or create a window, can be run with:
 
