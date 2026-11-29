@@ -4993,6 +4993,7 @@ dependencies = [
  "floem",
  "fs_extra",
  "futures-lite",
+ "futures-util",
  "globset",
  "im",
  "image",

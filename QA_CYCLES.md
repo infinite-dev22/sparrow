@@ -37,6 +37,11 @@
 - Mapping test passed for all three states and an unknown integer. The explicitly ignored live portal test was run manually and passed, reporting `NoPreference`; the host `gdbus` read returned `(<<uint32 0>>,)`. macOS/Windows readers and portal change subscription remain unimplemented.
 - Full locked app suite: `cargo test -p sparrow-app --locked -- --quiet --test-threads=1` — 575 passed, 0 failed, 18 ignored; 9 doctests ignored. The initial default-parallel run timed out at six minutes during existing launcher-icon tests; the serial rerun completed in 322 seconds. `cargo check -p sparrow-app --locked` and `cargo test -p sparrow-motion --locked` passed; targeted `rustfmt --check` and `git diff --check` passed. The app check reports the pre-existing unused `Icon::Theme` warning.
 
+### I2 follow-up — opt-in Linux portal change watcher
+
+- Added `watch_system_motion_preference_changes`, using the pinned `ashpd 0.11` filtered `SettingChanged` stream for `org.freedesktop.appearance/reduced-motion`. It subscribes before the initial read, reports that value, then forwards each update; dropping the future stops listening. It is not called from startup and does not update `MotionSettings` or UI animations.
+- Focused mapping coverage verifies `1` → `Reduce`, `0` → `NoPreference`, and a stream read/type error → `Unavailable`. `cargo test -p sparrow-app system_motion::tests -- --nocapture` passed (2 passed, 1 ignored); a live portal setting change was not triggered, so event delivery against the host remains unverified.
+
 ## Cycle A — dropdowns
 
 - Baseline reproduction: added a focused test expecting active option B to select index 1; baseline list selection was `None` and the test failed before the fix.
