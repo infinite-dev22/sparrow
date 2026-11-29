@@ -493,3 +493,9 @@
 - Added `MotionPhase::{Enter, Exit}` to the UI-independent token model. `profile()` remains backward-compatible and returns the entry profile; `profile_for(Exit, ...)` uses a provisional 0.7 response/duration scale, including a 70 ms reduced-motion fade.
 - Added deterministic tests for faster exit profiles across all tokens and reduced-motion fade timing. A repository search confirmed no application code consumes these profiles, so no UI motion changed.
 - This is an unvalidated starting point rather than a tuned animation claim; visual review and performance budgets remain gated on a safe baseline.
+
+### I2 follow-up — entry token contracts
+
+- Added regression coverage for the documented entry token values (`micro`: 0.14 s/critical; `standard`: 0.28 s/critical; `emphasized`: 0.36 s/0.9 damping ratio).
+- Recorded the intended usage rationale: short, critically damped feedback for frequent hover/press/focus; critical transitions for menus/popovers; and a very small overshoot only for lower-frequency dialog/panel changes.
+- The earlier 0.5 s / 0.7 Apple coefficient reference test was already present. No profile is wired into application UI, and all timing/overshoot choices remain provisional until safe visual and performance baselines are available.

@@ -72,6 +72,12 @@
 - Added explicit `MotionPhase::{Enter, Exit}` profiles. Existing `MotionToken::profile` remains entry-compatible; exit spring response and reduced-motion fade duration are provisionally 70% of entry values, with damping and settled targets unchanged.
 - Added tests covering all three tokens and the reduced-fade duration. Profiles remain unconsumed by the UI; no active animation behavior or baseline claim changed.
 
+### I2 follow-up — entry token contracts
+
+- Added `entry_token_profiles_keep_their_documented_values` to assert the provisional `micro` (0.14 s, critical), `standard` (0.28 s, critical), and `emphasized` (0.36 s, damping ratio 0.9) profiles.
+- Documented their intended frequency/surface rationale: short critical feedback for hover/press/focus, critical menu/popover motion, and a slight-overshoot emphasized profile for dialogs or panel changes. These profiles remain unconsumed pending safe baselines and visual tuning.
+- Verification: `cargo test -p sparrow-motion --locked` — 11 passed, 0 failed; `cargo check -p sparrow-motion --locked`, `rustfmt --edition 2024 --check sparrow-motion/src/lib.rs`, and `git diff --check` passed. The full app suite and GUI/manual checks were not run for this engine-only increment.
+
 ## Cycle A — dropdowns
 
 - Baseline reproduction: added a focused test expecting active option B to select index 1; baseline list selection was `None` and the test failed before the fix.

@@ -544,6 +544,23 @@ mod tests {
     }
 
     #[test]
+    fn entry_token_profiles_keep_their_documented_values() {
+        let settings = MotionSettings::default();
+        for (token, response_seconds, damping_ratio) in [
+            (MotionToken::Micro, 0.14, 1.0),
+            (MotionToken::Standard, 0.28, 1.0),
+            (MotionToken::Emphasized, 0.36, 0.9),
+        ] {
+            let MotionProfile::Spring(profile) = token.profile(settings) else {
+                panic!("normal motion should use a spring");
+            };
+
+            assert_eq!(profile.response_seconds(), response_seconds);
+            assert_eq!(profile.damping_ratio(), damping_ratio);
+        }
+    }
+
+    #[test]
     fn exit_profiles_are_faster_than_enter_profiles() {
         let settings = MotionSettings::default();
         for token in [

@@ -44,7 +44,7 @@ Sources: [XDG Desktop Portal Settings](https://flatpak.github.io/xdg-desktop-por
 
 ## Engine checkpoint
 
-`sparrow-motion` is a standard-library-only workspace crate. It provides an analytic one-dimensional damped spring with the master prompt's mass-1 stiffness/damping equations, a caller-injected monotonic clock, a deterministic `ManualClock`, velocity-preserving retargeting, and settle detection. Its provisional tokens are `micro` (0.14 s, critical), `standard` (0.28 s, critical), and `emphasized` (0.36 s, damping ratio 0.9); the last permits only a very small overshoot. Reduced-motion profiles resolve to a 100 ms opacity/color fade and contain no spatial spring.
+`sparrow-motion` is a standard-library-only workspace crate. It provides an analytic one-dimensional damped spring with the master prompt's mass-1 stiffness/damping equations, a caller-injected monotonic clock, a deterministic `ManualClock`, velocity-preserving retargeting, and settle detection. Its provisional entry tokens are `micro` (0.14 s, critical) for brief hover/press/focus feedback, `standard` (0.28 s, critical) for menus and popovers, and `emphasized` (0.36 s, damping ratio 0.9) for dialogs or panel changes, where the damping allows only a very small overshoot. This reserves spatial motion for purposeful, lower-frequency transitions while favoring a no-overshoot response for common feedback. Reduced-motion profiles resolve to a 100 ms opacity/color fade and contain no spatial spring.
 
 Token profiles now distinguish `Enter` and `Exit`. Entry keeps the original response values; exit uses 70% of the response (and a 70 ms reduced-motion fade instead of 100 ms) as a provisional faster-dismissal default. This is profile data only: no current UI animation consumes it, and the ratio has not been visually tuned or performance-validated.
 
@@ -52,7 +52,7 @@ These token values are initial engineering defaults, not user-tested tuning. The
 
 ### Engine verification
 
-- `cargo test -p sparrow-motion --locked`: 8 passed, 0 failed; doctests: 0.
+- `cargo test -p sparrow-motion --locked`: 11 passed, 0 failed; doctests: 0. This includes the entry-token value contract and exit-profile checks.
 - `cargo check -p sparrow-motion --locked`: passed.
 - `cargo test -p sparrow-app --locked -- --quiet --test-threads=1`: 575 passed, 0 failed, 18 ignored; doctests: 9 ignored. A default-parallel attempt hit the six-minute command timeout while existing launcher-icon tests were still running; the serial rerun passed.
 - `cargo check -p sparrow-app --locked`: passed with the pre-existing unused `Icon::Theme` warning.
