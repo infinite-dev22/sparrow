@@ -5006,6 +5006,8 @@ dependencies = [
  "lsp-types",
  "notify",
  "nucleo",
+ "objc2 0.6.3",
+ "objc2-app-kit 0.3.2",
  "once_cell",
  "open",
  "parking_lot",

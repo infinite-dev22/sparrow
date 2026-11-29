@@ -36,7 +36,47 @@ pub async fn watch_system_motion_preference_changes(
     Ok(())
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "windows")]
+pub async fn read_system_motion_preference() -> SystemMotionPreference {
+    let enabled = std::thread::Builder::new()
+        .spawn(|| {
+            use windows::Win32::System::WinRT::{
+                RO_INIT_MULTITHREADED, RoInitialize,
+            };
+
+            unsafe { RoInitialize(RO_INIT_MULTITHREADED).ok()? };
+
+            struct Apartment;
+
+            impl Drop for Apartment {
+                fn drop(&mut self) {
+                    unsafe { windows::Win32::System::WinRT::RoUninitialize() };
+                }
+            }
+
+            let _apartment = Apartment;
+            let settings = windows::UI::ViewManagement::UISettings::new().ok()?;
+            settings.AnimationsEnabled().ok()
+        })
+        .ok()
+        .and_then(|worker| worker.join().ok())
+        .flatten();
+
+    preference_from_windows_animations_enabled(enabled)
+}
+
+#[cfg(target_os = "macos")]
+pub async fn read_system_motion_preference() -> SystemMotionPreference {
+    let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
+    // This documented selector is available before the release deployment target (macOS 11.0).
+    let should_reduce_motion: bool = unsafe {
+        objc2::msg_send![&*workspace, accessibilityDisplayShouldReduceMotion]
+    };
+
+    preference_from_macos_reduce_motion(should_reduce_motion)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 pub async fn read_system_motion_preference() -> SystemMotionPreference {
     SystemMotionPreference::Unavailable
 }
@@ -63,6 +103,28 @@ fn preference_from_portal_value(value: Option<u32>) -> SystemMotionPreference {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn preference_from_windows_animations_enabled(
+    enabled: Option<bool>,
+) -> SystemMotionPreference {
+    match enabled {
+        Some(false) => SystemMotionPreference::Reduce,
+        Some(true) => SystemMotionPreference::NoPreference,
+        None => SystemMotionPreference::Unavailable,
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn preference_from_macos_reduce_motion(
+    should_reduce_motion: bool,
+) -> SystemMotionPreference {
+    if should_reduce_motion {
+        SystemMotionPreference::Reduce
+    } else {
+        SystemMotionPreference::NoPreference
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,6 +146,34 @@ mod tests {
         assert_eq!(
             preference_from_portal_value(None),
             SystemMotionPreference::Unavailable
+        );
+    }
+
+    #[test]
+    fn windows_animation_setting_maps_to_explicit_system_states() {
+        assert_eq!(
+            preference_from_windows_animations_enabled(Some(false)),
+            SystemMotionPreference::Reduce
+        );
+        assert_eq!(
+            preference_from_windows_animations_enabled(Some(true)),
+            SystemMotionPreference::NoPreference
+        );
+        assert_eq!(
+            preference_from_windows_animations_enabled(None),
+            SystemMotionPreference::Unavailable
+        );
+    }
+
+    #[test]
+    fn macos_reduce_motion_setting_maps_to_explicit_system_states() {
+        assert_eq!(
+            preference_from_macos_reduce_motion(true),
+            SystemMotionPreference::Reduce
+        );
+        assert_eq!(
+            preference_from_macos_reduce_motion(false),
+            SystemMotionPreference::NoPreference
         );
     }
 
@@ -118,5 +208,25 @@ mod tests {
             futures_lite::future::block_on(read_system_motion_preference());
         assert_ne!(preference, SystemMotionPreference::Unavailable);
         println!("Linux portal reduced-motion preference: {preference:?}");
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore = "requires Windows; compare output with Accessibility > Visual effects > Animation effects"]
+    fn reads_windows_animation_preference() {
+        let preference =
+            futures_lite::future::block_on(read_system_motion_preference());
+        assert_ne!(preference, SystemMotionPreference::Unavailable);
+        println!("Windows UISettings animation preference: {preference:?}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires macOS; compare with System Settings > Accessibility > Display > Reduce motion"]
+    fn reads_macos_reduce_motion_preference() {
+        let preference =
+            futures_lite::future::block_on(read_system_motion_preference());
+        assert_ne!(preference, SystemMotionPreference::Unavailable);
+        println!("macOS NSWorkspace reduce-motion preference: {preference:?}");
     }
 }

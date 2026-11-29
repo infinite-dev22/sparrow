@@ -81,11 +81,13 @@ ashpd = { version = "0.11.0", default-features = false, features = ["async-std"]
 futures-util = "0.3"
 
 [target.'cfg(windows)'.dependencies]
-windows = "0.62.2"
+windows = { version = "0.62.2", features = ["UI_ViewManagement", "Win32_System_WinRT"] }
 
 [target.'cfg(target_os="macos")'.dependencies]
 fs_extra = "1.2.0"
 dmg      = "0.1.1"
+objc2 = "0.6.3"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSWorkspace"] }
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 workspace = true
