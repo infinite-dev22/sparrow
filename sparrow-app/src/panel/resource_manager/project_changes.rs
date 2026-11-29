@@ -399,7 +399,10 @@ fn validate_relative_path(relative: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn safe_project_path(root: &Path, relative: &Path) -> Result<PathBuf, String> {
+pub(super) fn safe_project_path(
+    root: &Path,
+    relative: &Path,
+) -> Result<PathBuf, String> {
     validate_relative_path(relative)?;
     let target = root.join(relative);
     let mut current = root.to_path_buf();
@@ -434,7 +437,9 @@ fn safe_project_path(root: &Path, relative: &Path) -> Result<PathBuf, String> {
     Ok(target)
 }
 
-fn read_regular_file_or_missing(path: &Path) -> Result<Option<Vec<u8>>, String> {
+pub(super) fn read_regular_file_or_missing(
+    path: &Path,
+) -> Result<Option<Vec<u8>>, String> {
     match fs::symlink_metadata(path) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
             Err(format!("{} is not a regular file.", path.display()))

@@ -2,7 +2,9 @@
 
 use super::{Inventory, Kind, Resource, scan};
 use crate::panel::kind::PanelKind;
-use crate::widgets::{TextField, dropdown_with_label, m3_from_config, sparrow_scroll};
+use crate::widgets::{
+    TextField, dropdown_with_label, m3_from_config, sparrow_scroll,
+};
 use crate::{
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
@@ -25,12 +27,14 @@ mod categories;
 mod import_form;
 mod launcher_icon_form;
 mod rename_form;
+mod splash_form;
 mod thumbnail;
 
 use categories::resource_categories;
 use import_form::ImportForm;
 use launcher_icon_form::AndroidIconForm;
 use rename_form::RenameForm;
+use splash_form::SplashForm;
 use thumbnail::resource_thumbnail;
 
 pub fn panel(window: Rc<WindowTabData>) -> impl View {
@@ -53,6 +57,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     let rename_form = RenameForm::new();
     let import = ImportForm::new();
     let android_icons = AndroidIconForm::new();
+    let splash = SplashForm::new();
     let alive = Rc::new(std::cell::Cell::new(true));
     let live = alive.clone();
     let scope = Scope::current();
@@ -139,6 +144,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     let reference = window.clone();
     let import_root = root.clone();
     let icon_root = Rc::new(root.clone());
+    let splash_root = Rc::new(root.clone());
     stack((
         crate::panel::chrome::header(
             window.clone(),
@@ -157,6 +163,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
             )
             .ide_popout_menu(move || {
                 let action_icon_root = icon_root.clone();
+                let action_splash_root = splash_root.clone();
                 Menu::new("")
                     .entry(MenuItem::new("Import Flutter asset…").action(
                         move || {
@@ -176,6 +183,9 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         move || {
                             android_icons.show(action_icon_root.as_ref().clone())
                         },
+                    ))
+                    .entry(MenuItem::new("Generate splash background…").action(
+                        move || splash.show(action_splash_root.as_ref().clone()),
                     ))
                     .entry(MenuItem::new("New color value…").action(move || {
                         import.show(Some(Kind::Color), "#FFFFFFFF", "accent");
@@ -546,7 +556,8 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
         }),
         rename_form.view(window.clone(), selected, refresh, scope),
         import.view(window.clone(), import_root, module, refresh, scope),
-        android_icons.view(window, root, refresh, scope),
+        android_icons.view(window.clone(), root.clone(), refresh, scope),
+        splash.view(window, root, refresh, scope),
     ))
     .on_cleanup(move || alive.set(false))
     .style(|s| s.absolute().size_full().flex_col().font_size(13.0))

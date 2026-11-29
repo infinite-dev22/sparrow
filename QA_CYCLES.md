@@ -103,7 +103,7 @@
 - Added `project_changes.rs` as a configurable shared transaction for project-relative snapshots, stale-plan checks, backups, atomic apply/rollback, generated-file checksum verification, and revert; launcher icon apply/revert now use it while keeping version-1–4 metadata readable.
 - Shared-engine regression coverage includes configurable metadata/backup paths, existing and newly created files, stale snapshots, duplicate paths, partial-apply rollback without overwriting an external change, and refusal to revert a user-edited generated file.
 - `cargo test -p sparrow-app --locked panel::resource_manager:: -- --quiet`: 53 passed, 0 failed. Full app suite: 544 passed, 0 failed, 17 ignored; 9 doctests ignored. One pre-existing `Icon::Theme` dead-code warning remains.
-- This checkpoint completes the shared-engine foundation only, not all of H1: pre-overwrite drift warnings and diffs for previously generated files are still required for both tools. The splash writer, creator UI, previews, config persistence, platform offers, and Android/iOS/Web builds remain unimplemented; manual native and browser launch checks are outstanding.
+- At this checkpoint, pre-overwrite drift warnings and diffs were still required for both tools. Cycle H2 below completed them for launcher icons and splash preview; the splash generator itself is introduced in Cycle H3.
 
 ## Cycle H2 — generated-file drift previews
 
@@ -111,4 +111,27 @@
 - Shared transaction tests: `cargo test -p sparrow-app --locked panel::resource_manager::project_changes::tests -- --nocapture` — 6 passed. They cover active-record drift reporting, deleted binary outputs, and confirm reverted records are ignored.
 - Launcher icon tests: `cargo test -p sparrow-app --locked panel::resource_manager::launcher_icons::tests:: -- --nocapture` — 27 passed, including compatibility with launcher metadata versions 1–4.
 - Full app suite: `cargo test -p sparrow-app --locked -- --quiet` — 547 passed, 0 failed, 17 ignored; 9 doctests ignored. `cargo check -p sparrow-app --locked`, targeted Rust formatting, and `git diff --check` passed; the existing unused `Icon::Theme` warning remains.
-- Text diff output is bounded and shown before Apply; binary outputs report old/current/proposed SHA-256 values and byte sizes. No GUI review was possible, and splash generation has not yet been implemented, so this is not end-to-end verification for that future tool.
+- Text diff output is bounded and shown before Apply; binary outputs report old/current/proposed SHA-256 values and byte sizes. No GUI review was possible; Cycle H3 adds splash preview integration.
+
+## Cycle H3 — Android solid splash backgrounds (partial)
+
+- The new Resource Manager action previews exact proposed output for the verified default Android template, then applies through `project_changes.rs` with stale-plan protection, retained backups, checksum-guarded revert, and shared generated-file drift reporting.
+- Scope is deliberately limited to legacy `drawable`/`drawable-v21` backgrounds and light/night API-31 `windowSplashScreenBackground` styles. Light and optional dark opaque hex colors are supported; blank dark reuses light. Android 12+ retains the existing launcher icon; compile SDK 31+ is disclosed. iOS, Web, desktop, image/layout creator, flavor support, and rendered previews remain unsupported.
+- Focused command: `cargo test -p sparrow-app --locked panel::resource_manager::splash_screens::tests -- --nocapture` — 6 passed. Coverage verifies read-only preview, invalid-color and invalid-settings rejection, optional-dark fallback, idempotent output, byte-exact apply/revert, and edited-generated-file drift preview.
+- Full `cargo test -p sparrow-app --locked -- --quiet`: 553 passed, 0 failed, 17 ignored; 9 doctests ignored. `cargo check -p sparrow-app --locked`, targeted Rust formatting, and `git diff --check` passed; the pre-existing `Icon::Theme` dead-code warning remains.
+- This Linux run did not perform a desktop GUI check, Android build, or on-device cold start; follow `docs/android-splash-backgrounds.md` for manual validation.
+
+## Cycle H4 — iOS launch background (partial)
+
+- Regression `preview_includes_verified_ios_launch_storyboard_background` failed before the change because the plan omitted `LaunchScreen.storyboard`; it now verifies the generated sRGB color, Sparrow marker, and preservation of the centered `LaunchImage` view.
+- `cargo test -p sparrow-app --locked panel::resource_manager::splash_screens::tests -- --nocapture` — 9 passed. Coverage also confirms unmarked custom storyboard colors are refused, projects without `ios/` remain supported, and apply/revert restores every planned file byte-for-byte.
+- Full `cargo test -p sparrow-app --locked -- --quiet` — 556 passed, 0 failed, 17 ignored; 9 doctests ignored. The previously reported launcher drift regression passes independently; `cargo check`, targeted formatting, and `git diff --check` pass with one pre-existing unused `Icon::Theme` warning.
+- iOS support is static and limited to the standard launch storyboard using the light color in every appearance. Web is deferred because Flutter's current docs do not document a first-frame removal hook; the commonly cited event is undocumented.
+- No GUI, Android/iOS build, or device acceptance was performed on this Linux host. See `docs/android-splash-backgrounds.md` for the manual matrix and remaining scope.
+
+## Cycle H5 — platform target disclosure
+
+- Added read-only folder detection for Android, iOS, Web, Windows, macOS, and Linux to the reviewed splash plan. The preview explicitly limits support to the verified default Android template and standard iOS launch storyboard; Web/desktop and flavor/scheme-specific output remain unsupported.
+- A project without an Android folder now receives an actionable refusal that includes the detected-folder summary and states that missing platforms are not auto-added. Folder presence is explicitly not treated as platform validation.
+- Regression coverage: the detected/unsupported-folder test failed before implementation and passes afterward; the missing-Android error test also passes. Focused splash tests: 11 passed.
+- GUI review, native builds, and devices were not available; manually verify the project-specific checklist using `docs/android-splash-backgrounds.md`.

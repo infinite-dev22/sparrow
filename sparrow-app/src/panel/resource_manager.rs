@@ -5,6 +5,7 @@ use std::{
 };
 mod launcher_icons;
 mod project_changes;
+mod splash_screens;
 mod view;
 
 pub use view::panel;
