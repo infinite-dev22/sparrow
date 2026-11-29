@@ -317,3 +317,18 @@
 - The splash preview now reports presence/absence for Android, iOS, Web, Windows, macOS, and Linux folders. It distinguishes folder detection from target validation and states that only the verified default Android template and standard iOS storyboard are supported; Web/desktop outputs and flavor/scheme-specific generation remain unsupported.
 - Missing Android is rejected with a target-aware explanation; no platform is created or modified by detection. Added regressions for target reporting and missing-Android errors; the target-report regression failed before the implementation.
 - Focused `splash_screens::tests`: 11 passed. `cargo check`, the full app suite, and final formatting/diff checks are pending. Manual GUI/native/device verification remains unavailable on this Linux host.
+
+## Cycle H6 — app-code hand-off guidance
+
+### Audit and plan
+
+- The splash form exposes light/dark colors, a reviewed generated-file plan, apply/revert, and a general limitations notice. It does not show how to match the first Flutter frame or explain the app-code requirement for holding a native splash longer.
+- Existing Sparrow copy actions use Floem's `SystemClipboard`; Android Developers documents `installSplashScreen()` before `super.onCreate` and `setKeepOnScreenCondition` for retaining the Android splash. This feature will only copy snippets; it will not change user Dart/native files.
+- Add a valid-color Dart `Scaffold.backgroundColor` line and an explicitly illustrative AndroidX readiness snippet, test the formatter/validation, and update the splash manual checklist and hand-off records. Do not promise that the placeholder is directly runnable or that Sparrow offers an app-code apply flow.
+
+### Implementation and verification
+
+- The form now previews/copies a Dart `Color` property from the current light value and disables copying for malformed values. It also copies a Kotlin AndroidX lifecycle example whose `isAppReady` predicate and dependency/import require project-specific setup; status messages reinforce that no files changed.
+- `docs/android-splash-backgrounds.md` documents the color-flash rationale, readiness guidance, official Android reference, and manual copy/no-write checks. `BUGS.md`, `DECISIONS.md`, `QUESTIONS.md`, and `QA_CYCLES.md` record the partial scope and remaining manual verification.
+- Focused `cargo test -p sparrow-app --locked panel::resource_manager::view::splash_form::tests -- --nocapture`: 3 passed. `rustfmt --edition 2024` completed; one pre-existing unused `Icon::Theme` warning remains.
+- Desktop clipboard interaction, visual layout, a Flutter app integration/build, and native platform behavior were not run.

@@ -15,9 +15,32 @@ use floem::{
         RwSignal, Scope, SignalGet, SignalUpdate, SignalWith, create_effect,
         create_rw_signal,
     },
-    views::{Decorators, label, stack},
+    views::{
+        Decorators,
+        editor::{core::register::Clipboard, text::SystemClipboard},
+        label, stack,
+    },
 };
 use std::{path::PathBuf, rc::Rc};
+
+const ANDROIDX_KEEP_ON_SCREEN_SNIPPET: &str = concat!(
+    "// Inside Activity.onCreate; call installSplashScreen before super.onCreate\n",
+    "val splashScreen = installSplashScreen()\n",
+    "super.onCreate(savedInstanceState)\n",
+    "splashScreen.setKeepOnScreenCondition { !isAppReady } // Replace isAppReady with real startup state",
+);
+
+fn dart_background_snippet(background: &str) -> Option<String> {
+    let rgb = background.trim().strip_prefix('#')?;
+    if rgb.len() != 6 || !rgb.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+
+    Some(format!(
+        "backgroundColor: const Color(0xFF{}),",
+        rgb.to_ascii_uppercase()
+    ))
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct SplashForm {
@@ -212,6 +235,37 @@ impl SplashForm {
             std::thread::spawn(move || send(revert_last_splash(&root)));
         });
 
+        let copy_background = crate::widgets::compact_button(
+            || "Copy Dart color line",
+            crate::widgets::ButtonKind::Outlined,
+            config,
+        )
+        .disabled(move || dart_background_snippet(&light_background.get()).is_none())
+        .on_click_stop(move |_| {
+            if let Some(snippet) =
+                dart_background_snippet(&light_background.get_untracked())
+            {
+                SystemClipboard::new().put_string(&snippet);
+                message.set(
+                    "Copied a Dart Scaffold background property; no project files changed."
+                        .into(),
+                );
+            }
+        });
+
+        let copy_androidx = crate::widgets::compact_button(
+            || "Copy AndroidX example",
+            crate::widgets::ButtonKind::Outlined,
+            config,
+        )
+        .on_click_stop(move |_| {
+            SystemClipboard::new().put_string(ANDROIDX_KEEP_ON_SCREEN_SNIPPET);
+            message.set(
+                "Copied an illustrative AndroidX example; add its dependency and replace the readiness placeholder. No project files changed."
+                    .into(),
+            );
+        });
+
         stack((
             label(|| "Flutter splash backgrounds")
                 .style(|style| style.font_bold()),
@@ -219,6 +273,26 @@ impl SplashForm {
                 "Requires the verified Android template; also sets the light background for a standard iOS LaunchScreen when present. iOS-only projects, iOS dark colors, Web, desktop, artwork, and flavor/scheme-specific outputs are not supported yet. Preview lists detected platform folders."
             })
             .style(|style| style.text_ellipsis()),
+            label(|| "App hand-off examples (copy only; Sparrow does not edit app code)")
+                .style(|style| style.font_bold()),
+            stack((
+                label(move || {
+                    dart_background_snippet(&light_background.get()).unwrap_or_else(|| {
+                        "Enter a valid light color to preview the Dart property.".into()
+                    })
+                })
+                .style(|style| style.flex_grow(1.0_f32).text_ellipsis()),
+                copy_background,
+            ))
+            .style(|style| style.width_full().items_center().gap(8.0)),
+            stack((
+                label(|| {
+                    "AndroidX example: keep the splash only while real startup work remains."
+                })
+                .style(|style| style.flex_grow(1.0_f32).text_ellipsis()),
+                copy_androidx,
+            ))
+            .style(|style| style.width_full().items_center().gap(8.0)),
             stack((
                 label(|| "Light #RRGGBB")
                     .style(|style| style.width(130.0).items_center()),
@@ -281,5 +355,39 @@ impl SplashForm {
                 .z_index(70)
                 .apply_if(!open.get(), |style| style.hide())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ANDROIDX_KEEP_ON_SCREEN_SNIPPET, dart_background_snippet};
+
+    #[test]
+    fn dart_background_snippet_uses_current_valid_light_color() {
+        assert_eq!(
+            dart_background_snippet(" #a1B2c3 ").as_deref(),
+            Some("backgroundColor: const Color(0xFFA1B2C3),")
+        );
+    }
+
+    #[test]
+    fn dart_background_snippet_rejects_invalid_colors() {
+        for color in ["", "#12345", "#1234567", "#GG2233", "123456"] {
+            assert!(dart_background_snippet(color).is_none(), "{color}");
+        }
+    }
+
+    #[test]
+    fn androidx_snippet_uses_documented_lifecycle_hook_and_calls_out_placeholder() {
+        assert!(ANDROIDX_KEEP_ON_SCREEN_SNIPPET.contains("installSplashScreen()"));
+        assert!(
+            ANDROIDX_KEEP_ON_SCREEN_SNIPPET
+                .contains("super.onCreate(savedInstanceState)")
+        );
+        assert!(
+            ANDROIDX_KEEP_ON_SCREEN_SNIPPET
+                .contains("setKeepOnScreenCondition { !isAppReady }")
+        );
+        assert!(ANDROIDX_KEEP_ON_SCREEN_SNIPPET.contains("Replace isAppReady"));
     }
 }

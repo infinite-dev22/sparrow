@@ -135,3 +135,10 @@
 - A project without an Android folder now receives an actionable refusal that includes the detected-folder summary and states that missing platforms are not auto-added. Folder presence is explicitly not treated as platform validation.
 - Regression coverage: the detected/unsupported-folder test failed before implementation and passes afterward; the missing-Android error test also passes. Focused splash tests: 11 passed.
 - GUI review, native builds, and devices were not available; manually verify the project-specific checklist using `docs/android-splash-backgrounds.md`.
+
+## Cycle H6 — app-code hand-off guidance
+
+- Added a copyable Dart `Scaffold.backgroundColor` property generated from the current valid opaque light color; invalid values disable the copy action. Added an illustrative AndroidX `installSplashScreen` / `setKeepOnScreenCondition` Kotlin example with a readiness placeholder.
+- UI and docs explicitly state these are copy-only hand-off examples: Sparrow edits no Dart/native app code, the AndroidX dependency/import and Activity integration are project-specific, and the splash should wait for meaningful work rather than an arbitrary timer. The Android reference was verified against the current Android Developers splash-screen documentation.
+- Focused form tests: 3 passed, covering color formatting, invalid-color rejection, and the AndroidX lifecycle hook. `rustfmt --edition 2024` completed; the existing unused `Icon::Theme` warning remains.
+- Clipboard/UI behavior, actual app integration, and native builds were not exercised; follow the H6 manual check in `docs/android-splash-backgrounds.md`.
