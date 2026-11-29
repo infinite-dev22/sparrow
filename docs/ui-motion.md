@@ -19,20 +19,34 @@ The source search found many other scheduled callbacks, primarily for focus afte
 
 ## Baseline and limits
 
-No panel-resize frame time, editor typing/scroll latency, idle CPU, or startup-to-visible/workbench-ready baseline was collected. The host lacks Xvfb/xdotool and safe virtual-display alternatives; the user explicitly forbids interacting with or capturing the real desktop. Thus no UI animation was changed, and all performance, visual-quality, and platform Reduce Motion claims remain **UNVERIFIED**. See `QUESTIONS.md` for the required safe-baseline and OS-setting checks.
+No panel-resize frame time, editor typing/scroll latency, idle CPU, or startup-to-visible/workbench-ready baseline was collected. The host lacks Xvfb/xdotool and safe virtual-display alternatives; the user explicitly forbids interacting with or capturing the real desktop. Thus no UI animation was changed; performance, visual-quality, and runtime reader-integration claims remain **UNVERIFIED**. The Linux reader API/current portal value are audited below, while macOS and Windows runtime checks remain outstanding. See `QUESTIONS.md` for follow-up.
+
+## System Reduce Motion reader audit
+
+- **Linux:** the XDG Desktop Portal Settings interface documents `org.freedesktop.appearance/reduced-motion` as a `uint32`: `1` means reduced motion, while `0` means no preference. The Settings portal/backend is optional, so a missing service or key is unavailable—not a confirmed “animations enabled” value. On this GNOME host, a read-only `gdbus` request returned `(<<uint32 0>>,)`. GNOME's `org.gnome.desktop.interface/enable-animations` is a separate global animation switch; this host reports `true`, but it is not treated as an equivalent explicit accessibility preference.
+- **macOS:** Apple's AppKit documents `NSWorkspace.accessibilityDisplayShouldReduceMotion` and `accessibilityDisplayOptionsDidChangeNotification` for change notifications (macOS 10.12+). This Linux host cannot validate the runtime value or notification behavior.
+- **Windows:** Microsoft documents `Windows.UI.ViewManagement.UISettings.AnimationsEnabled` as whether UI animations are enabled. This is a candidate reader, not validated here against Windows' Accessibility > Visual effects setting; no Windows runtime is available.
+- Sparrow has not implemented any platform reader. Before integrating one, represent at least `Reduce`, `NoPreference`, and `Unavailable` distinctly; the current Boolean `MotionSettings.system_reduce_motion` cannot distinguish a portal's “no preference” response from an unavailable reader. Keep the system value out of UI behavior until reader values and change notifications are tested on their target OS.
+
+Sources: [XDG Desktop Portal Settings](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html), [Apple AppKit Reduce Motion](https://developer.apple.com/documentation/appkit/nsworkspace/accessibilitydisplayshouldreducemotion), [Microsoft UISettings.AnimationsEnabled](https://learn.microsoft.com/en-us/uwp/api/windows.ui.viewmanagement.uisettings.animationsenabled?view=winrt-28000).
 
 ## Engine checkpoint
 
 `sparrow-motion` is a standard-library-only workspace crate. It provides an analytic one-dimensional damped spring with the master prompt's mass-1 stiffness/damping equations, a caller-injected monotonic clock, a deterministic `ManualClock`, velocity-preserving retargeting, and settle detection. Its provisional tokens are `micro` (0.14 s, critical), `standard` (0.28 s, critical), and `emphasized` (0.36 s, damping ratio 0.9); the last permits only a very small overshoot. Reduced-motion profiles resolve to a 100 ms opacity/color fade and contain no spatial spring.
 
-These token values are initial engineering defaults, not user-tested tuning. The engine's `MotionSettings` combines system and in-app Reduce Motion preferences with an OR gate, so either preference selects the reduced fade. Platform readers and the persisted in-app setting are not implemented or connected; callers must not substitute an assumed OS value. The crate is not wired into Sparrow UI. Motion lab, component transitions, contact sheets, virtual-display scenarios, and performance budgets are also not implemented. Do not mark Workstream I complete based on this checkpoint.
+These token values are initial engineering defaults, not user-tested tuning. The engine's `SystemMotionPreference` distinguishes `Reduce`, `NoPreference`, and `Unavailable`; only an explicit `Reduce` value or the in-app preference selects the reduced fade. The default system state is `Unavailable`, not a claim that the OS opted out. The `ui.reduce-motion` setting is persisted and defaults off, but no current animation consumes it; its setting description discloses this. Platform readers are not implemented or connected, and callers must not substitute an assumed OS value. The crate is not wired into Sparrow UI. Motion lab, component transitions, contact sheets, virtual-display scenarios, and performance budgets are also not implemented. Do not mark Workstream I complete based on this checkpoint.
 
 ### Engine verification
 
 - `cargo test -p sparrow-motion --locked`: 8 passed, 0 failed; doctests: 0.
 - `cargo check -p sparrow-motion --locked`: passed.
 - `cargo check -p sparrow-app --locked`: passed with the pre-existing unused `Icon::Theme` warning.
+- System preference policy tests verify the three distinct OS states: explicit `Reduce` selects a reduced fade, while `NoPreference` and `Unavailable` do not claim a positive OS preference; the in-app option selects the fade for either state.
 
 ### Manual follow-up
 
-After a safe virtual display and measured interaction baseline are available, integrate one low-frequency component at a time; verify input remains immediate, reverse transitions preserve velocity, and settled states match static rendering. Then measure typing, scrolling, resize p95, and idle CPU before/after, verify Reduce Motion on Linux/macOS/Windows, and review both-theme contact sheets. Do not use the user's desktop for input or capture during unattended work.
+- In Settings, search for `reduce motion`, toggle the preference, restart Sparrow, and confirm the value persists. Current animations are expected to remain unchanged; this checks storage only, not reduced-motion behavior.
+- On Linux, read `org.freedesktop.appearance/reduced-motion` through the desktop portal and distinguish `1`, `0` (no preference), and an unavailable portal/key. The engine represents these as `Reduce`, `NoPreference`, and `Unavailable`; no reader is connected. Check GNOME's separate `enable-animations` only as a distinct signal; do not silently substitute it.
+- On macOS and Windows, verify the documented reader against the OS accessibility control and verify live change notifications. These checks require the respective OS and remain outstanding.
+- Do not integrate the preference into animation behavior until a safe interaction/performance baseline exists and platform readers are verified.
+- After a safe virtual display and measured interaction baseline are available, integrate one low-frequency component at a time; verify input remains immediate, reverse transitions preserve velocity, and settled states match static rendering. Then measure typing, scrolling, resize p95, and idle CPU before/after, and review both-theme contact sheets. Do not use the user's desktop for input or capture during unattended work.

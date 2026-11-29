@@ -287,14 +287,23 @@ pub enum MotionToken {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SystemMotionPreference {
+    Reduce,
+    NoPreference,
+    #[default]
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct MotionSettings {
-    pub system_reduce_motion: bool,
+    pub system_preference: SystemMotionPreference,
     pub app_reduce_motion: bool,
 }
 
 impl MotionSettings {
     pub fn reduce_motion(self) -> bool {
-        self.system_reduce_motion || self.app_reduce_motion
+        self.system_preference == SystemMotionPreference::Reduce
+            || self.app_reduce_motion
     }
 }
 
@@ -475,22 +484,41 @@ mod tests {
         ] {
             assert!(matches!(
                 token.profile(MotionSettings {
-                    system_reduce_motion: true,
+                    system_preference: SystemMotionPreference::Reduce,
                     app_reduce_motion: false,
                 }),
                 MotionProfile::ReducedFade { .. }
             ));
+            for system_preference in [
+                SystemMotionPreference::NoPreference,
+                SystemMotionPreference::Unavailable,
+            ] {
+                assert!(matches!(
+                    token.profile(MotionSettings {
+                        system_preference,
+                        app_reduce_motion: false,
+                    }),
+                    MotionProfile::Spring(_)
+                ));
+                assert!(matches!(
+                    token.profile(MotionSettings {
+                        system_preference,
+                        app_reduce_motion: true,
+                    }),
+                    MotionProfile::ReducedFade { .. }
+                ));
+            }
             assert!(matches!(
                 token.profile(MotionSettings {
-                    system_reduce_motion: false,
+                    system_preference: SystemMotionPreference::Reduce,
                     app_reduce_motion: true,
                 }),
                 MotionProfile::ReducedFade { .. }
             ));
-            assert!(matches!(
-                token.profile(MotionSettings::default()),
-                MotionProfile::Spring(_)
-            ));
+            assert_eq!(
+                MotionSettings::default().system_preference,
+                SystemMotionPreference::Unavailable
+            );
         }
     }
 

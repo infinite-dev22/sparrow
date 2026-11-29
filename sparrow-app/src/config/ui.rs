@@ -66,9 +66,16 @@ pub struct UIConfig {
 
     #[field_names(desc = "Display the Open Editors section in the explorer")]
     pub open_editors_visible: bool,
-    
-    #[field_names(desc = "Enable rounded corners for tabs and panels (IntelliJ style)")]
+
+    #[field_names(
+        desc = "Enable rounded corners for tabs and panels (IntelliJ style)"
+    )]
     pub rounded_corners: bool,
+
+    #[field_names(
+        desc = "Store a reduced-motion preference; current animations do not yet consume it"
+    )]
+    pub reduce_motion: bool,
 
     #[field_names(desc = "Tool window stripe width")]
     pub tool_window_stripe_width: usize,

@@ -1268,7 +1268,7 @@ mod mobile_preview_config_tests {
 
 #[cfg(test)]
 mod autosave_config_tests {
-    use super::DEFAULT_CONFIG;
+    use super::{DEFAULT_CONFIG, ui::UIConfig};
 
     #[test]
     fn autosave_is_enabled_by_default_after_a_short_idle_delay() {
@@ -1278,6 +1278,23 @@ mod autosave_config_tests {
                 .unwrap(),
             1_000
         );
+    }
+
+    #[test]
+    fn reduced_motion_preference_defaults_off_and_can_be_overridden() {
+        let defaults = DEFAULT_CONFIG.get::<UIConfig>("ui").unwrap();
+        assert!(!defaults.reduce_motion);
+
+        let override_config = config::Config::builder()
+            .add_source(DEFAULT_CONFIG.clone())
+            .add_source(config::File::from_str(
+                "[ui]\nreduce-motion = true",
+                config::FileFormat::Toml,
+            ))
+            .build()
+            .unwrap();
+        let overridden = override_config.get::<UIConfig>("ui").unwrap();
+        assert!(overridden.reduce_motion);
     }
 }
 
