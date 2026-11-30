@@ -576,3 +576,26 @@
 
 - Added **Open Containing Folder** and **Open with Default App** to Resource Manager context menus for local-project resources. The former opens the parent directory and does not guarantee file selection; the latter opens the first listed file with its system-associated application. Both use the existing platform opener, log launch failures, and are omitted for remote workspaces.
 - Added path-guard coverage for in-project paths, remote/no-root state, outside paths, and parent-directory traversal, plus a scan-stamp regression for changed asset content. Existing two-second metadata rescans refresh previews when modification time or size changes. The real file-manager/external-app interaction remains a human-only check and was not launched during this unattended run.
+
+### D follow-up — live selected asset details (2026-11-30)
+
+- Audit: the existing selected-resource view held the variants from the moment of selection, even though the thumbnail list already rebuilt from the current scan. Its variant row keys omitted metadata changes, and a long list had no dedicated scroll area.
+- Updated `sparrow-app/src/panel/resource_manager/view.rs` to resolve the selected resource against the current inventory by module, kind, and name. Variant details include file type by extension and byte count when available. The scrollable details retain click-to-open behavior.
+- `selected_asset_details_follow_scan_updates` passed against a disposable scan fixture covering resized content, a newly discovered 2.0x variant, and removal. Scroll and file opening in the desktop are pending the documented manual scenario.
+- `cargo check --workspace --locked --offline` passed. `cargo test -p sparrow-motion --locked --offline` passed with 12 tests. `cargo clippy --workspace --all-targets --locked --offline` completed with warnings and reported none in the changed Resource Manager view.
+- The current branch is `sparrow` at `d1557b24`, also the tip of `overnight/2026-11-29`. The checkout denied creation of `overnight/2026-11-30` because `.git` is read-only. No refs were changed, and the checkpoint remains in the working tree.
+- Xvfb and xdotool were unavailable. The installed Mutter supports a headless virtual monitor, but the private D-Bus launcher and an explicit private UNIX socket both failed at bind with `Operation not permitted`. No compositor or app window was launched on the real desktop.
+- Full serial app test run: 604 passed, 7 failed, 18 ignored. All seven failed tests reproduced separately at a socket bind denied by this sandbox. Six need loopback TCP and one needs a Unix-domain socket for the scaffold fixture. See QA-ENV-001 in `BUGS.md`. The failed app unit stage prevented that command from running app doctests.
+- Independent focused runs from the built app test binary passed: dropdown 7, Settings modal 16, Flutter Preview session 3, Resource Manager view 2. Targeted Rust formatting and `git diff --check` passed.
+
+### D follow-up — reviewed raster image editor
+
+- Added **Edit image…** for a local PNG, JPEG or WebP base asset under `assets/`. The shared form previews resize, crop, rotate/flip, format conversion and 2.0×/3.0× generation on a worker before Apply.
+- Preview is read-only. Geometry edits replace the base image, conversion preserves the original and registers a sibling when needed, and scale generation writes a new Flutter variant. Existing outputs are refused. The asset transaction guards on-disk snapshots and shares the existing Undo record, now serialized in-process across asset Apply and Undo.
+- Image metadata is dropped, JPEG composites transparency over white, and geometry edits leave existing scale variants untouched. Flutter's official asset docs confirm the scale-subdirectory naming and bundling of variants through the base declaration. Desktop and Flutter runtime acceptance remain unverified.
+
+### H follow-up — iOS-only splash generation
+
+- Moved Android planning into its own helper and run it only when the Android platform exists. A standard iOS-only project now uses the existing guarded LaunchScreen planner and same Revert transaction. Projects with neither supported platform report the detected folders.
+- Hidden controls follow available platform folders. iOS-only previews omit Android apply requirements and do not create Android files. Native iOS rendering and reinstall acceptance still require Xcode and a simulator or device.
+- Verification: 118 Resource Manager tests passed after image editing, and 24 splash tests passed after the iOS-only change. Workspace check passed and workspace Clippy completed with existing warnings. The installed Flutter launcher could not read its help because initialization tried to write to its read-only SDK cache. No native build or desktop session was run.

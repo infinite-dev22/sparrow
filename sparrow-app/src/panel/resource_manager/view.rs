@@ -1,6 +1,6 @@
 //! Resource browser, asset previews and editing forms.
 
-use super::{Inventory, Kind, Resource, scan};
+use super::{Inventory, Kind, Resource, Variant, scan};
 use crate::panel::kind::PanelKind;
 use crate::widgets::{
     TextField, dropdown_with_label, m3_from_config, sparrow_scroll,
@@ -30,6 +30,7 @@ use std::{
 mod asset_rename_form;
 mod categories;
 mod delete_form;
+mod image_edit_form;
 mod import_form;
 mod launcher_icon_form;
 mod rename_form;
@@ -39,6 +40,7 @@ mod thumbnail;
 use asset_rename_form::AssetRenameForm;
 use categories::resource_categories;
 use delete_form::DeleteForm;
+use image_edit_form::ImageEditForm;
 use import_form::ImportForm;
 use launcher_icon_form::AndroidIconForm;
 use rename_form::RenameForm;
@@ -56,6 +58,39 @@ fn local_containing_folder(root: Option<&Path>, file: &Path) -> Option<PathBuf> 
         return None;
     }
     file.parent().map(Path::to_path_buf)
+}
+
+fn selected_variants(inventory: &Inventory, selected: &Resource) -> Vec<Variant> {
+    inventory
+        .resources
+        .iter()
+        .find(|resource| {
+            resource.kind == selected.kind
+                && resource.module == selected.module
+                && resource.name == selected.name
+        })
+        .map(|resource| resource.variants.clone())
+        .unwrap_or_default()
+}
+
+fn variant_label(variant: &Variant) -> String {
+    let filename = variant
+        .path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
+    let mut text = format!("{}  {filename}", variant.qualifier);
+    if variant.value.is_empty() {
+        if let Some(extension) =
+            variant.path.extension().and_then(|ext| ext.to_str())
+        {
+            text.push_str(&format!(" · {}", extension.to_ascii_uppercase()));
+        }
+        if let Some((_, size)) = variant.stamp {
+            text.push_str(&format!(" · {size} bytes"));
+        }
+    }
+    text
 }
 
 pub fn panel(window: Rc<WindowTabData>) -> impl View {
@@ -78,6 +113,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     let rename_form = RenameForm::new();
     let asset_rename_form = AssetRenameForm::new();
     let import = ImportForm::new();
+    let image_edit = ImageEditForm::new();
     let delete = DeleteForm::new();
     let android_icons = AndroidIconForm::new();
     let splash = SplashForm::new();
@@ -427,6 +463,14 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                                 import.show_replace(&target);
                             })
                         });
+                        let edit_image_item = (duplicate_root.is_some() && menu_resource.kind == Kind::Asset)
+                            .then(|| menu_resource.variants.iter().find(|variant| variant.qualifier == "Flutter asset"))
+                            .flatten()
+                            .filter(|variant| super::image_edit::supported_format(&variant.path).is_some())
+                            .map(|variant| {
+                                let path = variant.path.clone();
+                                MenuItem::new("Edit image…").action(move || image_edit.show(path.clone()))
+                            });
                         let duplicate_item = duplicate_source.map(|source| {
                             let root = duplicate_root.clone();
                             let import = duplicate_import;
@@ -584,6 +628,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         } else {
                             menu
                         };
+                        let menu = if let Some(item) = edit_image_item { menu.entry(item) } else { menu };
                         if let Some(item) = replace_item {
                             menu.entry(item)
                         } else {
@@ -623,50 +668,48 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
             }),
         )
         .style(|s| s.flex_grow(1.0_f32).min_height(0.0).width_full()),
-        dyn_stack(
-            move || {
-                selected
-                    .get()
-                    .map(|resource| resource.variants)
-                    .unwrap_or_default()
-            },
-            |v| (v.path.clone(), v.line),
-            move |variant| {
-                let path = variant.path.clone();
-                label(move || {
-                    format!(
-                        "{}  {}",
-                        variant.qualifier,
-                        variant
-                            .path
-                            .file_name()
+        sparrow_scroll(
+            dyn_stack(
+                move || {
+                    selected.with(|selection| {
+                        selection
+                            .as_ref()
+                            .map(|resource| {
+                                inventory.with(|data| selected_variants(data, resource))
+                            })
                             .unwrap_or_default()
-                            .to_string_lossy()
-                    )
-                })
-                .on_click_stop(move |_| {
-                    internal.send(InternalCommand::JumpToLocation {
-                        location: EditorLocation {
-                            path: path.clone(),
-                            position: Some(EditorPosition::Position(
-                                lsp_types::Position::new(variant.line, 0),
-                            )),
-                            scroll_offset: None,
-                            ignore_unconfirmed: false,
-                            same_editor_tab: false,
-                        },
                     })
-                })
-                .style(move |s| {
-                    s.height(24.0)
-                        .width_full()
-                        .padding_horiz(12.0)
-                        .items_center()
-                        .color(config.get().color(SparrowColor::EDITOR_LINK))
-                })
-            },
+                },
+                Variant::clone,
+                move |variant| {
+                    let text = variant_label(&variant);
+                    label(move || text.clone())
+                        .on_click_stop(move |_| {
+                            internal.send(InternalCommand::JumpToLocation {
+                                location: EditorLocation {
+                                    path: variant.path.clone(),
+                                    position: Some(EditorPosition::Position(
+                                        lsp_types::Position::new(variant.line, 0),
+                                    )),
+                                    scroll_offset: None,
+                                    ignore_unconfirmed: false,
+                                    same_editor_tab: false,
+                                },
+                            })
+                        })
+                        .style(move |s| {
+                            s.height(24.0)
+                                .width_full()
+                                .padding_horiz(12.0)
+                                .items_center()
+                                .text_ellipsis()
+                                .color(config.get().color(SparrowColor::EDITOR_LINK))
+                        })
+                },
+            )
+            .style(|s| s.flex_col().width_full()),
         )
-        .style(|s| s.flex_col().width_full().max_height(120.0)),
+        .style(|s| s.width_full().max_height(120.0)),
         stack((
             crate::widgets::tab_button(
                 label(|| "List"),
@@ -711,6 +754,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
         asset_rename_form.view(window.clone(), import, refresh, scope),
         import.view(window.clone(), import_root, module, refresh, scope),
         delete.view(window.clone(), root.clone(), import, refresh, scope),
+        image_edit.view(window.clone(), root.clone(), import, refresh, scope),
         android_icons.view(window.clone(), root.clone(), refresh, scope),
         splash.view(window, root, refresh, scope),
     ))
@@ -720,8 +764,45 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
 
 #[cfg(test)]
 mod tests {
-    use super::local_containing_folder;
+    use super::{
+        Inventory, local_containing_folder, scan, selected_variants, variant_label,
+    };
     use std::path::Path;
+
+    #[test]
+    fn selected_asset_details_follow_scan_updates() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        let asset = root.join("assets/swatch.png");
+        let double = root.join("assets/2.0x/swatch.png");
+        std::fs::create_dir_all(double.parent().unwrap()).unwrap();
+        std::fs::write(
+            root.join("pubspec.yaml"),
+            "name: sample\nflutter:\n  assets:\n    - assets/swatch.png\n",
+        )
+        .unwrap();
+        std::fs::write(&asset, b"one").unwrap();
+        let selected = scan(root).unwrap().remove(0);
+
+        std::fs::write(&asset, b"updated").unwrap();
+        std::fs::write(&double, b"new variant").unwrap();
+        let mut inventory = Inventory {
+            resources: scan(root).unwrap(),
+            ..Default::default()
+        };
+        let variants = selected_variants(&inventory, &selected);
+        assert_eq!(variants.len(), 2);
+        assert_eq!(
+            variant_label(&variants[0]),
+            "Flutter asset  swatch.png · PNG · 7 bytes"
+        );
+        assert_eq!(variants[1].path, double);
+
+        std::fs::remove_file(asset).unwrap();
+        std::fs::remove_file(double).unwrap();
+        inventory.resources = scan(root).unwrap();
+        assert!(selected_variants(&inventory, &selected).is_empty());
+    }
 
     #[test]
     fn containing_folder_is_limited_to_local_project_paths() {

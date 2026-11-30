@@ -75,3 +75,5 @@
 ## 2026-11-30
 
 - Resource Manager's **Open Containing Folder** and **Open with Default App** actions are local-workspace-only and use the existing platform opener for the first listed file. Do not claim that the folder action selects the file or that the associated application is an editor; keep both actions hidden for remote workspaces and guard paths outside the local project root. Retain the existing two-second metadata scan for preview refresh rather than adding a watcher dependency; refresh identity is based on modification time and size.
+- Resolve selected resource details from the current inventory by module, kind, and resource name. Reuse the scan's extension and metadata instead of reading files on the UI thread. Use Sparrow's scroll widget for the existing details area so lists longer than its height remain reachable.
+- The current checkout is on `sparrow` at the same commit as the prior overnight checkpoint. Creating the new overnight branch failed because the Git metadata is mounted read-only. Preserve all refs and leave this checkpoint as working-tree changes.

@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 mod asset_rename;
+mod image_edit;
 mod launcher_icons;
 mod project_changes;
 mod splash_screens;
@@ -1694,12 +1695,19 @@ pub(super) struct AssetImportUndo {
     record: AssetImportUndoRecord,
 }
 
+// The asset tools share one last-change record per project. Serialize its
+// on-disk updates within this Sparrow process.
+static ASSET_CHANGE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 impl AssetImportUndo {
     pub(super) fn changes_pubspec(&self) -> bool {
         self.record.pubspec_changed
     }
 
     pub(super) fn revert(self) -> Result<(), String> {
+        let _guard = ASSET_CHANGE_LOCK
+            .lock()
+            .map_err(|_| "The asset transaction lock is unavailable.")?;
         if self.record.reverted {
             return Err("This asset import has already been undone.".into());
         }
@@ -1754,6 +1762,9 @@ fn apply_asset_project_changes(
     changes: &[project_changes::ProjectFileChange],
     pubspec_changed: bool,
 ) -> Result<AssetImportUndo, String> {
+    let _guard = ASSET_CHANGE_LOCK
+        .lock()
+        .map_err(|_| "The asset transaction lock is unavailable.")?;
     let metadata_relative = PathBuf::from(ASSET_IMPORT_UNDO_METADATA);
     let backup_directory = PathBuf::from(ASSET_IMPORT_BACKUPS);
     let record_backup_id = backup_id.clone();

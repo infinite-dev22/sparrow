@@ -4,7 +4,8 @@ use crate::{
     config::color::SparrowColor,
     panel::resource_manager::splash_screens::{
         SplashPlan, has_revertible_splash, load_splash_settings,
-        preview_splash_plan_with_options, revert_last_splash,
+        platform_folder_present, preview_splash_plan_with_options,
+        revert_last_splash,
     },
     widgets::file_picker::{FileDialogOptions, open_file},
     widgets::{
@@ -153,6 +154,12 @@ impl SplashForm {
 
         let preview_root = root.clone();
         let project_is_open = preview_root.is_some();
+        let has_android = root
+            .as_deref()
+            .is_some_and(|root| platform_folder_present(root, "android"));
+        let has_ios = root
+            .as_deref()
+            .is_some_and(|root| platform_folder_present(root, "ios"));
         let browse_ios_image = icon_button(
             || crate::config::icon::SparrowIcons::DIRECTORY,
             || "Browse iOS launch PNG",
@@ -390,20 +397,20 @@ impl SplashForm {
             label(|| "Flutter splash backgrounds")
                 .style(|style| style.font_bold()),
             label(|| {
-                "Requires the verified Android template; also supports the standard iOS LaunchScreen background and optional centered PNG. Android/Web artwork, iOS-only projects, desktop, and flavors are not supported yet."
+                "Supports the default Android template and standard iOS LaunchScreen independently. iOS supports an optional centered PNG."
             })
             .style(|style| style.text_ellipsis()),
             label(|| {
                 "iOS: keep launch screens static, resemble the first screen, and avoid text; image slots are 1x/2x/3x and aspect-fit."
             })
-            .style(|style| style.text_ellipsis()),
+            .style(move |style| style.text_ellipsis().apply_if(!has_ios, |s| s.hide())),
             stack((
                 label(move || ios_image_label.get())
                     .style(|style| style.flex_grow(1.0_f32).text_ellipsis()),
                 browse_ios_image,
                 clear_ios_image,
             ))
-            .style(|style| style.width_full().items_center().gap(8.0)),
+            .style(move |style| style.width_full().items_center().gap(8.0).apply_if(!has_ios, |s| s.hide())),
             label(|| "App hand-off examples (copy only; Sparrow does not edit app code)")
                 .style(|style| style.font_bold()),
             stack((
@@ -423,7 +430,7 @@ impl SplashForm {
                 .style(|style| style.flex_grow(1.0_f32).text_ellipsis()),
                 copy_androidx,
             ))
-            .style(|style| style.width_full().items_center().gap(8.0)),
+            .style(move |style| style.width_full().items_center().gap(8.0).apply_if(!has_android, |s| s.hide())),
             crate::widgets::toggle_row(
                 "Use project launcher icon",
                 Some("Center it on Android 11 and earlier; Android 12+ already uses the launcher icon."),
@@ -431,7 +438,8 @@ impl SplashForm {
                 |_| {},
                 config,
             )
-            .disabled(move || busy.get()),
+            .disabled(move || busy.get())
+            .style(move |s| s.apply_if(!has_android, |s| s.hide())),
             stack((
                 label(|| "Light #RRGGBB")
                     .style(|style| style.width(130.0).items_center()),
@@ -451,7 +459,7 @@ impl SplashForm {
                     .into_view()
                     .style(|style| style.flex_grow(1.0_f32).min_width(0.0)),
             ))
-            .style(|style| style.width_full().height(36.0).items_center().gap(8.0)),
+            .style(move |style| style.width_full().height(36.0).items_center().gap(8.0).apply_if(!has_android, |s| s.hide())),
             sparrow_scroll(label(move || {
                 plan.with(|plan| {
                     plan.as_ref()

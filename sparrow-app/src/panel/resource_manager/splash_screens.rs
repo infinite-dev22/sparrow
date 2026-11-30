@@ -144,18 +144,26 @@ fn preview_splash_plan_with_selection(
     image_selection: IosImageSelection<'_>,
 ) -> Result<SplashPlan, String> {
     let light_color = validate_color(light_color)?;
-    let dark_color = if dark_color.trim().is_empty() {
-        None
-    } else {
-        Some(validate_color(dark_color)?)
-    };
-    let night_background = dark_color.as_deref().unwrap_or(&light_color);
     let root = root
         .canonicalize()
         .map_err(|error| format!("Could not open the Flutter project: {error}"))?;
     if !root.join("pubspec.yaml").is_file() {
         return Err("Open a Flutter project with a pubspec.yaml file first.".into());
     }
+    let has_android = platform_folder_present(&root, "android");
+    let has_ios = platform_folder_present(&root, "ios");
+    if !has_android && !has_ios {
+        return Err(format!(
+            "A supported Android or iOS platform folder is required. Sparrow does not add missing platforms. Detected platform folders: {}.",
+            platform_folder_summary(&root)
+        ));
+    }
+    let dark_color = if has_android && !dark_color.trim().is_empty() {
+        Some(validate_color(dark_color)?)
+    } else {
+        None
+    };
+    let use_launcher_icon = has_android && use_launcher_icon;
     let previous_settings = load_splash_settings(&root)?;
     let ios_image_path = match image_selection {
         #[cfg(test)]
@@ -173,109 +181,16 @@ fn preview_splash_plan_with_selection(
         previous_settings.as_ref().is_some_and(|settings| {
             settings.ios_image_managed || settings.ios_image_path.is_some()
         });
-    if !platform_folder_present(&root, "android") {
-        return Err(format!(
-            "The Android platform folder is required, and this tool does not add missing platforms. Detected platform folders: {}.",
-            platform_folder_summary(&root)
-        ));
-    }
-    let resource_root = Path::new("android/app/src/main/res");
-    let legacy_drawable = resource_root.join("drawable/launch_background.xml");
-    let v21_drawable = resource_root.join("drawable-v21/launch_background.xml");
-    let v23_drawable = resource_root.join("drawable-v23/launch_background.xml");
-    let v31_drawable = resource_root.join("drawable-v31/launch_background.xml");
-    let base_styles = resource_root.join("values/styles.xml");
-    let night_styles = resource_root.join("values-night/styles.xml");
-    let launcher_icon_manifest = if use_launcher_icon {
-        Some(validate_project_launcher_icon(&root)?)
+    let (mut files, launcher_icon_manifest) = if has_android {
+        android_splash_files(
+            &root,
+            &light_color,
+            dark_color.as_deref().unwrap_or(&light_color),
+            use_launcher_icon,
+        )?
     } else {
-        None
+        (Vec::new(), None)
     };
-    validate_no_deprecated_splash_metadata(&root)?;
-    let legacy = required_file(&root, &legacy_drawable)?;
-    let v21 = required_file(&root, &v21_drawable)?;
-    validate_launch_theme(&required_file(&root, &base_styles)?, "light")?;
-    validate_launch_theme(&required_file(&root, &night_styles)?, "dark")?;
-
-    let mut files = vec![
-        changed_file(
-            &root,
-            legacy_drawable,
-            update_layer_background(
-                &legacy,
-                "@android:color/white",
-                use_launcher_icon,
-                LauncherIconLayer::Bitmap,
-            )?,
-        )?,
-        changed_file(
-            &root,
-            v21_drawable,
-            update_layer_background(
-                &v21,
-                "?android:colorBackground",
-                use_launcher_icon,
-                LauncherIconLayer::Bitmap,
-            )?,
-        )?,
-    ];
-    let v23_path = safe_project_path(&root, &v23_drawable)?;
-    let v23_existing = read_regular_file_or_missing(&v23_path)?;
-    if use_launcher_icon || v23_existing.is_some() {
-        let v23_source = v23_existing.as_deref().unwrap_or(&v21);
-        files.push(changed_file(
-            &root,
-            v23_drawable,
-            update_layer_background(
-                v23_source,
-                "?android:colorBackground",
-                use_launcher_icon,
-                LauncherIconLayer::Drawable,
-            )?,
-        )?);
-    }
-    let v31_path = safe_project_path(&root, &v31_drawable)?;
-    let v31_existing = read_regular_file_or_missing(&v31_path)?;
-    if use_launcher_icon || v31_existing.is_some() {
-        let v31_source = v31_existing.as_deref().unwrap_or(&v21);
-        files.push(changed_file(
-            &root,
-            v31_drawable,
-            update_layer_background(
-                v31_source,
-                "?android:colorBackground",
-                false,
-                LauncherIconLayer::Drawable,
-            )?,
-        )?);
-    }
-
-    let colors_path = resource_root.join("values/sparrow_splash_colors.xml");
-    let night_colors_path =
-        resource_root.join("values-night/sparrow_splash_colors.xml");
-    files.push(changed_file(
-        &root,
-        colors_path,
-        color_resources(&light_color),
-    )?);
-    files.push(changed_file(
-        &root,
-        night_colors_path,
-        color_resources(night_background),
-    )?);
-
-    for (path, parent) in [
-        (
-            resource_root.join("values-v31/styles.xml"),
-            "@android:style/Theme.Light.NoTitleBar",
-        ),
-        (
-            resource_root.join("values-night-v31/styles.xml"),
-            "@android:style/Theme.Black.NoTitleBar",
-        ),
-    ] {
-        files.push(changed_file(&root, path, api_31_styles(parent))?);
-    }
 
     let image_mode = if ios_image_path.is_some() {
         Some(true)
@@ -284,7 +199,7 @@ fn preview_splash_plan_with_selection(
     } else {
         None
     };
-    if image_mode.is_some() && !platform_folder_present(&root, "ios") {
+    if image_mode.is_some() && !has_ios {
         return Err(
             "A custom launch image requires the standard Flutter iOS platform folder; no iOS files were changed.".into(),
         );
@@ -342,6 +257,114 @@ fn preview_splash_plan_with_selection(
         source_image_snapshot,
         warnings: image_warnings,
     })
+}
+
+type AndroidSplashFiles = (Vec<ProjectFileChange>, Option<Vec<u8>>);
+
+fn android_splash_files(
+    root: &Path,
+    light_color: &str,
+    night_background: &str,
+    use_launcher_icon: bool,
+) -> Result<AndroidSplashFiles, String> {
+    let resource_root = Path::new("android/app/src/main/res");
+    let legacy_drawable = resource_root.join("drawable/launch_background.xml");
+    let v21_drawable = resource_root.join("drawable-v21/launch_background.xml");
+    let v23_drawable = resource_root.join("drawable-v23/launch_background.xml");
+    let v31_drawable = resource_root.join("drawable-v31/launch_background.xml");
+    let base_styles = resource_root.join("values/styles.xml");
+    let night_styles = resource_root.join("values-night/styles.xml");
+    let launcher_icon_manifest = if use_launcher_icon {
+        Some(validate_project_launcher_icon(root)?)
+    } else {
+        None
+    };
+    validate_no_deprecated_splash_metadata(root)?;
+    let legacy = required_file(root, &legacy_drawable)?;
+    let v21 = required_file(root, &v21_drawable)?;
+    validate_launch_theme(&required_file(root, &base_styles)?, "light")?;
+    validate_launch_theme(&required_file(root, &night_styles)?, "dark")?;
+
+    let mut files = vec![
+        changed_file(
+            root,
+            legacy_drawable,
+            update_layer_background(
+                &legacy,
+                "@android:color/white",
+                use_launcher_icon,
+                LauncherIconLayer::Bitmap,
+            )?,
+        )?,
+        changed_file(
+            root,
+            v21_drawable,
+            update_layer_background(
+                &v21,
+                "?android:colorBackground",
+                use_launcher_icon,
+                LauncherIconLayer::Bitmap,
+            )?,
+        )?,
+    ];
+    let v23_path = safe_project_path(root, &v23_drawable)?;
+    let v23_existing = read_regular_file_or_missing(&v23_path)?;
+    if use_launcher_icon || v23_existing.is_some() {
+        let v23_source = v23_existing.as_deref().unwrap_or(&v21);
+        files.push(changed_file(
+            root,
+            v23_drawable,
+            update_layer_background(
+                v23_source,
+                "?android:colorBackground",
+                use_launcher_icon,
+                LauncherIconLayer::Drawable,
+            )?,
+        )?);
+    }
+    let v31_path = safe_project_path(root, &v31_drawable)?;
+    let v31_existing = read_regular_file_or_missing(&v31_path)?;
+    if use_launcher_icon || v31_existing.is_some() {
+        let v31_source = v31_existing.as_deref().unwrap_or(&v21);
+        files.push(changed_file(
+            root,
+            v31_drawable,
+            update_layer_background(
+                v31_source,
+                "?android:colorBackground",
+                false,
+                LauncherIconLayer::Drawable,
+            )?,
+        )?);
+    }
+
+    let colors_path = resource_root.join("values/sparrow_splash_colors.xml");
+    let night_colors_path =
+        resource_root.join("values-night/sparrow_splash_colors.xml");
+    files.push(changed_file(
+        root,
+        colors_path,
+        color_resources(light_color),
+    )?);
+    files.push(changed_file(
+        root,
+        night_colors_path,
+        color_resources(night_background),
+    )?);
+
+    for (path, parent) in [
+        (
+            resource_root.join("values-v31/styles.xml"),
+            "@android:style/Theme.Light.NoTitleBar",
+        ),
+        (
+            resource_root.join("values-night-v31/styles.xml"),
+            "@android:style/Theme.Black.NoTitleBar",
+        ),
+    ] {
+        files.push(changed_file(root, path, api_31_styles(parent))?);
+    }
+    Ok((files, launcher_icon_manifest))
 }
 
 fn ios_background_file(
@@ -1035,7 +1058,7 @@ fn api_31_styles(parent: &str) -> Vec<u8> {
     .into_bytes()
 }
 
-fn platform_folder_present(root: &Path, folder: &str) -> bool {
+pub(super) fn platform_folder_present(root: &Path, folder: &str) -> bool {
     fs::symlink_metadata(root.join(folder))
         .is_ok_and(|metadata| metadata.file_type().is_dir())
 }
@@ -1168,17 +1191,23 @@ impl SplashPlan {
                 )
             }
         }));
-        lines.push(
+        if self
+            .files
+            .iter()
+            .any(|file| file.relative_path.starts_with("android"))
+        {
+            lines.push(
             "Android 12+ uses the existing launcher icon; only its system background color is customized.".into(),
         );
-        if self.launcher_icon_manifest.is_some() {
-            lines.push(
+            if self.launcher_icon_manifest.is_some() {
+                lines.push(
                 "Android 11 and earlier center the project's @mipmap/ic_launcher: APIs 21–22 use bitmap resources, APIs 23–30 use drawable resources, and API 31+ relies on the system launcher icon without a duplicate layer. AndroidManifest.xml is not changed.".into(),
             );
-        }
-        lines.push(
+            }
+            lines.push(
             "Build prerequisite: Android compile SDK 31 or newer; Sparrow does not change SDK settings.".into(),
         );
+        }
         lines.push(format!(
             "Detected platform folders: {}.",
             platform_folder_summary(&self.root)
@@ -1488,18 +1517,48 @@ mod tests {
     }
 
     #[test]
-    fn missing_android_target_error_includes_detected_platforms() {
+    fn missing_supported_targets_error_includes_detected_platforms() {
         let project = project();
         let root = project.path();
         fs::remove_dir_all(root.join("android")).unwrap();
+        fs::remove_dir_all(root.join("ios")).unwrap();
         fs::create_dir_all(root.join("web")).unwrap();
 
         let error = preview_splash_plan(root, "#112233", "").unwrap_err();
 
-        assert!(error.contains("Android platform folder is required"));
-        assert!(error.contains("iOS present"));
+        assert!(error.contains("Android or iOS platform folder is required"));
+        assert!(error.contains("iOS absent"));
         assert!(error.contains("Web present"));
         assert!(error.contains("does not add missing platforms"));
+    }
+
+    #[test]
+    fn ios_only_splash_applies_and_reverts_without_creating_android() {
+        let project = project();
+        let root = project.path();
+        fs::remove_dir_all(root.join("android")).unwrap();
+        let storyboard = root.join("ios/Runner/Base.lproj/LaunchScreen.storyboard");
+        let original = fs::read(&storyboard).unwrap();
+        let plan = preview_splash_plan_with_launcher_icon(
+            root,
+            "#112233",
+            "irrelevant",
+            true,
+        )
+        .unwrap();
+        assert!(
+            plan.files
+                .iter()
+                .all(|file| !file.relative_path.starts_with("android"))
+        );
+        assert!(!plan.details().contains("compile SDK 31"));
+        assert_eq!(fs::read(&storyboard).unwrap(), original);
+        plan.apply().unwrap();
+        assert_ne!(fs::read(&storyboard).unwrap(), original);
+        assert!(!root.join("android").exists());
+        revert_last_splash(root).unwrap();
+        assert_eq!(fs::read(&storyboard).unwrap(), original);
+        assert!(!root.join("android").exists());
     }
 
     #[test]
