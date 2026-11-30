@@ -18,6 +18,7 @@ pub(crate) mod floating_search;
 pub mod focus_text;
 mod foldable_section;
 mod icon_button;
+pub(crate) mod image_preview;
 mod menu_button;
 pub mod modal_focus;
 mod panel_title_bar;

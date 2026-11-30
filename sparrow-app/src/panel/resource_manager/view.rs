@@ -6,9 +6,7 @@ use crate::widgets::{
     TextField, dropdown_with_label, m3_from_config, sparrow_scroll,
 };
 use crate::{
-    command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
-    editor::location::{EditorLocation, EditorPosition},
     widgets::clickable_icon,
     widgets::popup_menu::{Menu, MenuItem, PopupMenuExt},
     window_tab::WindowTabData,
@@ -24,6 +22,7 @@ use floem::{
 use std::{
     path::{Path, PathBuf},
     rc::Rc,
+    sync::mpsc::{self, RecvTimeoutError},
     time::Duration,
 };
 
@@ -31,6 +30,7 @@ mod asset_rename_form;
 mod categories;
 mod delete_form;
 mod image_edit_form;
+mod image_viewer;
 mod import_form;
 mod launcher_icon_form;
 mod rename_form;
@@ -102,7 +102,6 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
         .filter(|_| window.workspace.kind.is_local());
     let inventory = create_rw_signal(Inventory::default());
     let refresh = create_rw_signal(0u64);
-    let generation = create_rw_signal(0u64);
     let busy = create_rw_signal(false);
     let query = create_rw_signal(String::new());
     let module = create_rw_signal(String::new());
@@ -120,10 +119,27 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     let alive = Rc::new(std::cell::Cell::new(true));
     let live = alive.clone();
     let scope = Scope::current();
+    let (stop_poll, stopped) = mpsc::channel::<()>();
+    let poll = root.as_ref().map(|_| {
+        let (send_tick, ticks) = mpsc::channel();
+        std::thread::spawn(move || {
+            while let Err(RecvTimeoutError::Timeout) =
+                stopped.recv_timeout(Duration::from_secs(2))
+            {
+                if send_tick.send(()).is_err() {
+                    break;
+                }
+            }
+        });
+        floem::ext_event::create_signal_from_channel(ticks)
+    });
     let load_root = root.clone();
     let visible = window.panel.clone();
     create_effect(move |_| {
         refresh.get();
+        if let Some(poll) = poll {
+            poll.get();
+        }
         visible.styles.get();
         visible.panels.get();
         if !visible.is_panel_visible(&PanelKind::ResourceManager)
@@ -132,8 +148,6 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
             return;
         }
         busy.set(true);
-        generation.update(|n| *n += 1);
-        let epoch = generation.get_untracked();
         let root = load_root.clone();
         let live = live.clone();
         let send =
@@ -142,15 +156,9 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                     return;
                 }
                 busy.set(false);
-                if generation.get_untracked() == epoch {
+                if inventory.with_untracked(|current| *current != result) {
                     inventory.set(result);
                 }
-                let live = live.clone();
-                floem::action::exec_after(Duration::from_secs(2), move |_| {
-                    if live.get() {
-                        refresh.update(|n| *n += 1);
-                    }
-                });
             });
         std::thread::spawn(move || {
             send(match root {
@@ -409,20 +417,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         let resource = menu_resource.clone();
                         move |_| {
                             if let Some(variant) = resource.variants.first() {
-                                internal.send(InternalCommand::JumpToLocation {
-                                    location: EditorLocation {
-                                        path: variant.path.clone(),
-                                        position: Some(EditorPosition::Position(
-                                            lsp_types::Position::new(
-                                                variant.line,
-                                                0,
-                                            ),
-                                        )),
-                                        scroll_offset: None,
-                                        ignore_unconfirmed: false,
-                                        same_editor_tab: false,
-                                    },
-                                });
+                                image_viewer::open_variant(variant, config, internal);
                             }
                         }
                     })
@@ -541,24 +536,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                             .entry(MenuItem::new("Open definition").action(
                                 move || {
                                     if let Some(variant) = &open {
-                                        internal.send(
-                                            InternalCommand::JumpToLocation {
-                                                location: EditorLocation {
-                                                    path: variant.path.clone(),
-                                                    position: Some(
-                                                        EditorPosition::Position(
-                                                            lsp_types::Position::new(
-                                                                variant.line,
-                                                                0,
-                                                            ),
-                                                        ),
-                                                    ),
-                                                    scroll_offset: None,
-                                                    ignore_unconfirmed: false,
-                                                    same_editor_tab: false,
-                                                },
-                                            },
-                                        );
+                                        image_viewer::open_variant(variant, config, internal);
                                     }
                                 },
                             ))
@@ -685,17 +663,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                     let text = variant_label(&variant);
                     label(move || text.clone())
                         .on_click_stop(move |_| {
-                            internal.send(InternalCommand::JumpToLocation {
-                                location: EditorLocation {
-                                    path: variant.path.clone(),
-                                    position: Some(EditorPosition::Position(
-                                        lsp_types::Position::new(variant.line, 0),
-                                    )),
-                                    scroll_offset: None,
-                                    ignore_unconfirmed: false,
-                                    same_editor_tab: false,
-                                },
-                            })
+                            image_viewer::open_variant(&variant, config, internal);
                         })
                         .style(move |s| {
                             s.height(24.0)
@@ -758,7 +726,10 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
         android_icons.view(window.clone(), root.clone(), refresh, scope),
         splash.view(window, root, refresh, scope),
     ))
-    .on_cleanup(move || alive.set(false))
+    .on_cleanup(move || {
+        alive.set(false);
+        let _ = stop_poll.send(());
+    })
     .style(|s| s.absolute().size_full().flex_col().font_size(13.0))
 }
 
