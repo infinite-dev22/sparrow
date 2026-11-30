@@ -30,15 +30,17 @@ enum Picture {
     Vector(String),
 }
 
-enum ImageKind {
+enum PreviewKind {
     Raster,
     Svg,
+    Font,
 }
 
-fn image_kind(path: &Path) -> Option<ImageKind> {
+fn preview_kind(path: &Path) -> Option<PreviewKind> {
     match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-        "png" | "jpg" | "jpeg" | "webp" | "ico" => Some(ImageKind::Raster),
-        "svg" => Some(ImageKind::Svg),
+        "png" | "jpg" | "jpeg" | "webp" | "ico" => Some(PreviewKind::Raster),
+        "svg" => Some(PreviewKind::Svg),
+        "ttf" | "otf" => Some(PreviewKind::Font),
         _ => None,
     }
 }
@@ -48,7 +50,7 @@ pub(super) fn open_variant(
     config: ReadSignal<Arc<SparrowConfig>>,
     internal: Listener<InternalCommand>,
 ) {
-    if let Some(kind) = image_kind(&variant.path) {
+    if let Some(kind) = preview_kind(&variant.path) {
         open_viewer(variant.path.clone(), kind, config);
     } else {
         internal.send(InternalCommand::JumpToLocation {
@@ -66,13 +68,20 @@ pub(super) fn open_variant(
     }
 }
 
-fn load(path: &Path, kind: ImageKind) -> Result<Picture, String> {
+fn load(
+    path: &Path,
+    kind: PreviewKind,
+    foreground: [u8; 4],
+) -> Result<Picture, String> {
     if !path.metadata().is_ok_and(|metadata| metadata.is_file()) {
         return Err("The image file is unavailable.".into());
     }
     match kind {
-        ImageKind::Raster => decode_raster(path).map(Picture::Raster),
-        ImageKind::Svg => {
+        PreviewKind::Raster => decode_raster(path).map(Picture::Raster),
+        PreviewKind::Font => {
+            super::font_preview::load(path, foreground).map(Picture::Raster)
+        }
+        PreviewKind::Svg => {
             const LIMIT: u64 = 1024 * 1024;
             let mut source = String::new();
             std::fs::File::open(path)
@@ -88,13 +97,23 @@ fn load(path: &Path, kind: ImageKind) -> Result<Picture, String> {
 
 fn open_viewer(
     path: PathBuf,
-    kind: ImageKind,
+    kind: PreviewKind,
     config: ReadSignal<Arc<SparrowConfig>>,
 ) {
+    let viewer_name = if matches!(kind, PreviewKind::Font) {
+        "Font Preview"
+    } else {
+        "Image Viewer"
+    };
     let title = format!(
-        "{} — Image Viewer",
+        "{} — {viewer_name}",
         path.file_name().unwrap_or_default().to_string_lossy()
     );
+    let color = config
+        .get_untracked()
+        .color(SparrowColor::EDITOR_FOREGROUND)
+        .to_rgba8();
+    let foreground = [color.r, color.g, color.b, color.a];
     floem::new_window(
         move |window| {
             let picture = create_rw_signal(None::<Result<Picture, String>>);
@@ -105,7 +124,7 @@ fn open_viewer(
                 },
             );
             let path_text = path.display().to_string();
-            std::thread::spawn(move || send(load(&path, kind)));
+            std::thread::spawn(move || send(load(&path, kind, foreground)));
             stack((
                 stack((
                     label(move || path_text.clone()).style(|s| {
@@ -118,9 +137,9 @@ fn open_viewer(
                 dyn_container(
                     move || picture.get(),
                     |picture| match picture {
-                        None => label(|| "Loading image…").into_any(),
+                        None => label(|| "Loading preview…").into_any(),
                         Some(Err(message)) => label(move || {
-                            format!("Could not display image: {message}")
+                            format!("Could not display preview: {message}")
                         })
                         .into_any(),
                         Some(Ok(Picture::Raster(frame))) => {
@@ -153,19 +172,23 @@ fn open_viewer(
 
 #[cfg(test)]
 mod tests {
-    use super::{ImageKind, image_kind};
+    use super::{PreviewKind, preview_kind};
     use std::path::Path;
 
     #[test]
     fn image_variants_route_to_the_viewer_but_xml_definitions_do_not() {
         assert!(matches!(
-            image_kind(Path::new("assets/2.0x/logo.PNG")),
-            Some(ImageKind::Raster)
+            preview_kind(Path::new("assets/2.0x/logo.PNG")),
+            Some(PreviewKind::Raster)
         ));
         assert!(matches!(
-            image_kind(Path::new("assets/logo.svg")),
-            Some(ImageKind::Svg)
+            preview_kind(Path::new("assets/logo.svg")),
+            Some(PreviewKind::Svg)
         ));
-        assert!(image_kind(Path::new("android/res/values/colors.xml")).is_none());
+        assert!(matches!(
+            preview_kind(Path::new("assets/fonts/body.ttf")),
+            Some(PreviewKind::Font)
+        ));
+        assert!(preview_kind(Path::new("android/res/values/colors.xml")).is_none());
     }
 }

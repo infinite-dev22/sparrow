@@ -29,6 +29,7 @@ use std::{
 mod asset_rename_form;
 mod categories;
 mod delete_form;
+mod font_preview;
 mod image_edit_form;
 mod image_viewer;
 mod import_form;
