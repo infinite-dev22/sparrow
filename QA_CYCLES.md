@@ -78,6 +78,12 @@
 - Documented their intended frequency/surface rationale: short critical feedback for hover/press/focus, critical menu/popover motion, and a slight-overshoot emphasized profile for dialogs or panel changes. These profiles remain unconsumed pending safe baselines and visual tuning.
 - Verification: `cargo test -p sparrow-motion --locked` — 11 passed, 0 failed; `cargo check -p sparrow-motion --locked`, `rustfmt --edition 2024 --check sparrow-motion/src/lib.rs`, and `git diff --check` passed. The full app suite and GUI/manual checks were not run for this engine-only increment.
 
+### I2 follow-up — emphasized-token overshoot contract
+
+- Added `emphasized_token_has_only_a_tiny_analytic_overshoot`, evaluating the spring at its analytically derived first peak and checking it matches the damping-ratio solution (about 0.15% over target, below a 0.2% test bound).
+- This validates the current provisional profile mathematically only; it is not visual tuning or a performance claim, and the profile remains unused by UI code.
+- Verification: `cargo test -p sparrow-motion --locked` — 12 passed, 0 failed; `cargo check -p sparrow-motion --locked`, targeted `rustfmt --edition 2024 --check sparrow-motion/src/lib.rs`, and `git diff --check` passed.
+
 ## Cycle A — dropdowns
 
 - Baseline reproduction: added a focused test expecting active option B to select index 1; baseline list selection was `None` and the test failed before the fix.

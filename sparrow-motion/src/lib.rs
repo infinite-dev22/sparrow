@@ -561,6 +561,30 @@ mod tests {
     }
 
     #[test]
+    fn emphasized_token_has_only_a_tiny_analytic_overshoot() {
+        let MotionProfile::Spring(profile) =
+            MotionToken::Emphasized.profile(MotionSettings::default())
+        else {
+            panic!("normal motion should use a spring");
+        };
+        let damping = profile.damping_ratio();
+        let omega = TAU / profile.response_seconds();
+        let peak_time = PI / (omega * (1.0 - damping * damping).sqrt());
+        let expected_overshoot =
+            (-damping * PI / (1.0 - damping * damping).sqrt()).exp();
+        let mut clock = ManualClock::default();
+        let mut spring = Spring::new(profile, 0.0, 1.0, &clock).unwrap();
+
+        clock.set(peak_time).unwrap();
+        let peak = spring.tick(&clock).unwrap().position;
+        let overshoot = peak - 1.0;
+
+        assert!(overshoot > 0.0);
+        assert!(overshoot < 0.002);
+        assert!((overshoot - expected_overshoot).abs() < 1e-10);
+    }
+
+    #[test]
     fn exit_profiles_are_faster_than_enter_profiles() {
         let settings = MotionSettings::default();
         for token in [

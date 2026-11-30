@@ -499,3 +499,9 @@
 - Added regression coverage for the documented entry token values (`micro`: 0.14 s/critical; `standard`: 0.28 s/critical; `emphasized`: 0.36 s/0.9 damping ratio).
 - Recorded the intended usage rationale: short, critically damped feedback for frequent hover/press/focus; critical transitions for menus/popovers; and a very small overshoot only for lower-frequency dialog/panel changes.
 - The earlier 0.5 s / 0.7 Apple coefficient reference test was already present. No profile is wired into application UI, and all timing/overshoot choices remain provisional until safe visual and performance baselines are available.
+
+### I2 follow-up — emphasized-token overshoot contract
+
+- Added an analytic first-peak regression for the emphasized profile. At its derived peak time, the solver matches the damping-ratio overshoot formula (about 0.15%, bounded below 0.2% for this provisional token).
+- This is deterministic engine verification only; the motion profile remains unconsumed, with no UI animation or visual/performance claim.
+- Verification: `cargo test -p sparrow-motion --locked` — 12 passed, 0 failed; `cargo check -p sparrow-motion --locked`, targeted `rustfmt --edition 2024 --check sparrow-motion/src/lib.rs`, and `git diff --check` passed.
