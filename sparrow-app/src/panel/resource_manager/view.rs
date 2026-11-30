@@ -23,14 +23,18 @@ use floem::{
 };
 use std::{rc::Rc, time::Duration};
 
+mod asset_rename_form;
 mod categories;
+mod delete_form;
 mod import_form;
 mod launcher_icon_form;
 mod rename_form;
 mod splash_form;
 mod thumbnail;
 
+use asset_rename_form::AssetRenameForm;
 use categories::resource_categories;
+use delete_form::DeleteForm;
 use import_form::ImportForm;
 use launcher_icon_form::AndroidIconForm;
 use rename_form::RenameForm;
@@ -55,7 +59,9 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     let size = create_rw_signal(48.0f32);
     let selected = create_rw_signal(None::<Resource>);
     let rename_form = RenameForm::new();
+    let asset_rename_form = AssetRenameForm::new();
     let import = ImportForm::new();
+    let delete = DeleteForm::new();
     let android_icons = AndroidIconForm::new();
     let splash = SplashForm::new();
     let alive = Rc::new(std::cell::Cell::new(true));
@@ -143,6 +149,9 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     let file_explorer = window.file_explorer.clone();
     let reference = window.clone();
     let import_root = root.clone();
+    let duplicate_root = root.clone();
+    let duplicate_import = import;
+    let duplicate_delete = delete;
     let icon_root = Rc::new(root.clone());
     let splash_root = Rc::new(root.clone());
     stack((
@@ -203,7 +212,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                 config,
             ),
             crate::widgets::compact_button(
-                || "Undo last import",
+                || "Undo last asset change",
                 crate::widgets::ButtonKind::Outlined,
                 config,
             )
@@ -298,6 +307,10 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                 move || filtered.get(),
                 |r| (r.module.clone(), r.kind, r.name.clone(), r.variants.clone()),
                 move |resource| {
+                    let duplicate_root = duplicate_root.clone();
+                    let duplicate_import = duplicate_import;
+                    let duplicate_delete = duplicate_delete;
+                    let asset_rename = asset_rename_form;
                     let chosen = resource.clone();
                     let menu_resource = resource.clone();
                     let explorer = file_explorer.clone();
@@ -372,6 +385,74 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         let rename_target = menu_resource.clone();
                         let usages = reference.clone();
                         let find_name = menu_resource.name.clone();
+                        let duplicate_source = (duplicate_root.is_some()
+                            && menu_resource.kind == Kind::Asset
+                            && menu_resource.variants.len() == 1)
+                            .then(|| menu_resource.variants[0].path.clone());
+                        let delete_item = duplicate_source.clone().map(|source| {
+                            let delete = duplicate_delete;
+                            MenuItem::new("Delete asset…").action(move || {
+                                delete.show(&source);
+                            })
+                        });
+                        let replace_item = duplicate_source.clone().map(|target| {
+                            let import = duplicate_import;
+                            MenuItem::new("Replace asset…").action(move || {
+                                import.show_replace(&target);
+                            })
+                        });
+                        let duplicate_item = duplicate_source.map(|source| {
+                            let root = duplicate_root.clone();
+                            let import = duplicate_import;
+                            MenuItem::new("Duplicate asset…").action(move || {
+                                let Some(root) = &root else {
+                                    return;
+                                };
+                                let Ok(relative) = source.strip_prefix(root) else {
+                                    return;
+                                };
+                                let destination = relative
+                                    .parent()
+                                    .filter(|parent| !parent.as_os_str().is_empty())
+                                    .map(|parent| {
+                                        parent.to_string_lossy().replace('\\', "/")
+                                    })
+                                    .filter(|parent| !parent.is_empty())
+                                    .unwrap_or_else(|| "assets".into());
+                                let destination = format!(
+                                    "{}/",
+                                    destination.trim_end_matches('/')
+                                );
+                                import.show_duplicate(&source, &destination);
+                            })
+                        });
+                        let rename_item =
+                            if rename_target.module.starts_with("android/") {
+                                let form = rename_form;
+                                let target = rename_target.clone();
+                                Some(MenuItem::new("Rename resource…").action(
+                                    move || {
+                                        form.show(target.clone());
+                                    },
+                                ))
+                            } else if rename_target.kind == Kind::Asset {
+                                (rename_target.variants.len() == 1).then(|| {
+                                    let form = asset_rename;
+                                    let source =
+                                        rename_target.variants[0].path.clone();
+                                    MenuItem::new("Rename asset…")
+                                        .action(move || form.show(&source))
+                                })
+                            } else {
+                                rename.map(|variant| {
+                                    let window = rename_window;
+                                    let explorer = renamed;
+                                    MenuItem::new("Rename file…").action(move || {
+                                        window.show_panel(PanelKind::FileExplorer);
+                                        explorer.rename_path(variant.path.clone());
+                                    })
+                                })
+                            };
                         let value = if menu_resource.kind == Kind::Asset {
                             menu_resource.name.clone()
                         } else {
@@ -386,7 +467,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                                 menu_resource.name
                             )
                         };
-                        Menu::new("")
+                        let menu = Menu::new("")
                             .entry(MenuItem::new("Open definition").action(
                                 move || {
                                     if let Some(variant) = &open {
@@ -429,27 +510,27 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                                         );
                                     }
                                 },
-                            ))
-                            .entry(
-                                MenuItem::new(
-                                    if menu_resource.module.starts_with("android/") {
-                                        "Rename resource…"
-                                    } else {
-                                        "Rename file…"
-                                    },
-                                )
-                                .action(move || {
-                                    if rename_target.module.starts_with("android/") {
-                                        rename_form.show(rename_target.clone());
-                                        return;
-                                    }
-                                    if let Some(variant) = &rename {
-                                        rename_window
-                                            .show_panel(PanelKind::FileExplorer);
-                                        renamed.rename_path(variant.path.clone());
-                                    }
-                                }),
-                            )
+                            ));
+                        let menu = if let Some(item) = rename_item {
+                            menu.entry(item)
+                        } else {
+                            menu
+                        };
+                        let menu = if let Some(item) = delete_item {
+                            menu.entry(item)
+                        } else {
+                            menu
+                        };
+                        let menu = if let Some(item) = duplicate_item {
+                            menu.entry(item)
+                        } else {
+                            menu
+                        };
+                        if let Some(item) = replace_item {
+                            menu.entry(item)
+                        } else {
+                            menu
+                        }
                     })
                     .style(move |s| {
                         s.padding(10.0)
@@ -569,7 +650,9 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                 .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
         }),
         rename_form.view(window.clone(), selected, refresh, scope),
+        asset_rename_form.view(window.clone(), import, refresh, scope),
         import.view(window.clone(), import_root, module, refresh, scope),
+        delete.view(window.clone(), root.clone(), import, refresh, scope),
         android_icons.view(window.clone(), root.clone(), refresh, scope),
         splash.view(window, root, refresh, scope),
     ))

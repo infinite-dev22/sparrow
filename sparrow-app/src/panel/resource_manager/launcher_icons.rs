@@ -249,6 +249,7 @@ pub(super) fn preview_launcher_icon_plan(
             relative_path: file.relative_path.clone(),
             before: file.before.clone(),
             after: file.after.clone(),
+            delete: false,
         })
         .collect::<Vec<_>>();
     let drift = preview_generated_file_drift(
@@ -342,6 +343,7 @@ impl LauncherIconPlan {
                 relative_path: file.relative_path.clone(),
                 before: file.before.clone(),
                 after: file.after.clone(),
+                delete: false,
             })
             .collect::<Vec<_>>();
         apply_project_changes(
@@ -2231,6 +2233,7 @@ mod tests {
                     backup_file: format!("before-{index}.bin"),
                     had_previous: true,
                     generated_sha256: "0".repeat(64),
+                    deleted: false,
                 })
                 .collect();
             let mut created_directories = vec![ADAPTIVE_DIRECTORY.to_string()];

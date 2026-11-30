@@ -4,7 +4,7 @@ use crate::config::icon::SparrowIcons;
 use crate::panel::resource_manager::{
     AssetImportConflictPolicy, AssetImportPlan, AssetImportUndo, Kind,
     apply_asset_import_with_undo, create_value,
-    preview_asset_import_batch_with_policy,
+    preview_asset_import_batch_with_policy, preview_asset_replace,
 };
 use crate::text_input::{TextField, m3_from_config};
 use crate::{
@@ -45,6 +45,7 @@ pub(super) struct ImportForm {
     source: RwSignal<String>,
     selected_sources: RwSignal<Vec<PathBuf>>,
     destination: RwSignal<String>,
+    replace_target: RwSignal<Option<PathBuf>>,
     conflict_policy: RwSignal<AssetImportConflictPolicy>,
     error: RwSignal<String>,
     preview: RwSignal<String>,
@@ -139,6 +140,7 @@ impl ImportForm {
             source: create_rw_signal(String::new()),
             selected_sources: create_rw_signal(Vec::new()),
             destination: create_rw_signal(String::from("assets/")),
+            replace_target: create_rw_signal(None),
             conflict_policy: create_rw_signal(AssetImportConflictPolicy::Skip),
             error: create_rw_signal(String::new()),
             preview: create_rw_signal(String::new()),
@@ -151,6 +153,10 @@ impl ImportForm {
 
     pub(super) fn is_busy(self) -> bool {
         self.importing.get() || self.pub_get_state.get() == PubGetState::Running
+    }
+
+    pub(super) fn record_undo(self, undo: AssetImportUndo) {
+        self.last_undo.set(Some(undo));
     }
 
     pub(super) fn undo_last_import(self, refresh: RwSignal<u64>, scope: Scope) {
@@ -172,7 +178,7 @@ impl ImportForm {
                         self.pub_get_state.set(PubGetState::Offer);
                         self.import_open.set(true);
                         self.error.set(
-                            "Import undone. Run flutter pub get to refresh package resolution, or choose Not now.".into(),
+                            "Last asset change undone. Run flutter pub get to refresh package resolution, or choose Not now.".into(),
                         );
                     } else {
                         self.import_open.set(false);
@@ -193,12 +199,25 @@ impl ImportForm {
         self.source.set(source.into());
         self.selected_sources.set(Vec::new());
         self.destination.set(destination.into());
+        self.replace_target.set(None);
         self.conflict_policy.set(AssetImportConflictPolicy::Skip);
         self.error.set(String::new());
         self.preview.set(String::new());
         self.pending_plan.set(None);
         self.pub_get_state.set(PubGetState::Hidden);
         self.import_open.set(true);
+    }
+
+    pub(super) fn show_duplicate(self, source: &Path, destination: &str) {
+        self.show(None, &source.to_string_lossy(), destination);
+        self.conflict_policy
+            .set(AssetImportConflictPolicy::KeepBoth);
+    }
+
+    pub(super) fn show_replace(self, target: &Path) {
+        self.show(None, "", "");
+        self.replace_target.set(Some(target.to_path_buf()));
+        self.conflict_policy.set(AssetImportConflictPolicy::Replace);
     }
 
     pub(super) fn view(
@@ -215,6 +234,7 @@ impl ImportForm {
             source,
             selected_sources,
             destination,
+            replace_target,
             conflict_policy,
             error,
             preview,
@@ -227,6 +247,7 @@ impl ImportForm {
         create_effect(move |_| {
             source.get();
             destination.get();
+            replace_target.get();
             conflict_policy.get();
             preview.set(String::new());
             pending_plan.set(None);
@@ -266,6 +287,7 @@ impl ImportForm {
         let browse_source = source;
         let browse_preview = preview;
         let browse_destination = destination;
+        let browse_replace_target = replace_target;
         let browse = crate::widgets::icon_button(
             || SparrowIcons::DIRECTORY,
             || "Browse",
@@ -277,24 +299,28 @@ impl ImportForm {
             let selected_sources = selected_sources;
             let preview = browse_preview;
             let pending_plan = pending_plan;
-            open_file(
+            let replace_target = browse_replace_target.get_untracked();
+            let options = if replace_target.is_some() {
+                FileDialogOptions::new().title("Choose replacement file")
+            } else {
                 FileDialogOptions::new()
                     .title("Choose resource files")
-                    .multi_selection(),
-                config,
-                move |info| {
-                    if let Some(paths) = info.map(|info| info.path().clone())
-                        && !paths.is_empty()
-                    {
-                        let source_label = source_selection_label(&paths);
+                    .multi_selection()
+            };
+            open_file(options, config, move |info| {
+                if let Some(paths) = info.map(|info| info.path().clone())
+                    && !paths.is_empty()
+                {
+                    let source_label = source_selection_label(&paths);
+                    if replace_target.is_none() {
                         suggest_destination_if_default(browse_destination, &paths);
-                        selected_sources.set(paths);
-                        source.set(source_label);
-                        preview.set(String::new());
-                        pending_plan.set(None);
                     }
-                },
-            );
+                    selected_sources.set(paths);
+                    source.set(source_label);
+                    preview.set(String::new());
+                    pending_plan.set(None);
+                }
+            });
         })
         .disabled(move || importing.get())
         .style(move |s| s.apply_if(create_kind.get().is_some(), |s| s.hide()));
@@ -302,22 +328,26 @@ impl ImportForm {
                   label(move || match create_kind.get() {
                       Some(Kind::Color) => "New color resource",
                       Some(Kind::String) => "New string resource",
+                      _ if replace_target.get().is_some() => "Replace asset",
                       _ => "Import resource"
                   }).style(|s| s.font_bold()),
                   stack((
                       TextField::new(source)
                           .colors(move || m3_from_config(config))
-                          .placeholder("Source file path / resource value")
+                          .placeholder("Source or replacement file path / resource value")
                           .trailing_icon(browse)
                           .disabled(move || importing.get()),
-                      label(|| "Drop one or more files anywhere in this dialog, or use Browse…")
+                      label(move || if replace_target.get().is_some() { "Drop one replacement file here, or use Browse…" } else { "Drop one or more files anywhere in this dialog, or use Browse…" })
                           .style(move |s| s.apply_if(create_kind.get().is_some(), |s| s.hide())),
                       TextField::new(destination)
                           .colors(move || m3_from_config(config))
                           .placeholder("Destination path / resource name")
-                          .disabled(move || importing.get()),
+                          .disabled(move || importing.get())
+                          .style(move |s| s.apply_if(replace_target.get().is_some(), |s| s.hide())),
+                      label(move || replace_target.get().map_or_else(String::new, |target| format!("Destination: {}", target.display())))
+                          .style(move |s| s.apply_if(replace_target.get().is_none(), |s| s.hide())),
                       label(|| "Uniform file types suggest images, fonts, icons, or data folders; mixed or unknown files use assets/.")
-                          .style(move |s| s.apply_if(create_kind.get().is_some(), |s| s.hide())),
+                          .style(move |s| s.apply_if(create_kind.get().is_some() || replace_target.get().is_some(), |s| s.hide())),
                       stack((
                           label(|| "If a name already exists:"),
                           crate::widgets::radio_group(
@@ -334,7 +364,7 @@ impl ImportForm {
                           .style(move |s| {
                               s.flex_col()
                                   .gap(4.0)
-                                  .apply_if(create_kind.get().is_some(), |s| s.hide())
+                                  .apply_if(create_kind.get().is_some() || replace_target.get().is_some(), |s| s.hide())
                           }),
                       sparrow_scroll(label(move || preview.get()))
                           .style(move |s| s.width_full().max_height(180.0).apply_if(preview.get().is_empty(), |s| s.hide())),
@@ -363,8 +393,12 @@ impl ImportForm {
                                   PubGetState::Hidden => {
                                       if create_kind.get().is_some() {
                                           "Create"
+                                      } else if pending_plan.get().is_some() && replace_target.get().is_some() {
+                                          "Apply replacement"
                                       } else if pending_plan.get().is_some() {
                                           "Apply import"
+                                      } else if replace_target.get().is_some() {
+                                          "Preview replacement"
                                       } else {
                                           "Preview changes"
                                       }
@@ -391,10 +425,12 @@ impl ImportForm {
                                   let Some(root) = import_root.clone() else {
                                       return;
                                   };
-                                  let dirty = window.main_split.docs.with_untracked(|docs| {
-                                      docs.get(&root.join("pubspec.yaml"))
-                                          .is_some_and(|doc| !doc.is_pristine())
-                                  });
+                                  let replacing_target = replace_target.get_untracked();
+                                  let dirty = replacing_target.is_none()
+                                      && window.main_split.docs.with_untracked(|docs| {
+                                          docs.get(&root.join("pubspec.yaml"))
+                                              .is_some_and(|doc| !doc.is_pristine())
+                                      });
                                   if dirty {
                                       error.set(
                                           "Save pubspec.yaml before importing an asset.".into(),
@@ -420,6 +456,22 @@ impl ImportForm {
                                   let selected_source_paths = selected_sources.get_untracked();
                                   let source_paths =
                                       source_paths_from_input(&source_value, &selected_source_paths);
+                                  if let Some(target) = &replacing_target {
+                                      let dirty_file = window.main_split.docs.with_untracked(|docs| {
+                                          docs.get(target).is_some_and(|doc| !doc.is_pristine())
+                                              || source_paths.iter().any(|path| {
+                                                  docs.get(path).is_some_and(|doc| !doc.is_pristine())
+                                              })
+                                      });
+                                      if dirty_file {
+                                          error.set("Save the selected asset and replacement source before previewing.".into());
+                                          return;
+                                      }
+                                      if source_paths.len() != 1 {
+                                          error.set("Choose exactly one replacement file.".into());
+                                          return;
+                                      }
+                                  }
                                   let create = create_kind.get_untracked();
                                   let selected_module = module.get_untracked();
                                   let selected_plan = pending_plan.get_untracked();
@@ -430,11 +482,14 @@ impl ImportForm {
                                       let requested_destination = destination_value.clone();
                                       let requested_sources = selected_source_paths.clone();
                                       let requested_policy = conflict_policy.get_untracked();
+                                      let requested_target = replacing_target.clone();
                                       let root = root.clone();
                                       let current_source = source_signal;
                                       let current_destination = destination_signal;
                                       let current_sources = selected_sources;
                                       let current_policy = conflict_policy;
+                                      let current_target = replace_target;
+                                      let callback_target = requested_target.clone();
                                       let send = floem::ext_event::create_ext_action(
                                           scope,
                                           move |result: Result<AssetImportPlan, String>| {
@@ -444,6 +499,8 @@ impl ImportForm {
                                                   != requested_destination
                                                   || current_sources.get_untracked() != requested_sources
                                                   || current_policy.get_untracked() != requested_policy
+                                                  || current_target.get_untracked()
+                                                      != callback_target
                                               {
                                                   return;
                                               }
@@ -458,17 +515,25 @@ impl ImportForm {
                                           },
                                       );
                                       std::thread::spawn(move || {
-                                          send(preview_asset_import_batch_with_policy(
-                                              &root,
-                                              &source_paths,
-                                              Path::new(&destination_value),
-                                              requested_policy,
-                                          ));
+                                          send(if let Some(target) = requested_target {
+                                              preview_asset_replace(
+                                                  &root,
+                                                  &source_paths[0],
+                                                  &target,
+                                              )
+                                          } else {
+                                              preview_asset_import_batch_with_policy(
+                                                  &root,
+                                                  &source_paths,
+                                                  Path::new(&destination_value),
+                                                  requested_policy,
+                                              )
+                                          });
                                       });
                                       return;
                                   }
                                   importing.set(true);
-                                  error.set("Importing…".into());
+                                  error.set(if replacing_target.is_some() { "Replacing asset…" } else { "Importing…" }.into());
                                   let should_offer_pub_get = selected_plan
                                       .as_ref()
                                       .is_some_and(AssetImportPlan::changes_pubspec);
@@ -526,6 +591,14 @@ impl ImportForm {
                           };
                           if create_kind.get_untracked().is_some() {
                               error.set("File drops are available while importing resources.".into());
+                          } else if replace_target.get_untracked().is_some()
+                              && !source_paths_from_input(
+                                  &source.get_untracked(),
+                                  &selected_sources.get_untracked(),
+                              )
+                              .is_empty()
+                          {
+                              error.set("Choose one replacement file at a time.".into());
                           } else if importing.get_untracked() {
                               error.set("Wait for the current import operation to finish before adding files.".into());
                           } else {

@@ -3,10 +3,13 @@ use std::{
     collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
 };
+mod asset_rename;
 mod launcher_icons;
 mod project_changes;
 mod splash_screens;
 mod view;
+
+use asset_rename::{AssetRenamePlan, preview_asset_rename};
 
 pub use view::panel;
 
@@ -126,7 +129,9 @@ fn declared(root: &Path, path: &str, resolution_aware: bool) -> Vec<PathBuf> {
             files.push(path.clone());
         }
         if resolution_aware {
-            if let (Some(parent), Some(file_name)) = (path.parent(), path.file_name()) {
+            if let (Some(parent), Some(file_name)) =
+                (path.parent(), path.file_name())
+            {
                 if let Ok(entries) = std::fs::read_dir(parent) {
                     for entry in entries.flatten() {
                         if !entry.file_type().is_ok_and(|kind| kind.is_dir())
@@ -784,7 +789,12 @@ fn mapping_value<'a>(line: &'a str, indent: usize, key: &str) -> Option<&'a str>
         .map(str::trim)
 }
 
-fn mapping_end(source: &str, lines: &[ManifestLine], start: usize, indent: usize) -> usize {
+fn mapping_end(
+    source: &str,
+    lines: &[ManifestLine],
+    start: usize,
+    indent: usize,
+) -> usize {
     (start + 1..lines.len())
         .find(|index| {
             let line = manifest_line_text(source, lines[*index]);
@@ -838,15 +848,24 @@ fn yaml_scalar_end(value: &str) -> Option<usize> {
     }
 }
 
-fn asset_entry(source: &str, line: ManifestLine, indent: usize) -> Option<(String, usize, usize)> {
+fn asset_entry(
+    source: &str,
+    line: ManifestLine,
+    indent: usize,
+) -> Option<(String, usize, usize)> {
     let text = manifest_line_text(source, line);
     let rest = text.get(indent..)?.strip_prefix('-')?;
     let leading = rest.len() - rest.trim_start().len();
     let scalar_start = indent + 1 + leading;
     let scalar = text.get(scalar_start..)?;
     let scalar_end = yaml_scalar_end(scalar)?;
-    let parsed: serde_yaml::Value = serde_yaml::from_str(&scalar[..scalar_end]).ok()?;
-    Some((parsed.as_str()?.to_string(), scalar_start, scalar_start + scalar_end))
+    let parsed: serde_yaml::Value =
+        serde_yaml::from_str(&scalar[..scalar_end]).ok()?;
+    Some((
+        parsed.as_str()?.to_string(),
+        scalar_start,
+        scalar_start + scalar_end,
+    ))
 }
 
 fn insert_after_line(source: &str, line: ManifestLine, text: &str) -> String {
@@ -855,7 +874,8 @@ fn insert_after_line(source: &str, line: ManifestLine, text: &str) -> String {
     } else {
         manifest_newline(source)
     };
-    let mut updated = String::with_capacity(source.len() + text.len() + ending.len());
+    let mut updated =
+        String::with_capacity(source.len() + text.len() + ending.len());
     updated.push_str(&source[..line.end]);
     if line.end == line.content_end {
         updated.push_str(ending);
@@ -879,7 +899,8 @@ fn insert_before_line(source: &str, line: ManifestLine, text: &str) -> String {
 fn append_lines(source: &str, additions: &[String]) -> String {
     let newline = manifest_newline(source);
     let has_trailing_newline = source.ends_with('\n');
-    let mut updated = String::with_capacity(source.len() + additions.join(newline).len() + 8);
+    let mut updated =
+        String::with_capacity(source.len() + additions.join(newline).len() + 8);
     updated.push_str(source);
     if !source.is_empty() && !has_trailing_newline {
         updated.push_str(newline);
@@ -934,15 +955,20 @@ fn edit_pubspec_asset(
 
     let flutter_value = flutter_value.unwrap();
     if !flutter_value.is_mapping() {
-        return Err("Convert flutter to a YAML block mapping before importing.".into());
+        return Err(
+            "Convert flutter to a YAML block mapping before importing.".into()
+        );
     }
     let Some(flutter_line) = lines.iter().position(|line| {
         let text = manifest_line_text(source, *line);
         is_mapping_key(text, 0, "flutter")
     }) else {
-        return Err("Could not safely locate the flutter mapping in pubspec.yaml.".into());
+        return Err(
+            "Could not safely locate the flutter mapping in pubspec.yaml.".into(),
+        );
     };
-    let flutter_indent = line_indent(manifest_line_text(source, lines[flutter_line]));
+    let flutter_indent =
+        line_indent(manifest_line_text(source, lines[flutter_line]));
     if mapping_value(
         manifest_line_text(source, lines[flutter_line]),
         flutter_indent,
@@ -950,7 +976,9 @@ fn edit_pubspec_asset(
     )
     .is_some_and(|value| !value.is_empty() && !value.starts_with('#'))
     {
-        return Err("Convert flutter to a YAML block mapping before importing.".into());
+        return Err(
+            "Convert flutter to a YAML block mapping before importing.".into()
+        );
     }
     let flutter_end = mapping_end(source, &lines, flutter_line, flutter_indent);
     let child_indent = (flutter_line + 1..flutter_end)
@@ -970,17 +998,23 @@ fn edit_pubspec_asset(
         is_mapping_key(text, child_indent, "assets")
     });
     if assets_value.is_some() && assets_line.is_none() {
-        return Err("The flutter.assets entry is not a supported block-style mapping.".into());
+        return Err(
+            "The flutter.assets entry is not a supported block-style mapping."
+                .into(),
+        );
     }
     if let Some(value) = assets_value
         && !value.is_null()
         && !value.is_sequence()
     {
-        return Err("Convert flutter.assets to a YAML block list before editing it.".into());
+        return Err(
+            "Convert flutter.assets to a YAML block list before editing it.".into(),
+        );
     }
 
     if let Some(assets_line) = assets_line {
-        let assets_indent = line_indent(manifest_line_text(source, lines[assets_line]));
+        let assets_indent =
+            line_indent(manifest_line_text(source, lines[assets_line]));
         let value_text = mapping_value(
             manifest_line_text(source, lines[assets_line]),
             assets_indent,
@@ -988,7 +1022,10 @@ fn edit_pubspec_asset(
         )
         .unwrap_or_default();
         if !value_text.is_empty() && !value_text.starts_with('#') {
-            return Err("Convert flutter.assets to a YAML block list before editing it.".into());
+            return Err(
+                "Convert flutter.assets to a YAML block list before editing it."
+                    .into(),
+            );
         }
         let assets_end = mapping_end(source, &lines, assets_line, assets_indent);
         let item_indent = (assets_line + 1..assets_end)
@@ -1021,7 +1058,9 @@ fn edit_pubspec_asset(
             if old_path.is_none() {
                 return Ok(source.to_string());
             }
-            return Err("The new asset path is already declared in pubspec.yaml.".into());
+            return Err(
+                "The new asset path is already declared in pubspec.yaml.".into()
+            );
         }
 
         if let Some(old_path) = old_path {
@@ -1032,7 +1071,8 @@ fn edit_pubspec_asset(
             };
             let line = lines[*index];
             if let Some(new_path) = new_path {
-                let mut updated = String::with_capacity(source.len() + new_path.len());
+                let mut updated =
+                    String::with_capacity(source.len() + new_path.len());
                 updated.push_str(&source[..line.start + scalar_start]);
                 updated.push_str(&yaml_string(new_path));
                 updated.push_str(&source[line.start + scalar_end..]);
@@ -1105,11 +1145,7 @@ fn edit_pubspec_asset(
     } else {
         let additions = vec![
             format!("{}assets:", " ".repeat(child_indent)),
-            format!(
-                "{}- {}",
-                " ".repeat(child_indent + 2),
-                yaml_string(path)
-            ),
+            format!("{}- {}", " ".repeat(child_indent + 2), yaml_string(path)),
         ];
         append_lines(source, &additions)
     };
@@ -1154,10 +1190,12 @@ fn manifest_diff(before: &str, after: &str) -> String {
     }
 }
 
-fn resolve_import_destination(source: &Path, destination: &Path) -> Result<PathBuf, String> {
+fn resolve_import_destination(
+    source: &Path,
+    destination: &Path,
+) -> Result<PathBuf, String> {
     let destination_text = destination.to_string_lossy();
-    if destination_text.ends_with(std::path::MAIN_SEPARATOR)
-        || destination.is_dir()
+    if destination_text.ends_with(std::path::MAIN_SEPARATOR) || destination.is_dir()
     {
         let filename = source
             .file_name()
@@ -1185,7 +1223,9 @@ fn keep_both_destination(
             filename.push(extension);
         }
         let candidate = destination.with_file_name(filename);
-        if !root.join(&candidate).exists() && !planned_destinations.contains(&candidate) {
+        if !root.join(&candidate).exists()
+            && !planned_destinations.contains(&candidate)
+        {
             return Ok(candidate);
         }
     }
@@ -1212,12 +1252,14 @@ impl std::fmt::Display for AssetImportConflictPolicy {
 #[derive(Clone)]
 struct AssetImportEntry {
     source: PathBuf,
+    source_snapshot: Option<Vec<u8>>,
     destination: PathBuf,
     before: Option<Vec<u8>>,
     skipped: bool,
 }
 
-const ASSET_IMPORT_UNDO_METADATA: &str = ".sparrow/resource-manager/import-undo.json";
+const ASSET_IMPORT_UNDO_METADATA: &str =
+    ".sparrow/resource-manager/import-undo.json";
 const ASSET_IMPORT_BACKUPS: &str = ".sparrow/resource-manager/import-backups";
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -1253,7 +1295,8 @@ impl AssetImportUndo {
         let expected = serde_json::to_vec_pretty(&self.record)
             .map_err(|error| error.to_string())?;
         let metadata_path = self.root.join(&self.metadata_relative);
-        if std::fs::read(&metadata_path).ok().as_deref() != Some(expected.as_slice()) {
+        if std::fs::read(&metadata_path).ok().as_deref() != Some(expected.as_slice())
+        {
             return Err(
                 "A newer asset import replaced this undo record; refusing to revert it."
                     .into(),
@@ -1271,7 +1314,7 @@ impl AssetImportUndo {
             &self.record.files,
             &self.record.created_directories,
             &updated_metadata,
-            "asset import",
+            "asset change",
         )
     }
 }
@@ -1289,6 +1332,49 @@ fn asset_import_backup_id() -> String {
         std::process::id(),
         NEXT_ID.fetch_add(1, Ordering::Relaxed)
     )
+}
+
+fn apply_asset_project_changes(
+    root: &Path,
+    backup_id: String,
+    changes: &[project_changes::ProjectFileChange],
+    pubspec_changed: bool,
+) -> Result<AssetImportUndo, String> {
+    let metadata_relative = PathBuf::from(ASSET_IMPORT_UNDO_METADATA);
+    let backup_directory = PathBuf::from(ASSET_IMPORT_BACKUPS);
+    let record_backup_id = backup_id.clone();
+    project_changes::apply_project_changes(
+        root,
+        &metadata_relative,
+        &backup_directory,
+        &backup_id,
+        changes,
+        "asset change",
+        move |files, created_directories| {
+            Ok(AssetImportUndoRecord {
+                backup_id: record_backup_id,
+                files,
+                created_directories,
+                reverted: false,
+                pubspec_changed,
+            })
+        },
+    )?;
+    let metadata =
+        std::fs::read(root.join(&metadata_relative)).map_err(|error| {
+            format!("Could not read the asset change undo record: {error}")
+        })?;
+    let record: AssetImportUndoRecord =
+        serde_json::from_slice(&metadata).map_err(|error| {
+            format!("Could not read the asset change undo record: {error}")
+        })?;
+    Ok(AssetImportUndo {
+        root: root.to_path_buf(),
+        metadata_relative,
+        backup_directory,
+        backup_id,
+        record,
+    })
 }
 
 #[derive(Clone)]
@@ -1322,20 +1408,45 @@ impl AssetImportPlan {
                     .into(),
             );
         }
-        let imports = self.entries.iter().filter(|entry| !entry.skipped).collect::<Vec<_>>();
+        let imports = self
+            .entries
+            .iter()
+            .filter(|entry| !entry.skipped)
+            .collect::<Vec<_>>();
         if imports.is_empty() {
             return Ok(None);
         }
-        let mut changes = Vec::with_capacity(imports.len() + usize::from(self.pubspec_change.is_some()));
+        let mut changes = Vec::with_capacity(
+            imports.len() + usize::from(self.pubspec_change.is_some()),
+        );
         for entry in &imports {
             if !entry.source.is_file() {
-                return Err(format!("The source file no longer exists: {}", entry.source.display()));
+                return Err(format!(
+                    "The source file no longer exists: {}",
+                    entry.source.display()
+                ));
             }
+            let after = if let Some(snapshot) = &entry.source_snapshot {
+                let current = std::fs::read(&entry.source).map_err(|error| {
+                    format!("{}: {error}", entry.source.display())
+                })?;
+                if &current != snapshot {
+                    return Err(format!(
+                        "The replacement source changed after preview: {}",
+                        entry.source.display()
+                    ));
+                }
+                snapshot.clone()
+            } else {
+                std::fs::read(&entry.source).map_err(|error| {
+                    format!("{}: {error}", entry.source.display())
+                })?
+            };
             changes.push(project_changes::ProjectFileChange {
                 relative_path: entry.destination.clone(),
                 before: entry.before.clone(),
-                after: std::fs::read(&entry.source)
-                    .map_err(|error| format!("{}: {error}", entry.source.display()))?,
+                after,
+                delete: false,
             });
         }
 
@@ -1344,43 +1455,218 @@ impl AssetImportPlan {
                 relative_path: PathBuf::from("pubspec.yaml"),
                 before: Some(original.as_bytes().to_vec()),
                 after: updated.as_bytes().to_vec(),
+                delete: false,
             });
         }
 
-        let metadata_relative = PathBuf::from(ASSET_IMPORT_UNDO_METADATA);
-        let backup_directory = PathBuf::from(ASSET_IMPORT_BACKUPS);
-        let backup_id = self.backup_id.clone();
-        let record_backup_id = backup_id.clone();
-        let pubspec_changed = self.changes_pubspec();
-        project_changes::apply_project_changes(
+        apply_asset_project_changes(
             &self.root,
-            &metadata_relative,
-            &backup_directory,
-            &backup_id,
+            self.backup_id.clone(),
             &changes,
-            "asset import",
-            move |files, created_directories| {
-                Ok(AssetImportUndoRecord {
-                    backup_id: record_backup_id,
-                    files,
-                    created_directories,
-                    reverted: false,
-                    pubspec_changed,
-                })
-            },
-        )?;
-        let metadata = std::fs::read(&self.root.join(&metadata_relative))
-            .map_err(|error| format!("Could not read the asset import undo record: {error}"))?;
-        let record: AssetImportUndoRecord = serde_json::from_slice(&metadata)
-            .map_err(|error| format!("Could not read the asset import undo record: {error}"))?;
-        Ok(Some(AssetImportUndo {
-            root: self.root.clone(),
-            metadata_relative,
-            backup_directory,
-            backup_id,
-            record,
-        }))
+            self.changes_pubspec(),
+        )
+        .map(Some)
     }
+}
+
+#[derive(Clone)]
+pub(super) struct AssetDeletePlan {
+    root: PathBuf,
+    relative_path: PathBuf,
+    before: Vec<u8>,
+    pubspec_change: Option<(String, String)>,
+    manifest_entry_available: bool,
+    backup_id: String,
+    details: String,
+}
+
+impl AssetDeletePlan {
+    pub(super) fn details(&self) -> &str {
+        &self.details
+    }
+
+    pub(super) fn has_manifest_entry(&self) -> bool {
+        self.manifest_entry_available
+    }
+
+    pub(super) fn changes_pubspec(&self) -> bool {
+        self.pubspec_change.is_some()
+    }
+
+    pub(super) fn apply(&self) -> Result<AssetImportUndo, String> {
+        let mut changes = vec![project_changes::ProjectFileChange {
+            relative_path: self.relative_path.clone(),
+            before: Some(self.before.clone()),
+            after: Vec::new(),
+            delete: true,
+        }];
+        if let Some((original, updated)) = &self.pubspec_change {
+            changes.push(project_changes::ProjectFileChange {
+                relative_path: PathBuf::from("pubspec.yaml"),
+                before: Some(original.as_bytes().to_vec()),
+                after: updated.as_bytes().to_vec(),
+                delete: false,
+            });
+        }
+        apply_asset_project_changes(
+            &self.root,
+            self.backup_id.clone(),
+            &changes,
+            self.changes_pubspec(),
+        )
+    }
+}
+
+pub(super) fn preview_asset_delete(
+    root: &Path,
+    source: &Path,
+    remove_manifest_entry: bool,
+) -> Result<AssetDeletePlan, String> {
+    let root = root
+        .canonicalize()
+        .map_err(|error| format!("Could not open the Flutter project: {error}"))?;
+    let metadata = std::fs::symlink_metadata(source)
+        .map_err(|error| format!("Could not inspect the asset: {error}"))?;
+    if metadata.file_type().is_symlink() || !metadata.is_file() {
+        return Err("Only a regular asset file can be deleted.".into());
+    }
+    let source = source
+        .canonicalize()
+        .map_err(|error| format!("Could not resolve the asset path: {error}"))?;
+    let relative_path = source
+        .strip_prefix(&root)
+        .map_err(|_| "The asset is outside the open Flutter project.".to_string())?
+        .to_path_buf();
+    if !relative_path.starts_with("assets") {
+        return Err(
+            "Delete is currently supported only for files under assets/.".into(),
+        );
+    }
+    let target = project_changes::safe_project_path(&root, &relative_path)?;
+    let before = project_changes::read_regular_file_or_missing(&target)?
+        .ok_or_else(|| {
+            "The asset no longer exists; refresh and preview again.".to_string()
+        })?;
+    let asset_path = relative_path
+        .components()
+        .filter_map(|component| match component {
+            std::path::Component::Normal(value) => Some(value.to_string_lossy()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/");
+    let (reference_count, references) =
+        find_dart_asset_references(&root, &asset_path);
+    let pubspec_path = root.join("pubspec.yaml");
+    let original_manifest = std::fs::read_to_string(&pubspec_path)
+        .map_err(|error| format!("Could not read pubspec.yaml: {error}"))?;
+    let updated_manifest =
+        edit_pubspec_asset(&original_manifest, Some(&asset_path), None)
+            .ok()
+            .filter(|updated| updated != &original_manifest);
+    let manifest_entry_available = updated_manifest.is_some();
+    let pubspec_change = if remove_manifest_entry {
+        let updated_manifest = updated_manifest.ok_or_else(|| {
+            "No exact file entry can be safely removed from pubspec.yaml; the asset may be covered by a folder declaration.".to_string()
+        })?;
+        Some((original_manifest, updated_manifest))
+    } else {
+        None
+    };
+
+    let mut details = vec![
+        format!("Delete {}", relative_path.display()),
+        "Dart scan checks literal path matches only; files over 1 MiB may be skipped, and at most 8 lines of up to 300 characters are shown.".into(),
+    ];
+    if reference_count == 0 {
+        details.push(
+            "No literal Dart path matches were found in the scanned files; dynamic references may be missed.".into(),
+        );
+    } else {
+        details.push(format!(
+            "Warning: found {reference_count} possible literal Dart path match(es) (best effort):"
+        ));
+        details.extend(references);
+    }
+    if manifest_entry_available {
+        details.push(if remove_manifest_entry {
+            "Remove the exact file declaration from pubspec.yaml.".into()
+        } else {
+            "An exact pubspec.yaml file declaration is available to remove optionally.".into()
+        });
+    } else {
+        details.push(
+            "No exact file declaration was found; any folder declaration will be preserved.".into(),
+        );
+    }
+    if let Some((original, updated)) = &pubspec_change {
+        details.push(format!(
+            "pubspec.yaml diff:\n{}",
+            project_changes::text_diff("pubspec.yaml", original, updated)
+        ));
+    }
+
+    Ok(AssetDeletePlan {
+        root,
+        relative_path,
+        before,
+        pubspec_change,
+        manifest_entry_available,
+        backup_id: asset_import_backup_id(),
+        details: details.join("\n"),
+    })
+}
+
+fn find_dart_asset_references(
+    root: &Path,
+    asset_path: &str,
+) -> (usize, Vec<String>) {
+    let mut files = Vec::new();
+    walk(root, &mut files, 0);
+    let mut count = 0;
+    let mut matches = Vec::new();
+    for path in files {
+        if path.extension().and_then(|extension| extension.to_str()) != Some("dart")
+        {
+            continue;
+        }
+        let Ok(metadata) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if metadata.len() > 1024 * 1024 {
+            continue;
+        }
+        let Ok(source) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let relative = path.strip_prefix(root).unwrap_or(&path);
+        for (line_index, line) in source.lines().enumerate() {
+            if line.contains(asset_path) {
+                count += 1;
+                if matches.len() < 8 {
+                    let trimmed = line.trim();
+                    let preview_line = if trimmed.chars().count() > 300 {
+                        format!("{}…", trimmed.chars().take(299).collect::<String>())
+                    } else {
+                        trimmed.to_string()
+                    };
+                    matches.push(format!(
+                        "{}:{}: {}",
+                        relative.display(),
+                        line_index + 1,
+                        preview_line
+                    ));
+                }
+            }
+        }
+    }
+    if count > matches.len() {
+        matches.push(format!(
+            "…and {} more matching line(s).",
+            count - matches.len()
+        ));
+    }
+    (count, matches)
 }
 
 pub(super) fn preview_asset_import(
@@ -1438,25 +1724,42 @@ pub(super) fn preview_asset_import_batch_with_policy(
     let mut skipped_count = 0;
     for source in sources {
         if !source.is_file() {
-            return Err(format!("Choose an existing local file to import: {}", source.display()));
+            return Err(format!(
+                "Choose an existing local file to import: {}",
+                source.display()
+            ));
         }
         let requested_destination = resolve_import_destination(source, destination)?;
-        let target = project_changes::safe_project_path(root, &requested_destination)?;
+        let target =
+            project_changes::safe_project_path(root, &requested_destination)?;
         let target_exists = match std::fs::symlink_metadata(&target) {
             Ok(metadata) if metadata.is_file() => true,
-            Ok(_) => return Err(format!("{} is not a regular file.", target.display())),
+            Ok(_) => {
+                return Err(format!("{} is not a regular file.", target.display()));
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-            Err(error) => return Err(format!("Could not inspect {}: {error}", target.display())),
+            Err(error) => {
+                return Err(format!(
+                    "Could not inspect {}: {error}",
+                    target.display()
+                ));
+            }
         };
         let duplicate = planned_destinations.contains(&requested_destination);
         let conflict = target_exists || duplicate;
         let (entry_destination, skipped) = match conflict_policy {
-            AssetImportConflictPolicy::Skip if conflict => (requested_destination.clone(), true),
+            AssetImportConflictPolicy::Skip if conflict => {
+                (requested_destination.clone(), true)
+            }
             AssetImportConflictPolicy::Replace if duplicate => {
                 (requested_destination.clone(), true)
             }
             AssetImportConflictPolicy::KeepBoth if conflict => (
-                keep_both_destination(root, &requested_destination, &planned_destinations)?,
+                keep_both_destination(
+                    root,
+                    &requested_destination,
+                    &planned_destinations,
+                )?,
                 false,
             ),
             _ => (requested_destination.clone(), false),
@@ -1519,7 +1822,8 @@ pub(super) fn preview_asset_import_batch_with_policy(
                 ));
             } else {
                 copied_count += 1;
-                details.push(format!("Copy {name} to {}", entry_destination.display()));
+                details
+                    .push(format!("Copy {name} to {}", entry_destination.display()));
             }
             if !android {
                 let pubspec = root.join("pubspec.yaml");
@@ -1540,6 +1844,7 @@ pub(super) fn preview_asset_import_batch_with_policy(
         }
         entries.push(AssetImportEntry {
             source: source.clone(),
+            source_snapshot: None,
             destination: entry_destination,
             before,
             skipped,
@@ -1548,10 +1853,17 @@ pub(super) fn preview_asset_import_batch_with_policy(
     let pubspec_change = manifest.filter(|(original, updated)| original != updated);
     let changes = match &pubspec_change {
         Some((original, updated)) => manifest_diff(original, updated),
-        None if copied_count > 0 && entries.iter().all(|entry| {
-            entry.destination.starts_with("android")
-                && entry.destination.components().any(|part| part.as_os_str() == "res")
-        }) => "Android resources do not require a pubspec.yaml change.".to_string(),
+        None if copied_count > 0
+            && entries.iter().all(|entry| {
+                entry.destination.starts_with("android")
+                    && entry
+                        .destination
+                        .components()
+                        .any(|part| part.as_os_str() == "res")
+            }) =>
+        {
+            "Android resources do not require a pubspec.yaml change.".to_string()
+        }
         None => "No pubspec.yaml changes are needed.".into(),
     };
     details.push(format!(
@@ -1568,6 +1880,89 @@ pub(super) fn preview_asset_import_batch_with_policy(
         root: root.to_path_buf(),
         entries,
         pubspec_change,
+        backup_id: asset_import_backup_id(),
+        details: details.join("\n"),
+    })
+}
+
+pub(super) fn preview_asset_replace(
+    root: &Path,
+    source: &Path,
+    target: &Path,
+) -> Result<AssetImportPlan, String> {
+    let relative_target = target.strip_prefix(root).map_err(|_| {
+        "The asset to replace must be inside the open project.".to_string()
+    })?;
+    if relative_target
+        .components()
+        .next()
+        .and_then(|component| component.as_os_str().to_str())
+        != Some("assets")
+        || relative_target.components().any(|component| {
+            matches!(
+                component,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
+    {
+        return Err("Only a project asset under assets/ can be replaced.".into());
+    }
+    if !source.is_file() {
+        return Err(
+            "Choose an existing local file as the replacement source.".into()
+        );
+    }
+    if source == target
+        || source
+            .canonicalize()
+            .ok()
+            .zip(target.canonicalize().ok())
+            .is_some_and(|(source, target)| source == target)
+    {
+        return Err("Choose a different file to replace this asset.".into());
+    }
+    let source_extension = source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase);
+    let target_extension = target
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase);
+    if source_extension != target_extension {
+        return Err(
+            "Choose a replacement file with the same extension to preserve the asset type."
+                .into(),
+        );
+    }
+    let target_path = project_changes::safe_project_path(root, relative_target)?;
+    let before = project_changes::read_regular_file_or_missing(&target_path)?
+        .ok_or_else(|| "The selected asset no longer exists.".to_string())?;
+    let source_snapshot = std::fs::read(source)
+        .map_err(|error| format!("Could not read replacement source: {error}"))?;
+    let mut details = vec![format!(
+        "Replace {} with {} ({} bytes → {} bytes). The destination path and pubspec.yaml declaration stay unchanged.",
+        relative_target.display(),
+        source.display(),
+        before.len(),
+        source_snapshot.len()
+    )];
+    details.push(
+        "The existing asset will be backed up for Undo; the selected source is snapshotted and rechecked before Apply."
+            .into(),
+    );
+    Ok(AssetImportPlan {
+        root: root.to_path_buf(),
+        entries: vec![AssetImportEntry {
+            source: source.to_path_buf(),
+            source_snapshot: Some(source_snapshot),
+            destination: relative_target.to_path_buf(),
+            before: Some(before),
+            skipped: false,
+        }],
+        pubspec_change: None,
         backup_id: asset_import_backup_id(),
         details: details.join("\n"),
     })
@@ -1766,12 +2161,18 @@ mod tests {
         assert_eq!(inventory.len(), 1);
         assert_eq!(inventory[0].name, "assets/icon.png");
         assert_eq!(inventory[0].variants.len(), 2);
-        assert!(inventory[0].variants.iter().any(|variant| {
-            variant.qualifier == "Flutter asset · 2.0x"
-        }));
-        assert!(inventory[0].variants.iter().any(|variant| {
-            variant.qualifier == "Flutter asset · 3.0x"
-        }));
+        assert!(
+            inventory[0]
+                .variants
+                .iter()
+                .any(|variant| { variant.qualifier == "Flutter asset · 2.0x" })
+        );
+        assert!(
+            inventory[0]
+                .variants
+                .iter()
+                .any(|variant| { variant.qualifier == "Flutter asset · 3.0x" })
+        );
     }
     #[test]
     fn import_registers_asset_preserves_comments_and_refuses_escape_or_overwrite() {
@@ -1855,10 +2256,7 @@ mod tests {
             Some("assets/new.png"),
         )
         .unwrap();
-        assert_eq!(
-            renamed,
-            source.replace("assets/old.png", "assets/new.png")
-        );
+        assert_eq!(renamed, source.replace("assets/old.png", "assets/new.png"));
 
         let removed =
             edit_pubspec_asset(&renamed, Some("assets/new.png"), None).unwrap();
@@ -1880,15 +2278,14 @@ mod tests {
     #[test]
     fn asset_manifest_editor_is_idempotent_and_rejects_flow_style_assets() {
         let source = "name: probe\nflutter:\n  assets:\n    - assets/old.png\n";
-        assert_eq!(
-            register_asset(source, "assets/old.png").unwrap(),
-            source
+        assert_eq!(register_asset(source, "assets/old.png").unwrap(), source);
+        assert!(
+            register_asset(
+                "name: probe\nflutter:\n  assets: [assets/old.png]\n",
+                "assets/new.png"
+            )
+            .is_err()
         );
-        assert!(register_asset(
-            "name: probe\nflutter:\n  assets: [assets/old.png]\n",
-            "assets/new.png"
-        )
-        .is_err());
     }
 
     #[test]
@@ -1900,12 +2297,8 @@ mod tests {
         let source = root.path().join("outside/icon.png");
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
         std::fs::write(&source, [1_u8, 2, 3]).unwrap();
-        let plan = preview_asset_import(
-            root.path(),
-            &source,
-            Path::new("assets/"),
-        )
-        .unwrap();
+        let plan = preview_asset_import(root.path(), &source, Path::new("assets/"))
+            .unwrap();
         assert!(plan.changes_pubspec());
         assert!(plan.details().contains("to assets/icon.png"));
         assert!(plan.details().contains("+     - 'assets/icon.png'"));
@@ -1913,13 +2306,14 @@ mod tests {
         assert!(!root.path().join("assets").exists());
         assert_eq!(std::fs::read_to_string(&pubspec).unwrap(), original);
 
-        apply_asset_import(plan)
-            .unwrap();
+        apply_asset_import(plan).unwrap();
         assert!(root.path().join("assets").is_dir());
         assert!(root.path().join("assets/icon.png").is_file());
-        assert!(std::fs::read_to_string(&pubspec)
-            .unwrap()
-            .contains("assets/icon.png"));
+        assert!(
+            std::fs::read_to_string(&pubspec)
+                .unwrap()
+                .contains("assets/icon.png")
+        );
     }
 
     #[test]
@@ -1942,9 +2336,11 @@ mod tests {
         let undo = apply_asset_import_with_undo(plan).unwrap().unwrap();
         let imported = root.path().join("assets/icon.png");
         assert_eq!(std::fs::read(&imported).unwrap(), b"imported image");
-        assert!(std::fs::read_to_string(&pubspec)
-            .unwrap()
-            .contains("assets/icon.png"));
+        assert!(
+            std::fs::read_to_string(&pubspec)
+                .unwrap()
+                .contains("assets/icon.png")
+        );
         assert!(undo.changes_pubspec());
 
         undo.revert().unwrap();
@@ -1952,10 +2348,7 @@ mod tests {
         assert!(!imported.exists());
         assert!(!root.path().join("assets").exists());
         assert_eq!(std::fs::read(&pubspec).unwrap(), original.as_bytes());
-        assert!(root
-            .path()
-            .join(ASSET_IMPORT_UNDO_METADATA)
-            .is_file());
+        assert!(root.path().join(ASSET_IMPORT_UNDO_METADATA).is_file());
     }
 
     #[test]
@@ -1984,7 +2377,8 @@ mod tests {
     fn asset_import_replace_restores_previous_file_bytes_with_undo() {
         let root = tempfile::tempdir().unwrap();
         let pubspec = root.path().join("pubspec.yaml");
-        let original_manifest = "name: probe\nflutter:\n  assets:\n    - assets/icon.png\n";
+        let original_manifest =
+            "name: probe\nflutter:\n  assets:\n    - assets/icon.png\n";
         std::fs::write(&pubspec, original_manifest).unwrap();
         let assets = root.path().join("assets");
         std::fs::create_dir_all(&assets).unwrap();
@@ -2002,8 +2396,14 @@ mod tests {
             AssetImportConflictPolicy::Replace,
         )
         .unwrap();
-        assert!(plan.details().contains("Replace icon.png at assets/icon.png"));
-        assert!(plan.details().contains("0 file(s) to copy; 1 to replace; 0 skipped."));
+        assert!(
+            plan.details()
+                .contains("Replace icon.png at assets/icon.png")
+        );
+        assert!(
+            plan.details()
+                .contains("0 file(s) to copy; 1 to replace; 0 skipped.")
+        );
         assert!(!plan.changes_pubspec());
         let undo = apply_asset_import_with_undo(plan).unwrap().unwrap();
         assert_eq!(std::fs::read(&destination).unwrap(), b"replacement bytes");
@@ -2011,14 +2411,18 @@ mod tests {
         undo.revert().unwrap();
 
         assert_eq!(std::fs::read(&destination).unwrap(), original_file);
-        assert_eq!(std::fs::read(&pubspec).unwrap(), original_manifest.as_bytes());
+        assert_eq!(
+            std::fs::read(&pubspec).unwrap(),
+            original_manifest.as_bytes()
+        );
     }
 
     #[test]
     fn asset_import_replace_refuses_a_destination_changed_after_preview() {
         let root = tempfile::tempdir().unwrap();
         let pubspec = root.path().join("pubspec.yaml");
-        let original_manifest = "name: probe\nflutter:\n  assets:\n    - assets/icon.png\n";
+        let original_manifest =
+            "name: probe\nflutter:\n  assets:\n    - assets/icon.png\n";
         std::fs::write(&pubspec, original_manifest).unwrap();
         let assets = root.path().join("assets");
         std::fs::create_dir_all(&assets).unwrap();
@@ -2037,8 +2441,88 @@ mod tests {
         std::fs::write(&destination, "user change after preview").unwrap();
 
         assert!(apply_asset_import_with_undo(plan).is_err());
-        assert_eq!(std::fs::read_to_string(destination).unwrap(), "user change after preview");
+        assert_eq!(
+            std::fs::read_to_string(destination).unwrap(),
+            "user change after preview"
+        );
         assert_eq!(std::fs::read_to_string(pubspec).unwrap(), original_manifest);
+    }
+
+    #[test]
+    fn asset_replace_preserves_target_path_and_undoes_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let original_manifest =
+            "name: probe\nflutter:\n  assets:\n    - assets/icon.png\n";
+        std::fs::write(root.path().join("pubspec.yaml"), original_manifest).unwrap();
+        let target = root.path().join("assets/icon.png");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, b"original bytes").unwrap();
+        let source = root.path().join("outside/revised-icon.png");
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(&source, b"replacement bytes").unwrap();
+
+        let plan = preview_asset_replace(root.path(), &source, &target).unwrap();
+        assert!(plan.details().contains("assets/icon.png"));
+        assert!(plan.details().contains("revised-icon.png"));
+        assert!(!plan.changes_pubspec());
+        assert_eq!(std::fs::read(&target).unwrap(), b"original bytes");
+
+        let undo = apply_asset_import_with_undo(plan).unwrap().unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"replacement bytes");
+        assert_eq!(
+            std::fs::read(root.path().join("pubspec.yaml")).unwrap(),
+            original_manifest.as_bytes()
+        );
+
+        undo.revert().unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"original bytes");
+    }
+
+    #[test]
+    fn asset_replace_refuses_changed_source_and_target_after_preview() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("assets/icon.png");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, b"original bytes").unwrap();
+        let source = root.path().join("outside/revised-icon.png");
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(&source, b"replacement bytes").unwrap();
+
+        let source_plan =
+            preview_asset_replace(root.path(), &source, &target).unwrap();
+        std::fs::write(&source, b"changed source").unwrap();
+        assert!(apply_asset_import_with_undo(source_plan).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"original bytes");
+
+        std::fs::write(&source, b"replacement bytes").unwrap();
+        let target_plan =
+            preview_asset_replace(root.path(), &source, &target).unwrap();
+        std::fs::write(&target, b"changed target").unwrap();
+        assert!(apply_asset_import_with_undo(target_plan).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"changed target");
+    }
+
+    #[test]
+    fn asset_replace_rejects_non_asset_targets_and_extension_changes() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("assets/icon.png");
+        std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+        std::fs::write(&target, b"original bytes").unwrap();
+        let source = root.path().join("outside/icon.jpg");
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(&source, b"replacement bytes").unwrap();
+        assert!(preview_asset_replace(root.path(), &target, &target).is_err());
+        assert!(preview_asset_replace(root.path(), &source, &target).is_err());
+
+        let outside_target = root.path().join("lib/icon.png");
+        std::fs::create_dir_all(outside_target.parent().unwrap()).unwrap();
+        std::fs::write(&outside_target, b"outside bytes").unwrap();
+        let matching_source = root.path().join("outside/icon.png");
+        std::fs::write(&matching_source, b"replacement bytes").unwrap();
+        assert!(
+            preview_asset_replace(root.path(), &matching_source, &outside_target)
+                .is_err()
+        );
     }
 
     #[test]
@@ -2046,7 +2530,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let sources = tempfile::tempdir().unwrap();
         let pubspec = root.path().join("pubspec.yaml");
-        let original_manifest = "name: probe\nflutter:\n  assets:\n    - assets/icon.png\n";
+        let original_manifest =
+            "name: probe\nflutter:\n  assets:\n    - assets/icon.png\n";
         std::fs::write(&pubspec, original_manifest).unwrap();
         let assets = root.path().join("assets");
         std::fs::create_dir_all(&assets).unwrap();
@@ -2066,11 +2551,23 @@ mod tests {
             AssetImportConflictPolicy::Replace,
         )
         .unwrap();
-        assert!(plan.details().contains("Replace icon.png at assets/icon.png"));
-        assert!(plan.details().contains("another selected file already targets this path"));
-        assert!(plan.details().contains("0 file(s) to copy; 1 to replace; 1 skipped."));
+        assert!(
+            plan.details()
+                .contains("Replace icon.png at assets/icon.png")
+        );
+        assert!(
+            plan.details()
+                .contains("another selected file already targets this path")
+        );
+        assert!(
+            plan.details()
+                .contains("0 file(s) to copy; 1 to replace; 1 skipped.")
+        );
         let undo = apply_asset_import_with_undo(plan).unwrap().unwrap();
-        assert_eq!(std::fs::read_to_string(&destination).unwrap(), "first replacement");
+        assert_eq!(
+            std::fs::read_to_string(&destination).unwrap(),
+            "first replacement"
+        );
 
         undo.revert().unwrap();
 
@@ -2091,7 +2588,8 @@ mod tests {
         std::fs::create_dir_all(source.parent().unwrap()).unwrap();
         std::fs::write(&source, [1_u8, 2, 3]).unwrap();
 
-        let plan = preview_asset_import(root.path(), &source, Path::new("assets/")).unwrap();
+        let plan = preview_asset_import(root.path(), &source, Path::new("assets/"))
+            .unwrap();
 
         assert!(!plan.changes_pubspec());
     }
@@ -2103,7 +2601,8 @@ mod tests {
         let pubspec = root.path().join("pubspec.yaml");
         std::fs::write(&pubspec, "name: probe\nflutter:\n  assets:\n").unwrap();
         std::fs::create_dir_all(root.path().join("assets")).unwrap();
-        std::fs::write(root.path().join("assets/existing.png"), "keep this").unwrap();
+        std::fs::write(root.path().join("assets/existing.png"), "keep this")
+            .unwrap();
         let existing_source = sources.path().join("existing.png");
         let fresh_source = sources.path().join("fresh.png");
         let duplicate_source_dir = sources.path().join("another-folder");
@@ -2122,11 +2621,15 @@ mod tests {
         assert!(plan.details().contains("Skip existing.png"));
         assert!(plan.details().contains("Copy fresh.png"));
         assert!(plan.details().contains("Skip fresh.png"));
-        assert!(plan.details().contains("1 file(s) to copy; 0 to replace; 2 skipped."));
+        assert!(
+            plan.details()
+                .contains("1 file(s) to copy; 0 to replace; 2 skipped.")
+        );
         apply_asset_import(plan).unwrap();
 
         assert_eq!(
-            std::fs::read_to_string(root.path().join("assets/existing.png")).unwrap(),
+            std::fs::read_to_string(root.path().join("assets/existing.png"))
+                .unwrap(),
             "keep this"
         );
         assert_eq!(
@@ -2162,19 +2665,151 @@ mod tests {
             AssetImportConflictPolicy::KeepBoth,
         )
         .unwrap();
-        assert!(plan.details().contains("Keep both icon.png → assets/icon_3.png"));
-        assert!(plan.details().contains("Keep both icon.png → assets/icon_4.png"));
-        assert!(plan.details().contains("2 file(s) to copy; 0 to replace; 0 skipped."));
+        assert!(
+            plan.details()
+                .contains("Keep both icon.png → assets/icon_3.png")
+        );
+        assert!(
+            plan.details()
+                .contains("Keep both icon.png → assets/icon_4.png")
+        );
+        assert!(
+            plan.details()
+                .contains("2 file(s) to copy; 0 to replace; 0 skipped.")
+        );
         apply_asset_import(plan).unwrap();
 
-        assert_eq!(std::fs::read_to_string(assets.join("icon.png")).unwrap(), "keep original");
-        assert_eq!(std::fs::read_to_string(assets.join("icon_2.png")).unwrap(), "keep suffix");
-        assert_eq!(std::fs::read_to_string(assets.join("icon_3.png")).unwrap(), "first import");
-        assert_eq!(std::fs::read_to_string(assets.join("icon_4.png")).unwrap(), "second import");
+        assert_eq!(
+            std::fs::read_to_string(assets.join("icon.png")).unwrap(),
+            "keep original"
+        );
+        assert_eq!(
+            std::fs::read_to_string(assets.join("icon_2.png")).unwrap(),
+            "keep suffix"
+        );
+        assert_eq!(
+            std::fs::read_to_string(assets.join("icon_3.png")).unwrap(),
+            "first import"
+        );
+        assert_eq!(
+            std::fs::read_to_string(assets.join("icon_4.png")).unwrap(),
+            "second import"
+        );
         let manifest = std::fs::read_to_string(pubspec).unwrap();
         assert!(manifest.contains("assets/icon_3.png"));
         assert!(manifest.contains("assets/icon_4.png"));
         assert!(!manifest.contains("assets/icon.png"));
+    }
+
+    #[test]
+    fn duplicate_asset_uses_keep_both_and_is_reversible() {
+        let root = tempfile::tempdir().unwrap();
+        let pubspec = root.path().join("pubspec.yaml");
+        let original_manifest =
+            "name: probe\nflutter:\n  assets:\n    - assets/images/icon.png\n";
+        std::fs::write(&pubspec, original_manifest).unwrap();
+        let assets = root.path().join("assets/images");
+        std::fs::create_dir_all(&assets).unwrap();
+        let source = assets.join("icon.png");
+        std::fs::write(&source, b"original asset").unwrap();
+
+        let plan = preview_asset_import_batch_with_policy(
+            root.path(),
+            std::slice::from_ref(&source),
+            Path::new("assets/images/"),
+            AssetImportConflictPolicy::KeepBoth,
+        )
+        .unwrap();
+        assert!(
+            plan.details()
+                .contains("Keep both icon.png → assets/images/icon_2.png")
+        );
+        let undo = apply_asset_import_with_undo(plan).unwrap().unwrap();
+        let duplicate = assets.join("icon_2.png");
+        assert_eq!(std::fs::read(&source).unwrap(), b"original asset");
+        assert_eq!(std::fs::read(&duplicate).unwrap(), b"original asset");
+        assert!(
+            std::fs::read_to_string(&pubspec)
+                .unwrap()
+                .contains("assets/images/icon_2.png")
+        );
+
+        undo.revert().unwrap();
+
+        assert!(!duplicate.exists());
+        assert_eq!(std::fs::read(&source).unwrap(), b"original asset");
+        assert_eq!(
+            std::fs::read(&pubspec).unwrap(),
+            original_manifest.as_bytes()
+        );
+    }
+
+    #[test]
+    fn asset_delete_warns_about_dart_references_and_reverts_exact_manifest_edit() {
+        let root = tempfile::tempdir().unwrap();
+        let original_manifest = "# keep this comment\nname: probe\nflutter:\n  assets:\n    # keep this too\n    - assets/images/icon.png # preserve this note\n";
+        std::fs::write(root.path().join("pubspec.yaml"), original_manifest).unwrap();
+        let asset = root.path().join("assets/images/icon.png");
+        std::fs::create_dir_all(asset.parent().unwrap()).unwrap();
+        std::fs::write(&asset, b"icon bytes").unwrap();
+        let dart = root.path().join("lib/main.dart");
+        std::fs::create_dir_all(dart.parent().unwrap()).unwrap();
+        std::fs::write(
+            &dart,
+            "const image = AssetImage('assets/images/icon.png');\n",
+        )
+        .unwrap();
+
+        let plan = preview_asset_delete(root.path(), &asset, true).unwrap();
+        assert!(plan.has_manifest_entry());
+        assert!(plan.changes_pubspec());
+        assert!(
+            plan.details()
+                .contains("1 possible literal Dart path match")
+        );
+        assert!(plan.details().contains("lib/main.dart:1"));
+        assert!(plan.details().contains("--- current: pubspec.yaml"));
+        assert!(plan.details().contains("-    - assets/images/icon.png"));
+        let undo = plan.apply().unwrap();
+
+        assert!(!asset.exists());
+        let changed_manifest =
+            std::fs::read_to_string(root.path().join("pubspec.yaml")).unwrap();
+        assert!(changed_manifest.contains("# keep this comment"));
+        assert!(changed_manifest.contains("# keep this too"));
+        assert!(!changed_manifest.contains("assets/images/icon.png"));
+
+        undo.revert().unwrap();
+
+        assert_eq!(std::fs::read(&asset).unwrap(), b"icon bytes");
+        assert_eq!(
+            std::fs::read(root.path().join("pubspec.yaml")).unwrap(),
+            original_manifest.as_bytes()
+        );
+    }
+
+    #[test]
+    fn asset_delete_does_not_remove_folder_declaration_from_pubspec() {
+        let root = tempfile::tempdir().unwrap();
+        let manifest = "name: probe\nflutter:\n  assets:\n    - assets/images/\n";
+        std::fs::write(root.path().join("pubspec.yaml"), manifest).unwrap();
+        let asset = root.path().join("assets/images/icon.png");
+        std::fs::create_dir_all(asset.parent().unwrap()).unwrap();
+        std::fs::write(&asset, b"icon bytes").unwrap();
+
+        let plan = preview_asset_delete(root.path(), &asset, false).unwrap();
+
+        assert!(!plan.has_manifest_entry());
+        assert!(!plan.changes_pubspec());
+        assert!(
+            plan.details()
+                .contains("folder declaration will be preserved")
+        );
+        assert!(preview_asset_delete(root.path(), &asset, true).is_err());
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("pubspec.yaml")).unwrap(),
+            manifest
+        );
     }
 
     #[test]
@@ -2256,7 +2891,8 @@ mod tests {
         )
         .unwrap();
         std::fs::create_dir_all(root.path().join("assets")).unwrap();
-        std::fs::write(root.path().join("assets/icon.png"), "keep existing").unwrap();
+        std::fs::write(root.path().join("assets/icon.png"), "keep existing")
+            .unwrap();
         assert!(apply_asset_import(collision_plan).is_err());
         assert_eq!(
             std::fs::read_to_string(root.path().join("assets/icon.png")).unwrap(),

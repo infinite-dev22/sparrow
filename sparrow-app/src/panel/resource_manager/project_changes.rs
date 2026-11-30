@@ -13,6 +13,7 @@ pub(super) struct ProjectFileChange {
     pub(super) relative_path: PathBuf,
     pub(super) before: Option<Vec<u8>>,
     pub(super) after: Vec<u8>,
+    pub(super) delete: bool,
 }
 
 #[derive(Clone, Debug, Serialize, serde::Deserialize)]
@@ -21,6 +22,8 @@ pub(super) struct BackupEntry {
     pub(super) backup_file: String,
     pub(super) had_previous: bool,
     pub(super) generated_sha256: String,
+    #[serde(default)]
+    pub(super) deleted: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -64,11 +67,12 @@ pub(super) fn preview_generated_file_drift(
         else {
             continue;
         };
-        if entry.generated_sha256.len() != 64
-            || !entry
-                .generated_sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit())
+        if !entry.deleted
+            && (entry.generated_sha256.len() != 64
+                || !entry
+                    .generated_sha256
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit()))
         {
             return Err(format!(
                 "The previous generated-file checksum for {} is invalid.",
@@ -76,17 +80,29 @@ pub(super) fn preview_generated_file_drift(
             ));
         }
         let current_sha256 = file.before.as_deref().map(digest);
-        if current_sha256.as_deref() == Some(entry.generated_sha256.as_str()) {
+        if (entry.deleted && file.before.is_none())
+            || (!entry.deleted
+                && current_sha256.as_deref()
+                    == Some(entry.generated_sha256.as_str()))
+        {
             continue;
         }
         drift.push(GeneratedFileDrift {
             relative_path: relative_path.clone(),
-            diff: generated_file_diff(
-                &relative_path,
-                file.before.as_deref(),
-                &file.after,
-                &entry.generated_sha256,
-            ),
+            diff: if entry.deleted {
+                format!(
+                    "{} changed since Sparrow generated it.\n  Previously generated state: deleted\n  Current: {} bytes\n  Proposed: deleted",
+                    relative_path.display(),
+                    file.before.as_ref().map_or(0, Vec::len)
+                )
+            } else {
+                generated_file_diff(
+                    &relative_path,
+                    file.before.as_deref(),
+                    &file.after,
+                    &entry.generated_sha256,
+                )
+            },
         });
     }
     Ok(drift)
@@ -153,6 +169,7 @@ where
             backup_file,
             had_previous: file.before.is_some(),
             generated_sha256: digest(&file.after),
+            deleted: file.delete,
         });
     }
 
@@ -220,7 +237,12 @@ where
                 ),
             ));
         }
-        if let Err(error) = atomic_write(&target, &file.after) {
+        let result = if file.delete {
+            fs::remove_file(&target).map_err(|error| error.to_string())
+        } else {
+            atomic_write(&target, &file.after)
+        };
+        if let Err(error) = result {
             return Err(rollback_apply_error(
                 root,
                 files,
@@ -284,13 +306,17 @@ pub(super) fn revert_project_changes(
     for entry in entries {
         let relative_path = manifest_to_path(&entry.relative_path, label)?;
         let target = safe_project_path(root, &relative_path)?;
-        let generated = read_regular_file_or_missing(&target)?.ok_or_else(|| {
-            format!(
-                "{} is missing; refusing to revert over a changed project.",
-                entry.relative_path
-            )
-        })?;
-        if digest(&generated) != entry.generated_sha256 {
+        let generated = read_regular_file_or_missing(&target)?;
+        if entry.deleted {
+            if generated.is_some() {
+                return Err(format!(
+                    "{} changed after {label} deletion; refusing to overwrite the user's edit.",
+                    entry.relative_path
+                ));
+            }
+        } else if generated.as_deref().map(digest).as_deref()
+            != Some(entry.generated_sha256.as_str())
+        {
             return Err(format!(
                 "{} changed after {label} generation; refusing to overwrite the user's edit.",
                 entry.relative_path
@@ -373,6 +399,12 @@ fn validate_backup_id(backup_id: &str, label: &str) -> Result<(), String> {
 fn validate_unique_paths(files: &[ProjectFileChange]) -> Result<(), String> {
     for (index, file) in files.iter().enumerate() {
         validate_relative_path(&file.relative_path)?;
+        if file.delete && file.before.is_none() {
+            return Err(format!(
+                "{} cannot be deleted because it was absent in the reviewed snapshot.",
+                file.relative_path.display()
+            ));
+        }
         if files[..index]
             .iter()
             .any(|previous| previous.relative_path == file.relative_path)
@@ -626,9 +658,13 @@ fn rollback_apply(
     for index in applied.iter().rev() {
         let file = &files[*index];
         let target = safe_project_path(root, &file.relative_path)?;
-        if read_regular_file_or_missing(&target)?.as_deref()
-            != Some(file.after.as_slice())
-        {
+        let current = read_regular_file_or_missing(&target)?;
+        let expected = if file.delete {
+            None
+        } else {
+            Some(file.after.as_slice())
+        };
+        if current.as_deref() != expected {
             return Err(format!(
                 "{} changed during {label} generation; it was not overwritten during rollback.",
                 file.relative_path.display()
@@ -662,7 +698,7 @@ fn rollback_apply_error(
 
 fn rollback_restore(
     root: &Path,
-    files: &[(PathBuf, Vec<u8>, Option<Vec<u8>>)],
+    files: &[(PathBuf, Option<Vec<u8>>, Option<Vec<u8>>)],
     restored: &[usize],
     label: &str,
 ) -> Result<(), String> {
@@ -675,14 +711,17 @@ fn rollback_restore(
                 relative.display()
             ));
         }
-        atomic_write(&target, generated)?;
+        match generated {
+            Some(bytes) => atomic_write(&target, bytes)?,
+            None => fs::remove_file(&target).map_err(|error| error.to_string())?,
+        }
     }
     Ok(())
 }
 
 fn rollback_restore_error(
     root: &Path,
-    files: &[(PathBuf, Vec<u8>, Option<Vec<u8>>)],
+    files: &[(PathBuf, Option<Vec<u8>>, Option<Vec<u8>>)],
     restored: &[usize],
     label: &str,
     error: String,
@@ -776,7 +815,7 @@ fn readable_text(bytes: &[u8]) -> Option<&str> {
         .then_some(text)
 }
 
-fn text_diff(path: &str, current: &str, proposed: &str) -> String {
+pub(super) fn text_diff(path: &str, current: &str, proposed: &str) -> String {
     let current_lines = current.lines().collect::<Vec<_>>();
     let proposed_lines = proposed.lines().collect::<Vec<_>>();
     let mut prefix = 0;
@@ -840,6 +879,7 @@ mod tests {
             relative_path: PathBuf::from(relative_path),
             before: before.map(<[u8]>::to_vec),
             after: after.to_vec(),
+            delete: false,
         }
     }
 
@@ -910,6 +950,87 @@ mod tests {
         assert_eq!(fs::read(root.join("existing/old.txt")).unwrap(), b"before");
         assert!(!root.join("new/nested/file.txt").exists());
         assert!(!root.join("new/nested").exists());
+    }
+
+    #[test]
+    fn transaction_deletes_and_reverts_a_file_from_its_backup() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("assets")).unwrap();
+        fs::write(root.join("assets/icon.png"), b"original bytes").unwrap();
+        let files = vec![ProjectFileChange {
+            relative_path: PathBuf::from("assets/icon.png"),
+            before: Some(b"original bytes".to_vec()),
+            after: Vec::new(),
+            delete: true,
+        }];
+        let mut entries = Vec::new();
+        let mut directories = Vec::new();
+
+        apply(root, &files, &mut entries, &mut directories).unwrap();
+
+        assert!(!root.join("assets/icon.png").exists());
+        assert!(entries[0].deleted);
+        let updated_metadata = serde_json::to_vec(&serde_json::json!({
+            "version": 1,
+            "backup_id": "test-1",
+            "reverted": true,
+            "files": &entries,
+            "created_directories": &directories,
+        }))
+        .unwrap();
+        revert_project_changes(
+            root,
+            Path::new(METADATA),
+            Path::new(BACKUPS),
+            "test-1",
+            &entries,
+            &directories,
+            &updated_metadata,
+            "test files",
+        )
+        .unwrap();
+
+        assert_eq!(
+            fs::read(root.join("assets/icon.png")).unwrap(),
+            b"original bytes"
+        );
+    }
+
+    #[test]
+    fn deleted_file_undo_refuses_to_overwrite_a_recreated_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join("assets")).unwrap();
+        fs::write(root.join("assets/icon.png"), b"original bytes").unwrap();
+        let files = vec![ProjectFileChange {
+            relative_path: PathBuf::from("assets/icon.png"),
+            before: Some(b"original bytes".to_vec()),
+            after: Vec::new(),
+            delete: true,
+        }];
+        let mut entries = Vec::new();
+        let mut directories = Vec::new();
+        apply(root, &files, &mut entries, &mut directories).unwrap();
+        fs::write(root.join("assets/icon.png"), b"user recreated it").unwrap();
+
+        let error = revert_project_changes(
+            root,
+            Path::new(METADATA),
+            Path::new(BACKUPS),
+            "test-1",
+            &entries,
+            &directories,
+            b"{}",
+            "test files",
+        )
+        .unwrap_err();
+
+        assert!(error.contains("changed after test files deletion"));
+        assert_eq!(
+            fs::read(root.join("assets/icon.png")).unwrap(),
+            b"user recreated it"
+        );
     }
 
     #[test]

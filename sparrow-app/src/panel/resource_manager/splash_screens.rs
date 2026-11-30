@@ -437,6 +437,7 @@ fn ios_launch_image_files(
             relative_path,
             before,
             after: encoded.into_inner(),
+            delete: false,
         });
     }
 
@@ -898,6 +899,7 @@ fn changed_file(
         relative_path,
         before,
         after,
+        delete: false,
     })
 }
 

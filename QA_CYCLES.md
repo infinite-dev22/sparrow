@@ -275,3 +275,31 @@
 - Resource Manager tests: `cargo test -p sparrow-app --locked panel::resource_manager::tests:: -- --nocapture` — 19 passed, 0 failed. New cases cover byte-exact replacement Undo, refusal after a destination changes post-preview, and duplicate-name safety.
 - Full serial app suite: `cargo test -p sparrow-app --locked -- --quiet --test-threads=1` — 584 passed, 0 failed, 18 ignored; all 9 doctests ignored. `cargo check -p sparrow-app --locked` and `git diff --check` passed. The targeted formatter check reported broad existing drift in `resource_manager.rs`; `import_form.rs` and `view.rs` had no reported formatting diffs.
 - GUI conflict-choice/Undo behavior and automatic backup cleanup remain unverified/open; see `QUESTIONS.md`.
+
+### D follow-up — duplicate single-file Flutter assets
+
+- Added **Duplicate asset…** to the context menu for Flutter assets that contain exactly one file. It opens the existing reviewed import dialog targeting the asset's current folder and defaults to Keep both, retaining collision checks, `pubspec.yaml` updates, and the current-session guarded Undo.
+- Resolution-variant groups intentionally do not expose Duplicate until the import planner can preserve nested scale-folder destinations for every member.
+- The duplicate regression passed; `cargo test -p sparrow-app --locked panel::resource_manager::tests:: -- --nocapture` passed all 20 Resource Manager tests. Full serial suite: 585 passed, 0 failed, 18 ignored; 9 doctests ignored. `cargo check -p sparrow-app --locked`, targeted `rustfmt --check`, and `git diff --check` passed.
+- GUI review remains in the D human-check list; resolution-variant duplicate support and automatic backup cleanup are not implemented.
+
+### D follow-up — reviewed single-file asset deletion
+
+- Added **Delete asset…** only for context-menu assets with exactly one discovered file. The read-only plan verifies the file remains under `assets/`, scans bounded Dart source for literal path matches, shows up to eight truncated warning lines, and previews the exact `pubspec.yaml` diff before optional removal of a matching file-level declaration. Folder declarations are preserved; the dialog blocks deletion when the asset or edited manifest has unsaved editor changes.
+- Delete and optional manifest edit use the shared project transaction and current-session Undo. Metadata distinguishes a deleted output from an empty generated file, remains compatible with prior records, and Undo refuses to overwrite a path recreated after deletion. A confirmed manifest change is the only path that offers `flutter pub get`.
+- Added tests for a displayed reference warning/diff, comment-preserving exact-entry removal, byte-exact file/manifest Undo, and preservation of folder declarations. Focused deletion tests pass; the full serial app suite passed 589 tests with 18 ignored (9 ignored doctests); `cargo check -p sparrow-app --locked` passed.
+- GUI review, `flutter pub get`, and testing against a real Flutter project remain outstanding; see the deletion checklist in `docs/flutter-projects-and-assets.md` and `QUESTIONS.md`.
+
+### D follow-up — reviewed single-file asset rename
+
+- Added **Rename asset…** for one regular Flutter asset under `assets/`; the reviewed transaction moves the bytes, updates only an exact scalar file declaration in `pubspec.yaml`, and preserves folder declarations and manifest formatting. Resolution-aware groups and structured manifest declarations are refused.
+- Literal Dart path updates are opt-in. The preview labels them as best-effort, displays bounded diffs before writing, skips hidden paths and files over 256 KiB/invalid UTF-8, and refuses opted-in changes above 100 matching Dart files. Dirty open files, destination collisions, stale source/reference snapshots, and existing manifest destination entries are guarded.
+- Focused rename tests: 9 passed, covering CRLF/comments, opt-in and opt-out references, exact Undo, preserved folder declarations, collision/stale checks, variants, unsafe names, bounded previews, and the scan cap. `cargo check -p sparrow-app --locked` passed.
+- Full serial app suite: 598 passed, 0 failed, 18 ignored; 9 doctests ignored. GUI/real-project acceptance remains outstanding; no `flutter pub get` was run. See the updated D manual checklist in `OVERNIGHT_LOG.md` and `docs/flutter-projects-and-assets.md`.
+
+## Cycle D — exact-target asset replacement
+
+- Added a direct **Replace asset…** context-menu action for one discovered asset file. It requires a local source with the same extension, preserves the selected destination path, and leaves `pubspec.yaml` unchanged; batch import conflict handling remains separate.
+- The plan reports old/new byte counts, snapshots both source and destination, refuses stale Apply, and uses the existing transaction for rollback and checksum-guarded current-session Undo. Resolution-variant groups do not expose the action.
+- Focused command `cargo test -p sparrow-app --locked asset_replace_ -- --nocapture`: 3 passed, 0 failed. Full serial suite: 601 passed, 0 failed, 18 ignored; 9 doctests ignored. `cargo check -p sparrow-app --locked`, targeted Rust formatting, and `git diff --check` passed without warnings.
+- GUI/manual Flutter-project acceptance remains outstanding; no package resolution was run.
