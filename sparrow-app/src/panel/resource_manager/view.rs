@@ -21,7 +21,11 @@ use floem::{
     },
     views::{Decorators, dyn_container, dyn_stack, empty, label, stack},
 };
-use std::{rc::Rc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+    time::Duration,
+};
 
 mod asset_rename_form;
 mod categories;
@@ -40,6 +44,19 @@ use launcher_icon_form::AndroidIconForm;
 use rename_form::RenameForm;
 use splash_form::SplashForm;
 use thumbnail::resource_thumbnail;
+
+fn local_containing_folder(root: Option<&Path>, file: &Path) -> Option<PathBuf> {
+    let root = root?;
+    let relative = file.strip_prefix(root).ok()?;
+    if relative.as_os_str().is_empty()
+        || relative
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return None;
+    }
+    file.parent().map(Path::to_path_buf)
+}
 
 pub fn panel(window: Rc<WindowTabData>) -> impl View {
     let config = window.common.config;
@@ -377,6 +394,15 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         let variant = menu_resource.variants.first().cloned();
                         let open = variant.clone();
                         let reveal = variant.clone();
+                        let containing_folder = variant.as_ref().and_then(|variant| {
+                            local_containing_folder(
+                                duplicate_root.as_deref(),
+                                &variant.path,
+                            )
+                        });
+                        let default_app_path = containing_folder
+                            .as_ref()
+                            .and_then(|_| variant.as_ref().map(|variant| variant.path.clone()));
                         let rename = variant.clone();
                         let explorer = explorer.clone();
                         let renamed = explorer.clone();
@@ -511,6 +537,38 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                                     }
                                 },
                             ));
+                        let menu = if let Some(folder) = containing_folder {
+                            menu.entry(
+                                MenuItem::new("Open Containing Folder").action(
+                                    move || {
+                                        if let Err(error) = open::that(&folder) {
+                                            tracing::warn!(
+                                                error = %error,
+                                                "Unable to open resource containing folder"
+                                            );
+                                        }
+                                    },
+                                ),
+                            )
+                        } else {
+                            menu
+                        };
+                        let menu = if let Some(path) = default_app_path {
+                            menu.entry(
+                                MenuItem::new("Open with Default App").action(
+                                    move || {
+                                        if let Err(error) = open::that(&path) {
+                                            tracing::warn!(
+                                                error = %error,
+                                                "Unable to open resource with default application"
+                                            );
+                                        }
+                                    },
+                                ),
+                            )
+                        } else {
+                            menu
+                        };
                         let menu = if let Some(item) = rename_item {
                             menu.entry(item)
                         } else {
@@ -658,4 +716,32 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     ))
     .on_cleanup(move || alive.set(false))
     .style(|s| s.absolute().size_full().flex_col().font_size(13.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::local_containing_folder;
+    use std::path::Path;
+
+    #[test]
+    fn containing_folder_is_limited_to_local_project_paths() {
+        let project = tempfile::tempdir().unwrap();
+        let asset = project.path().join("assets/images/logo.png");
+        assert_eq!(
+            local_containing_folder(Some(project.path()), &asset),
+            asset.parent().map(Path::to_path_buf)
+        );
+
+        let outside = project.path().parent().unwrap().join("outside.png");
+        assert_eq!(
+            local_containing_folder(Some(project.path()), &outside),
+            None
+        );
+        let traversal = project.path().join("assets/../../outside.png");
+        assert_eq!(
+            local_containing_folder(Some(project.path()), &traversal),
+            None
+        );
+        assert_eq!(local_containing_folder(None, &asset), None);
+    }
 }

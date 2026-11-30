@@ -303,3 +303,15 @@
 - The plan reports old/new byte counts, snapshots both source and destination, refuses stale Apply, and uses the existing transaction for rollback and checksum-guarded current-session Undo. Resolution-variant groups do not expose the action.
 - Focused command `cargo test -p sparrow-app --locked asset_replace_ -- --nocapture`: 3 passed, 0 failed. Full serial suite: 601 passed, 0 failed, 18 ignored; 9 doctests ignored. `cargo check -p sparrow-app --locked`, targeted Rust formatting, and `git diff --check` passed without warnings.
 - GUI/manual Flutter-project acceptance remains outstanding; no package resolution was run.
+
+### D follow-up — reviewed Flutter font registration
+
+- Added an opt-in one-file font-registration path for `.ttf` and `.otf` imports. Family, weight (100–900 in 100-point steps), and normal/italic style are explicit; the preview surgically creates or merges a block-style `flutter.fonts` entry using the resolved destination, and refuses ambiguous layouts, duplicate family/weight/style entries, multiple selections, unsupported formats, and Android `res/` destinations.
+- Font files and manifest edits use the reviewed asset transaction, source snapshot checks, guarded current-session Undo, and the existing explicit `flutter pub get` offer. Resource inventory labels now include both weight and style.
+- `cargo test -p sparrow-app --locked --lib font_ -- --nocapture`: 9 passed, 0 failed. A disposable Flutter 3.50 project accepted `flutter pub get --offline` and `flutter build web --no-pub` with a real TTF and a Dart `TextStyle` reference to the registered family.
+- Desktop picker/drop interaction, native platform builds, font sample-text preview, and font-specific edit/delete remain unverified or out of scope; see the expanded D checklist in `docs/flutter-projects-and-assets.md`.
+
+### D follow-up — local asset containing-folder action
+
+- Added **Open Containing Folder** and **Open with Default App** to Resource Manager context menus for local-project resources. The former opens the parent directory and does not guarantee file selection; the latter opens the first listed file with its system-associated application. Both use the existing platform opener, log launch failures, and are omitted for remote workspaces.
+- Added path-guard coverage for in-project paths, remote/no-root state, outside paths, and parent-directory traversal, plus a scan-stamp regression for changed asset content. Existing two-second metadata rescans refresh previews when modification time or size changes. The real file-manager/external-app interaction remains a human-only check and was not launched during unattended testing.

@@ -203,6 +203,8 @@ pub fn scan(root: &Path) -> Result<Vec<Resource>, String> {
         for face in font["fonts"].as_sequence().into_iter().flatten() {
             if let Some(value) = face["asset"].as_str() {
                 for path in declared(root, value, false) {
+                    let weight = face["weight"].as_u64().unwrap_or(400);
+                    let style = face["style"].as_str().unwrap_or("normal");
                     grouped
                         .entry((
                             module.clone(),
@@ -212,10 +214,7 @@ pub fn scan(root: &Path) -> Result<Vec<Resource>, String> {
                         .or_default()
                         .push(Variant {
                             path,
-                            qualifier: format!(
-                                "weight {}",
-                                face["weight"].as_u64().unwrap_or(400)
-                            ),
+                            qualifier: format!("weight {weight} · {style}"),
                             value: String::new(),
                             line: 0,
                             stamp: None,
@@ -1158,6 +1157,421 @@ fn register_asset(source: &str, path: &str) -> Result<String, String> {
     edit_pubspec_asset(source, None, Some(path))
 }
 
+fn sequence_mapping_value(
+    source: &str,
+    line: ManifestLine,
+    indent: usize,
+    key: &str,
+) -> Option<String> {
+    let text = manifest_line_text(source, line);
+    let rest = text.get(indent..)?.strip_prefix('-')?.trim_start();
+    let (entry_key, value) = rest.split_once(':')?;
+    if entry_key.trim() != key {
+        return None;
+    }
+    serde_yaml::from_str::<serde_yaml::Value>(value.trim())
+        .ok()?
+        .as_str()
+        .map(str::to_string)
+}
+
+fn sequence_entry_end(
+    source: &str,
+    lines: &[ManifestLine],
+    start: usize,
+    end: usize,
+    indent: usize,
+) -> usize {
+    (start + 1..end)
+        .find(|index| {
+            let text = manifest_line_text(source, lines[*index]);
+            line_indent(text) == indent && text[indent..].starts_with('-')
+        })
+        .unwrap_or(end)
+}
+
+fn register_font(
+    source: &str,
+    family: &str,
+    path: &str,
+    weight: u16,
+    style: &str,
+) -> Result<String, String> {
+    let family = family.trim();
+    if family.is_empty() || family.contains(['\n', '\r']) {
+        return Err("Enter a font family name on one line.".into());
+    }
+    if !(100..=900).contains(&weight) || weight % 100 != 0 {
+        return Err("Font weight must be one of 100, 200, …, 900.".into());
+    }
+    if !matches!(style, "normal" | "italic") {
+        return Err("Font style must be normal or italic.".into());
+    }
+    let path_buf = Path::new(path);
+    if path.trim().is_empty()
+        || path.contains(['\n', '\r'])
+        || path_buf.is_absolute()
+        || path_buf
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir))
+    {
+        return Err("Choose a project-relative font asset path.".into());
+    }
+
+    let document: serde_yaml::Value =
+        serde_yaml::from_str(source).map_err(|error| error.to_string())?;
+    let lines = manifest_lines(source);
+    let flutter = document.get("flutter");
+    if flutter.is_some_and(|value| !value.is_mapping()) {
+        return Err(
+            "Convert flutter to a YAML block mapping before registering a font."
+                .into(),
+        );
+    }
+    let newline = manifest_newline(source);
+
+    let font_lines =
+        |family_indent: usize, list_indent: usize, file_indent: usize| {
+            vec![
+                format!(
+                    "{}- family: {}",
+                    " ".repeat(family_indent),
+                    yaml_string(family)
+                ),
+                format!("{}fonts:", " ".repeat(family_indent + 2)),
+                format!("{}- asset: {}", " ".repeat(list_indent), yaml_string(path)),
+                format!("{}weight: {weight}", " ".repeat(file_indent)),
+                format!("{}style: {style}", " ".repeat(file_indent)),
+            ]
+        };
+
+    let Some(flutter) = flutter else {
+        let additions = font_lines(4, 8, 10);
+        let additions = [
+            vec!["flutter:".to_string(), "  fonts:".to_string()],
+            additions,
+        ]
+        .concat();
+        let updated = append_lines(source, &additions);
+        serde_yaml::from_str::<serde_yaml::Value>(&updated)
+            .map_err(|error| error.to_string())?;
+        return Ok(updated);
+    };
+
+    let flutter_line = lines
+        .iter()
+        .position(|line| {
+            is_mapping_key(manifest_line_text(source, *line), 0, "flutter")
+        })
+        .ok_or("Could not safely locate the flutter mapping in pubspec.yaml.")?;
+    let flutter_indent =
+        line_indent(manifest_line_text(source, lines[flutter_line]));
+    if mapping_value(
+        manifest_line_text(source, lines[flutter_line]),
+        flutter_indent,
+        "flutter",
+    )
+    .is_some_and(|value| !value.is_empty() && !value.starts_with('#'))
+    {
+        return Err(
+            "Convert flutter to a YAML block mapping before registering a font."
+                .into(),
+        );
+    }
+    let flutter_end = mapping_end(source, &lines, flutter_line, flutter_indent);
+    let child_indent = (flutter_line + 1..flutter_end)
+        .map(|index| manifest_line_text(source, lines[index]))
+        .filter(|text| {
+            let trimmed = text.trim_start();
+            !trimmed.is_empty() && !trimmed.starts_with('#')
+        })
+        .map(line_indent)
+        .filter(|indent| *indent > flutter_indent)
+        .min()
+        .unwrap_or(flutter_indent + 2);
+    let font_value = flutter.get("fonts");
+    let fonts_line = (flutter_line + 1..flutter_end).find(|index| {
+        is_mapping_key(
+            manifest_line_text(source, lines[*index]),
+            child_indent,
+            "fonts",
+        )
+    });
+    if font_value.is_some() && fonts_line.is_none() {
+        return Err(
+            "The flutter.fonts entry is not a supported block-style mapping.".into(),
+        );
+    }
+    if font_value.is_some_and(|value| !value.is_null() && !value.is_sequence()) {
+        return Err(
+            "Convert flutter.fonts to a YAML block list before editing it.".into(),
+        );
+    }
+
+    let Some(fonts_line) = fonts_line else {
+        let mut additions = vec![format!("{}fonts:", " ".repeat(child_indent))];
+        additions.extend(font_lines(
+            child_indent + 2,
+            child_indent + 6,
+            child_indent + 8,
+        ));
+        let block = format!("{}{}", additions.join(newline), newline);
+        let updated = if flutter_end < lines.len() {
+            insert_before_line(source, lines[flutter_end], &block)
+        } else {
+            append_lines(source, &additions)
+        };
+        serde_yaml::from_str::<serde_yaml::Value>(&updated)
+            .map_err(|error| error.to_string())?;
+        return Ok(updated);
+    };
+
+    let fonts_indent = line_indent(manifest_line_text(source, lines[fonts_line]));
+    let fonts_value_text = mapping_value(
+        manifest_line_text(source, lines[fonts_line]),
+        fonts_indent,
+        "fonts",
+    )
+    .unwrap_or_default();
+    if !fonts_value_text.is_empty() && !fonts_value_text.starts_with('#') {
+        return Err(
+            "Convert flutter.fonts to a YAML block list before editing it.".into(),
+        );
+    }
+    let fonts_end = mapping_end(source, &lines, fonts_line, fonts_indent);
+    let item_indent = (fonts_line + 1..fonts_end)
+        .filter_map(|index| {
+            let text = manifest_line_text(source, lines[index]);
+            let indent = line_indent(text);
+            (indent > fonts_indent && text[indent..].starts_with('-'))
+                .then_some(indent)
+        })
+        .min()
+        .unwrap_or(fonts_indent + 2);
+    let font_items = font_value
+        .and_then(serde_yaml::Value::as_sequence)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let item_indices = (fonts_line + 1..fonts_end)
+        .filter(|index| {
+            let text = manifest_line_text(source, lines[*index]);
+            line_indent(text) == item_indent && text[item_indent..].starts_with('-')
+        })
+        .collect::<Vec<_>>();
+    let matching_items = font_items
+        .iter()
+        .enumerate()
+        .filter_map(|(index, item)| {
+            (item.get("family").and_then(serde_yaml::Value::as_str) == Some(family))
+                .then_some(index)
+        })
+        .collect::<Vec<_>>();
+    let matching_lines = item_indices
+        .iter()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            (sequence_mapping_value(source, lines[*line], item_indent, "family")
+                .as_deref()
+                == Some(family))
+            .then_some(index)
+        })
+        .collect::<Vec<_>>();
+    if matching_items.len() > 1 || matching_lines.len() > 1 {
+        return Err(format!(
+            "Font family {family:?} is declared more than once; edit pubspec.yaml manually."
+        ));
+    }
+    if matching_items.len() != matching_lines.len() {
+        return Err("The existing font family uses a YAML layout Sparrow cannot safely edit.".into());
+    }
+    let existing_font = font_items.iter().find_map(|item| {
+        item.get("fonts")
+            .and_then(serde_yaml::Value::as_sequence)
+            .and_then(|fonts| {
+                fonts.iter().find(|font| {
+                    font.get("asset").and_then(serde_yaml::Value::as_str)
+                        == Some(path)
+                })
+            })
+            .map(|font| (item, font))
+    });
+    let existing_font_count = font_items
+        .iter()
+        .filter_map(|item| {
+            item.get("fonts").and_then(serde_yaml::Value::as_sequence)
+        })
+        .flatten()
+        .filter(|font| {
+            font.get("asset").and_then(serde_yaml::Value::as_str) == Some(path)
+        })
+        .count();
+    if existing_font_count > 1 {
+        return Err(format!(
+            "Font asset {path:?} is already registered more than once; edit pubspec.yaml manually."
+        ));
+    }
+    if let Some((existing_family, existing_font)) = existing_font {
+        let existing_weight = existing_font
+            .get("weight")
+            .and_then(serde_yaml::Value::as_u64)
+            .unwrap_or(400);
+        let existing_style = existing_font
+            .get("style")
+            .and_then(serde_yaml::Value::as_str)
+            .unwrap_or("normal");
+        if existing_family
+            .get("family")
+            .and_then(serde_yaml::Value::as_str)
+            == Some(family)
+            && existing_weight == u64::from(weight)
+            && existing_style == style
+        {
+            return Ok(source.to_string());
+        }
+        return Err(format!(
+            "Font asset {path:?} is already registered with different family, weight, or style metadata."
+        ));
+    }
+
+    if let Some(family_index) = matching_items.first().copied()
+        && let Some(existing_fonts) = font_items[family_index]
+            .get("fonts")
+            .and_then(serde_yaml::Value::as_sequence)
+    {
+        if existing_fonts.iter().any(|font| {
+            font.get("weight")
+                .and_then(serde_yaml::Value::as_u64)
+                .unwrap_or(400)
+                == u64::from(weight)
+                && font
+                    .get("style")
+                    .and_then(serde_yaml::Value::as_str)
+                    .unwrap_or("normal")
+                    == style
+        }) {
+            return Err(format!(
+                "Font family {family:?} already has a {weight} {style} font; choose different metadata."
+            ));
+        }
+    }
+
+    if let Some(family_index) = matching_items.first().copied() {
+        let family_item = &font_items[family_index];
+        let family_line_index = *item_indices.get(family_index).ok_or(
+            "Could not safely locate the existing font family in pubspec.yaml.",
+        )?;
+        let family_end = sequence_entry_end(
+            source,
+            &lines,
+            family_line_index,
+            fonts_end,
+            item_indent,
+        );
+        let family_indent = (family_line_index + 1..family_end)
+            .map(|index| manifest_line_text(source, lines[index]))
+            .filter(|text| {
+                let trimmed = text.trim_start();
+                !trimmed.is_empty() && !trimmed.starts_with('#')
+            })
+            .map(line_indent)
+            .filter(|indent| *indent > item_indent)
+            .min()
+            .unwrap_or(item_indent + 2);
+        let family_fonts_line = (family_line_index + 1..family_end).find(|index| {
+            is_mapping_key(
+                manifest_line_text(source, lines[*index]),
+                family_indent,
+                "fonts",
+            )
+        });
+        if family_item.get("fonts").is_some() && family_fonts_line.is_none() {
+            return Err(
+                "The existing font family uses an unsupported fonts layout.".into(),
+            );
+        }
+        let new_lines = if let Some(family_fonts_line) = family_fonts_line {
+            let value = family_item.get("fonts");
+            if value.is_some_and(|value| !value.is_null() && !value.is_sequence()) {
+                return Err("Convert the selected font family's fonts entry to a YAML block list before editing it.".into());
+            }
+            let fonts_indent =
+                line_indent(manifest_line_text(source, lines[family_fonts_line]));
+            let value_text = mapping_value(
+                manifest_line_text(source, lines[family_fonts_line]),
+                fonts_indent,
+                "fonts",
+            )
+            .unwrap_or_default();
+            if !value_text.is_empty() && !value_text.starts_with('#') {
+                return Err("Convert the selected font family's fonts entry to a YAML block list before editing it.".into());
+            }
+            let nested_end =
+                mapping_end(source, &lines, family_fonts_line, fonts_indent);
+            let nested_item_indent = (family_fonts_line + 1..nested_end)
+                .filter_map(|index| {
+                    let text = manifest_line_text(source, lines[index]);
+                    let indent = line_indent(text);
+                    (indent > fonts_indent && text[indent..].starts_with('-'))
+                        .then_some(indent)
+                })
+                .min()
+                .unwrap_or(fonts_indent + 2);
+            let asset_indent = nested_item_indent + 2;
+            let lines_to_insert = vec![
+                format!(
+                    "{}- asset: {}",
+                    " ".repeat(nested_item_indent),
+                    yaml_string(path)
+                ),
+                format!("{}weight: {weight}", " ".repeat(asset_indent)),
+                format!("{}style: {style}", " ".repeat(asset_indent)),
+            ];
+            (lines_to_insert, nested_end)
+        } else {
+            let asset_indent = family_indent + 4;
+            let lines_to_insert = vec![
+                format!("{}fonts:", " ".repeat(family_indent)),
+                format!(
+                    "{}- asset: {}",
+                    " ".repeat(family_indent + 2),
+                    yaml_string(path)
+                ),
+                format!("{}weight: {weight}", " ".repeat(asset_indent)),
+                format!("{}style: {style}", " ".repeat(asset_indent)),
+            ];
+            (lines_to_insert, family_end)
+        };
+        let block = format!("{}{}", new_lines.0.join(newline), newline);
+        let updated = if new_lines.1 < lines.len() {
+            insert_before_line(source, lines[new_lines.1], &block)
+        } else {
+            append_lines(source, &new_lines.0)
+        };
+        serde_yaml::from_str::<serde_yaml::Value>(&updated)
+            .map_err(|error| error.to_string())?;
+        return Ok(updated);
+    }
+
+    let additions = font_lines(item_indent, item_indent + 4, item_indent + 6);
+    let block = format!("{}{}", additions.join(newline), newline);
+    let updated = if let Some(last_item) = item_indices.last().copied() {
+        let end =
+            sequence_entry_end(source, &lines, last_item, fonts_end, item_indent);
+        if end < lines.len() {
+            insert_before_line(source, lines[end], &block)
+        } else {
+            append_lines(source, &additions)
+        }
+    } else if fonts_end < lines.len() {
+        insert_before_line(source, lines[fonts_end], &block)
+    } else {
+        append_lines(source, &additions)
+    };
+    serde_yaml::from_str::<serde_yaml::Value>(&updated)
+        .map_err(|error| error.to_string())?;
+    Ok(updated)
+}
+
 fn manifest_diff(before: &str, after: &str) -> String {
     let before = before.lines().collect::<Vec<_>>();
     let after = after.lines().collect::<Vec<_>>();
@@ -1700,6 +2114,74 @@ pub(super) fn preview_asset_import_batch_with_policy(
     destination: &Path,
     conflict_policy: AssetImportConflictPolicy,
 ) -> Result<AssetImportPlan, String> {
+    preview_asset_import_batch_with_registration(
+        root,
+        sources,
+        destination,
+        conflict_policy,
+        None,
+    )
+}
+
+pub(super) fn preview_asset_font_import(
+    root: &Path,
+    sources: &[PathBuf],
+    destination: &Path,
+    conflict_policy: AssetImportConflictPolicy,
+    family: &str,
+    weight: u16,
+    style: &str,
+) -> Result<AssetImportPlan, String> {
+    if sources.len() != 1 {
+        return Err("Register one font file at a time so each file gets explicit weight and style metadata.".into());
+    }
+    let supported_font = |path: &Path| {
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                matches!(extension.to_ascii_lowercase().as_str(), "ttf" | "otf")
+            })
+    };
+    if !supported_font(&sources[0]) {
+        return Err("Choose a .ttf or .otf font file to register.".into());
+    }
+    if destination.components().any(|component| {
+        matches!(
+            component,
+            std::path::Component::ParentDir
+                | std::path::Component::RootDir
+                | std::path::Component::Prefix(_)
+        )
+    }) {
+        return Err("Choose a destination inside the project.".into());
+    }
+    preview_asset_import_batch_with_registration(
+        root,
+        sources,
+        destination,
+        conflict_policy,
+        Some(FontImportOptions {
+            family: family.to_string(),
+            weight,
+            style: style.to_string(),
+        }),
+    )
+}
+
+#[derive(Clone)]
+struct FontImportOptions {
+    family: String,
+    weight: u16,
+    style: String,
+}
+
+fn preview_asset_import_batch_with_registration(
+    root: &Path,
+    sources: &[PathBuf],
+    destination: &Path,
+    conflict_policy: AssetImportConflictPolicy,
+    font: Option<FontImportOptions>,
+) -> Result<AssetImportPlan, String> {
     use std::path::Component;
     if sources.is_empty() {
         return Err("Choose one or more existing local files to import.".into());
@@ -1730,6 +2212,21 @@ pub(super) fn preview_asset_import_batch_with_policy(
             ));
         }
         let requested_destination = resolve_import_destination(source, destination)?;
+        if font.is_some()
+            && !matches!(
+                requested_destination
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .map(str::to_ascii_lowercase)
+                    .as_deref(),
+                Some("ttf" | "otf")
+            )
+        {
+            return Err(
+                "The destination must keep the font's .ttf or .otf extension."
+                    .into(),
+            );
+        }
         let target =
             project_changes::safe_project_path(root, &requested_destination)?;
         let target_exists = match std::fs::symlink_metadata(&target) {
@@ -1777,6 +2274,12 @@ pub(super) fn preview_asset_import_batch_with_policy(
             && entry_destination
                 .components()
                 .any(|part| part.as_os_str() == "res");
+        if font.is_some() && android {
+            return Err(
+                "Registered fonts must be stored outside Android res/ folders."
+                    .into(),
+            );
+        }
         if android {
             let stem = entry_destination
                 .file_stem()
@@ -1835,16 +2338,35 @@ pub(super) fn preview_asset_import_batch_with_policy(
                         (original.clone(), original)
                     }
                 };
-                let updated = register_asset(
-                    &current,
-                    &entry_destination.to_string_lossy().replace('\\', "/"),
-                )?;
+                let manifest_path =
+                    entry_destination.to_string_lossy().replace('\\', "/");
+                let updated = if let Some(font) = &font {
+                    register_font(
+                        &current,
+                        &font.family,
+                        &manifest_path,
+                        font.weight,
+                        &font.style,
+                    )?
+                } else {
+                    register_asset(&current, &manifest_path)?
+                };
                 manifest = Some((original, updated));
             }
         }
+        let source_snapshot = if font.is_some() && !skipped {
+            Some(std::fs::read(source).map_err(|error| {
+                format!(
+                    "Could not snapshot font source {}: {error}",
+                    source.display()
+                )
+            })?)
+        } else {
+            None
+        };
         entries.push(AssetImportEntry {
             source: source.clone(),
-            source_snapshot: None,
+            source_snapshot,
             destination: entry_destination,
             before,
             skipped,
@@ -2098,6 +2620,39 @@ mod tests {
         assert!(color("@color/accent").is_none());
     }
     #[test]
+    fn inventory_stamp_changes_when_asset_contents_change() {
+        let root = tempfile::tempdir().unwrap();
+        let project = root.path();
+        std::fs::create_dir_all(project.join("assets")).unwrap();
+        let asset_path = project.join("assets/icon.png");
+        std::fs::write(&asset_path, "before").unwrap();
+        std::fs::write(
+            project.join("pubspec.yaml"),
+            "name: probe\nflutter:\n  assets:\n    - assets/icon.png\n",
+        )
+        .unwrap();
+
+        let stamp = || {
+            scan(project)
+                .unwrap()
+                .into_iter()
+                .find(|resource| resource.kind == Kind::Asset)
+                .unwrap()
+                .variants
+                .into_iter()
+                .find(|variant| variant.path == asset_path)
+                .unwrap()
+                .stamp
+                .unwrap()
+        };
+        let before = stamp();
+        std::fs::write(&asset_path, "updated-content").unwrap();
+        let after = stamp();
+
+        assert_ne!(before, after);
+        assert_eq!(after.1, "updated-content".len() as u64);
+    }
+    #[test]
     fn inventory_includes_resolution_variants_for_a_declared_file() {
         let root = tempfile::tempdir().unwrap();
         let r = root.path();
@@ -2286,6 +2841,272 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn font_manifest_editor_adds_a_family_without_rewriting_existing_yaml() {
+        let source = concat!(
+            "name: probe\n",
+            "flutter:\n",
+            "  # keep the asset section\n",
+            "  assets:\n",
+            "    - assets/\n",
+            "  uses-material-design: true\n",
+        );
+        let updated = register_font(
+            source,
+            "Demo Sans",
+            "assets/fonts/demo.ttf",
+            700,
+            "italic",
+        )
+        .unwrap();
+        assert!(updated.starts_with(source));
+        assert!(updated.contains("  # keep the asset section\n"));
+        assert!(updated.contains("    - family: 'Demo Sans'\n"));
+        assert!(
+            updated.contains("          weight: 700\n          style: italic\n")
+        );
+        let document: serde_yaml::Value = serde_yaml::from_str(&updated).unwrap();
+        assert_eq!(
+            document["flutter"]["fonts"][0]["fonts"][0]["asset"],
+            "assets/fonts/demo.ttf"
+        );
+    }
+
+    #[test]
+    fn font_manifest_editor_merges_family_variants_and_preserves_comments() {
+        let source = concat!(
+            "name: probe\n",
+            "flutter:\n",
+            "  fonts:\n",
+            "    # keep the existing family note\n",
+            "    - family: Demo\n",
+            "      fonts:\n",
+            "        - asset: assets/fonts/demo-regular.ttf\n",
+            "          weight: 400\n",
+            "  uses-material-design: true\n",
+        );
+        let updated = register_font(
+            source,
+            "Demo",
+            "assets/fonts/demo-bold.ttf",
+            700,
+            "normal",
+        )
+        .unwrap();
+        assert!(updated.contains("    # keep the existing family note\n"));
+        let document: serde_yaml::Value = serde_yaml::from_str(&updated).unwrap();
+        assert_eq!(document["flutter"]["fonts"].as_sequence().unwrap().len(), 1);
+        assert_eq!(
+            document["flutter"]["fonts"][0]["fonts"]
+                .as_sequence()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(document["flutter"]["fonts"][0]["fonts"][1]["weight"], 700);
+    }
+
+    #[test]
+    fn font_manifest_editor_rejects_ambiguous_yaml_and_invalid_metadata() {
+        assert!(
+            register_font(
+                "name: probe\nflutter:\n  fonts: [{family: Demo}]\n",
+                "Demo",
+                "assets/fonts/demo.ttf",
+                400,
+                "normal",
+            )
+            .is_err()
+        );
+        assert!(
+            register_font(
+                "name: probe\nflutter:\n",
+                "",
+                "assets/fonts/demo.ttf",
+                400,
+                "normal",
+            )
+            .is_err()
+        );
+        assert!(
+            register_font(
+                "name: probe\nflutter:\n",
+                "Demo",
+                "../demo.ttf",
+                400,
+                "normal",
+            )
+            .is_err()
+        );
+        assert!(
+            register_font(
+                "name: probe\nflutter:\n",
+                "Demo",
+                "assets/fonts/demo.ttf",
+                450,
+                "normal",
+            )
+            .is_err()
+        );
+        assert!(
+            register_font(
+                "name: probe\nflutter:\n  fonts:\n    - family: 'Demo'\n      fonts:\n        - asset: old.ttf\n          weight: 700\n          style: italic\n",
+                "Demo",
+                "assets/fonts/new.ttf",
+                700,
+                "italic",
+            )
+            .is_err()
+        );
+        assert!(
+            register_font(
+                "name: probe\nflutter:\n  fonts:\n    - family: 'Demo'\n      fonts:\n        - asset: assets/fonts/shared.ttf\n          weight: 400\n    - family: 'Other'\n      fonts:\n        - asset: assets/fonts/shared.ttf\n          weight: 400\n",
+                "Demo",
+                "assets/fonts/shared.ttf",
+                400,
+                "normal",
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn font_manifest_editor_preserves_odd_indentation_and_existing_assets() {
+        let source = concat!(
+            "name: probe\n",
+            "flutter:\n",
+            "   assets:\n",
+            "      # keep asset indentation and comment\n",
+            "      - assets/images/\n",
+            "\n",
+            "   fonts:\n",
+            "     - family: 'Demo'\n",
+            "       fonts:\n",
+            "         - asset: assets/fonts/demo-regular.ttf\n",
+            "           weight: 400\n",
+            "           style: normal\n",
+        );
+        let updated = register_font(
+            source,
+            "Demo",
+            "assets/fonts/demo-italic.ttf",
+            400,
+            "italic",
+        )
+        .unwrap();
+        assert!(updated.starts_with(source));
+        assert!(updated.contains("      # keep asset indentation and comment\n"));
+        let document: serde_yaml::Value = serde_yaml::from_str(&updated).unwrap();
+        assert_eq!(document["flutter"]["assets"][0], "assets/images/");
+        assert_eq!(
+            document["flutter"]["fonts"][0]["fonts"]
+                .as_sequence()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            document["flutter"]["fonts"][0]["fonts"][1]["style"],
+            "italic"
+        );
+    }
+
+    #[test]
+    fn font_inventory_shows_family_weight_and_style() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("assets/fonts")).unwrap();
+        std::fs::write(root.path().join("assets/fonts/demo.ttf"), b"font").unwrap();
+        std::fs::write(
+            root.path().join("pubspec.yaml"),
+            concat!(
+                "name: probe\n",
+                "flutter:\n",
+                "  fonts:\n",
+                "    - family: Demo\n",
+                "      fonts:\n",
+                "        - asset: assets/fonts/demo.ttf\n",
+                "          weight: 700\n",
+                "          style: italic\n",
+            ),
+        )
+        .unwrap();
+        let resources = scan(root.path()).unwrap();
+        let font = resources
+            .iter()
+            .find(|resource| resource.kind == Kind::Font)
+            .unwrap();
+        assert_eq!(font.name, "Demo");
+        assert_eq!(font.variants[0].qualifier, "weight 700 · italic");
+    }
+
+    #[test]
+    fn font_import_apply_and_undo_restore_font_file_and_manifest() {
+        let root = tempfile::tempdir().unwrap();
+        let pubspec = root.path().join("pubspec.yaml");
+        let original = "name: probe\nflutter:\n  uses-material-design: true\n";
+        std::fs::write(&pubspec, original).unwrap();
+        let source = root.path().join("outside/demo.ttf");
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(&source, b"font bytes").unwrap();
+
+        let plan = preview_asset_font_import(
+            root.path(),
+            &[source],
+            Path::new("assets/fonts/"),
+            AssetImportConflictPolicy::Skip,
+            "Demo",
+            700,
+            "italic",
+        )
+        .unwrap();
+        assert!(plan.changes_pubspec());
+        assert!(plan.details().contains("pubspec.yaml changes:"));
+        assert_eq!(std::fs::read_to_string(&pubspec).unwrap(), original);
+
+        let undo = apply_asset_import_with_undo(plan).unwrap().unwrap();
+        let imported = root.path().join("assets/fonts/demo.ttf");
+        assert_eq!(std::fs::read(&imported).unwrap(), b"font bytes");
+        assert!(
+            std::fs::read_to_string(&pubspec)
+                .unwrap()
+                .contains("family: 'Demo'")
+        );
+        assert!(undo.changes_pubspec());
+
+        undo.revert().unwrap();
+        assert!(!imported.exists());
+        assert_eq!(std::fs::read(&pubspec).unwrap(), original.as_bytes());
+    }
+
+    #[test]
+    fn font_import_apply_refuses_source_changes_after_preview() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("pubspec.yaml"),
+            "name: probe\nflutter:\n  uses-material-design: true\n",
+        )
+        .unwrap();
+        let source = root.path().join("outside/demo.otf");
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(&source, b"before").unwrap();
+        let plan = preview_asset_font_import(
+            root.path(),
+            std::slice::from_ref(&source),
+            Path::new("assets/fonts/"),
+            AssetImportConflictPolicy::Skip,
+            "Demo",
+            400,
+            "normal",
+        )
+        .unwrap();
+        std::fs::write(&source, b"after").unwrap();
+        assert!(matches!(
+            apply_asset_import_with_undo(plan),
+            Err(error) if error.contains("source changed after preview")
+        ));
+        assert!(!root.path().join("assets/fonts/demo.otf").exists());
     }
 
     #[test]

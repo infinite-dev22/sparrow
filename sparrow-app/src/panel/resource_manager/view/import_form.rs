@@ -3,7 +3,7 @@
 use crate::config::icon::SparrowIcons;
 use crate::panel::resource_manager::{
     AssetImportConflictPolicy, AssetImportPlan, AssetImportUndo, Kind,
-    apply_asset_import_with_undo, create_value,
+    apply_asset_import_with_undo, create_value, preview_asset_font_import,
     preview_asset_import_batch_with_policy, preview_asset_replace,
 };
 use crate::text_input::{TextField, m3_from_config};
@@ -46,6 +46,10 @@ pub(super) struct ImportForm {
     selected_sources: RwSignal<Vec<PathBuf>>,
     destination: RwSignal<String>,
     replace_target: RwSignal<Option<PathBuf>>,
+    register_font: RwSignal<bool>,
+    font_family: RwSignal<String>,
+    font_weight: RwSignal<String>,
+    font_style: RwSignal<String>,
     conflict_policy: RwSignal<AssetImportConflictPolicy>,
     error: RwSignal<String>,
     preview: RwSignal<String>,
@@ -118,6 +122,13 @@ fn suggest_destination_if_default(destination: RwSignal<String>, paths: &[PathBu
     }
 }
 
+fn font_registration_available(source: &str, selected: &[PathBuf]) -> bool {
+    let paths = source_paths_from_input(source, selected);
+    matches!(paths.as_slice(), [path] if path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| matches!(extension.to_ascii_lowercase().as_str(), "ttf" | "otf")))
+}
+
 fn append_dropped_source(
     paths: &mut Vec<PathBuf>,
     path: PathBuf,
@@ -141,6 +152,10 @@ impl ImportForm {
             selected_sources: create_rw_signal(Vec::new()),
             destination: create_rw_signal(String::from("assets/")),
             replace_target: create_rw_signal(None),
+            register_font: create_rw_signal(false),
+            font_family: create_rw_signal(String::new()),
+            font_weight: create_rw_signal(String::from("400")),
+            font_style: create_rw_signal(String::from("normal")),
             conflict_policy: create_rw_signal(AssetImportConflictPolicy::Skip),
             error: create_rw_signal(String::new()),
             preview: create_rw_signal(String::new()),
@@ -200,6 +215,10 @@ impl ImportForm {
         self.selected_sources.set(Vec::new());
         self.destination.set(destination.into());
         self.replace_target.set(None);
+        self.register_font.set(false);
+        self.font_family.set(String::new());
+        self.font_weight.set("400".into());
+        self.font_style.set("normal".into());
         self.conflict_policy.set(AssetImportConflictPolicy::Skip);
         self.error.set(String::new());
         self.preview.set(String::new());
@@ -235,6 +254,10 @@ impl ImportForm {
             selected_sources,
             destination,
             replace_target,
+            register_font,
+            font_family,
+            font_weight,
+            font_style,
             conflict_policy,
             error,
             preview,
@@ -248,6 +271,10 @@ impl ImportForm {
             source.get();
             destination.get();
             replace_target.get();
+            register_font.get();
+            font_family.get();
+            font_weight.get();
+            font_style.get();
             conflict_policy.get();
             preview.set(String::new());
             pending_plan.set(None);
@@ -346,6 +373,49 @@ impl ImportForm {
                           .style(move |s| s.apply_if(replace_target.get().is_some(), |s| s.hide())),
                       label(move || replace_target.get().map_or_else(String::new, |target| format!("Destination: {}", target.display())))
                           .style(move |s| s.apply_if(replace_target.get().is_none(), |s| s.hide())),
+                      crate::widgets::toggle_row(
+                          "Register as a Flutter font",
+                          Some("One .ttf or .otf file; family, weight, and style are explicit."),
+                          register_font,
+                          |_| {},
+                          config,
+                      )
+                          .style(move |s| {
+                              s.apply_if(
+                                  create_kind.get().is_some()
+                                      || replace_target.get().is_some()
+                                      || !font_registration_available(
+                                          &source.get(),
+                                          &selected_sources.get(),
+                                      ),
+                                  |s| s.hide(),
+                              )
+                          }),
+                      TextField::new(font_family)
+                          .colors(move || m3_from_config(config))
+                          .placeholder("Flutter font family name")
+                          .disabled(move || importing.get())
+                          .style(move |s| s.apply_if(!register_font.get(), |s| s.hide())),
+                      TextField::new(font_weight)
+                          .colors(move || m3_from_config(config))
+                          .placeholder("Font weight (100–900 in steps of 100; default 400)")
+                          .disabled(move || importing.get())
+                          .style(move |s| s.apply_if(!register_font.get(), |s| s.hide())),
+                      stack((
+                          label(|| "Style:"),
+                          crate::widgets::radio_group(
+                              font_style,
+                              ["normal".to_string(), "italic".to_string()],
+                              config,
+                          ),
+                      ))
+                          .style(move |s| {
+                              s.items_center()
+                                  .gap(8.0)
+                                  .apply_if(!register_font.get(), |s| s.hide())
+                          }),
+                      label(|| "Font weight and style are not inferred from the filename. Import additional family variants one file at a time.")
+                          .style(move |s| s.apply_if(!register_font.get(), |s| s.hide())),
                       label(|| "Uniform file types suggest images, fonts, icons, or data folders; mixed or unknown files use assets/.")
                           .style(move |s| s.apply_if(create_kind.get().is_some() || replace_target.get().is_some(), |s| s.hide())),
                       stack((
@@ -395,10 +465,14 @@ impl ImportForm {
                                           "Create"
                                       } else if pending_plan.get().is_some() && replace_target.get().is_some() {
                                           "Apply replacement"
+                                      } else if pending_plan.get().is_some() && register_font.get() {
+                                          "Register font"
                                       } else if pending_plan.get().is_some() {
                                           "Apply import"
                                       } else if replace_target.get().is_some() {
                                           "Preview replacement"
+                                      } else if register_font.get() {
+                                          "Preview font registration"
                                       } else {
                                           "Preview changes"
                                       }
@@ -456,6 +530,37 @@ impl ImportForm {
                                   let selected_source_paths = selected_sources.get_untracked();
                                   let source_paths =
                                       source_paths_from_input(&source_value, &selected_source_paths);
+                                  let font_registration = if register_font.get_untracked() {
+                                      if source_paths.len() != 1 {
+                                          error.set("Choose exactly one .ttf or .otf file to register as a font.".into());
+                                          return;
+                                      }
+                                      let dirty_source = window.main_split.docs.with_untracked(|docs| {
+                                          docs.get(&source_paths[0]).is_some_and(|doc| !doc.is_pristine())
+                                      });
+                                      if dirty_source {
+                                          error.set("Save the selected font file before previewing its registration.".into());
+                                          return;
+                                      }
+                                      let weight = match font_weight
+                                          .get_untracked()
+                                          .trim()
+                                          .parse::<u16>()
+                                      {
+                                          Ok(weight) if (100..=900).contains(&weight) && weight % 100 == 0 => weight,
+                                          _ => {
+                                              error.set("Font weight must be one of 100, 200, …, 900.".into());
+                                              return;
+                                          }
+                                      };
+                                      Some((
+                                          font_family.get_untracked(),
+                                          weight,
+                                          font_style.get_untracked(),
+                                      ))
+                                  } else {
+                                      None
+                                  };
                                   if let Some(target) = &replacing_target {
                                       let dirty_file = window.main_split.docs.with_untracked(|docs| {
                                           docs.get(target).is_some_and(|doc| !doc.is_pristine())
@@ -482,6 +587,10 @@ impl ImportForm {
                                       let requested_destination = destination_value.clone();
                                       let requested_sources = selected_source_paths.clone();
                                       let requested_policy = conflict_policy.get_untracked();
+                                      let requested_font_registration = register_font.get_untracked();
+                                      let requested_font_family = font_family.get_untracked();
+                                      let requested_font_weight = font_weight.get_untracked();
+                                      let requested_font_style = font_style.get_untracked();
                                       let requested_target = replacing_target.clone();
                                       let root = root.clone();
                                       let current_source = source_signal;
@@ -489,6 +598,10 @@ impl ImportForm {
                                       let current_sources = selected_sources;
                                       let current_policy = conflict_policy;
                                       let current_target = replace_target;
+                                      let current_font_registration = register_font;
+                                      let current_font_family = font_family;
+                                      let current_font_weight = font_weight;
+                                      let current_font_style = font_style;
                                       let callback_target = requested_target.clone();
                                       let send = floem::ext_event::create_ext_action(
                                           scope,
@@ -501,6 +614,14 @@ impl ImportForm {
                                                   || current_policy.get_untracked() != requested_policy
                                                   || current_target.get_untracked()
                                                       != callback_target
+                                                  || current_font_registration.get_untracked()
+                                                      != requested_font_registration
+                                                  || current_font_family.get_untracked()
+                                                      != requested_font_family
+                                                  || current_font_weight.get_untracked()
+                                                      != requested_font_weight
+                                                  || current_font_style.get_untracked()
+                                                      != requested_font_style
                                               {
                                                   return;
                                               }
@@ -520,6 +641,16 @@ impl ImportForm {
                                                   &root,
                                                   &source_paths[0],
                                                   &target,
+                                              )
+                                          } else if let Some((family, weight, style)) = font_registration {
+                                              preview_asset_font_import(
+                                                  &root,
+                                                  &source_paths,
+                                                  Path::new(&destination_value),
+                                                  requested_policy,
+                                                  &family,
+                                                  weight,
+                                                  &style,
                                               )
                                           } else {
                                               preview_asset_import_batch_with_policy(

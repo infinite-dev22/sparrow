@@ -564,3 +564,15 @@
 - Apply rechecks the selected source bytes and destination snapshot before using the shared project transaction. The existing Undo restores prior bytes only while the generated replacement is unchanged; resolution-variant groups remain excluded.
 - Focused command `cargo test -p sparrow-app --locked asset_replace_ -- --nocapture`: 3 passed, 0 failed. Full serial app suite: 601 passed, 0 failed, 18 ignored; 9 doctests ignored. `cargo check -p sparrow-app --locked`, targeted Rust formatting, and `git diff --check` passed without warnings.
 - Manual UI/Flutter-project acceptance remains outstanding; run step 7 of the D checklist above. No Flutter package resolution was run.
+
+### D follow-up — reviewed Flutter font registration
+
+- Added an opt-in font workflow to the Resource Manager import form for one `.ttf` or `.otf` at a time. Users specify family, weight (100–900 in 100-point steps), and normal/italic style; preview writes the resolved file path to block-style `flutter.fonts`, merging a distinct weight/style into an existing family when safe.
+- Unsupported/ambiguous YAML, duplicate family weight/style pairs, multiple files, unsupported font formats, and Android `res/` destinations are refused. The source bytes are snapshotted, font copy and manifest edit share the project transaction, Undo is checksum-guarded, and `flutter pub get` remains confirmation-gated. Font inventory labels show family, weight, and style.
+- Focused `font_` tests: 9 passed, 0 failed. In a disposable Flutter 3.50 Web project, offline package resolution and `flutter build web --no-pub` both passed with a real Sparrow-bundled TTF referenced from Dart.
+- Picker/drop UI, native Android/iOS builds, font sample-text preview, font-specific edit/delete, and full D manual acceptance remain outstanding; see `docs/flutter-projects-and-assets.md` and `QUESTIONS.md`.
+
+### D follow-up — local asset containing-folder action
+
+- Added **Open Containing Folder** and **Open with Default App** to Resource Manager context menus for local-project resources. The former opens the parent directory and does not guarantee file selection; the latter opens the first listed file with its system-associated application. Both use the existing platform opener, log launch failures, and are omitted for remote workspaces.
+- Added path-guard coverage for in-project paths, remote/no-root state, outside paths, and parent-directory traversal, plus a scan-stamp regression for changed asset content. Existing two-second metadata rescans refresh previews when modification time or size changes. The real file-manager/external-app interaction remains a human-only check and was not launched during this unattended run.
