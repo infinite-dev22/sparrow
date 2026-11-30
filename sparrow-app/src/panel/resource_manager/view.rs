@@ -202,6 +202,20 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                 || "Refresh resources",
                 config,
             ),
+            crate::widgets::compact_button(
+                || "Undo last import",
+                crate::widgets::ButtonKind::Outlined,
+                config,
+            )
+            .disabled(move || {
+                import.is_busy() || import.last_undo.with(|undo| undo.is_none())
+            })
+            .on_click_stop(move |_| import.undo_last_import(refresh, scope))
+            .style(move |s| {
+                s.apply_if(import.last_undo.with(|undo| undo.is_none()), |s| {
+                    s.hide()
+                })
+            }),
             dyn_container(
                 move || {
                     let mut choices = vec![String::new()];

@@ -2,8 +2,9 @@
 
 use crate::config::icon::SparrowIcons;
 use crate::panel::resource_manager::{
-    AssetImportConflictPolicy, AssetImportPlan, Kind, apply_asset_import,
-    create_value, preview_asset_import_batch_with_policy,
+    AssetImportConflictPolicy, AssetImportPlan, AssetImportUndo, Kind,
+    apply_asset_import_with_undo, create_value,
+    preview_asset_import_batch_with_policy,
 };
 use crate::text_input::{TextField, m3_from_config};
 use crate::{
@@ -50,6 +51,7 @@ pub(super) struct ImportForm {
     pending_plan: RwSignal<Option<AssetImportPlan>>,
     importing: RwSignal<bool>,
     pub_get_state: RwSignal<PubGetState>,
+    pub(super) last_undo: RwSignal<Option<AssetImportUndo>>,
 }
 
 fn source_selection_label(paths: &[PathBuf]) -> String {
@@ -143,7 +145,47 @@ impl ImportForm {
             pending_plan: create_rw_signal(None),
             importing: create_rw_signal(false),
             pub_get_state: create_rw_signal(PubGetState::Hidden),
+            last_undo: create_rw_signal(None),
         }
+    }
+
+    pub(super) fn is_busy(self) -> bool {
+        self.importing.get() || self.pub_get_state.get() == PubGetState::Running
+    }
+
+    pub(super) fn undo_last_import(self, refresh: RwSignal<u64>, scope: Scope) {
+        if self.is_busy() {
+            return;
+        }
+        let Some(undo) = self.last_undo.get_untracked() else {
+            return;
+        };
+        let changed_pubspec = undo.changes_pubspec();
+        self.importing.set(true);
+        let send = floem::ext_event::create_ext_action(scope, move |result| {
+            self.importing.set(false);
+            match result {
+                Ok(()) => {
+                    self.last_undo.set(None);
+                    refresh.update(|n| *n += 1);
+                    if changed_pubspec {
+                        self.pub_get_state.set(PubGetState::Offer);
+                        self.import_open.set(true);
+                        self.error.set(
+                            "Import undone. Run flutter pub get to refresh package resolution, or choose Not now.".into(),
+                        );
+                    } else {
+                        self.import_open.set(false);
+                        self.error.set(String::new());
+                    }
+                }
+                Err(message) => {
+                    self.import_open.set(true);
+                    self.error.set(message);
+                }
+            }
+        });
+        std::thread::spawn(move || send(undo.revert()));
     }
 
     pub(super) fn show(self, kind: Option<Kind>, source: &str, destination: &str) {
@@ -179,6 +221,7 @@ impl ImportForm {
             pending_plan,
             importing,
             pub_get_state,
+            last_undo,
         } = self;
         let config = window.common.config;
         create_effect(move |_| {
@@ -281,11 +324,12 @@ impl ImportForm {
                               conflict_policy,
                               [
                                   AssetImportConflictPolicy::Skip,
+                                  AssetImportConflictPolicy::Replace,
                                   AssetImportConflictPolicy::KeepBoth,
                               ],
                               config,
                           ),
-                          label(|| "Keep both adds _2, _3, and so on before the extension; files are never replaced."),
+                          label(|| "Replace backs up the old file for Undo; Keep both adds _2, _3, and so on. Duplicate names in one selection are skipped."),
                       ))
                           .style(move |s| {
                               s.flex_col()
@@ -430,10 +474,13 @@ impl ImportForm {
                                       .is_some_and(AssetImportPlan::changes_pubspec);
                                   let send = floem::ext_event::create_ext_action(
                                       scope,
-                                      move |result: Result<(), String>| {
+                                      move |result: Result<Option<AssetImportUndo>, String>| {
                                           importing.set(false);
                                           match result {
-                                              Ok(()) => {
+                                              Ok(undo) => {
+                                                  if let Some(undo) = undo {
+                                                      last_undo.set(Some(undo));
+                                                  }
                                                   if should_offer_pub_get {
                                                       pub_get_state.set(PubGetState::Offer);
                                                       error.set(
@@ -453,7 +500,7 @@ impl ImportForm {
                                   );
                                   std::thread::spawn(move || {
                                       send(if let Some(plan) = selected_plan {
-                                          apply_asset_import(plan)
+                                          apply_asset_import_with_undo(plan)
                                       } else if let Some(kind) = create {
                                           create_value(
                                               &root,
@@ -462,6 +509,7 @@ impl ImportForm {
                                               &destination_value,
                                               &source_value,
                                           )
+                                          .map(|()| None)
                                       } else {
                                           Err("Preview the import before applying it.".into())
                                       })

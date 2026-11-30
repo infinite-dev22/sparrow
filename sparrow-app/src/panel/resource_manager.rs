@@ -1195,6 +1195,7 @@ fn keep_both_destination(
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum AssetImportConflictPolicy {
     Skip,
+    Replace,
     KeepBoth,
 }
 
@@ -1202,6 +1203,7 @@ impl std::fmt::Display for AssetImportConflictPolicy {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::Skip => "Skip",
+            Self::Replace => "Replace",
             Self::KeepBoth => "Keep both",
         })
     }
@@ -1211,7 +1213,82 @@ impl std::fmt::Display for AssetImportConflictPolicy {
 struct AssetImportEntry {
     source: PathBuf,
     destination: PathBuf,
+    before: Option<Vec<u8>>,
     skipped: bool,
+}
+
+const ASSET_IMPORT_UNDO_METADATA: &str = ".sparrow/resource-manager/import-undo.json";
+const ASSET_IMPORT_BACKUPS: &str = ".sparrow/resource-manager/import-backups";
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct AssetImportUndoRecord {
+    backup_id: String,
+    files: Vec<project_changes::BackupEntry>,
+    created_directories: Vec<String>,
+    reverted: bool,
+    pubspec_changed: bool,
+}
+
+#[derive(Clone)]
+pub(super) struct AssetImportUndo {
+    root: PathBuf,
+    metadata_relative: PathBuf,
+    backup_directory: PathBuf,
+    backup_id: String,
+    record: AssetImportUndoRecord,
+}
+
+impl AssetImportUndo {
+    pub(super) fn changes_pubspec(&self) -> bool {
+        self.record.pubspec_changed
+    }
+
+    pub(super) fn revert(self) -> Result<(), String> {
+        if self.record.reverted {
+            return Err("This asset import has already been undone.".into());
+        }
+        if self.record.backup_id != self.backup_id {
+            return Err("The asset import backup record is inconsistent.".into());
+        }
+        let expected = serde_json::to_vec_pretty(&self.record)
+            .map_err(|error| error.to_string())?;
+        let metadata_path = self.root.join(&self.metadata_relative);
+        if std::fs::read(&metadata_path).ok().as_deref() != Some(expected.as_slice()) {
+            return Err(
+                "A newer asset import replaced this undo record; refusing to revert it."
+                    .into(),
+            );
+        }
+        let mut updated_record = self.record.clone();
+        updated_record.reverted = true;
+        let updated_metadata = serde_json::to_vec_pretty(&updated_record)
+            .map_err(|error| error.to_string())?;
+        project_changes::revert_project_changes(
+            &self.root,
+            &self.metadata_relative,
+            &self.backup_directory,
+            &self.backup_id,
+            &self.record.files,
+            &self.record.created_directories,
+            &updated_metadata,
+            "asset import",
+        )
+    }
+}
+
+fn asset_import_backup_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!(
+        "{}-{timestamp}-{}",
+        std::process::id(),
+        NEXT_ID.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 #[derive(Clone)]
@@ -1219,6 +1296,7 @@ pub(super) struct AssetImportPlan {
     root: PathBuf,
     entries: Vec<AssetImportEntry>,
     pubspec_change: Option<(String, String)>,
+    backup_id: String,
     details: String,
 }
 
@@ -1233,7 +1311,7 @@ impl AssetImportPlan {
             .is_some_and(|(original, updated)| original != updated)
     }
 
-    fn apply(&self) -> Result<(), String> {
+    fn apply(&self) -> Result<Option<AssetImportUndo>, String> {
         let pubspec = self.root.join("pubspec.yaml");
         if let Some((original, _)) = &self.pubspec_change
             && std::fs::read_to_string(&pubspec).ok().as_deref()
@@ -1244,87 +1322,64 @@ impl AssetImportPlan {
                     .into(),
             );
         }
-        let canonical_root = self.root.canonicalize().map_err(|error| error.to_string())?;
         let imports = self.entries.iter().filter(|entry| !entry.skipped).collect::<Vec<_>>();
+        if imports.is_empty() {
+            return Ok(None);
+        }
+        let mut changes = Vec::with_capacity(imports.len() + usize::from(self.pubspec_change.is_some()));
         for entry in &imports {
             if !entry.source.is_file() {
                 return Err(format!("The source file no longer exists: {}", entry.source.display()));
             }
-            if self.root.join(&entry.destination).exists() {
-                return Err(format!(
-                    "A file appeared at {} after preview. Review the import and retry.",
-                    entry.destination.display()
-                ));
-            }
-        }
-
-        let mut copied = Vec::new();
-        for entry in imports {
-            let result = (|| {
-                let target = self.root.join(&entry.destination);
-                let parent = target.parent().ok_or("Invalid destination")?;
-                let existing = parent
-                    .ancestors()
-                    .find(|path| path.exists())
-                    .ok_or("Invalid destination")?;
-                if !existing
-                    .canonicalize()
-                    .map_err(|error| error.to_string())?
-                    .starts_with(&canonical_root)
-                {
-                    return Err("The destination resolves outside the project.".to_string());
-                }
-                std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-                if !parent
-                    .canonicalize()
-                    .map_err(|error| error.to_string())?
-                    .starts_with(&canonical_root)
-                {
-                    return Err("The destination resolves outside the project.".to_string());
-                }
-                let temporary = tempfile::NamedTempFile::new_in(parent)
-                    .map_err(|error| error.to_string())?;
-                std::fs::copy(&entry.source, temporary.path())
-                    .map_err(|error| error.to_string())?;
-                temporary
-                    .persist_noclobber(&target)
-                    .map_err(|error| error.to_string())?;
-                Ok(target)
-            })();
-            match result {
-                Ok(target) => copied.push(target),
-                Err(error) => {
-                    for target in copied {
-                        let _ = std::fs::remove_file(target);
-                    }
-                    return Err(error);
-                }
-            }
+            changes.push(project_changes::ProjectFileChange {
+                relative_path: entry.destination.clone(),
+                before: entry.before.clone(),
+                after: std::fs::read(&entry.source)
+                    .map_err(|error| format!("{}: {error}", entry.source.display()))?,
+            });
         }
 
         if let Some((original, updated)) = &self.pubspec_change {
-            if std::fs::read_to_string(&pubspec).ok().as_deref() != Some(original.as_str()) {
-                for target in copied {
-                    let _ = std::fs::remove_file(target);
-                }
-                return Err(
-                    "pubspec.yaml changed during import. Review the current manifest and retry."
-                        .into(),
-                );
-            }
-            if updated != original
-                && let Err(error) = crate::persistence::write_files(vec![(
-                    pubspec,
-                    updated.clone(),
-                )])
-            {
-                for target in copied {
-                    let _ = std::fs::remove_file(target);
-                }
-                return Err(error);
-            }
+            changes.push(project_changes::ProjectFileChange {
+                relative_path: PathBuf::from("pubspec.yaml"),
+                before: Some(original.as_bytes().to_vec()),
+                after: updated.as_bytes().to_vec(),
+            });
         }
-        Ok(())
+
+        let metadata_relative = PathBuf::from(ASSET_IMPORT_UNDO_METADATA);
+        let backup_directory = PathBuf::from(ASSET_IMPORT_BACKUPS);
+        let backup_id = self.backup_id.clone();
+        let record_backup_id = backup_id.clone();
+        let pubspec_changed = self.changes_pubspec();
+        project_changes::apply_project_changes(
+            &self.root,
+            &metadata_relative,
+            &backup_directory,
+            &backup_id,
+            &changes,
+            "asset import",
+            move |files, created_directories| {
+                Ok(AssetImportUndoRecord {
+                    backup_id: record_backup_id,
+                    files,
+                    created_directories,
+                    reverted: false,
+                    pubspec_changed,
+                })
+            },
+        )?;
+        let metadata = std::fs::read(&self.root.join(&metadata_relative))
+            .map_err(|error| format!("Could not read the asset import undo record: {error}"))?;
+        let record: AssetImportUndoRecord = serde_json::from_slice(&metadata)
+            .map_err(|error| format!("Could not read the asset import undo record: {error}"))?;
+        Ok(Some(AssetImportUndo {
+            root: self.root.clone(),
+            metadata_relative,
+            backup_directory,
+            backup_id,
+            record,
+        }))
     }
 }
 
@@ -1379,21 +1434,40 @@ pub(super) fn preview_asset_import_batch_with_policy(
     let mut manifest = None::<(String, String)>;
     let mut details = Vec::with_capacity(sources.len());
     let mut copied_count = 0;
+    let mut replaced_count = 0;
     let mut skipped_count = 0;
     for source in sources {
         if !source.is_file() {
             return Err(format!("Choose an existing local file to import: {}", source.display()));
         }
         let requested_destination = resolve_import_destination(source, destination)?;
-        let conflict = root.join(&requested_destination).exists()
-            || planned_destinations.contains(&requested_destination);
-        let (entry_destination, skipped) = match (conflict_policy, conflict) {
-            (AssetImportConflictPolicy::Skip, true) => (requested_destination, true),
-            (AssetImportConflictPolicy::KeepBoth, true) => (
+        let target = project_changes::safe_project_path(root, &requested_destination)?;
+        let target_exists = match std::fs::symlink_metadata(&target) {
+            Ok(metadata) if metadata.is_file() => true,
+            Ok(_) => return Err(format!("{} is not a regular file.", target.display())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => return Err(format!("Could not inspect {}: {error}", target.display())),
+        };
+        let duplicate = planned_destinations.contains(&requested_destination);
+        let conflict = target_exists || duplicate;
+        let (entry_destination, skipped) = match conflict_policy {
+            AssetImportConflictPolicy::Skip if conflict => (requested_destination.clone(), true),
+            AssetImportConflictPolicy::Replace if duplicate => {
+                (requested_destination.clone(), true)
+            }
+            AssetImportConflictPolicy::KeepBoth if conflict => (
                 keep_both_destination(root, &requested_destination, &planned_destinations)?,
                 false,
             ),
-            (_, false) => (requested_destination, false),
+            _ => (requested_destination.clone(), false),
+        };
+        let before = if !skipped
+            && conflict_policy == AssetImportConflictPolicy::Replace
+            && target_exists
+        {
+            project_changes::read_regular_file_or_missing(&target)?
+        } else {
+            None
         };
         planned_destinations.insert(entry_destination.clone());
         let android = entry_destination.starts_with("android")
@@ -1419,18 +1493,32 @@ pub(super) fn preview_asset_import_batch_with_policy(
         let name = source.file_name().unwrap_or_default().to_string_lossy();
         if skipped {
             skipped_count += 1;
-            details.push(format!(
-                "Skip {name} → {} (destination already exists or is duplicated in this selection).",
-                entry_destination.display()
-            ));
+            if duplicate {
+                details.push(format!(
+                    "Skip {name} → {} (another selected file already targets this path).",
+                    entry_destination.display()
+                ));
+            } else {
+                details.push(format!(
+                    "Skip {name} → {} (destination already exists).",
+                    entry_destination.display()
+                ));
+            }
         } else {
-            copied_count += 1;
-            if conflict {
+            if before.is_some() {
+                replaced_count += 1;
+                details.push(format!(
+                    "Replace {name} at {} (the previous file will be backed up for Undo).",
+                    entry_destination.display()
+                ));
+            } else if conflict {
+                copied_count += 1;
                 details.push(format!(
                     "Keep both {name} → {}",
                     entry_destination.display()
                 ));
             } else {
+                copied_count += 1;
                 details.push(format!("Copy {name} to {}", entry_destination.display()));
             }
             if !android {
@@ -1453,6 +1541,7 @@ pub(super) fn preview_asset_import_batch_with_policy(
         entries.push(AssetImportEntry {
             source: source.clone(),
             destination: entry_destination,
+            before,
             skipped,
         });
     }
@@ -1465,17 +1554,32 @@ pub(super) fn preview_asset_import_batch_with_policy(
         }) => "Android resources do not require a pubspec.yaml change.".to_string(),
         None => "No pubspec.yaml changes are needed.".into(),
     };
-    details.push(format!("{copied_count} file(s) to copy; {skipped_count} skipped."));
+    details.push(format!(
+        "{copied_count} file(s) to copy; {replaced_count} to replace; {skipped_count} skipped."
+    ));
+    if copied_count + replaced_count > 0 {
+        details.push(
+            "After applying, Undo last import will be available in the Resource Manager."
+                .into(),
+        );
+    }
     details.push(changes);
     Ok(AssetImportPlan {
         root: root.to_path_buf(),
         entries,
         pubspec_change,
+        backup_id: asset_import_backup_id(),
         details: details.join("\n"),
     })
 }
 
 pub(super) fn apply_asset_import(plan: AssetImportPlan) -> Result<(), String> {
+    plan.apply().map(|_| ())
+}
+
+pub(super) fn apply_asset_import_with_undo(
+    plan: AssetImportPlan,
+) -> Result<Option<AssetImportUndo>, String> {
     plan.apply()
 }
 
@@ -1819,6 +1923,162 @@ mod tests {
     }
 
     #[test]
+    fn asset_import_undo_restores_files_and_pubspec_byte_for_byte() {
+        let root = tempfile::tempdir().unwrap();
+        let original = concat!(
+            "name: probe\r\n",
+            "# preserve this comment\r\n",
+            "flutter:\r\n",
+            "   uses-material-design: true\r\n",
+        );
+        let pubspec = root.path().join("pubspec.yaml");
+        std::fs::write(&pubspec, original).unwrap();
+        let source = root.path().join("outside/icon.png");
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(&source, b"imported image").unwrap();
+
+        let plan = preview_asset_import(root.path(), &source, Path::new("assets/"))
+            .unwrap();
+        let undo = apply_asset_import_with_undo(plan).unwrap().unwrap();
+        let imported = root.path().join("assets/icon.png");
+        assert_eq!(std::fs::read(&imported).unwrap(), b"imported image");
+        assert!(std::fs::read_to_string(&pubspec)
+            .unwrap()
+            .contains("assets/icon.png"));
+        assert!(undo.changes_pubspec());
+
+        undo.revert().unwrap();
+
+        assert!(!imported.exists());
+        assert!(!root.path().join("assets").exists());
+        assert_eq!(std::fs::read(&pubspec).unwrap(), original.as_bytes());
+        assert!(root
+            .path()
+            .join(ASSET_IMPORT_UNDO_METADATA)
+            .is_file());
+    }
+
+    #[test]
+    fn asset_import_undo_refuses_to_overwrite_a_user_edit() {
+        let root = tempfile::tempdir().unwrap();
+        let pubspec = root.path().join("pubspec.yaml");
+        let original = "name: probe\nflutter:\n  assets:\n";
+        std::fs::write(&pubspec, original).unwrap();
+        let source = root.path().join("outside/icon.png");
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(&source, b"imported image").unwrap();
+
+        let plan = preview_asset_import(root.path(), &source, Path::new("assets/"))
+            .unwrap();
+        let undo = apply_asset_import_with_undo(plan).unwrap().unwrap();
+        let imported = root.path().join("assets/icon.png");
+        std::fs::write(&imported, b"user edit").unwrap();
+        let changed_manifest = std::fs::read(&pubspec).unwrap();
+
+        assert!(undo.revert().is_err());
+        assert_eq!(std::fs::read(&imported).unwrap(), b"user edit");
+        assert_eq!(std::fs::read(&pubspec).unwrap(), changed_manifest);
+    }
+
+    #[test]
+    fn asset_import_replace_restores_previous_file_bytes_with_undo() {
+        let root = tempfile::tempdir().unwrap();
+        let pubspec = root.path().join("pubspec.yaml");
+        let original_manifest = "name: probe\nflutter:\n  assets:\n    - assets/icon.png\n";
+        std::fs::write(&pubspec, original_manifest).unwrap();
+        let assets = root.path().join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        let destination = assets.join("icon.png");
+        let original_file = b"old asset bytes\r\n";
+        std::fs::write(&destination, original_file).unwrap();
+        let source = root.path().join("outside/icon.png");
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(&source, b"replacement bytes").unwrap();
+
+        let plan = preview_asset_import_batch_with_policy(
+            root.path(),
+            &[source],
+            Path::new("assets/"),
+            AssetImportConflictPolicy::Replace,
+        )
+        .unwrap();
+        assert!(plan.details().contains("Replace icon.png at assets/icon.png"));
+        assert!(plan.details().contains("0 file(s) to copy; 1 to replace; 0 skipped."));
+        assert!(!plan.changes_pubspec());
+        let undo = apply_asset_import_with_undo(plan).unwrap().unwrap();
+        assert_eq!(std::fs::read(&destination).unwrap(), b"replacement bytes");
+
+        undo.revert().unwrap();
+
+        assert_eq!(std::fs::read(&destination).unwrap(), original_file);
+        assert_eq!(std::fs::read(&pubspec).unwrap(), original_manifest.as_bytes());
+    }
+
+    #[test]
+    fn asset_import_replace_refuses_a_destination_changed_after_preview() {
+        let root = tempfile::tempdir().unwrap();
+        let pubspec = root.path().join("pubspec.yaml");
+        let original_manifest = "name: probe\nflutter:\n  assets:\n    - assets/icon.png\n";
+        std::fs::write(&pubspec, original_manifest).unwrap();
+        let assets = root.path().join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        let destination = assets.join("icon.png");
+        std::fs::write(&destination, "original").unwrap();
+        let source = root.path().join("outside/icon.png");
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(&source, "replacement").unwrap();
+        let plan = preview_asset_import_batch_with_policy(
+            root.path(),
+            &[source],
+            Path::new("assets/"),
+            AssetImportConflictPolicy::Replace,
+        )
+        .unwrap();
+        std::fs::write(&destination, "user change after preview").unwrap();
+
+        assert!(apply_asset_import_with_undo(plan).is_err());
+        assert_eq!(std::fs::read_to_string(destination).unwrap(), "user change after preview");
+        assert_eq!(std::fs::read_to_string(pubspec).unwrap(), original_manifest);
+    }
+
+    #[test]
+    fn batch_replace_skips_duplicate_destinations_in_the_selection() {
+        let root = tempfile::tempdir().unwrap();
+        let sources = tempfile::tempdir().unwrap();
+        let pubspec = root.path().join("pubspec.yaml");
+        let original_manifest = "name: probe\nflutter:\n  assets:\n    - assets/icon.png\n";
+        std::fs::write(&pubspec, original_manifest).unwrap();
+        let assets = root.path().join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        let destination = assets.join("icon.png");
+        std::fs::write(&destination, "original").unwrap();
+        let first_source = sources.path().join("first/icon.png");
+        let second_source = sources.path().join("second/icon.png");
+        std::fs::create_dir_all(first_source.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(second_source.parent().unwrap()).unwrap();
+        std::fs::write(&first_source, "first replacement").unwrap();
+        std::fs::write(&second_source, "second replacement").unwrap();
+
+        let plan = preview_asset_import_batch_with_policy(
+            root.path(),
+            &[first_source, second_source],
+            Path::new("assets/"),
+            AssetImportConflictPolicy::Replace,
+        )
+        .unwrap();
+        assert!(plan.details().contains("Replace icon.png at assets/icon.png"));
+        assert!(plan.details().contains("another selected file already targets this path"));
+        assert!(plan.details().contains("0 file(s) to copy; 1 to replace; 1 skipped."));
+        let undo = apply_asset_import_with_undo(plan).unwrap().unwrap();
+        assert_eq!(std::fs::read_to_string(&destination).unwrap(), "first replacement");
+
+        undo.revert().unwrap();
+
+        assert_eq!(std::fs::read_to_string(destination).unwrap(), "original");
+        assert_eq!(std::fs::read_to_string(pubspec).unwrap(), original_manifest);
+    }
+
+    #[test]
     fn asset_import_does_not_offer_pub_get_when_manifest_is_unchanged() {
         let root = tempfile::tempdir().unwrap();
         let pubspec = root.path().join("pubspec.yaml");
@@ -1862,7 +2122,7 @@ mod tests {
         assert!(plan.details().contains("Skip existing.png"));
         assert!(plan.details().contains("Copy fresh.png"));
         assert!(plan.details().contains("Skip fresh.png"));
-        assert!(plan.details().contains("1 file(s) to copy; 2 skipped."));
+        assert!(plan.details().contains("1 file(s) to copy; 0 to replace; 2 skipped."));
         apply_asset_import(plan).unwrap();
 
         assert_eq!(
@@ -1904,7 +2164,7 @@ mod tests {
         .unwrap();
         assert!(plan.details().contains("Keep both icon.png → assets/icon_3.png"));
         assert!(plan.details().contains("Keep both icon.png → assets/icon_4.png"));
-        assert!(plan.details().contains("2 file(s) to copy; 0 skipped."));
+        assert!(plan.details().contains("2 file(s) to copy; 0 to replace; 0 skipped."));
         apply_asset_import(plan).unwrap();
 
         assert_eq!(std::fs::read_to_string(assets.join("icon.png")).unwrap(), "keep original");

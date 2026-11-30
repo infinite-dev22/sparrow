@@ -1037,7 +1037,8 @@ mod tests {
         let worker = std::thread::spawn(move || {
             let (mut stream, _) = server.accept().unwrap();
             let mut request = [0; 4096];
-            stream.read(&mut request).unwrap();
+            let bytes_read = stream.read(&mut request).unwrap();
+            assert!(bytes_read > 0);
             stream.write_all(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
         });
         let cache = tempfile::tempdir().unwrap();

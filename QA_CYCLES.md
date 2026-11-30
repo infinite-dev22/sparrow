@@ -167,7 +167,7 @@
 - Resolution-aware asset follow-up: the single-file and missing-base regressions failed before the scanner fix and now pass; `cargo test -p sparrow-app --locked panel::resource_manager::tests::inventory_ -- --nocapture` — 3 passed. Full `cargo test -p sparrow-app --locked -- --quiet` — 514 passed, 0 failed, 17 ignored; doctests — 9 ignored. `cargo check -p sparrow-app --locked` and `git diff --check` passed; only the pre-existing unused `Icon::Theme` warning remains. Whole-file `rustfmt --check` still reports broad module formatting drift, and visual grouping/Flutter packaging remain unverified.
 - The full Resource Manager module has existing rustfmt drift; the check reported unrelated reflows across the file, so no broad formatting sweep was applied. Multi-selection UI, visual review, and actual Flutter consumption remain unverified.
 - The upstream `android/ui.resourcemanager/` source could not be fetched because DNS resolution timed out; the official Android Resource Manager guide was reviewed and confirms drag-and-drop and bulk import conventions.
-- No GUI drag-and-drop or conflict-choice interaction, Flutter build/pub-get, font registration, or real project test was run. Batch import offers non-destructive Skip and Keep both; Replace, undo, full asset management, and visual acceptance remain open; see `OVERNIGHT_LOG.md`, `BUGS.md`, and `QUESTIONS.md`.
+- No GUI drag-and-drop or conflict-choice interaction, Flutter build/pub-get, font registration, or real project test was run. Batch import offers Skip, explicit Replace with guarded Undo, and Keep both; full asset management and visual acceptance remain open; see `OVERNIGHT_LOG.md`, `BUGS.md`, and `QUESTIONS.md`.
 
 ## Cycle E — Android, Apple and Flutter Web launcher icons (partial)
 
@@ -253,3 +253,25 @@
 - The reported launcher drift regression passed three consecutive correctly filtered runs; with the previously documented five passes, the failure remains unreproduced. Full serial app suite: 579 passed, 0 failed, 18 ignored; 9 doctests ignored. `cargo check -p sparrow-app --locked` passed without warnings, and `git diff --check` passed.
 - `rustfmt --check` on the entire `branch_switcher.rs` reports broad existing formatting drift, so no unrelated file-wide reformat was applied. Safe desktop baseline, UI animation integration, and visual/performance acceptance remain unverified.
 - This targeted pass is not the complete cross-workstream scenario sweep required by I8; outstanding items remain documented in their workstream records.
+
+### I8 follow-up — Clippy blockers and available integrations
+
+- Clippy exposed two test-fixture issues in Pub.dev coverage: the registry failure fixture discarded the socket read count, and a local solver fixture unwrapped a package after checking presence. The first now asserts bytes were received; the second binds the selected package in the condition. Both focused tests pass, including the ignored Dart-backed transitive-conflict scenario against a local registry.
+- Removed an unreachable repeated `position.is_bottom()` branch in `PanelBuilder::add_general`; the earlier bottom-position branch already handles that case, so the active layout behavior is unchanged.
+- Available ignored integration checks passed: headless Chromium/CDP device-surface capture and interaction, plus Flutter save-triggered hot reload and machine-protocol restart using a freshly created offline Flutter sample. The Pub.dev fixtures and renderer tests also pass individually.
+- Full serial app suite: 579 passed, 0 failed, 18 ignored; 9 doctests ignored. `cargo clippy --workspace --all-targets --locked` exits successfully, though it reports a large existing lint backlog (363 `sparrow-app` library warnings and 378 test-target warnings). Targeted formatting for `sections.rs` and `git diff --check` pass; `pubdev.rs` and its solver retain pre-existing file-wide formatting drift.
+- This does not complete the cross-workstream manual acceptance matrix: GUI review, safe startup/performance baselines, native builds/device checks, and several documented workstream scenarios remain unverified.
+
+### D follow-up — guarded one-step asset import undo
+
+- Migrated reviewed batch import apply to the shared project transaction, backing up created files and any changed `pubspec.yaml` under `.sparrow/resource-manager/import-backups/`. The Resource Manager toolbar exposes **Undo last import** for the current Sparrow session; undo restores manifest bytes and removes imported files only when generated checksums still match. A manifest-changing undo offers `flutter pub get` with explicit confirmation.
+- Added regressions for byte-exact manifest restoration, removal of imported files and newly created destination directories, and refusal to revert after a user edits an imported file. Focused Resource Manager tests: 16 passed.
+- Full serial app suite: 581 passed, 0 failed, 18 ignored; 9 doctests ignored. `cargo check -p sparrow-app --locked`, targeted `rustfmt --check` for the import form and panel view, and `git diff --check` passed.
+- Whole-file formatting check for `resource_manager.rs` still reports broad existing formatting drift, so no unrelated module-wide reformat was applied. UI/manual acceptance and automatic backup cleanup remain open; see `docs/flutter-projects-and-assets.md` and `QUESTIONS.md`.
+
+### D follow-up — explicit reversible asset replacement
+
+- Added explicit Replace to the batch conflict policy. Preview snapshots the existing regular file; the shared transaction refuses stale destinations, stores prior bytes for Undo, and checksum-guards restoration. Later duplicate targets within the same selection are skipped under Replace.
+- Resource Manager tests: `cargo test -p sparrow-app --locked panel::resource_manager::tests:: -- --nocapture` — 19 passed, 0 failed. New cases cover byte-exact replacement Undo, refusal after a destination changes post-preview, and duplicate-name safety.
+- Full serial app suite: `cargo test -p sparrow-app --locked -- --quiet --test-threads=1` — 584 passed, 0 failed, 18 ignored; all 9 doctests ignored. `cargo check -p sparrow-app --locked` and `git diff --check` passed. The targeted formatter check reported broad existing drift in `resource_manager.rs`; `import_form.rs` and `view.rs` had no reported formatting diffs.
+- GUI conflict-choice/Undo behavior and automatic backup cleanup remain unverified/open; see `QUESTIONS.md`.
