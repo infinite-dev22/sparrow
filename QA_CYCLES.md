@@ -246,3 +246,10 @@
 - Source bytes and the asset-catalog snapshot are checked again before Apply. Generated PNGs, storyboard mode, selected path, and managed-set state use the existing reversible transaction; Clear restores transparent slots and the centered template content mode, and repeated selection after Clear remains allowed.
 - The clear-then-reselect regression failed before the persisted managed-set flag and passes afterward. Focused splash tests: 23 passed. Full `cargo test -p sparrow-app --locked -- --quiet`: 573 passed, 0 failed, 17 ignored; 9 doctests ignored. `cargo check -p sparrow-app --locked`, targeted `rustfmt --check`, and `git diff --check` passed; only the pre-existing unused `Icon::Theme` warning remains.
 - No GUI/artwork preview, Xcode build, iOS device check, or Android build was run. Android/Web artwork, dark iOS assets, layout controls, generated Web hooks, flavor support, and rendered platform composition remain open; see H9 in `QUESTIONS.md` and `docs/android-splash-backgrounds.md`.
+
+### I8 follow-up — targeted warning cleanup
+
+- Removed the never-constructed `Icon::Theme` enum case and its unreachable match arm from the branch switcher; themed icons used elsewhere continue to render through `theme_icon` directly.
+- The reported launcher drift regression passed three consecutive correctly filtered runs; with the previously documented five passes, the failure remains unreproduced. Full serial app suite: 579 passed, 0 failed, 18 ignored; 9 doctests ignored. `cargo check -p sparrow-app --locked` passed without warnings, and `git diff --check` passed.
+- `rustfmt --check` on the entire `branch_switcher.rs` reports broad existing formatting drift, so no unrelated file-wide reformat was applied. Safe desktop baseline, UI animation integration, and visual/performance acceptance remain unverified.
+- This targeted pass is not the complete cross-workstream scenario sweep required by I8; outstanding items remain documented in their workstream records.

@@ -394,7 +394,6 @@ macro_rules! sv {
 
 #[derive(Clone, Copy)]
 enum Icon {
-    Theme(&'static str),
     Raw(&'static str),
 }
 
@@ -960,9 +959,6 @@ fn entry_view(config: ReadSignal<Arc<SparrowConfig>>, e: Entry) -> AnyView {
             .into_any(),
         (None, Some(Icon::Raw(body))) => {
             raw_icon(body, 14.0, move || text_color(&config.get())).into_any()
-        }
-        (None, Some(Icon::Theme(name))) => {
-            theme_icon(config, name, 14.0, move |c| text_color(c)).into_any()
         }
         (None, None) => empty().into_any(),
     };

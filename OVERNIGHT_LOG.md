@@ -505,3 +505,9 @@
 - Added an analytic first-peak regression for the emphasized profile. At its derived peak time, the solver matches the damping-ratio overshoot formula (about 0.15%, bounded below 0.2% for this provisional token).
 - This is deterministic engine verification only; the motion profile remains unconsumed, with no UI animation or visual/performance claim.
 - Verification: `cargo test -p sparrow-motion --locked` — 12 passed, 0 failed; `cargo check -p sparrow-motion --locked`, targeted `rustfmt --edition 2024 --check sparrow-motion/src/lib.rs`, and `git diff --check` passed.
+
+### I8 follow-up — targeted warning cleanup
+
+- Removed the unused `Icon::Theme` case and its unreachable branch-switcher renderer arm. `cargo check -p sparrow-app --locked` now passes without the prior dead-code warning.
+- The launcher hand-edited-output drift test passed three consecutive correctly filtered runs; combined with five earlier passes, its one reported failure remains unreproduced. Full serial app suite: 579 passed, 0 failed, 18 ignored; 9 doctests ignored. `git diff --check` passed.
+- Whole-file `rustfmt --check` still reports broad pre-existing formatting drift in `branch_switcher.rs`; no unrelated reformat was applied. No UI was launched; motion integration and performance baselines remain gated on a safe display/harness.
