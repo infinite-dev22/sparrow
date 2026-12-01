@@ -599,3 +599,18 @@
 - Moved Android planning into its own helper and run it only when the Android platform exists. A standard iOS-only project now uses the existing guarded LaunchScreen planner and same Revert transaction. Projects with neither supported platform report the detected folders.
 - Hidden controls follow available platform folders. iOS-only previews omit Android apply requirements and do not create Android files. Native iOS rendering and reinstall acceptance still require Xcode and a simulator or device.
 - Verification: 118 Resource Manager tests passed after image editing, and 24 splash tests passed after the iOS-only change. Workspace check passed and workspace Clippy completed with existing warnings. The installed Flutter launcher could not read its help because initialization tried to write to its read-only SDK cache. No native build or desktop session was run.
+
+### D follow-up — raster viewer, backup lifecycle, and resolution-group duplication
+
+- Added a fit-relative raster Image Viewer with scrollable zoom (25%–400%), a transparency checkerboard, and Fit/zoom controls; SVG previews remain vector-rendered. Updated the selected asset details to reflect scan changes and show extension/size information.
+- Resource Manager now removes a superseded asset-change backup only after the new transaction succeeds, and removes the active backup only after successful Undo. Cleanup validates the expected regular files and retains unexpected content.
+- Added **Duplicate resolution group…** for groups with a base asset. The reviewed plan preserves sibling scale folders under one common collision-free suffix, registers only the duplicated base path, checks source snapshots before Apply, and uses the existing guarded Undo. Added tests for collision behavior, manifest scope, source drift, and byte-exact Undo.
+- Verification: `cargo test -p sparrow-app --locked --offline -- --quiet --test-threads=1` — 624 passed, 0 failed, 18 ignored; 9 doctests ignored. `cargo check -p sparrow-app --locked --offline`, targeted Rust formatting, and `git diff --check` passed.
+- Manual transparency/zoom review, context-menu interaction, and Flutter packaging remain outstanding; this is not full D-workstream acceptance.
+
+### E follow-up — standard Windows launcher ICO
+
+- Extended the cross-platform launcher planner to recognize only the standard Flutter `windows/runner/Runner.rc` reference to `resources/app_icon.ico`. A valid target receives one ICO with seven PNG frames (16/24/32/48/64/128/256 px); custom resource references are skipped and `Runner.rc` is never edited.
+- Moved the launcher backup schema to version 5 with a defaulted Windows output flag; validation still accepts versions 1–4. Apply and Revert both revalidate the Windows resource reference so a stale/custom runner cannot be left pointing at a removed generated file.
+- Added regressions for every ICO frame, exact-byte Revert of a replaced icon, custom-reference skip, and stale-reference Apply refusal. Linux output is still unsupported because no standard path is selected; no Windows build/runtime verification was possible.
+- Verification: all 32 launcher-icon tests passed; the full serial app suite passed with 629 passed, 0 failed, and 18 ignored (9 ignored doctests). App check, targeted rustfmt, and `git diff --check` passed.

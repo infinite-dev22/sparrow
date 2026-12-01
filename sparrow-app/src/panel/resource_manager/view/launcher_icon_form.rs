@@ -237,7 +237,7 @@ impl AndroidIconForm {
             label(|| "Cross-platform launcher icons")
                 .style(|style| style.font_bold()),
             label(|| {
-                "Generates Android/Web icons and fills standard iOS/macOS AppIcon catalogs. iOS alpha removal is enabled by default. Custom catalogs are skipped; Windows/Linux output, platform selection, iOS 18 variants, layer editing, monochrome icons, and mask preview are not supported yet."
+                "Generates Android/Web icons, standard Windows multi-resolution ICOs, and standard iOS/macOS AppIcon catalogs. iOS alpha removal is enabled by default. Custom targets are skipped; Linux output, platform selection, iOS 18 variants, layer editing, monochrome icons, and mask preview are not supported yet."
             })
             .style(|style| style.text_ellipsis()),
             remove_ios_alpha,

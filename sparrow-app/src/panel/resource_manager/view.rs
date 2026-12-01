@@ -492,6 +492,39 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                                 import.show_duplicate(&source, &destination);
                             })
                         });
+                        let duplicate_group_item = (duplicate_root.is_some()
+                            && menu_resource.kind == Kind::Asset
+                            && menu_resource.variants.len() > 1
+                            && menu_resource
+                                .variants
+                                .iter()
+                                .any(|variant| variant.qualifier == "Flutter asset"))
+                            .then(|| {
+                                let root = duplicate_root.clone();
+                                let group = menu_resource.clone();
+                                let import = duplicate_import;
+                                MenuItem::new("Duplicate resolution group…").action(move || {
+                                    let Some(root) = &root else {
+                                        return;
+                                    };
+                                    let Some(base) = group
+                                        .variants
+                                        .iter()
+                                        .find(|variant| variant.qualifier == "Flutter asset")
+                                    else {
+                                        return;
+                                    };
+                                    let Ok(relative) = base.path.strip_prefix(root) else {
+                                        return;
+                                    };
+                                    let Some(parent) = relative.parent() else {
+                                        return;
+                                    };
+                                    let destination =
+                                        parent.to_string_lossy().replace('\\', "/");
+                                    import.show_duplicate_group(&group.variants, &destination);
+                                })
+                            });
                         let rename_item =
                             if rename_target.module.starts_with("android/") {
                                 let form = rename_form;
@@ -603,6 +636,11 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                             menu
                         };
                         let menu = if let Some(item) = duplicate_item {
+                            menu.entry(item)
+                        } else {
+                            menu
+                        };
+                        let menu = if let Some(item) = duplicate_group_item {
                             menu.entry(item)
                         } else {
                             menu

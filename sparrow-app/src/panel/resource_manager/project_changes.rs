@@ -385,6 +385,73 @@ pub(super) fn revert_project_changes(
     remove_created_directories(root, created_directories, label)
 }
 
+pub(super) fn remove_project_backup_directory(
+    root: &Path,
+    backup_directory: &Path,
+    backup_id: &str,
+    entries: &[BackupEntry],
+    label: &str,
+) -> Result<(), String> {
+    validate_backup_id(backup_id, label)?;
+    let backup_root = safe_project_path(root, &backup_directory.join(backup_id))?;
+    let metadata = match fs::symlink_metadata(&backup_root) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(format!("Could not inspect the {label} backup: {error}"));
+        }
+    };
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(format!("The {label} backup is not a regular directory."));
+    }
+
+    let mut expected = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let expected_name = format!("before-{index}.bin");
+        if entry.backup_file != expected_name {
+            return Err(format!(
+                "The {label} backup record has an unexpected file entry."
+            ));
+        }
+        if entry.had_previous {
+            expected.push(std::ffi::OsString::from(expected_name));
+        }
+    }
+    let mut actual = Vec::new();
+    for entry in fs::read_dir(&backup_root).map_err(|error| {
+        format!("Could not read the {label} backup directory: {error}")
+    })? {
+        let entry = entry.map_err(|error| {
+            format!("Could not read the {label} backup directory: {error}")
+        })?;
+        let file_type = entry.file_type().map_err(|error| {
+            format!("Could not inspect the {label} backup file: {error}")
+        })?;
+        if file_type.is_symlink() || !file_type.is_file() {
+            return Err(format!(
+                "Unexpected content in the {label} backup directory; it was retained."
+            ));
+        }
+        actual.push(entry.file_name());
+    }
+    expected.sort();
+    actual.sort();
+    if actual != expected {
+        return Err(format!(
+            "Unexpected content in the {label} backup directory; it was retained."
+        ));
+    }
+
+    for name in expected {
+        fs::remove_file(backup_root.join(name)).map_err(|error| {
+            format!("Could not remove the {label} backup file: {error}")
+        })?;
+    }
+    fs::remove_dir(&backup_root).map_err(|error| {
+        format!("Could not remove the {label} backup directory: {error}")
+    })
+}
+
 fn validate_backup_id(backup_id: &str, label: &str) -> Result<(), String> {
     if backup_id.is_empty()
         || !backup_id
@@ -1176,5 +1243,39 @@ mod tests {
             fs::read(root.join("generated/file.txt")).unwrap(),
             b"user edit"
         );
+    }
+
+    #[test]
+    fn backup_cleanup_retains_unexpected_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let backup_root = root.join(BACKUPS).join("cleanup-1");
+        fs::create_dir_all(&backup_root).unwrap();
+        fs::write(backup_root.join("before-0.bin"), b"prior bytes").unwrap();
+        let unexpected = backup_root.join("keep.txt");
+        fs::write(&unexpected, b"user data").unwrap();
+        let entries = vec![BackupEntry {
+            relative_path: "asset.bin".into(),
+            backup_file: "before-0.bin".into(),
+            had_previous: true,
+            generated_sha256: String::new(),
+            deleted: false,
+        }];
+
+        assert!(
+            remove_project_backup_directory(
+                root,
+                Path::new(BACKUPS),
+                "cleanup-1",
+                &entries,
+                "test files",
+            )
+            .is_err()
+        );
+        assert_eq!(
+            fs::read(backup_root.join("before-0.bin")).unwrap(),
+            b"prior bytes"
+        );
+        assert_eq!(fs::read(unexpected).unwrap(), b"user data");
     }
 }

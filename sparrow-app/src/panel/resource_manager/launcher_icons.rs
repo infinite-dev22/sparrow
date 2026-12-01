@@ -1,4 +1,4 @@
-//! Flutter Android, Apple and Web launcher generation with reversible project changes.
+//! Flutter Android, Windows, Apple and Web launcher generation with reversible project changes.
 
 use super::project_changes::{
     BackupEntry, GeneratedFileDrift, ProjectFileChange, apply_project_changes,
@@ -47,6 +47,8 @@ const WEB_OUTPUTS: [(&str, u32, bool); 5] = [
 ];
 const WEB_ICON_DIRECTORY: &str = "web/icons";
 const WEB_MASKABLE_CONTENT_PERCENT: u32 = 56;
+const WINDOWS_ICON_PATH: &str = "windows/runner/resources/app_icon.ico";
+const WINDOWS_ICON_SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
 const IOS_APPICON_SET: &str = "ios/Runner/Assets.xcassets/AppIcon.appiconset";
 const MACOS_APPICON_SET: &str = "macos/Runner/Assets.xcassets/AppIcon.appiconset";
 const IOS_ICON_FILES: [&str; 15] = [
@@ -87,6 +89,7 @@ pub(super) struct LauncherIconPlan {
     warnings: Vec<String>,
     drift: Vec<GeneratedFileDrift>,
     android_outputs: bool,
+    windows_outputs: bool,
     ios_catalog: Option<AppleCatalogSnapshot>,
     macos_catalog: Option<AppleCatalogSnapshot>,
     web_background: Option<[u8; 3]>,
@@ -122,6 +125,8 @@ struct BackupMetadata {
     macos_outputs: bool,
     #[serde(default)]
     web_outputs: bool,
+    #[serde(default)]
+    windows_outputs: bool,
 }
 
 #[cfg(test)]
@@ -179,6 +184,12 @@ pub(super) fn preview_launcher_icon_plan(
             "The adaptive icon uses this PNG as a derived 66dp-safe-zone foreground over white; no pixel preview or monochrome layer is provided.".into(),
         );
     }
+    let windows_output = windows_icon_target_available(&root, &mut warnings);
+    if windows_output.is_some() {
+        warnings.push(
+            "The standard Windows Runner.rc references app_icon.ico; a multi-resolution ICO will be generated without changing Runner.rc.".into(),
+        );
+    }
 
     let (ios_catalog, ios_files) =
         apple_icon_outputs(&root, "ios", &source, remove_ios_alpha, &mut warnings)?;
@@ -194,6 +205,16 @@ pub(super) fn preview_launcher_icon_plan(
     let mut files = Vec::new();
     if android_outputs {
         files.extend(android_icon_files(&root, &source)?);
+    }
+    if let Some(relative_path) = windows_output.as_ref() {
+        let target = safe_project_path(&root, relative_path)?;
+        let before = read_regular_file_or_missing(&target)?;
+        files.push(PlannedFile {
+            relative_path: relative_path.clone(),
+            before,
+            after: windows_icon_file(&source)?,
+            size: None,
+        });
     }
     files.extend(ios_files);
     files.extend(macos_files);
@@ -234,7 +255,7 @@ pub(super) fn preview_launcher_icon_plan(
 
     if files.is_empty() {
         return Err(if warnings.is_empty() {
-            "No supported Android, iOS, macOS or Flutter Web icon target was found in this project.".into()
+            "No supported Android, Windows, iOS, macOS or Flutter Web icon target was found in this project.".into()
         } else {
             format!(
                 "No supported launcher icon targets were found. {}",
@@ -265,6 +286,7 @@ pub(super) fn preview_launcher_icon_plan(
         warnings,
         drift,
         android_outputs,
+        windows_outputs: windows_output.is_some(),
         ios_catalog,
         macos_catalog,
         web_background,
@@ -277,10 +299,18 @@ impl LauncherIconPlan {
             .files
             .iter()
             .map(|file| {
-                let kind = file
-                    .size
-                    .map(|size| format!("{size}×{size} PNG"))
-                    .unwrap_or_else(|| "adaptive icon XML".into());
+                let kind = match file
+                    .relative_path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                {
+                    Some("ico") => "multi-resolution ICO (16–256 px)".into(),
+                    Some("xml") => "adaptive icon XML".into(),
+                    _ => file
+                        .size
+                        .map(|size| format!("{size}×{size} PNG"))
+                        .unwrap_or_else(|| "generated file".into()),
+                };
                 format!(
                     "{}  ·  {} {kind}",
                     if file.before.is_some() {
@@ -310,6 +340,9 @@ impl LauncherIconPlan {
     pub(super) fn apply(&self) -> Result<(), String> {
         if self.android_outputs {
             validate_android_project(&self.root)?;
+        }
+        if self.windows_outputs {
+            validate_windows_project(&self.root)?;
         }
         if let Some(snapshot) = &self.ios_catalog {
             validate_apple_catalog_snapshot(&self.root, "ios", snapshot)?;
@@ -355,7 +388,7 @@ impl LauncherIconPlan {
             "icon",
             |files, created_directories| {
                 let metadata = BackupMetadata {
-                    version: 4,
+                    version: 5,
                     backup_id: self.backup_id.clone(),
                     reverted: false,
                     files,
@@ -367,6 +400,7 @@ impl LauncherIconPlan {
                         .files
                         .iter()
                         .any(|file| file.relative_path.starts_with("web")),
+                    windows_outputs: self.windows_outputs,
                 };
                 serde_json::to_value(metadata).map_err(|error| {
                     format!("Could not record the icon backup: {error}")
@@ -412,6 +446,9 @@ pub(super) fn revert_last_launcher_icons(root: &Path) -> Result<(), String> {
     validate_backup_entries(&metadata)?;
     if metadata.version < 4 || metadata.android_outputs {
         validate_android_project(&root)?;
+    }
+    if metadata.version == 5 && metadata.windows_outputs {
+        validate_windows_project(&root)?;
     }
     metadata.reverted = true;
     let bytes = serde_json::to_vec_pretty(&metadata).map_err(|error| {
@@ -509,6 +546,148 @@ fn android_icon_target_available(root: &Path, warnings: &mut Vec<String>) -> boo
             false
         }
     }
+}
+
+fn windows_icon_target_available(
+    root: &Path,
+    warnings: &mut Vec<String>,
+) -> Option<PathBuf> {
+    let directory = root.join("windows");
+    match fs::symlink_metadata(&directory) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            warnings.push(
+                "Windows icon generation skipped because the windows path is not a regular directory.".into(),
+            );
+            return None;
+        }
+        Err(error) => {
+            warnings.push(format!(
+                "Windows icon generation skipped because windows could not be inspected: {error}"
+            ));
+            return None;
+        }
+        Ok(_) => {}
+    }
+
+    let runner_path = match safe_project_path(
+        root,
+        Path::new("windows/runner/Runner.rc"),
+    ) {
+        Ok(path) => path,
+        Err(error) => {
+            warnings.push(format!(
+                "Windows icon generation skipped because Runner.rc is not a safe standard target: {error}"
+            ));
+            return None;
+        }
+    };
+    let runner = match fs::read_to_string(runner_path) {
+        Ok(runner) => runner,
+        Err(error) => {
+            warnings.push(format!(
+                "Windows icon generation skipped because Runner.rc could not be read: {error}"
+            ));
+            return None;
+        }
+    };
+    if !has_standard_windows_icon_reference(&runner) {
+        warnings.push(
+            "Windows icon generation skipped because Runner.rc does not reference the standard resources/app_icon.ico target.".into(),
+        );
+        return None;
+    }
+
+    let relative_path = PathBuf::from(WINDOWS_ICON_PATH);
+    let target = match safe_project_path(root, &relative_path) {
+        Ok(path) => path,
+        Err(error) => {
+            warnings.push(format!(
+                "Windows icon generation skipped because the standard icon file is unsafe: {error}"
+            ));
+            return None;
+        }
+    };
+    match fs::symlink_metadata(target) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+            warnings.push(
+                "Windows icon generation skipped because app_icon.ico is not a regular file.".into(),
+            );
+            None
+        }
+        Ok(_) => Some(relative_path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Some(relative_path)
+        }
+        Err(error) => {
+            warnings.push(format!(
+                "Windows icon generation skipped because app_icon.ico could not be inspected: {error}"
+            ));
+            None
+        }
+    }
+}
+
+fn has_standard_windows_icon_reference(runner: &str) -> bool {
+    runner.lines().any(|line| {
+        let line = line.split("//").next().unwrap_or_default();
+        let mut fields = line.split_whitespace();
+        let Some(resource_id) = fields.next() else {
+            return false;
+        };
+        let Some(resource_type) = fields.next() else {
+            return false;
+        };
+        let Some(filename) = fields.next() else {
+            return false;
+        };
+        let filename = filename
+            .trim_matches('"')
+            .replace("\\\\", "/")
+            .replace('\\', "/");
+        resource_id.eq_ignore_ascii_case("IDI_APP_ICON")
+            && resource_type.eq_ignore_ascii_case("ICON")
+            && filename.eq_ignore_ascii_case("resources/app_icon.ico")
+    })
+}
+
+fn validate_windows_project(root: &Path) -> Result<(), String> {
+    let mut warnings = Vec::new();
+    windows_icon_target_available(root, &mut warnings).ok_or_else(|| {
+        if warnings.is_empty() {
+            "This project has no standard Windows app icon target.".into()
+        } else {
+            warnings.join(" ")
+        }
+    })?;
+    Ok(())
+}
+
+fn windows_icon_file(source: &RgbaImage) -> Result<Vec<u8>, String> {
+    let frames = WINDOWS_ICON_SIZES
+        .into_iter()
+        .map(|size| {
+            let image = render_square(source, size);
+            image::codecs::ico::IcoFrame::as_png(
+                image.as_raw(),
+                size,
+                size,
+                image::ExtendedColorType::Rgba8,
+            )
+            .map_err(|error| {
+                format!(
+                    "Could not encode the {size}×{size} Windows icon frame: {error}"
+                )
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut output = Cursor::new(Vec::new());
+    image::codecs::ico::IcoEncoder::new(&mut output)
+        .encode_images(&frames)
+        .map_err(|error| {
+            format!("Could not encode the multi-resolution Windows ICO: {error}")
+        })?;
+    Ok(output.into_inner())
 }
 
 fn android_icon_files(
@@ -1124,7 +1303,7 @@ fn path_to_manifest(path: &Path) -> String {
 }
 
 fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
-    if !matches!(metadata.version, 1 | 2 | 3 | 4) || metadata.reverted {
+    if !matches!(metadata.version, 1 | 2 | 3 | 4 | 5) || metadata.reverted {
         return Err("There is no unreverted launcher icon change to restore.".into());
     }
     if metadata.version < 4
@@ -1134,6 +1313,12 @@ fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
     {
         return Err(
             "The launcher icon backup record has unexpected platform output flags."
+                .into(),
+        );
+    }
+    if metadata.version < 5 && metadata.windows_outputs {
+        return Err(
+            "The launcher icon backup record has an unexpected Windows output flag."
                 .into(),
         );
     }
@@ -1154,6 +1339,9 @@ fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
             expected.push(PathBuf::from(ADAPTIVE_XML_PATH));
         }
     }
+    if metadata.version == 5 && metadata.windows_outputs {
+        expected.push(PathBuf::from(WINDOWS_ICON_PATH));
+    }
     if metadata.version == 3 && metadata.web_outputs {
         expected.extend(WEB_OUTPUTS.iter().map(|(path, _, _)| PathBuf::from(path)));
     } else if metadata.version < 3 && metadata.web_outputs {
@@ -1162,7 +1350,7 @@ fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
                 .into(),
         );
     }
-    if metadata.version == 4 {
+    if metadata.version >= 4 {
         if metadata.ios_outputs {
             expected.extend(
                 IOS_ICON_FILES
@@ -1262,6 +1450,20 @@ mod tests {
             fs::create_dir_all(root.join("android/app/src/main/res").join(density))
                 .unwrap();
         }
+        directory
+    }
+
+    fn project_with_windows() -> tempfile::TempDir {
+        let directory = project();
+        let root = directory.path();
+        let resources = root.join("windows/runner/resources");
+        fs::create_dir_all(&resources).unwrap();
+        fs::write(
+            root.join("windows/runner/Runner.rc"),
+            "IDI_APP_ICON ICON \"resources\\\\app_icon.ico\"\n",
+        )
+        .unwrap();
+        fs::write(resources.join("app_icon.ico"), b"previous windows icon").unwrap();
         directory
     }
 
@@ -1417,6 +1619,156 @@ mod tests {
         assert!(details.contains("--- current"));
         assert!(details.contains("+++ proposed"));
         assert!(details.contains("keep my edit"));
+    }
+
+    #[test]
+    fn windows_icon_plan_generates_multi_resolution_ico_and_reverts_exactly() {
+        let project = project_with_windows();
+        let root = project.path();
+        fs::remove_dir_all(root.join("android")).unwrap();
+        let source = source_png(root, 1024, 1024);
+        let target = root.join(WINDOWS_ICON_PATH);
+        let original_icon = fs::read(&target).unwrap();
+        let runner_path = root.join("windows/runner/Runner.rc");
+        let original_runner = fs::read(&runner_path).unwrap();
+        let plan = preview_launcher_icon_plan(root, &source, true).unwrap();
+        assert!(plan.details().contains("multi-resolution ICO (16–256 px)"));
+        assert!(
+            plan.files
+                .iter()
+                .any(|file| file.relative_path == Path::new(WINDOWS_ICON_PATH))
+        );
+
+        plan.apply().unwrap();
+
+        let icon = fs::read(&target).unwrap();
+        assert_eq!(
+            u16::from_le_bytes([icon[4], icon[5]]) as usize,
+            WINDOWS_ICON_SIZES.len()
+        );
+        assert_eq!(fs::read(&runner_path).unwrap(), original_runner);
+        for (index, size) in WINDOWS_ICON_SIZES.into_iter().enumerate() {
+            let entry = 6 + index * 16;
+            let dimensions = (
+                if icon[entry] == 0 {
+                    256
+                } else {
+                    u32::from(icon[entry])
+                },
+                if icon[entry + 1] == 0 {
+                    256
+                } else {
+                    u32::from(icon[entry + 1])
+                },
+            );
+            assert_eq!(dimensions, (size, size));
+            let length =
+                u32::from_le_bytes(icon[entry + 8..entry + 12].try_into().unwrap())
+                    as usize;
+            let offset =
+                u32::from_le_bytes(icon[entry + 12..entry + 16].try_into().unwrap())
+                    as usize;
+            assert_eq!(
+                image::load_from_memory(&icon[offset..offset + length])
+                    .unwrap()
+                    .dimensions(),
+                (size, size)
+            );
+        }
+
+        revert_last_launcher_icons(root).unwrap();
+        assert_eq!(fs::read(&target).unwrap(), original_icon);
+    }
+
+    #[test]
+    fn windows_icon_preview_skips_custom_runner_reference() {
+        let project = project_with_windows();
+        let root = project.path();
+        fs::write(
+            root.join("windows/runner/Runner.rc"),
+            "IDI_APP_ICON ICON \"resources\\\\custom.ico\"\n",
+        )
+        .unwrap();
+        let source = source_png(root, 1024, 1024);
+
+        let plan = preview_launcher_icon_plan(root, &source, true).unwrap();
+
+        assert!(plan.details().contains("Runner.rc does not reference"));
+        assert!(
+            !plan
+                .files
+                .iter()
+                .any(|file| file.relative_path == Path::new(WINDOWS_ICON_PATH))
+        );
+    }
+
+    #[test]
+    fn windows_icon_apply_refuses_a_runner_change_after_preview() {
+        let project = project_with_windows();
+        let root = project.path();
+        let source = source_png(root, 1024, 1024);
+        let target = root.join(WINDOWS_ICON_PATH);
+        let original_icon = fs::read(&target).unwrap();
+        let plan = preview_launcher_icon_plan(root, &source, true).unwrap();
+        fs::write(
+            root.join("windows/runner/Runner.rc"),
+            "IDI_APP_ICON ICON \"resources\\\\custom.ico\"\n",
+        )
+        .unwrap();
+
+        let error = plan.apply().unwrap_err();
+
+        assert!(error.contains("Runner.rc does not reference"));
+        assert_eq!(fs::read(&target).unwrap(), original_icon);
+        assert!(!root.join(BACKUP_METADATA).exists());
+    }
+
+    #[test]
+    fn windows_icon_revert_refuses_a_runner_change_after_apply() {
+        let project = project_with_windows();
+        let root = project.path();
+        let source = source_png(root, 1024, 1024);
+        let target = root.join(WINDOWS_ICON_PATH);
+        preview_launcher_icon_plan(root, &source, true)
+            .unwrap()
+            .apply()
+            .unwrap();
+        let generated_icon = fs::read(&target).unwrap();
+        fs::write(
+            root.join("windows/runner/Runner.rc"),
+            "IDI_APP_ICON ICON \"resources\\\\custom.ico\"\n",
+        )
+        .unwrap();
+
+        let error = revert_last_launcher_icons(root).unwrap_err();
+
+        assert!(error.contains("Runner.rc does not reference"));
+        assert_eq!(fs::read(&target).unwrap(), generated_icon);
+    }
+
+    #[test]
+    fn version_four_icon_backup_stays_revertible_without_windows_flag() {
+        let project = project();
+        let root = project.path();
+        let source = source_png(root, 1024, 1024);
+        preview_launcher_icon_plan(root, &source, true)
+            .unwrap()
+            .apply()
+            .unwrap();
+        let metadata_path = root.join(BACKUP_METADATA);
+        let mut metadata: serde_json::Value =
+            serde_json::from_slice(&fs::read(&metadata_path).unwrap()).unwrap();
+        metadata["version"] = 4.into();
+        metadata.as_object_mut().unwrap().remove("windows_outputs");
+        fs::write(&metadata_path, serde_json::to_vec(&metadata).unwrap()).unwrap();
+
+        revert_last_launcher_icons(root).unwrap();
+
+        assert!(
+            OUTPUTS
+                .iter()
+                .all(|(density, _)| !output_path(root, density).exists())
+        );
     }
 
     #[test]
@@ -2250,6 +2602,7 @@ mod tests {
                 ios_outputs: false,
                 macos_outputs: false,
                 web_outputs,
+                windows_outputs: false,
             };
 
             assert!(

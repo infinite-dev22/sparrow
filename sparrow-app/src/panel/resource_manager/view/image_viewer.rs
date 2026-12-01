@@ -7,14 +7,14 @@ use crate::{
     listener::Listener,
     widgets::{
         ButtonKind, compact_button,
-        image_preview::{decode_raster, fitted_image},
+        image_preview::{decode_raster, next_zoom, zoomable_image},
     },
 };
 use floem::{
     IntoView,
     peniko::Image,
     reactive::{ReadSignal, Scope, SignalGet, SignalUpdate, create_rw_signal},
-    views::{Decorators, dyn_container, label, stack, svg},
+    views::{Decorators, dyn_container, empty, label, stack, svg},
 };
 use std::{
     io::Read,
@@ -109,6 +109,7 @@ fn open_viewer(
         "{} — {viewer_name}",
         path.file_name().unwrap_or_default().to_string_lossy()
     );
+    let has_zoom_controls = !matches!(&kind, PreviewKind::Svg);
     let color = config
         .get_untracked()
         .color(SparrowColor::EDITOR_FOREGROUND)
@@ -117,6 +118,7 @@ fn open_viewer(
     floem::new_window(
         move |window| {
             let picture = create_rw_signal(None::<Result<Picture, String>>);
+            let zoom = create_rw_signal(1.0_f64);
             let send = floem::ext_event::create_ext_action(
                 Scope::current(),
                 move |result| {
@@ -125,25 +127,48 @@ fn open_viewer(
             );
             let path_text = path.display().to_string();
             std::thread::spawn(move || send(load(&path, kind, foreground)));
+            let zoom_controls = if has_zoom_controls {
+                let zoom_out = zoom;
+                let zoom_in = zoom;
+                stack((
+                    compact_button(|| "−", ButtonKind::Outlined, config)
+                        .on_click_stop(move |_| {
+                            zoom_out
+                                .update(|value| *value = next_zoom(*value, false));
+                        }),
+                    compact_button(|| "Fit", ButtonKind::Outlined, config)
+                        .on_click_stop(move |_| zoom.set(1.0)),
+                    compact_button(|| "+", ButtonKind::Outlined, config)
+                        .on_click_stop(move |_| {
+                            zoom_in.update(|value| *value = next_zoom(*value, true));
+                        }),
+                    label(move || format!("{:.0}%", zoom.get() * 100.0)),
+                ))
+                .style(|s| s.items_center().gap(6.0))
+                .into_any()
+            } else {
+                empty().into_any()
+            };
             stack((
                 stack((
                     label(move || path_text.clone()).style(|s| {
                         s.text_ellipsis().min_width(0).flex_grow(1.0_f32)
                     }),
+                    zoom_controls,
                     compact_button(|| "Close", ButtonKind::Outlined, config)
                         .on_click_stop(move |_| floem::close_window(window)),
                 ))
                 .style(|s| s.width_full().items_center().gap(12).padding(12)),
                 dyn_container(
                     move || picture.get(),
-                    |picture| match picture {
+                    move |picture| match picture {
                         None => label(|| "Loading preview…").into_any(),
                         Some(Err(message)) => label(move || {
                             format!("Could not display preview: {message}")
                         })
                         .into_any(),
                         Some(Ok(Picture::Raster(frame))) => {
-                            fitted_image(frame).into_any()
+                            zoomable_image(frame, zoom).into_any()
                         }
                         Some(Ok(Picture::Vector(source))) => {
                             svg(move || source.clone())

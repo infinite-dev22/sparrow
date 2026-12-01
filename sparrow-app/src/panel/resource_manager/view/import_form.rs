@@ -2,9 +2,10 @@
 
 use crate::config::icon::SparrowIcons;
 use crate::panel::resource_manager::{
-    AssetImportConflictPolicy, AssetImportPlan, AssetImportUndo, Kind,
+    AssetImportConflictPolicy, AssetImportPlan, AssetImportUndo, Kind, Variant,
     apply_asset_import_with_undo, create_value, preview_asset_font_import,
-    preview_asset_import_batch_with_policy, preview_asset_replace,
+    preview_asset_group_duplicate, preview_asset_import_batch_with_policy,
+    preview_asset_replace,
 };
 use crate::text_input::{TextField, m3_from_config};
 use crate::{
@@ -44,6 +45,7 @@ pub(super) struct ImportForm {
     create_kind: RwSignal<Option<Kind>>,
     source: RwSignal<String>,
     selected_sources: RwSignal<Vec<PathBuf>>,
+    duplicate_group: RwSignal<Option<Vec<Variant>>>,
     destination: RwSignal<String>,
     replace_target: RwSignal<Option<PathBuf>>,
     register_font: RwSignal<bool>,
@@ -150,6 +152,7 @@ impl ImportForm {
             create_kind: create_rw_signal(None),
             source: create_rw_signal(String::new()),
             selected_sources: create_rw_signal(Vec::new()),
+            duplicate_group: create_rw_signal(None),
             destination: create_rw_signal(String::from("assets/")),
             replace_target: create_rw_signal(None),
             register_font: create_rw_signal(false),
@@ -213,6 +216,7 @@ impl ImportForm {
         self.create_kind.set(kind);
         self.source.set(source.into());
         self.selected_sources.set(Vec::new());
+        self.duplicate_group.set(None);
         self.destination.set(destination.into());
         self.replace_target.set(None);
         self.register_font.set(false);
@@ -229,6 +233,32 @@ impl ImportForm {
 
     pub(super) fn show_duplicate(self, source: &Path, destination: &str) {
         self.show(None, &source.to_string_lossy(), destination);
+        self.conflict_policy
+            .set(AssetImportConflictPolicy::KeepBoth);
+    }
+
+    pub(super) fn show_duplicate_group(
+        self,
+        variants: &[Variant],
+        destination: &str,
+    ) {
+        if !variants
+            .iter()
+            .any(|variant| variant.qualifier == "Flutter asset")
+        {
+            return;
+        }
+        let paths = variants
+            .iter()
+            .map(|variant| variant.path.clone())
+            .collect::<Vec<_>>();
+        self.show(
+            None,
+            &format!("{} files selected", paths.len()),
+            destination,
+        );
+        self.selected_sources.set(paths);
+        self.duplicate_group.set(Some(variants.to_vec()));
         self.conflict_policy
             .set(AssetImportConflictPolicy::KeepBoth);
     }
@@ -252,6 +282,7 @@ impl ImportForm {
             create_kind,
             source,
             selected_sources,
+            duplicate_group,
             destination,
             replace_target,
             register_font,
@@ -269,6 +300,7 @@ impl ImportForm {
         let config = window.common.config;
         create_effect(move |_| {
             source.get();
+            duplicate_group.get();
             destination.get();
             replace_target.get();
             register_font.get();
@@ -352,12 +384,14 @@ impl ImportForm {
         .disabled(move || importing.get())
         .style(move |s| s.apply_if(create_kind.get().is_some(), |s| s.hide()));
         stack((
-                  label(move || match create_kind.get() {
+                  label(move || if duplicate_group.get().is_some() {
+                      "Duplicate resolution group"
+                  } else { match create_kind.get() {
                       Some(Kind::Color) => "New color resource",
                       Some(Kind::String) => "New string resource",
                       _ if replace_target.get().is_some() => "Replace asset",
                       _ => "Import resource"
-                  }).style(|s| s.font_bold()),
+                  }}).style(|s| s.font_bold()),
                   stack((
                       TextField::new(source)
                           .colors(move || m3_from_config(config))
@@ -434,8 +468,10 @@ impl ImportForm {
                           .style(move |s| {
                               s.flex_col()
                                   .gap(4.0)
-                                  .apply_if(create_kind.get().is_some() || replace_target.get().is_some(), |s| s.hide())
+                                  .apply_if(create_kind.get().is_some() || replace_target.get().is_some() || duplicate_group.get().is_some(), |s| s.hide())
                           }),
+                      label(|| "Scale folders are preserved as one resolution-aware asset; the new base path is registered once.")
+                          .style(move |s| s.apply_if(duplicate_group.get().is_none(), |s| s.hide())),
                       sparrow_scroll(label(move || preview.get()))
                           .style(move |s| s.width_full().max_height(180.0).apply_if(preview.get().is_empty(), |s| s.hide())),
                       label(move || error.get()),
@@ -463,6 +499,8 @@ impl ImportForm {
                                   PubGetState::Hidden => {
                                       if create_kind.get().is_some() {
                                           "Create"
+                                      } else if duplicate_group.get().is_some() && pending_plan.get().is_some() {
+                                          "Apply group duplicate"
                                       } else if pending_plan.get().is_some() && replace_target.get().is_some() {
                                           "Apply replacement"
                                       } else if pending_plan.get().is_some() && register_font.get() {
@@ -471,6 +509,8 @@ impl ImportForm {
                                           "Apply import"
                                       } else if replace_target.get().is_some() {
                                           "Preview replacement"
+                                      } else if duplicate_group.get().is_some() {
+                                          "Preview group duplicate"
                                       } else if register_font.get() {
                                           "Preview font registration"
                                       } else {
@@ -530,6 +570,18 @@ impl ImportForm {
                                   let selected_source_paths = selected_sources.get_untracked();
                                   let source_paths =
                                       source_paths_from_input(&source_value, &selected_source_paths);
+                                  let requested_group = duplicate_group.get_untracked();
+                                  if requested_group.as_ref().is_some_and(|group| {
+                                      group.len() != source_paths.len()
+                                          || group
+                                              .iter()
+                                              .zip(&source_paths)
+                                              .any(|(variant, path)| &variant.path != path)
+                                  }) {
+                                      duplicate_group.set(None);
+                                      error.set("The selected files changed; review them as a regular import instead of a resolution-group duplicate.".into());
+                                      return;
+                                  }
                                   let font_registration = if register_font.get_untracked() {
                                       if source_paths.len() != 1 {
                                           error.set("Choose exactly one .ttf or .otf file to register as a font.".into());
@@ -592,12 +644,15 @@ impl ImportForm {
                                       let requested_font_weight = font_weight.get_untracked();
                                       let requested_font_style = font_style.get_untracked();
                                       let requested_target = replacing_target.clone();
+                                      let callback_group = requested_group.clone();
+                                      let planning_group = requested_group;
                                       let root = root.clone();
                                       let current_source = source_signal;
                                       let current_destination = destination_signal;
                                       let current_sources = selected_sources;
                                       let current_policy = conflict_policy;
                                       let current_target = replace_target;
+                                      let current_group = duplicate_group;
                                       let current_font_registration = register_font;
                                       let current_font_family = font_family;
                                       let current_font_weight = font_weight;
@@ -614,6 +669,8 @@ impl ImportForm {
                                                   || current_policy.get_untracked() != requested_policy
                                                   || current_target.get_untracked()
                                                       != callback_target
+                                                  || current_group.get_untracked()
+                                                      != callback_group
                                                   || current_font_registration.get_untracked()
                                                       != requested_font_registration
                                                   || current_font_family.get_untracked()
@@ -635,8 +692,15 @@ impl ImportForm {
                                               }
                                           },
                                       );
+                                      let planning_destination = destination_value.clone();
                                       std::thread::spawn(move || {
-                                          send(if let Some(target) = requested_target {
+                                          send(if let Some(variants) = planning_group {
+                                              preview_asset_group_duplicate(
+                                                  &root,
+                                                  &variants,
+                                                  Path::new(&planning_destination),
+                                              )
+                                          } else if let Some(target) = requested_target {
                                               preview_asset_replace(
                                                   &root,
                                                   &source_paths[0],
@@ -664,7 +728,14 @@ impl ImportForm {
                                       return;
                                   }
                                   importing.set(true);
-                                  error.set(if replacing_target.is_some() { "Replacing asset…" } else { "Importing…" }.into());
+                                  let duplicating_group = duplicate_group.get_untracked().is_some();
+                                  error.set(if replacing_target.is_some() {
+                                      "Replacing asset…"
+                                  } else if duplicating_group {
+                                      "Duplicating resolution group…"
+                                  } else {
+                                      "Importing…"
+                                  }.into());
                                   let should_offer_pub_get = selected_plan
                                       .as_ref()
                                       .is_some_and(AssetImportPlan::changes_pubspec);
@@ -680,7 +751,11 @@ impl ImportForm {
                                                   if should_offer_pub_get {
                                                       pub_get_state.set(PubGetState::Offer);
                                                       error.set(
-                                                          "Import complete. Run flutter pub get to refresh package resolution, or choose Not now.".into(),
+                                                          if duplicating_group {
+                                                              "Group duplicate complete. Run flutter pub get to refresh package resolution, or choose Not now.".into()
+                                                          } else {
+                                                              "Import complete. Run flutter pub get to refresh package resolution, or choose Not now.".into()
+                                                          },
                                                       );
                                                   } else {
                                                       import_open.set(false);

@@ -309,9 +309,28 @@
 - Added an opt-in one-file font-registration path for `.ttf` and `.otf` imports. Family, weight (100–900 in 100-point steps), and normal/italic style are explicit; the preview surgically creates or merges a block-style `flutter.fonts` entry using the resolved destination, and refuses ambiguous layouts, duplicate family/weight/style entries, multiple selections, unsupported formats, and Android `res/` destinations.
 - Font files and manifest edits use the reviewed asset transaction, source snapshot checks, guarded current-session Undo, and the existing explicit `flutter pub get` offer. Resource inventory labels now include both weight and style.
 - `cargo test -p sparrow-app --locked --lib font_ -- --nocapture`: 9 passed, 0 failed. A disposable Flutter 3.50 project accepted `flutter pub get --offline` and `flutter build web --no-pub` with a real TTF and a Dart `TextStyle` reference to the registered family.
-- Desktop picker/drop interaction, native platform builds, font sample-text preview, and font-specific edit/delete remain unverified or out of scope; see the expanded D checklist in `docs/flutter-projects-and-assets.md`.
+- Desktop picker/drop interaction, native platform builds, and font-specific edit/delete remain unverified or out of scope. The font sample preview is implemented, but visual GUI acceptance remains pending; see the expanded D checklist in `docs/flutter-projects-and-assets.md`.
 
 ### D follow-up — local asset containing-folder action
 
 - Added **Open Containing Folder** and **Open with Default App** to Resource Manager context menus for local-project resources. The former opens the parent directory and does not guarantee file selection; the latter opens the first listed file with its system-associated application. Both use the existing platform opener, log launch failures, and are omitted for remote workspaces.
 - Added path-guard coverage for in-project paths, remote/no-root state, outside paths, and parent-directory traversal, plus a scan-stamp regression for changed asset content. Existing two-second metadata rescans refresh previews when modification time or size changes. The real file-manager/external-app interaction remains a human-only check and was not launched during unattended testing.
+
+### D follow-up — selected variant details and raster zoom
+
+- Selected asset details now resolve variants from the current inventory, show extension and byte size where available, and remain scrollable as scans detect additions, modifications, and removals. A regression covers updated sizes, newly discovered variants, and deleted variants.
+- Resource Manager's raster Image Viewer now renders on a transparency checkerboard and provides Fit, zoom-in, and zoom-out controls with a 25%–400% fit-relative range; large previews scroll instead of being clipped. SVGs remain vector-rendered without raster zoom controls.
+- Focused zoom tests: 2 passed; the selected-variant refresh regression passed. The full serial app suite passed before the backup-lifecycle change: 620 passed, 0 failed, 18 ignored; 9 doctests ignored.
+- Asset transaction backups now retain only the latest Undo; superseded backups are cleaned after a successful change and reverted backups after successful Undo. Cleanup validates expected regular files and leaves unexpected contents untouched. The post-change Resource Manager suite passed: 123 passed, 0 failed; `cargo check -p sparrow-app --locked --offline`, targeted `rustfmt --check`, and `git diff --check` passed. Manual GUI review and transparent-image visual acceptance remain outstanding.
+
+### D follow-up — resolution-group duplication
+
+- Added **Duplicate resolution group…** for multi-variant Flutter assets with a base file. Preview keeps each sibling `Nx` folder, finds one suffix that is unused across the whole group, registers only the new base path, and reuses the shared guarded Undo. Single-file duplication remains unchanged; groups without a base file do not offer the action.
+- Regressions verify preserved base/2.0x bytes and paths, collision handling across one scale, base-only manifest registration, byte-exact Undo, and rejection when a source changes after preview.
+- Full serial app suite: 624 passed, 0 failed, 18 ignored; 9 doctests ignored. `cargo check -p sparrow-app --locked --offline`, targeted rustfmt checks, and `git diff --check` passed. GUI review and real Flutter packaging remain unverified.
+
+### E follow-up — standard Windows launcher ICO
+
+- Added Windows output for the verified Flutter template path `windows/runner/resources/app_icon.ico` when `Runner.rc` references the default icon. Generates one multi-frame ICO with 16, 24, 32, 48, 64, 128, and 256 px PNG frames; configuration files are not changed.
+- Backup metadata version 5 records the Windows output while retaining versions 1–4. Apply and Revert revalidate `Runner.rc`; custom references are skipped during preview and stale references block Apply/Revert.
+- Launcher-icon tests: 32 passed, including multi-frame decode and byte-exact Revert, custom-reference skip, stale Apply/Revert refusal, and v4 backup compatibility. Full serial app suite: 629 passed, 0 failed, 18 ignored; 9 doctests ignored. `cargo check -p sparrow-app --locked --offline`, targeted Rust formatting, and `git diff --check` passed. Windows build/native launch and Linux icon output remain unverified/unsupported.

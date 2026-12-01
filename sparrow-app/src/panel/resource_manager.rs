@@ -1737,7 +1737,17 @@ impl AssetImportUndo {
             &self.record.created_directories,
             &updated_metadata,
             "asset change",
-        )
+        )?;
+        if let Err(error) = project_changes::remove_project_backup_directory(
+            &self.root,
+            &self.backup_directory,
+            &self.backup_id,
+            &self.record.files,
+            "asset change",
+        ) {
+            tracing::warn!(%error, "Could not clean up the reverted asset-change backup");
+        }
+        Ok(())
     }
 }
 
@@ -1767,6 +1777,15 @@ fn apply_asset_project_changes(
         .map_err(|_| "The asset transaction lock is unavailable.")?;
     let metadata_relative = PathBuf::from(ASSET_IMPORT_UNDO_METADATA);
     let backup_directory = PathBuf::from(ASSET_IMPORT_BACKUPS);
+    let previous_record =
+        project_changes::safe_project_path(root, &metadata_relative)
+            .and_then(|path| project_changes::read_regular_file_or_missing(&path))
+            .ok()
+            .flatten()
+            .and_then(|bytes| {
+                serde_json::from_slice::<AssetImportUndoRecord>(&bytes).ok()
+            })
+            .filter(|record| record.backup_id != backup_id);
     let record_backup_id = backup_id.clone();
     project_changes::apply_project_changes(
         root,
@@ -1793,6 +1812,21 @@ fn apply_asset_project_changes(
         serde_json::from_slice(&metadata).map_err(|error| {
             format!("Could not read the asset change undo record: {error}")
         })?;
+    if let Some(previous) = previous_record
+        && let Err(error) = project_changes::remove_project_backup_directory(
+            root,
+            &backup_directory,
+            &previous.backup_id,
+            &previous.files,
+            "asset change",
+        )
+    {
+        tracing::warn!(
+            backup_id = %previous.backup_id,
+            %error,
+            "Could not clean up the superseded asset-change backup"
+        );
+    }
     Ok(AssetImportUndo {
         root: root.to_path_buf(),
         metadata_relative,
@@ -2501,6 +2535,203 @@ pub(super) fn preview_asset_replace(
     })
 }
 
+pub(super) fn preview_asset_group_duplicate(
+    root: &Path,
+    variants: &[Variant],
+    destination: &Path,
+) -> Result<AssetImportPlan, String> {
+    use std::path::Component;
+
+    if variants.len() < 2 {
+        return Err(
+            "Choose an asset with resolution variants to duplicate as a group."
+                .into(),
+        );
+    }
+    if destination.is_absolute()
+        || destination.components().any(|component| {
+            matches!(
+                component,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+        || destination
+            .components()
+            .next()
+            .and_then(|component| component.as_os_str().to_str())
+            != Some("assets")
+    {
+        return Err(
+            "Choose a destination inside the project's assets/ directory.".into(),
+        );
+    }
+    let bases = variants
+        .iter()
+        .filter(|variant| variant.qualifier == "Flutter asset")
+        .collect::<Vec<_>>();
+    let [base] = bases.as_slice() else {
+        return Err("The asset group must contain exactly one base asset.".into());
+    };
+    let base_relative = base.path.strip_prefix(root).map_err(|_| {
+        "The base asset must be inside the open project.".to_string()
+    })?;
+    let base_parent = base_relative
+        .parent()
+        .ok_or("The base asset has no parent directory.")?;
+    if base_relative
+        .components()
+        .next()
+        .and_then(|component| component.as_os_str().to_str())
+        != Some("assets")
+    {
+        return Err(
+            "Only Flutter assets under assets/ can be duplicated as a group.".into(),
+        );
+    }
+    let base_name = base_relative
+        .file_name()
+        .ok_or("The base asset has no filename.")?;
+    let stem = base_relative
+        .file_stem()
+        .ok_or("The base asset has no filename stem.")?;
+    let extension = base_relative.extension();
+
+    let mut group = Vec::with_capacity(variants.len());
+    let mut source_paths = HashSet::new();
+    let mut group_parents = HashSet::new();
+    for variant in variants {
+        let relative = variant.path.strip_prefix(root).map_err(|_| {
+            "Every resolution variant must be inside the open project.".to_string()
+        })?;
+        if relative.file_name() != Some(base_name) {
+            return Err(
+                "Every resolution variant must have the base asset's filename."
+                    .into(),
+            );
+        }
+        let relative_parent = relative
+            .parent()
+            .ok_or("A resolution variant has no parent directory.")?;
+        let scale_parent = if relative_parent == base_parent {
+            PathBuf::new()
+        } else {
+            let scale_path = relative_parent.strip_prefix(base_parent).map_err(|_| {
+                "Resolution variants must be in sibling scale directories beside the base asset."
+                    .to_string()
+            })?;
+            let mut components = scale_path.components();
+            let Some(Component::Normal(scale)) = components.next() else {
+                return Err(
+                    "A resolution variant has an invalid scale directory.".into()
+                );
+            };
+            if components.next().is_some()
+                || scale.to_str().and_then(resolution_scale).is_none()
+            {
+                return Err(
+                    "Resolution variants must use sibling Nx scale directories."
+                        .into(),
+                );
+            }
+            scale_path.to_path_buf()
+        };
+        if !group_parents.insert(scale_parent.clone()) {
+            return Err(
+                "The asset group contains duplicate files for one scale.".into()
+            );
+        }
+        let source = project_changes::safe_project_path(root, relative)?;
+        let snapshot = project_changes::read_regular_file_or_missing(&source)?
+            .ok_or_else(|| {
+                format!("The asset variant no longer exists: {}", source.display())
+            })?;
+        if !source_paths.insert(source.clone()) {
+            return Err("The asset group contains duplicate source files.".into());
+        }
+        group.push((source, snapshot, scale_parent));
+    }
+    if !group_parents.contains(&PathBuf::new()) {
+        return Err("The asset group is missing its base file.".into());
+    }
+
+    let mut selected_name = None;
+    let mut selected_targets = Vec::new();
+    for suffix in 2..=10_000 {
+        let mut name = stem.to_os_string();
+        name.push(format!("_{suffix}"));
+        if let Some(extension) = extension {
+            name.push(".");
+            name.push(extension);
+        }
+        let targets = group
+            .iter()
+            .map(|(_, _, scale_parent)| destination.join(scale_parent).join(&name))
+            .collect::<Vec<_>>();
+        let mut collision = false;
+        for target in &targets {
+            let path = project_changes::safe_project_path(root, target)?;
+            match std::fs::symlink_metadata(path) {
+                Ok(_) => collision = true,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(format!(
+                        "Could not inspect a duplicate destination: {error}"
+                    ));
+                }
+            }
+        }
+        if !collision {
+            selected_name = Some(name);
+            selected_targets = targets;
+            break;
+        }
+    }
+    let selected_name = selected_name
+        .ok_or("No available filename suffix was found for this asset group.")?;
+    let base_target = destination.join(&selected_name);
+    let pubspec =
+        project_changes::safe_project_path(root, Path::new("pubspec.yaml"))?;
+    let original = std::fs::read_to_string(pubspec)
+        .map_err(|error| format!("Could not read pubspec.yaml: {error}"))?;
+    let manifest_path = base_target.to_string_lossy().replace('\\', "/");
+    let updated = register_asset(&original, &manifest_path)?;
+    let pubspec_change = (original != updated).then_some((original, updated));
+    let mut details = vec![format!(
+        "Duplicate {} resolution variants as {}.",
+        group.len(),
+        manifest_path
+    )];
+    let entries = group
+        .into_iter()
+        .zip(selected_targets)
+        .map(|((source, snapshot, _), target)| {
+            details.push(format!(
+                "Copy {} → {}",
+                source.strip_prefix(root).unwrap_or(&source).display(),
+                target.display()
+            ));
+            AssetImportEntry {
+                source,
+                source_snapshot: Some(snapshot),
+                destination: target,
+                before: None,
+                skipped: false,
+            }
+        })
+        .collect();
+    details.push(match &pubspec_change {
+        Some((original, updated)) => manifest_diff(original, updated),
+        None => "No pubspec.yaml changes are needed.".into(),
+    });
+    Ok(AssetImportPlan {
+        root: root.to_path_buf(),
+        entries,
+        pubspec_change,
+        backup_id: asset_import_backup_id(),
+        details: details.join("\n"),
+    })
+}
+
 pub(super) fn apply_asset_import(plan: AssetImportPlan) -> Result<(), String> {
     plan.apply().map(|_| ())
 }
@@ -3184,6 +3415,46 @@ mod tests {
     }
 
     #[test]
+    fn asset_import_cleans_superseded_and_reverted_backups() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("pubspec.yaml"),
+            "name: probe\nflutter:\n  assets:\n",
+        )
+        .unwrap();
+        let source_dir = root.path().join("outside");
+        std::fs::create_dir_all(&source_dir).unwrap();
+        let first_source = source_dir.join("first.png");
+        std::fs::write(&first_source, b"first asset").unwrap();
+        let first = apply_asset_import_with_undo(
+            preview_asset_import(root.path(), &first_source, Path::new("assets/"))
+                .unwrap(),
+        )
+        .unwrap()
+        .unwrap();
+        let backup_root = root.path().join(ASSET_IMPORT_BACKUPS);
+        let first_backup = backup_root.join(&first.backup_id);
+        assert!(first_backup.is_dir());
+
+        let second_source = source_dir.join("second.png");
+        std::fs::write(&second_source, b"second asset").unwrap();
+        let second = apply_asset_import_with_undo(
+            preview_asset_import(root.path(), &second_source, Path::new("assets/"))
+                .unwrap(),
+        )
+        .unwrap()
+        .unwrap();
+        let second_backup = backup_root.join(&second.backup_id);
+        assert!(!first_backup.exists());
+        assert!(second_backup.is_dir());
+
+        second.revert().unwrap();
+        assert!(!second_backup.exists());
+        assert!(root.path().join("assets/first.png").is_file());
+        assert!(!root.path().join("assets/second.png").exists());
+    }
+
+    #[test]
     fn asset_import_undo_refuses_to_overwrite_a_user_edit() {
         let root = tempfile::tempdir().unwrap();
         let pubspec = root.path().join("pubspec.yaml");
@@ -3573,6 +3844,101 @@ mod tests {
         assert_eq!(
             std::fs::read(&pubspec).unwrap(),
             original_manifest.as_bytes()
+        );
+    }
+
+    #[test]
+    fn duplicate_asset_group_preserves_scales_and_is_reversible() {
+        let root = tempfile::tempdir().unwrap();
+        let original_manifest =
+            "name: probe\nflutter:\n  assets:\n    - assets/images/icon.png\n";
+        std::fs::write(root.path().join("pubspec.yaml"), original_manifest).unwrap();
+        let assets = root.path().join("assets/images");
+        let scale_dir = assets.join("2.0x");
+        std::fs::create_dir_all(&scale_dir).unwrap();
+        let source = assets.join("icon.png");
+        let scale_source = scale_dir.join("icon.png");
+        std::fs::write(&source, b"base icon").unwrap();
+        std::fs::write(&scale_source, b"high resolution icon").unwrap();
+        let occupied = scale_dir.join("icon_2.png");
+        std::fs::write(&occupied, b"keep this collision").unwrap();
+        let variants = scan(root.path())
+            .unwrap()
+            .into_iter()
+            .find(|resource| resource.kind == Kind::Asset)
+            .unwrap()
+            .variants;
+
+        let plan = preview_asset_group_duplicate(
+            root.path(),
+            &variants,
+            Path::new("assets/images"),
+        )
+        .unwrap();
+        assert!(plan.details().contains("assets/images/icon_3.png"));
+        assert!(plan.details().contains("assets/images/2.0x/icon_3.png"));
+        let undo = apply_asset_import_with_undo(plan).unwrap().unwrap();
+        let duplicate = assets.join("icon_3.png");
+        let scale_duplicate = scale_dir.join("icon_3.png");
+        let manifest =
+            std::fs::read_to_string(root.path().join("pubspec.yaml")).unwrap();
+        assert_eq!(std::fs::read(&source).unwrap(), b"base icon");
+        assert_eq!(
+            std::fs::read(&scale_source).unwrap(),
+            b"high resolution icon"
+        );
+        assert_eq!(std::fs::read(&duplicate).unwrap(), b"base icon");
+        assert_eq!(
+            std::fs::read(&scale_duplicate).unwrap(),
+            b"high resolution icon"
+        );
+        assert_eq!(std::fs::read(&occupied).unwrap(), b"keep this collision");
+        assert!(manifest.contains("assets/images/icon_3.png"));
+        assert!(!manifest.contains("assets/images/2.0x/icon_3.png"));
+
+        undo.revert().unwrap();
+
+        assert!(!duplicate.exists());
+        assert!(!scale_duplicate.exists());
+        assert_eq!(std::fs::read(&occupied).unwrap(), b"keep this collision");
+        assert_eq!(
+            std::fs::read(root.path().join("pubspec.yaml")).unwrap(),
+            original_manifest.as_bytes()
+        );
+    }
+
+    #[test]
+    fn duplicate_asset_group_rejects_stale_variant_sources() {
+        let root = tempfile::tempdir().unwrap();
+        let manifest =
+            "name: probe\nflutter:\n  assets:\n    - assets/images/icon.png\n";
+        std::fs::write(root.path().join("pubspec.yaml"), manifest).unwrap();
+        let assets = root.path().join("assets/images");
+        let scale_dir = assets.join("2.0x");
+        std::fs::create_dir_all(&scale_dir).unwrap();
+        std::fs::write(assets.join("icon.png"), b"base icon").unwrap();
+        let scale_source = scale_dir.join("icon.png");
+        std::fs::write(&scale_source, b"original scale").unwrap();
+        let variants = scan(root.path())
+            .unwrap()
+            .into_iter()
+            .find(|resource| resource.kind == Kind::Asset)
+            .unwrap()
+            .variants;
+        let plan = preview_asset_group_duplicate(
+            root.path(),
+            &variants,
+            Path::new("assets/images"),
+        )
+        .unwrap();
+        std::fs::write(&scale_source, b"changed after preview").unwrap();
+
+        assert!(plan.apply().is_err());
+        assert!(!assets.join("icon_2.png").exists());
+        assert!(!scale_dir.join("icon_2.png").exists());
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("pubspec.yaml")).unwrap(),
+            manifest
         );
     }
 
