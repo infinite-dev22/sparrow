@@ -83,6 +83,7 @@
 
 ## 2026-12-01
 
+- Store the non-secret per-repository AI opt-out as `sparrow.ai-commit.enabled` in local Git config, defaulting to enabled; do not write it into tracked project files. Check it before building the prompt and immediately before generation, and cancel any active request when the user disables AI for that repository.
 - Add Linux launcher icons as a staging/export path only: use the Freedesktop `hicolor` locations for 48×48 and 256×256 PNGs, name them from the single safe quoted `APPLICATION_ID` in the verified Flutter Linux CMake template, and do not edit the Linux runner or invent a `.desktop` file/install rule.
 - Before Apply, re-read and compare the Linux application ID; use the shared transaction for prior bytes, stale-file checks, generated-output checksums, empty-directory cleanup, and guarded Revert. Store the identifier in backup schema version 6 and keep versions 1–5 readable.
 - Be explicit in the UI and docs that users/package maintainers must install the staged files and set `Icon=<APPLICATION_ID>` in a desktop entry. Do not claim Linux package/desktop integration until tested in the consuming distribution.

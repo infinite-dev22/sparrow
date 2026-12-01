@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use floem::{
     IntoView, View,
@@ -6,6 +6,7 @@ use floem::{
     reactive::{SignalGet, SignalUpdate, SignalWith, create_memo, create_rw_signal},
     views::{Decorators, container, dyn_container, label, stack},
 };
+use parking_lot::Mutex;
 use sparrow_core::buffer::rope_text::RopeText;
 
 use super::{kind::PanelKind, position::PanelPosition};
@@ -64,6 +65,10 @@ pub fn source_control_panel(
     let ai_open = create_rw_signal(false);
     let ai_loading = create_rw_signal(false);
     let ai_generating = create_rw_signal(false);
+    let ai_repository_enabled = create_rw_signal(true);
+    let ai_repository_setting = create_rw_signal(false);
+    let ai_cancellation =
+        Arc::new(Mutex::new(None::<tokio::sync::oneshot::Sender<()>>));
     let ai_suggestion = create_rw_signal(String::new());
     let ai_status = create_rw_signal(String::new());
     let ai_update_window = window.clone();
@@ -99,6 +104,12 @@ pub fn source_control_panel(
                         }
                     },
                 )
+                .disabled(move || {
+                    !ai_repository_enabled.get()
+                        || ai_repository_setting.get()
+                        || ai_loading.get()
+                        || ai_generating.get()
+                })
                 .into_any()
             }
         },
@@ -130,6 +141,12 @@ pub fn source_control_panel(
             },
         );
         std::thread::spawn(move || send(crate::ai_commit::list_models(&endpoint)));
+    })
+    .disabled(move || {
+        !ai_repository_enabled.get()
+            || ai_repository_setting.get()
+            || ai_loading.get()
+            || ai_generating.get()
     });
     let open_ai_settings_window = ai_window.clone();
     let open_ai_settings = crate::widgets::button(
@@ -204,33 +221,59 @@ pub fn source_control_panel(
         ai_context.set(None);
         ai_suggestion.set(String::new());
         ai_loading.set(true);
-        ai_status.set("Building a redacted prompt preview. Nothing has been sent.".into());
+        ai_status.set("Checking repository preference and building a local preview. Nothing has been sent.".into());
+        let match_recent_style = ai_config
+            .style
+            .trim()
+            .eq_ignore_ascii_case("match-recent");
         let send = floem::ext_event::create_ext_action(
             start_ai_window.scope,
-            move |result: Result<crate::ai_commit::PromptContext, String>| {
+            move |result: Result<(bool, Option<crate::ai_commit::PromptContext>), String>| {
                 ai_loading.set(false);
                 match result {
-                    Ok(context) => {
-                        ai_status.set(format!(
-                            "Preview ready for {} selected path(s) ({} diff characters{}). {} suspected secret value(s) redacted; nothing has been sent.",
-                            context.paths.len(),
-                            context.diff.chars().count(),
-                            if context.truncated { ", truncated" } else { "" },
-                            context.redacted_values
-                        ));
-                        ai_context.set(Some(context));
+                    Ok((enabled, context)) => {
+                        ai_repository_enabled.set(enabled);
+                        if let Some(context) = context {
+                            let recent_style_note = if match_recent_style {
+                                format!(
+                                    " {} recent local commit subject(s) included as style examples.",
+                                    context.recent_subjects.len()
+                                )
+                            } else {
+                                String::new()
+                            };
+                            ai_status.set(format!(
+                                "Preview ready for {} selected path(s) ({} diff characters{}). {} suspected secret value(s) redacted from prompt context; nothing has been sent.{recent_style_note}",
+                                context.paths.len(),
+                                context.diff.chars().count(),
+                                if context.truncated { ", truncated" } else { "" },
+                                context.redacted_values
+                            ));
+                            ai_context.set(Some(context));
+                        } else {
+                            ai_status.set("AI features are disabled for this repository. Re-enable them below to use this preview.".into());
+                        }
                     }
                     Err(error) => ai_status.set(error),
                 }
             },
         );
         std::thread::spawn(move || {
-            send(crate::ai_commit::build_context(
-                &root,
-                &selected,
-                ai_config.max_diff_chars,
-                &ai_config.exclude_globs,
-            ));
+            let result = crate::ai_commit::repository_ai_enabled(&root).and_then(|enabled| {
+                let context = if enabled {
+                    Some(crate::ai_commit::build_context_for_style(
+                        &root,
+                        &selected,
+                        ai_config.max_diff_chars,
+                        &ai_config.exclude_globs,
+                        &ai_config.style,
+                    )?)
+                } else {
+                    None
+                };
+                Ok((enabled, context))
+            });
+            send(result);
         });
     })
     .disabled(move || {
@@ -242,6 +285,7 @@ pub fn source_control_panel(
     .style(|s| s.padding_horiz(10.0).height(26.0));
 
     let generate_window = ai_window.clone();
+    let generate_cancellation = ai_cancellation.clone();
     let generate_button = crate::widgets::button(
         || "Generate on local Ollama",
         crate::widgets::ButtonKind::Primary,
@@ -255,6 +299,15 @@ pub fn source_control_panel(
             ai_status.set("Build and review the prompt preview first.".into());
             return;
         };
+        let Some(root) = generate_window
+            .workspace
+            .path
+            .clone()
+            .filter(|_| generate_window.workspace.kind.is_local())
+        else {
+            ai_status.set("AI commit messages require a local Git project.".into());
+            return;
+        };
         let ai_config = config.get_untracked().ai_commit.clone();
         let model = ai_model.get_untracked();
         if model.trim().is_empty() {
@@ -263,10 +316,14 @@ pub fn source_control_panel(
         }
         ai_generating.set(true);
         ai_status.set("Generating locally. Your selected diff is sent only to Ollama on this device.".into());
+        let (cancel_sender, cancel_receiver) = tokio::sync::oneshot::channel();
+        *generate_cancellation.lock() = Some(cancel_sender);
+        let completion_cancellation = generate_cancellation.clone();
         let send = floem::ext_event::create_ext_action(
             generate_window.scope,
             move |result: Result<String, String>| {
                 ai_generating.set(false);
+                completion_cancellation.lock().take();
                 match result {
                     Ok(message) => {
                         ai_suggestion.set(message);
@@ -277,21 +334,44 @@ pub fn source_control_panel(
             },
         );
         std::thread::spawn(move || {
-            send(crate::ai_commit::generate_message(
-                &ai_config.base_url,
-                &model,
-                &ai_config.style,
-                &ai_config.language,
-                &context,
-            ));
+            let result = match crate::ai_commit::repository_ai_enabled(&root) {
+                Ok(true) => crate::ai_commit::generate_message_cancellable(
+                    &ai_config.base_url,
+                    &model,
+                    &ai_config.style,
+                    &ai_config.language,
+                    &context,
+                    cancel_receiver,
+                ),
+                Ok(false) => Err("AI features are disabled for this repository.".into()),
+                Err(error) => Err(error),
+            };
+            send(result);
         });
     })
     .disabled(move || {
         ai_generating.get()
             || ai_loading.get()
+            || ai_repository_setting.get()
             || ai_context.get().is_none()
+            || !ai_repository_enabled.get()
             || ai_model.get().trim().is_empty()
-    });
+    })
+    .style(move |s| s.apply_if(ai_generating.get(), |s| s.hide()));
+
+    let cancel_request = ai_cancellation.clone();
+    let cancel_button = crate::widgets::button(
+        || "Cancel generation",
+        crate::widgets::ButtonKind::Outlined,
+        config,
+    )
+    .on_click_stop(move |_| {
+        if let Some(cancel) = cancel_request.lock().take() {
+            let _ = cancel.send(());
+            ai_status.set("Cancelling local inference…".into());
+        }
+    })
+    .style(move |s| s.apply_if(!ai_generating.get(), |s| s.hide()));
 
     let replace_source = source.clone();
     let apply_replace = crate::widgets::button(
@@ -344,6 +424,68 @@ pub fn source_control_panel(
         ai_open.set(false);
     })
     .style(move |s| s.apply_if(ai_suggestion.get().trim().is_empty(), |s| s.hide()));
+    let repository_setting_window = ai_window.clone();
+    let repository_setting_cancellation = ai_cancellation.clone();
+    let repository_setting_button = crate::widgets::button(
+        move || {
+            if ai_repository_enabled.get() {
+                "Disable AI for this repository"
+            } else {
+                "Enable AI for this repository"
+            }
+        },
+        crate::widgets::ButtonKind::Outlined,
+        config,
+    )
+    .on_click_stop(move |_| {
+        if ai_repository_setting.get_untracked() || ai_loading.get_untracked() {
+            return;
+        }
+        let Some(root) = repository_setting_window
+            .workspace
+            .path
+            .clone()
+            .filter(|_| repository_setting_window.workspace.kind.is_local())
+        else {
+            ai_status.set(
+                "Repository-specific preferences require a local Git project."
+                    .into(),
+            );
+            return;
+        };
+        let enabled = !ai_repository_enabled.get_untracked();
+        ai_repository_setting.set(true);
+        ai_status.set("Saving this repository's local AI preference…".into());
+        if !enabled {
+            ai_context.set(None);
+            ai_suggestion.set(String::new());
+            if let Some(cancel) = repository_setting_cancellation.lock().take() {
+                let _ = cancel.send(());
+            }
+        }
+        let send = floem::ext_event::create_ext_action(
+            repository_setting_window.scope,
+            move |result: Result<(), String>| {
+                ai_repository_setting.set(false);
+                match result {
+                    Ok(()) => {
+                        ai_repository_enabled.set(enabled);
+                        ai_status.set(if enabled {
+                            "AI features enabled for this repository.".into()
+                        } else {
+                            "AI features disabled for this repository.".into()
+                        });
+                    }
+                    Err(error) => ai_status.set(error),
+                }
+            },
+        );
+        std::thread::spawn(move || {
+            send(crate::ai_commit::set_repository_ai_enabled(&root, enabled));
+        });
+    })
+    .disabled(move || ai_repository_setting.get() || ai_loading.get());
+    let close_cancellation = ai_cancellation.clone();
     let ai_panel = stack((
         stack((
             label(|| "Local AI commit message · exact redacted prompt preview")
@@ -352,6 +494,7 @@ pub fn source_control_panel(
             model_picker,
             open_ai_settings,
             generate_button,
+            cancel_button,
             crate::widgets::button(
                 || "Close",
                 crate::widgets::ButtonKind::Plain,
@@ -360,15 +503,25 @@ pub fn source_control_panel(
             .on_click_stop(move |_| {
                 ai_open.set(false);
                 if ai_generating.get_untracked() {
-                    ai_status.set(
-                        "Local inference continues until completion or the 90-second timeout.".into(),
-                    );
+                    if let Some(cancel) = close_cancellation.lock().take() {
+                        let _ = cancel.send(());
+                    }
+                    ai_status.set("Cancelling local inference…".into());
                 }
             }),
         ))
         .style(|s| s.width_full().items_center().gap(6.0)),
+        stack((
+            repository_setting_button,
+            label(|| "Stored in this repository's .git/config; no project file is changed.")
+                .style(move |s| {
+                    s.font_size(10.0)
+                        .color(config.get().color(SparrowColor::PANEL_FOREGROUND_DIM))
+                }),
+        ))
+        .style(|s| s.width_full().items_center().gap(8.0)),
         ai_preview,
-        label(|| "Local inference may take up to 90 seconds. Close hides this preview but does not interrupt an active request.")
+        label(|| "Local inference may take up to 90 seconds. Cancel generation or close this preview to stop the request.")
             .style(move |s| s.font_size(10.0).color(config.get().color(SparrowColor::PANEL_FOREGROUND_DIM))),
         crate::widgets::TextField::new(ai_suggestion)
             .colors(move || crate::widgets::m3_from_config(config))
@@ -646,6 +799,9 @@ pub fn source_control_panel(
     ))
     .style(|s| s.absolute().size_full().flex_col().font_size(13.0))
     .on_cleanup(move || {
+        if let Some(cancel) = ai_cancellation.lock().take() {
+            let _ = cancel.send(());
+        }
         if commit_action.get_untracked() == Some(commit_button_id) {
             commit_action.set(None);
         }

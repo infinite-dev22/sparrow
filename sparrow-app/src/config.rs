@@ -6,6 +6,7 @@ use std::{
 
 use ::core::slice;
 use floem::{peniko::Color, prelude::palette::css};
+use floem::reactive::{ReadSignal, SignalGet};
 use itertools::Itertools;
 use lsp_types::{CompletionItemKind, SymbolKind};
 use once_cell::sync::Lazy;
@@ -16,7 +17,7 @@ use sparrow_proxy::plugin::themes::find_themes;
 use sparrow_rpc::plugin::VoltID;
 use strum::VariantNames;
 use tracing::error;
-
+use crate::text_input::M3Colors;
 use self::svg::missing_icon_svg;
 use self::{
     color::SparrowColor,
@@ -1429,4 +1430,14 @@ mod scoped_settings_tests {
         assert!(!result.contains("'current'"));
         assert!(result.contains("other='keep'"));
     }
+}
+
+pub fn m3_from_config(config: ReadSignal<Arc<SparrowConfig>>) -> M3Colors {
+    let c = config.get();
+    M3Colors::derive(
+        c.color(SparrowColor::EDITOR_BACKGROUND), // surface — verify this name exists
+        c.color(SparrowColor::EDITOR_FOREGROUND),
+        c.color(SparrowColor::EDITOR_CARET),
+        c.color(SparrowColor::SPARROW_BORDER),
+    )
 }

@@ -44,7 +44,7 @@ pub(crate) use action_link::action_link;
 pub use breadcrumb::breadcrumb_item;
 pub(crate) use button::button_with_content;
 pub(crate) use button::native_button_has_focus;
-pub use button::{ButtonKind, button};
+pub use button::{ButtonKind, M3Button, button};
 pub(crate) use checkbox::{CheckboxState, group_checkbox};
 pub use checkbox::{checkbox, labeled_checkbox};
 pub(crate) use compact_button::compact_button;

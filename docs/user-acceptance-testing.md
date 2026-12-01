@@ -2,7 +2,7 @@
 
 **Purpose:** collect hands-on feedback on the current Sparrow progress. This is a test guide, not a claim that every master-prompt workstream is complete.
 
-**Build under test:** branch `overnight/2026-12-01`, starting at `e397a1fd`; Linux launcher-icon export is currently an uncommitted working-tree change. If the code changes before you test, record the revision you actually ran.
+**Build under test:** branch `overnight/2026-12-01`, HEAD `16300f3a`, plus uncommitted AI cancellation, repository opt-out, and recent-style changes. Record the exact working-tree state/revision you actually ran.
 
 ## Before testing
 
@@ -101,7 +101,7 @@ Use only files in the disposable project.
 Only test these if you are comfortable using a disposable local repository and non-production credentials.
 
 - **Source Control:** use a local test repository to inspect changed-file selection and diff behavior. If exercising a credential store or private GitHub/GHES integration, use an approved test account and a repository where no irreversible remote operation can occur. Never paste tokens into feedback; verify logs and process arguments do not reveal them.
-- **AI commit message:** if a local Ollama service is already available, select checked files, review the redacted prompt preview, generate a suggestion, edit it, and confirm Sparrow does not commit automatically. Cloud providers/OAuth are not implemented, so do not treat them as test failures.
+- **AI commit message:** select checked files and review the redacted prompt preview. Toggle **Disable AI for this repository**, close/reopen the preview, and verify the preference persists and generation/model refresh are unavailable; re-enable it and confirm the machine-wide setting remains unchanged. Try `match-recent` in the subject-style setting with a repository containing several varied commit subjects; verify only up to five redacted subjects appear in the exact prompt preview as style-only examples, and that ordinary styles do not include history. If a local Ollama service is available, generate a suggestion and confirm Sparrow does not commit automatically. While a request is pending, use **Cancel generation**, then repeat and use **Close**; verify the request stops and the UI returns to an idle/retryable state. Cloud providers/OAuth are not implemented, so do not treat them as test failures. The automated mock-server and Git-config tests do not replace these desktop interaction checks.
 - **Reduce Motion:** the preference is currently stored but existing UI/startup animations do not consume it; record the mismatch as feedback rather than expecting current behavior to change.
 
 ## Feedback to share

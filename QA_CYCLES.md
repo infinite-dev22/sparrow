@@ -1,5 +1,15 @@
 # QA cycles
 
+## Cycle F — local AI safeguards and recent-style matching
+
+- Replaced the blocking completion call with an async `reqwest` request on the existing worker thread. The UI races the request against a one-shot cancellation signal; canceling drops the in-flight HTTP future and closes the local Ollama connection. The preview has a **Cancel generation** action, its Close action cancels first, and Source Control panel cleanup also signals cancellation.
+- Added `ai_commit::tests::cancelling_generation_closes_the_active_http_request`, which waits until the mock server receives the request, sends cancellation, asserts the request returns `Generation cancelled.`, and verifies the peer observes connection closure.
+- Added a repository preference stored under `sparrow.ai-commit.enabled` in local Git config (default enabled); preview building and generation check it, and the Source Control preview can toggle it without editing tracked files. Disabling clears the pending prompt/suggestion and cancels in-flight generation.
+- Added `ai_commit::tests::repository_ai_preference_defaults_on_and_persists_locally` for default, disable, and re-enable behavior in a temporary Git repository.
+- Added opt-in `match-recent` style matching from up to five local subjects, with bounded output, secret redaction, and prompt-preview labeling that treats examples as untrusted style-only data; ordinary styles do not read history.
+- Verification: all 10 focused `ai_commit::tests` passed; full `cargo test -p sparrow-app --locked --offline -- --quiet --test-threads=8` — 644 passed, 0 failed, 18 ignored; all 10 doctests ignored. `cargo check -p sparrow-app --locked --offline`, targeted Rust formatting, and `git diff --check` passed. `tokio` 1.38.0 was already in the lockfile; its macros feature added `tokio-macros` 2.3.0.
+- Not yet verified: desktop button visibility/focus and toggling a repository preference during a live Ollama request, plus Ollama's server-side inference resource behavior. Cloud providers, streaming, and other listed F gaps remain open; see `docs/ai-commit-messages.md`.
+
 ## Cycle G0 — startup preloader audit (baseline unavailable)
 
 - Audited `app::launch`, `AppData::create_windows`, `app/startup.rs`, `WindowTabData::new`, and the Floem event/view API. Startup currently waits for login-shell environment (3 s timeout, plus 140 ms after success), constructs the workbench, then closes the pulsing-halo startup window 90 ms later; workspace/proxy/Dart-LSP readiness is not reported to it.

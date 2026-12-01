@@ -2,7 +2,7 @@ mod projects;
 
 use std::{rc::Rc, sync::Arc};
 
-use crate::widgets::{IconButtonStyle, icon_button};
+use crate::widgets::{IconButtonStyle, TextField, icon_button, m3_from_config};
 use crate::{
     command::{SparrowWorkbenchCommand as Command, WindowCommand},
     config::{color::SparrowColor, icon::SparrowIcons},
@@ -20,8 +20,6 @@ use floem::{
     views::editor::{core::register::Clipboard, text::SystemClipboard},
     views::{Decorators, dyn_stack, empty, label, stack, svg},
 };
-use crate::text_input::{m3_from_config, TextField};
-
 #[derive(Clone, Copy)]
 enum WelcomeAction {
     Flutter,

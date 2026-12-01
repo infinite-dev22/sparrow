@@ -24,25 +24,24 @@ use sparrow_core::directory::Directory;
 
 use super::logging::{CrashEntry, CrashReport};
 
-use crate::{
-    config::color::SparrowColor,
-    popup_menu::{Menu, MenuItem, PopupMenuExt},
-    widgets::{
-        ButtonKind, Divider, button, dialog_surface, sparrow_scroll,
-    },
-    window_tab::WindowTabData,
-};
-
 const MAX_BYTES: u64 = 512 * 1024;
 const MAX_ENTRIES: usize = 2500;
 
 mod details;
 mod entry;
 
+use crate::config::icon::SparrowIcons;
+use crate::{
+    config::color::SparrowColor,
+    popup_menu::{Menu, MenuItem, PopupMenuExt},
+    widgets::{
+        ButtonKind, Divider, TextField, button, dialog_surface, m3_from_config,
+        sparrow_scroll,
+    },
+    window_tab::WindowTabData,
+};
 use details::DetailTab;
 use entry::{Entry, Level, parse_entries};
-use crate::config::icon::SparrowIcons;
-use crate::text_input::{m3_from_config, TextField};
 
 #[derive(Default)]
 struct Snapshot {

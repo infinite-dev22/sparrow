@@ -784,7 +784,7 @@ impl TextField {
 pub fn m3_from_config(config: ReadSignal<Arc<SparrowConfig>>) -> M3Colors {
     let c = config.get();
     M3Colors::derive(
-        c.color(SparrowColor::EDITOR_BACKGROUND), // surface — verify this name exists
+        c.color(SparrowColor::EDITOR_BACKGROUND),
         c.color(SparrowColor::EDITOR_FOREGROUND),
         c.color(SparrowColor::EDITOR_CARET),
         c.color(SparrowColor::SPARROW_BORDER),

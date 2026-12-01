@@ -15,7 +15,7 @@ pub struct AiCommitConfig {
     #[field_names(desc = "Installed Ollama model name, as shown by `ollama list`.")]
     pub model: String,
     #[field_names(
-        desc = "Preferred commit subject style, for example imperative or conventional."
+        desc = "Preferred subject style (imperative, conventional, or match-recent for recent local examples)."
     )]
     pub style: String,
     #[field_names(desc = "Language for the generated commit subject.")]
