@@ -1,6 +1,6 @@
 # Sparrow progress report · 2026-12-01
 
-**Incremental progress only; this is not a 100% completion claim.** The checkout is on `overnight/2026-12-01` at `16300f3a`, with uncommitted AI cancellation, repository opt-out, and recent-style work; no push is requested or performed. The latest full locked, offline app suite passed 644 tests, 0 failed, 18 ignored (10 doctests ignored); all 10 focused AI tests passed. `cargo check`, targeted Rust formatting, and `git diff --check` passed. These automated results do not constitute desktop visual acceptance, and the startup redesign has no dedicated UI test or recorded visual review.
+**Incremental progress only; this is not a 100% completion claim.** The AI implementation checkpoint is committed locally as `4b34b24c` on `overnight/2026-12-01`; no push was performed. The latest full locked, offline app suite passed 644 tests, 0 failed, 18 ignored (10 doctests ignored); all 10 focused AI tests passed. `cargo check`, targeted Rust formatting, and `git diff --check` passed. These automated results do not constitute desktop visual acceptance, and the startup redesign has no dedicated UI test or recorded visual review.
 
 The new startup screen adds larger branding, an animated halo/progress indicator, status text, shell-environment readiness handling with the existing three-second fallback, and cancellable/idempotent cleanup. It has not been visually accepted or measured; its animation currently does not consume the stored Reduce Motion preference. The XDG ScreenCast portal delivered a frame during a Sparrow launch, but RemoteDesktop keyboard input was denied, so no interactive UAT or verified visual review was completed; temporary captures were removed.
 
@@ -44,4 +44,4 @@ cargo build -p sparrow --locked --offline
 ./target/debug/sparrow /absolute/path/to/disposable/flutter-project
 ```
 
-Run the app command in your desktop session for UAT. This report does not claim that visual or native acceptance is complete. Current AI changes remain uncommitted; no push was performed.
+Run the app command in your desktop session for UAT. This report does not claim that visual or native acceptance is complete. The AI checkpoint is committed as `4b34b24c`; no push was performed.

@@ -2,7 +2,7 @@
 
 **Purpose:** collect hands-on feedback on the current Sparrow progress. This is a test guide, not a claim that every master-prompt workstream is complete.
 
-**Build under test:** branch `overnight/2026-12-01`, HEAD `16300f3a`, plus uncommitted AI cancellation, repository opt-out, and recent-style changes. Record the exact working-tree state/revision you actually ran.
+**Build under test:** branch `overnight/2026-12-01`, commit `4b34b24c` (`feat(ai-commit): complete local workflow safeguards`). Record the exact revision you actually ran if the branch advances.
 
 ## Before testing
 
