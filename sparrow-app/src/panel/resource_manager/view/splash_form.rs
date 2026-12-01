@@ -69,7 +69,7 @@ impl SplashForm {
             use_launcher_icon: create_rw_signal(false),
             ios_image: create_rw_signal(None),
             ios_image_label: create_rw_signal(
-                "No custom iOS launch image selected.".into(),
+                "No custom splash image selected.".into(),
             ),
             plan: create_rw_signal(None),
             busy: create_rw_signal(false),
@@ -82,7 +82,7 @@ impl SplashForm {
         self.plan.set(None);
         self.ios_image.set(None);
         self.ios_image_label
-            .set("No custom iOS launch image selected.".into());
+            .set("No custom splash image selected.".into());
         let message = match root.as_deref() {
             Some(root) => match load_splash_settings(root) {
                 Ok(Some(settings)) => {
@@ -92,7 +92,7 @@ impl SplashForm {
                             .as_ref()
                             .map(|path| path.to_string_lossy().into_owned())
                             .unwrap_or_else(|| {
-                                "No custom iOS launch image selected.".into()
+                                "No custom splash image selected.".into()
                             }),
                     );
                     self.ios_image.set(image_path);
@@ -107,7 +107,7 @@ impl SplashForm {
                     self.use_launcher_icon.set(false);
                     self.ios_image.set(None);
                     self.ios_image_label
-                        .set("No custom iOS launch image selected.".into());
+                        .set("No custom splash image selected.".into());
                     "Set a light color and optionally a dark color, then preview every generated file."
                         .into()
                 }
@@ -160,16 +160,19 @@ impl SplashForm {
         let has_ios = root
             .as_deref()
             .is_some_and(|root| platform_folder_present(root, "ios"));
-        let browse_ios_image = icon_button(
+        let has_web = root
+            .as_deref()
+            .is_some_and(|root| platform_folder_present(root, "web"));
+        let browse_splash_image = icon_button(
             || crate::config::icon::SparrowIcons::DIRECTORY,
-            || "Browse iOS launch PNG",
+            || "Browse splash PNG",
             config,
             IconButtonStyle::default,
         )
         .on_click_stop(move |_| {
             open_file(
                 FileDialogOptions::new()
-                    .title("Choose a centered iOS launch image")
+                    .title("Choose a splash PNG image")
                     .allowed_types(vec![floem::file::FileSpec {
                         name: "PNG image",
                         extensions: &["png"],
@@ -183,7 +186,7 @@ impl SplashForm {
                         ios_image.set(Some(path));
                         plan.set(None);
                         message.set(
-                            "Preview the iOS image and generated files before applying."
+                            "Preview the selected image and every generated file before applying."
                                 .into(),
                         );
                     }
@@ -191,18 +194,18 @@ impl SplashForm {
             );
         })
         .disabled(move || busy.get());
-        let clear_ios_image = crate::widgets::compact_button(
-            || "Clear iOS image",
+        let clear_splash_image = crate::widgets::compact_button(
+            || "Clear splash image",
             crate::widgets::ButtonKind::Outlined,
             config,
         )
         .disabled(move || busy.get() || ios_image.with(|path| path.is_none()))
         .on_click_stop(move |_| {
             ios_image.set(None);
-            ios_image_label.set("No custom iOS launch image selected.".into());
+            ios_image_label.set("No custom splash image selected.".into());
             plan.set(None);
             message.set(
-                "Preview to clear the managed iOS launch image; Apply to confirm."
+                "Preview to clear the managed splash image; Apply to confirm."
                     .into(),
             );
         });
@@ -234,7 +237,7 @@ impl SplashForm {
                             plan.set(None);
                             can_revert.set(true);
                             message.set(
-                                "Splash backgrounds updated. Use Revert to restore the previous files.".into(),
+                                "Splash files updated. Use Revert to restore the previous files.".into(),
                             );
                             refresh.update(|generation| *generation += 1);
                         }
@@ -338,17 +341,15 @@ impl SplashForm {
                                             path.to_string_lossy().into_owned()
                                         })
                                         .unwrap_or_else(|| {
-                                            "No custom iOS launch image selected."
-                                                .into()
+                                            "No custom splash image selected.".into()
                                         }),
                                 );
                                 ios_image.set(image_path);
                             }
                             Ok(None) => {
                                 ios_image.set(None);
-                                ios_image_label.set(
-                                    "No custom iOS launch image selected.".into(),
-                                );
+                                ios_image_label
+                                    .set("No custom splash image selected.".into());
                             }
                             Err(_) => {}
                         }
@@ -397,20 +398,24 @@ impl SplashForm {
             label(|| "Flutter splash backgrounds")
                 .style(|style| style.font_bold()),
             label(|| {
-                "Supports the default Android template and standard iOS LaunchScreen independently. iOS supports an optional centered PNG."
+                "Supports standard Android/iOS templates and the Flutter Web index. Add an optional centered PNG for iOS and Web."
             })
             .style(|style| style.text_ellipsis()),
             label(|| {
                 "iOS: keep launch screens static, resemble the first screen, and avoid text; image slots are 1x/2x/3x and aspect-fit."
             })
             .style(move |style| style.text_ellipsis().apply_if(!has_ios, |s| s.hide())),
+            label(|| {
+                "Web: optional centered PNG is fit inside a CSS loading overlay and removed on the first Flutter frame."
+            })
+            .style(move |style| style.text_ellipsis().apply_if(!has_web, |s| s.hide())),
             stack((
                 label(move || ios_image_label.get())
                     .style(|style| style.flex_grow(1.0_f32).text_ellipsis()),
-                browse_ios_image,
-                clear_ios_image,
+                browse_splash_image,
+                clear_splash_image,
             ))
-            .style(move |style| style.width_full().items_center().gap(8.0).apply_if(!has_ios, |s| s.hide())),
+            .style(move |style| style.width_full().items_center().gap(8.0).apply_if(!has_ios && !has_web, |s| s.hide())),
             label(|| "App hand-off examples (copy only; Sparrow does not edit app code)")
                 .style(|style| style.font_bold()),
             stack((
@@ -451,7 +456,7 @@ impl SplashForm {
             ))
             .style(|style| style.width_full().height(36.0).items_center().gap(8.0)),
             stack((
-                label(|| "Dark #RRGGBB (Android only, optional)")
+                label(|| "Dark #RRGGBB (Android/Web, optional)")
                     .style(|style| style.width(130.0).items_center()),
                 TextField::new(dark_background)
                     .colors(move || m3_from_config(config))
@@ -459,7 +464,7 @@ impl SplashForm {
                     .into_view()
                     .style(|style| style.flex_grow(1.0_f32).min_width(0.0)),
             ))
-            .style(move |style| style.width_full().height(36.0).items_center().gap(8.0).apply_if(!has_android, |s| s.hide())),
+            .style(move |style| style.width_full().height(36.0).items_center().gap(8.0).apply_if(!has_android && !has_web, |s| s.hide())),
             sparrow_scroll(label(move || {
                 plan.with(|plan| {
                     plan.as_ref()

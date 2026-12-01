@@ -1,0 +1,128 @@
+# Sparrow user acceptance testing
+
+**Purpose:** collect hands-on feedback on the current Sparrow progress. This is a test guide, not a claim that every master-prompt workstream is complete.
+
+**Build under test:** branch `overnight/2026-12-01`, starting at `e397a1fd`; Linux launcher-icon export is currently an uncommitted working-tree change. If the code changes before you test, record the revision you actually ran.
+
+## Before testing
+
+1. Use a disposable Flutter project or a copy of one. Do not test destructive asset operations on your only copy of a project.
+2. Keep a backup or use a disposable Git worktree/copy. Do not use production credentials or push/merge anything during UAT.
+3. If you have not built this checkout, run from the Sparrow repository:
+
+   ```bash
+   cargo build --locked --offline -p sparrow
+   ./target/debug/sparrow /absolute/path/to/disposable-flutter-project
+   ```
+
+   To test the welcome/empty state, launch `./target/debug/sparrow` without a project path. Alternatively run `cargo run --locked --offline -p sparrow -- /absolute/path/to/disposable-flutter-project`.
+4. Record OS, Sparrow revision, Flutter/Dart versions, display scaling, and whether the project is local or remote. Use screenshots or a short screen recording for visual issues; redact tokens, private URLs, and personal paths before sharing.
+5. Mark every scenario **PASS**, **FAIL**, **BLOCKED**, or **NOT TESTED**. If it fails, stop before retrying a destructive action and preserve the disposable project for diagnosis.
+
+## 1. Startup and workspace handoff — highest priority
+
+- Start Sparrow from a cold launch and open the disposable Flutter project. Observe the startup screen from first appearance until the workbench opens.
+- Check the logo/branding, spacing, progress indicator, status text, text contrast against the current theme, and whether the splash closes cleanly when the workbench appears.
+- Repeat once with a dark theme if available. If practical, close the startup window while it is visible, then relaunch and confirm there is no stuck timer, panic, duplicate window, or frozen process.
+- Expected: the status communicates preparation/shell loading and then workspace handoff; the screen does not remain indefinitely, and the workbench opens without a flash, blank gap, or duplicate splash.
+- Please note if the animation feels distracting, too slow/fast, or visually inconsistent. `ui.reduce-motion` is currently storage-only and is not connected to this startup animation; verify/report this as a limitation rather than expecting the setting to change it.
+- If a login-shell environment takes longer than usual, record the duration/status. The implementation retains a three-second fallback, but no controlled slow-shell test or startup performance baseline has been accepted yet.
+
+## 2. Dropdowns and Settings
+
+- In Settings, change a dropdown to a non-first option, close it, and reopen it. Confirm the label and highlighted row still match.
+- Change the value through another control or backing setting, then reopen the dropdown and check that it follows the new value. Exercise keyboard arrows, Enter, Escape, and pointer selection where available.
+- In Settings, edit a value and test Apply, OK, Cancel, and Escape. Confirm Cancel/Escape discard the draft and Apply/OK persist the intended value.
+- If available, repeat the selected-value check in Run/Debug Configurations, Dart web-run Browser, Git History date, Resource Manager module, Mobile Preview device, and Pull Request filters.
+- Expected: no stale highlight, wrong selection, or change lost when a popup closes. Record any screen where a dropdown behaves differently.
+
+## 3. Autosave
+
+- In a disposable project, edit a writable source file and stop typing. After the configured idle delay (default is about one second), verify the file on disk reflects the edit and the editor no longer indicates unsaved content.
+- Disable autosave in Settings, edit again, wait several seconds, and confirm the file is not written until an explicit save. Re-enable it afterward if desired.
+- Expected: autosave is quiet and reliable, does not repeatedly trigger while typing, and respects the explicit off setting. Note whether formatting-on-save/autosave matches your preference.
+
+## 4. Mobile Preview
+
+- Open Mobile Preview for a Flutter project with a Web target and run the app. Select a non-default device profile, change orientation or viewport, switch locale and dark mode, and confirm the preview follows the controls.
+- Edit and save a Dart file. Verify the preview reloads after the debounce; then use Hot reload and Hot restart and confirm their status messages and resulting app state.
+- If the project has Flutter `@Preview` declarations, open Widget Previewer and confirm a real preview appears. If it has none, mark this item **NOT TESTED** rather than treating an empty catalog as a failure.
+- Check the approximation/limitations notice and diagnostic copy. Confirm diagnostics do not include project paths, preview URLs, source contents, or credentials.
+- Expected: Web-rendered preview updates and controls remain responsive. This is not an APK/IPA launch and does not emulate native plugins, device permissions, or all hardware behavior. The original project-specific startup failure remains unresolved unless you can reproduce it; capture the visible status/error and a sanitized project description.
+
+## 5. Resource Manager
+
+Use only files in the disposable project.
+
+### Inventory and preview
+
+- Select an asset with several resolution variants. Add, modify, or remove a variant on disk and wait for the inventory scan; check the selected details update with the current variants, type/extension, and byte size.
+- Open a transparent raster image. Check the checkerboard, Fit, zoom in/out, scrolling for large images, and that SVG remains readable.
+- Open a font entry and review its metadata/sample preview if available.
+
+### Import, conflict handling, and Undo
+
+- Import one or more files and inspect destination and manifest changes before Apply. Confirm Preview alone writes nothing.
+- Try Skip and Keep both for a filename collision. Try Replace only on a disposable file and confirm the old bytes are recoverable through Undo. Check that a manifest change offers package resolution only after explicit confirmation.
+- Apply one import and use **Undo last import**. Confirm project files and `pubspec.yaml` return to their prior contents. In a separate disposable copy, edit an imported output before Undo and verify Undo refuses to overwrite your edit.
+- Expected: conflict policy is clear, no unexpected file is overwritten, and Undo reports an understandable refusal when project contents have drifted.
+
+### Asset actions and image editing
+
+- For a single-file asset, inspect Rename, Replace asset, Duplicate, and Delete previews. Check paths and manifest/reference diffs before Apply, then use Undo on a safe test operation.
+- Duplicate a resolution group containing a base image and `2.0x`/`3.0x` siblings. Confirm the scale folders remain intact and only the base path is registered in `pubspec.yaml`.
+- Use **Edit image…** on a disposable PNG/JPEG/WebP asset. Preview resize, crop, rotate/flip, format conversion, and 2×/3× generation. Confirm Preview is read-only, output collisions are refused, and Apply changes only the intended destination. Check Undo where offered.
+- Expected: previews are understandable, user edits are protected, and unsupported multi-variant rename/delete/direct-replace operations are not offered as if supported.
+
+### Font registration and external open
+
+- Register one local `.ttf` or `.otf` with a family, weight, and style. Review the manifest diff, Apply, and confirm the font appears in inventory; use Undo in the disposable project.
+- Confirm **Open Containing Folder** and **Open with Default App** work for a local asset if you want to test OS integration. The folder action may open the parent without selecting the file.
+- Expected: font registration only resolves dependencies after you explicitly accept the prompt. Desktop picker/drop and native font use need platform-specific verification.
+
+## 6. Launcher icons
+
+- In a disposable Flutter project, open **Generate launcher icons…**, choose a PNG, and inspect every planned path and warning before Apply. Confirm Preview does not modify files.
+- Apply, inspect outputs available on your platform, then Revert. Confirm existing bytes are restored and newly created files/directories are removed only when safe.
+- On Linux, check the 48×48 and 256×256 files under `linux/icons/hicolor/<size>/apps/` use the CMake `APPLICATION_ID`. Confirm Linux runner and desktop-entry files are unchanged. Revert afterward.
+- Expected: changing the Linux application ID after Preview blocks Apply, and editing a generated icon blocks Revert. Linux output is **staged only**: Sparrow does not install it or create/update a `.desktop` entry. Desktop/package integration is a separate manual task.
+- Android, Windows, iOS, macOS, and Web native builds are optional and should be tested on their respective platforms. Do not mark a native target accepted based solely on generated file dimensions.
+
+## 7. Splash generator
+
+- In a disposable standard Android Flutter project, preview a light background and optional dark background. Check the files/limitations listed and confirm Preview does not write anything.
+- If available, test the opt-in legacy launcher icon, and separately test the standard iOS background/centered image workflow on a disposable iOS project. Apply and Revert, then compare project files.
+- In a disposable Flutter Web project, preview/apply the splash with and without a centered PNG. Confirm the managed overlay is inserted before the unchanged `flutter_bootstrap.js` tag and the image is copied to `web/sparrow_splash/splash.png`; test light/dark system schemes, reduced motion, and dismissal on the first Flutter frame. Repeat Preview to check idempotency, then Revert and compare `web/index.html` byte-for-byte. Try a Web-only project and a malformed bootstrap template.
+- Check that a missing Android platform is not silently created, unsupported platform folders are reported as presence only, and the manifest is not modified. A deprecated `io.flutter.embedding.android.SplashScreenDrawable` entry should cause a clear refusal.
+- Expected: generated files are reversible; no claim of native rendering should be made until an Android/iOS build and device/simulator check has passed. Web output is a CSS/image overlay, not a native splash; `flutter-first-frame` has only been browser-tested on Flutter 3.50.0 and requires validation on other Flutter versions. Flavor support and rendered device-frame previews remain unimplemented.
+
+## 8. Optional account/provider checks
+
+Only test these if you are comfortable using a disposable local repository and non-production credentials.
+
+- **Source Control:** use a local test repository to inspect changed-file selection and diff behavior. If exercising a credential store or private GitHub/GHES integration, use an approved test account and a repository where no irreversible remote operation can occur. Never paste tokens into feedback; verify logs and process arguments do not reveal them.
+- **AI commit message:** if a local Ollama service is already available, select checked files, review the redacted prompt preview, generate a suggestion, edit it, and confirm Sparrow does not commit automatically. Cloud providers/OAuth are not implemented, so do not treat them as test failures.
+- **Reduce Motion:** the preference is currently stored but existing UI/startup animations do not consume it; record the mismatch as feedback rather than expecting current behavior to change.
+
+## Feedback to share
+
+Copy and complete this block in your reply or attach the completed checklist. Include screenshots/recordings only after removing sensitive information.
+
+```text
+Sparrow revision:
+OS / version:
+Flutter / Dart version:
+Display scaling / theme:
+Project type (disposable/local/remote; no private path):
+
+Scenario and status (PASS / FAIL / BLOCKED / NOT TESTED):
+Steps to reproduce:
+Expected:
+Actual:
+Frequency (every time / intermittent / once):
+Impact (blocker / major / minor / cosmetic):
+Screenshot or short recording attached (yes/no):
+Anything that felt confusing, slow, or unexpectedly good:
+```
+
+Please report startup, dropdown, and Resource Manager findings first. For any failure that changes project files, keep the disposable project copy and note whether it occurred before or after Apply/Undo.

@@ -28,6 +28,9 @@ const IOS_MANAGED_MARKER: &str =
     "<!-- Sparrow splash screen: managed iOS background -->";
 const IOS_IMAGE_MARKER: &str =
     "<!-- Sparrow splash screen: managed iOS image content mode -->";
+const WEB_MANAGED_START: &str = "<!-- Sparrow splash screen: managed web start -->";
+const WEB_MANAGED_END: &str = "<!-- Sparrow splash screen: managed web end -->";
+const WEB_SPLASH_IMAGE: &str = "web/sparrow_splash/splash.png";
 const LAUNCHER_ICON_MARKER: &str = "<!-- Sparrow splash screen: launcher icon -->";
 const IOS_LAUNCH_IMAGE_SET: &str = "ios/Runner/Assets.xcassets/LaunchImage.imageset";
 // Flutter's template declares 168×185 pt; output pixels are points × 1x/2x/3x.
@@ -36,7 +39,7 @@ const IOS_LAUNCH_IMAGES: [(&str, u32, u32); 3] = [
     ("LaunchImage@2x.png", 336, 370),
     ("LaunchImage@3x.png", 504, 555),
 ];
-const MAX_IOS_SPLASH_PNG_BYTES: u64 = 25 * 1024 * 1024;
+const MAX_SPLASH_PNG_BYTES: u64 = 25 * 1024 * 1024;
 const ANDROID_NS: &str = "http://schemas.android.com/apk/res/android";
 const DEPRECATED_SPLASH_METADATA: &str =
     "io.flutter.embedding.android.SplashScreenDrawable";
@@ -152,13 +155,14 @@ fn preview_splash_plan_with_selection(
     }
     let has_android = platform_folder_present(&root, "android");
     let has_ios = platform_folder_present(&root, "ios");
-    if !has_android && !has_ios {
+    let has_web = platform_folder_present(&root, "web");
+    if !has_android && !has_ios && !has_web {
         return Err(format!(
-            "A supported Android or iOS platform folder is required. Sparrow does not add missing platforms. Detected platform folders: {}.",
+            "A supported Android, iOS, or Web platform folder is required. Sparrow does not add missing platforms. Detected platform folders: {}.",
             platform_folder_summary(&root)
         ));
     }
-    let dark_color = if has_android && !dark_color.trim().is_empty() {
+    let dark_color = if (has_android || has_web) && !dark_color.trim().is_empty() {
         Some(validate_color(dark_color)?)
     } else {
         None
@@ -199,9 +203,9 @@ fn preview_splash_plan_with_selection(
     } else {
         None
     };
-    if image_mode.is_some() && !has_ios {
+    if image_mode == Some(true) && !has_ios && !has_web {
         return Err(
-            "A custom launch image requires the standard Flutter iOS platform folder; no iOS files were changed.".into(),
+            "A centered splash image requires the standard Flutter iOS or Web platform folder; no files were changed.".into(),
         );
     }
     if let Some(ios_background) =
@@ -209,21 +213,54 @@ fn preview_splash_plan_with_selection(
     {
         files.push(ios_background);
     }
-
     let mut image_warnings = Vec::new();
     let mut ios_launch_image_catalog = None;
     let mut source_image_snapshot = None;
-    if let Some(should_generate) = image_mode {
-        let (image_files, catalog, source, warning) = ios_launch_image_files(
+    if has_web {
+        let include_image = ios_image_path.is_some();
+        if let Some(source_path) = ios_image_path.as_deref() {
+            let (image_file, snapshot) = web_splash_image_file(
+                &root,
+                source_path,
+                allow_managed_image_replacement,
+            )?;
+            files.push(image_file);
+            source_image_snapshot = Some(snapshot);
+        } else if clear_previous_ios_image && allow_managed_image_replacement {
+            if let Some(image_file) = web_splash_image_removal(&root)? {
+                files.push(image_file);
+            }
+        }
+        files.push(web_splash_file(
             &root,
-            ios_image_path.as_deref(),
-            should_generate,
-            allow_managed_image_replacement,
-        )?;
-        files.extend(image_files);
-        ios_launch_image_catalog = Some(catalog);
-        source_image_snapshot = source;
-        image_warnings = warning;
+            &light_color,
+            dark_color.as_deref().unwrap_or(&light_color),
+            include_image,
+        )?);
+    }
+    if has_ios {
+        if let Some(should_generate) = image_mode {
+            let (image_files, catalog, source, warning) = ios_launch_image_files(
+                &root,
+                ios_image_path.as_deref(),
+                should_generate,
+                allow_managed_image_replacement,
+            )?;
+            files.extend(image_files);
+            ios_launch_image_catalog = Some(catalog);
+            if let Some(source) = source {
+                if source_image_snapshot
+                    .as_ref()
+                    .is_some_and(|existing| existing != &source)
+                {
+                    return Err(
+                        "The selected splash image changed while preparing the preview; preview again.".into(),
+                    );
+                }
+                source_image_snapshot = Some(source);
+            }
+            image_warnings = warning;
+        }
     }
 
     let settings = SplashSettings {
@@ -394,6 +431,218 @@ fn ios_background_file(
     changed_file(root, storyboard_path.to_path_buf(), updated).map(Some)
 }
 
+fn web_splash_file(
+    root: &Path,
+    light_color: &str,
+    dark_color: &str,
+    include_image: bool,
+) -> Result<ProjectFileChange, String> {
+    let relative_path = Path::new("web/index.html");
+    let path = safe_project_path(root, relative_path)?;
+    let bytes = read_regular_file_or_missing(&path)?.ok_or_else(|| {
+        "The Web platform is present but web/index.html is missing; no files were changed."
+            .to_string()
+    })?;
+    let html = std::str::from_utf8(&bytes).map_err(|_| {
+        "web/index.html is not valid UTF-8; no files were changed.".to_string()
+    })?;
+    let updated =
+        update_web_splash_block(html, light_color, dark_color, include_image)?;
+    changed_file(root, relative_path.to_path_buf(), updated.into_bytes())
+}
+
+fn web_splash_image_file(
+    root: &Path,
+    source_path: &Path,
+    allow_managed_replacement: bool,
+) -> Result<(ProjectFileChange, (PathBuf, [u8; 32])), String> {
+    let (_, canonical_path, digest, bytes) = read_splash_png(source_path)?;
+    let relative_path = Path::new(WEB_SPLASH_IMAGE);
+    let target = safe_project_path(root, relative_path)?;
+    let before = read_regular_file_or_missing(&target)?;
+    if before.is_some() && !allow_managed_replacement {
+        return Err(
+            "web/sparrow_splash/splash.png already exists and is not Sparrow-managed; it was left untouched."
+                .into(),
+        );
+    }
+    Ok((
+        ProjectFileChange {
+            relative_path: relative_path.to_path_buf(),
+            before,
+            after: bytes,
+            delete: false,
+        },
+        (canonical_path, digest),
+    ))
+}
+
+fn web_splash_image_removal(
+    root: &Path,
+) -> Result<Option<ProjectFileChange>, String> {
+    let relative_path = Path::new(WEB_SPLASH_IMAGE);
+    let target = safe_project_path(root, relative_path)?;
+    let Some(before) = read_regular_file_or_missing(&target)? else {
+        return Ok(None);
+    };
+    Ok(Some(ProjectFileChange {
+        relative_path: relative_path.to_path_buf(),
+        before: Some(before),
+        after: Vec::new(),
+        delete: true,
+    }))
+}
+
+fn update_web_splash_block(
+    html: &str,
+    light_color: &str,
+    dark_color: &str,
+    include_image: bool,
+) -> Result<String, String> {
+    let script_start = flutter_bootstrap_script_start(html)?;
+    let body_start = html.find("<body").ok_or_else(|| {
+        "web/index.html has no standard body element; it was left untouched."
+            .to_string()
+    })?;
+    let body_open_end = html[body_start..]
+        .find('>')
+        .map(|offset| body_start + offset)
+        .ok_or_else(|| {
+            "web/index.html has a malformed body element; it was left untouched."
+                .to_string()
+        })?;
+    let body_end = html.rfind("</body>").ok_or_else(|| {
+        "web/index.html has no closing body element; it was left untouched."
+            .to_string()
+    })?;
+    if script_start <= body_open_end || script_start >= body_end {
+        return Err(
+            "The Flutter bootstrap script must be inside the standard body element; web/index.html was left untouched."
+                .into(),
+        );
+    }
+    let starts = html.matches(WEB_MANAGED_START).count();
+    let ends = html.matches(WEB_MANAGED_END).count();
+    if starts > 1 || ends > 1 || starts != ends {
+        return Err(
+            "web/index.html has duplicate or incomplete Sparrow splash markers; it was left untouched."
+                .into(),
+        );
+    }
+    if starts == 0
+        && [
+            "id=\"sparrow-splash\"",
+            "id='sparrow-splash'",
+            "id=\"sparrow-splash-style\"",
+            "id='sparrow-splash-style'",
+        ]
+        .iter()
+        .any(|id| html.contains(id))
+    {
+        return Err(
+            "web/index.html already uses a reserved Sparrow splash element ID; it was left untouched."
+                .into(),
+        );
+    }
+
+    let newline = if html.contains("\r\n") { "\r\n" } else { "\n" };
+    let block = web_splash_block(light_color, dark_color, include_image, newline);
+    if starts == 1 {
+        let start = html.find(WEB_MANAGED_START).unwrap();
+        let end = html.find(WEB_MANAGED_END).unwrap() + WEB_MANAGED_END.len();
+        if end <= start || end > script_start {
+            return Err(
+                "web/index.html has misordered Sparrow splash markers or places them after the Flutter bootstrap; it was left untouched."
+                    .into(),
+            );
+        }
+        let mut updated = String::with_capacity(html.len() + block.len());
+        updated.push_str(&html[..start]);
+        updated.push_str(&block);
+        updated.push_str(&html[end..]);
+        return Ok(updated);
+    }
+
+    let line_start = html[..script_start]
+        .rfind('\n')
+        .map_or(0, |offset| offset + 1);
+    let indent = &html[line_start..script_start];
+    if !indent.chars().all(char::is_whitespace) {
+        return Err(
+            "The Flutter bootstrap script is not on its own line; web/index.html was left untouched."
+                .into(),
+        );
+    }
+    let mut updated =
+        String::with_capacity(html.len() + block.len() + newline.len());
+    updated.push_str(&html[..line_start]);
+    updated.push_str(&block);
+    updated.push_str(newline);
+    updated.push_str(indent);
+    updated.push_str(&html[script_start..]);
+    Ok(updated)
+}
+
+fn flutter_bootstrap_script_start(html: &str) -> Result<usize, String> {
+    let mut script_start = 0;
+    let mut search_from = 0;
+    let mut matches = 0;
+    while let Some(offset) = html[search_from..].find("<script") {
+        let start = search_from + offset;
+        let Some(tag_end) = html[start..].find('>') else {
+            return Err(
+                "web/index.html contains a malformed script tag; no files were changed.".into(),
+            );
+        };
+        let tag_end = start + tag_end;
+        if html[start..=tag_end].contains("flutter_bootstrap.js") {
+            matches += 1;
+            script_start = start;
+        }
+        search_from = tag_end + 1;
+    }
+    if matches != 1 {
+        return Err(
+            "Could not identify exactly one Flutter flutter_bootstrap.js script tag in web/index.html; no files were changed."
+                .into(),
+        );
+    }
+    Ok(script_start)
+}
+
+fn web_splash_block(
+    light_color: &str,
+    dark_color: &str,
+    include_image: bool,
+    newline: &str,
+) -> String {
+    let image_markup = if include_image {
+        "<img class=\"sparrow-splash-image\" src=\"sparrow_splash/splash.png\" alt=\"\">"
+    } else {
+        ""
+    };
+    [
+        WEB_MANAGED_START,
+        "<style id=\"sparrow-splash-style\">",
+        &format!(
+            "html,body{{min-height:100%;margin:0;background-color:{light_color};}}"
+        ),
+        &format!(
+            "#sparrow-splash{{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;background-color:{light_color};transition:opacity 220ms ease,visibility 220ms ease;}}"
+        ),
+        &format!(
+            "@media(prefers-color-scheme:dark){{html,body,#sparrow-splash{{background-color:{dark_color};}}}}"
+        ),
+        "#sparrow-splash.sparrow-splash-hidden{opacity:0;visibility:hidden;pointer-events:none;}#sparrow-splash .sparrow-splash-content{display:flex;flex-direction:column;align-items:center;gap:20px;max-width:90vw;}#sparrow-splash .sparrow-splash-image{display:block;max-width:min(70vw,360px);max-height:55vh;object-fit:contain;}#sparrow-splash .sparrow-splash-loader{width:28px;height:28px;border:3px solid currentColor;border-top-color:transparent;border-radius:50%;animation:sparrow-splash-spin 900ms linear infinite;color:#333;}@keyframes sparrow-splash-spin{to{transform:rotate(360deg);}}",
+        "@media(prefers-color-scheme:dark){#sparrow-splash .sparrow-splash-loader{color:#eee;}}@media(prefers-reduced-motion:reduce){#sparrow-splash{transition:none;}#sparrow-splash .sparrow-splash-loader{animation:none;border-top-color:currentColor;}}",
+        "</style>",
+        &format!("<div id=\"sparrow-splash\" role=\"status\" aria-label=\"Loading app\"><div class=\"sparrow-splash-content\">{image_markup}<div class=\"sparrow-splash-loader\" aria-hidden=\"true\"></div></div></div>"),
+        "<script>(function(){var splash=document.getElementById('sparrow-splash');if(!splash)return;window.addEventListener('flutter-first-frame',function(){splash.classList.add('sparrow-splash-hidden');window.setTimeout(function(){splash.remove();},240);},{once:true});})();</script>",
+        WEB_MANAGED_END,
+    ]
+    .join(newline)
+}
+
 fn ios_launch_image_files(
     root: &Path,
     source_path: Option<&Path>,
@@ -416,7 +665,7 @@ fn ios_launch_image_files(
         let source_path = source_path.ok_or_else(|| {
             "Choose a PNG launch image before generating iOS artwork.".to_string()
         })?;
-        let (source, canonical_path, digest) = read_ios_splash_png(source_path)?;
+        let (source, canonical_path, digest, _) = read_splash_png(source_path)?;
         (Some(source), Some((canonical_path, digest)))
     } else {
         (None, None)
@@ -505,15 +754,15 @@ fn validate_ios_launch_image_catalog(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn read_ios_splash_png(
+fn read_splash_png(
     path: &Path,
-) -> Result<(RgbaImage, PathBuf, [u8; 32]), String> {
-    let (canonical_path, bytes) = read_ios_splash_source_bytes(path)?;
+) -> Result<(RgbaImage, PathBuf, [u8; 32], Vec<u8>), String> {
+    let (canonical_path, bytes) = read_splash_source_bytes(path)?;
     let mut reader = Reader::new(Cursor::new(bytes.as_slice()))
         .with_guessed_format()
         .map_err(|error| format!("Could not inspect the selected PNG: {error}."))?;
     if reader.format() != Some(ImageFormat::Png) {
-        return Err("Choose a PNG image for the iOS launch image.".into());
+        return Err("Choose a PNG image for the splash artwork.".into());
     }
     let mut limits = Limits::default();
     limits.max_image_width = Some(12_000);
@@ -522,35 +771,33 @@ fn read_ios_splash_png(
     reader.limits(limits);
     let source = reader
         .decode()
-        .map_err(|error| format!("Could not decode the iOS launch PNG: {error}."))?
+        .map_err(|error| format!("Could not decode the splash PNG: {error}."))?
         .into_rgba8();
     if source.width() == 0 || source.height() == 0 {
-        return Err("The selected iOS launch PNG has no image pixels.".into());
+        return Err("The selected splash PNG has no image pixels.".into());
     }
     let digest = Sha256::digest(&bytes).into();
-    Ok((source, canonical_path, digest))
+    Ok((source, canonical_path, digest, bytes))
 }
 
-fn read_ios_splash_source_bytes(path: &Path) -> Result<(PathBuf, Vec<u8>), String> {
+fn read_splash_source_bytes(path: &Path) -> Result<(PathBuf, Vec<u8>), String> {
     let metadata = fs::symlink_metadata(path).map_err(|error| {
-        format!("Could not inspect the selected iOS launch image: {error}.")
+        format!("Could not inspect the selected splash image: {error}.")
     })?;
     if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err(
-            "The selected iOS launch image must be a regular PNG file.".into()
-        );
+        return Err("The selected splash image must be a regular PNG file.".into());
     }
-    if metadata.len() > MAX_IOS_SPLASH_PNG_BYTES {
-        return Err("The selected iOS launch PNG must be 25 MiB or smaller.".into());
+    if metadata.len() > MAX_SPLASH_PNG_BYTES {
+        return Err("The selected splash PNG must be 25 MiB or smaller.".into());
     }
     let canonical_path = path.canonicalize().map_err(|error| {
-        format!("Could not resolve the selected iOS launch image: {error}.")
+        format!("Could not resolve the selected splash image: {error}.")
     })?;
     let bytes = fs::read(&canonical_path).map_err(|error| {
-        format!("Could not read the selected iOS launch image: {error}.")
+        format!("Could not read the selected splash image: {error}.")
     })?;
-    if bytes.len() as u64 > MAX_IOS_SPLASH_PNG_BYTES {
-        return Err("The selected iOS launch PNG must be 25 MiB or smaller.".into());
+    if bytes.len() as u64 > MAX_SPLASH_PNG_BYTES {
+        return Err("The selected splash PNG must be 25 MiB or smaller.".into());
     }
     Ok((canonical_path, bytes))
 }
@@ -1213,8 +1460,17 @@ impl SplashPlan {
             platform_folder_summary(&self.root)
         ));
         lines.push(
-            "Only the verified default Android template and standard iOS LaunchScreen are supported; Web and desktop targets are not generated.".into(),
+            "Supported outputs are the standard Android template, standard iOS LaunchScreen, and Web index.html; Windows, macOS, and Linux have no standard Flutter native splash mechanism.".into(),
         );
+        if self
+            .files
+            .iter()
+            .any(|file| file.relative_path == Path::new("web/index.html"))
+        {
+            lines.push(
+                "Web uses a managed HTML/CSS splash with light/dark colors, reduced-motion handling, and an optional centered PNG. It leaves the base-href and Flutter bootstrap script unchanged and dismisses on the Flutter engine's undocumented flutter-first-frame event; other Flutter versions need validation.".into(),
+            );
+        }
         lines.push(
             "Android product flavors and iOS schemes are not detected or generated."
                 .into(),
@@ -1230,7 +1486,7 @@ impl SplashPlan {
         if self.ios_launch_image_catalog.is_some() {
             if self.source_image_snapshot.is_some() {
                 lines.push(
-                    "The selected PNG is centered and aspect-fit into the existing iOS LaunchImage 1x/2x/3x slots, preserving transparency; Contents.json is unchanged. Android and Web artwork are not generated.".into(),
+                    "The selected PNG is centered and aspect-fit into the existing iOS LaunchImage 1x/2x/3x slots, preserving transparency; Contents.json is unchanged. Separate Android splash artwork is not generated.".into(),
                 );
             } else {
                 lines.push(
@@ -1238,8 +1494,25 @@ impl SplashPlan {
                 );
             }
         }
+        if self
+            .files
+            .iter()
+            .any(|file| file.relative_path == Path::new("web/index.html"))
+            && self.source_image_snapshot.is_some()
+        {
+            lines.push(
+                "The selected PNG is copied to web/sparrow_splash/splash.png and displayed centered with contain sizing in the Web loading overlay; transparency is preserved.".into(),
+            );
+        }
+        if self.files.iter().any(|file| {
+            file.relative_path == Path::new(WEB_SPLASH_IMAGE) && file.delete
+        }) {
+            lines.push(
+                "The managed Web splash image is being cleared; Revert restores the previous PNG and HTML reference.".into(),
+            );
+        }
         lines.push(
-            "Web artwork, separate Android splash artwork, and flavor-specific projects are not supported yet.".into(),
+            "Separate Android splash artwork and flavor-specific projects are not supported yet.".into(),
         );
         lines.extend(
             self.warnings
@@ -1282,11 +1555,11 @@ impl SplashPlan {
             }
         }
         if let Some((source_path, expected_digest)) = &self.source_image_snapshot {
-            let (_, source_bytes) = read_ios_splash_source_bytes(source_path)?;
+            let (_, source_bytes) = read_splash_source_bytes(source_path)?;
             let current_digest: [u8; 32] = Sha256::digest(&source_bytes).into();
             if &current_digest != expected_digest {
                 return Err(
-                    "The selected iOS launch PNG changed after preview; preview again to review the new image.".into(),
+                    "The selected splash PNG changed after preview; preview again to review the new image.".into(),
                 );
             }
         }
@@ -1368,6 +1641,27 @@ mod tests {
         project
     }
 
+    fn web_project() -> tempfile::TempDir {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        fs::write(root.join("pubspec.yaml"), "name: splash_web_probe\n").unwrap();
+        fs::create_dir_all(root.join("web")).unwrap();
+        fs::write(
+            root.join("web/index.html"),
+            concat!(
+                "<!DOCTYPE html>\n<html>\n<head>\n",
+                "  <base href=\"$FLUTTER_BASE_HREF\">\n",
+                "  <meta charset=\"UTF-8\">\n",
+                "  <link rel=\"manifest\" href=\"manifest.json\">\n",
+                "</head>\n<body>\n",
+                "  <script src=\"flutter_bootstrap.js\" async></script>\n",
+                "</body>\n</html>\n",
+            ),
+        )
+        .unwrap();
+        project
+    }
+
     fn add_ios_launch_image_set(root: &Path) {
         let imageset = root.join("ios/Runner/Assets.xcassets/LaunchImage.imageset");
         fs::create_dir_all(&imageset).unwrap();
@@ -1427,7 +1721,7 @@ mod tests {
         assert!(details.contains("compile SDK 31 or newer"));
         assert!(details.contains("iOS uses the light color for every appearance"));
         assert!(details.contains("Apple recommends a static launch screen that mirrors the first app screen and avoids text"));
-        assert!(details.contains("Web artwork, separate Android splash artwork"));
+        assert!(details.contains("Separate Android splash artwork"));
         assert_eq!(
             fs::read(
                 root.join("android/app/src/main/res/drawable/launch_background.xml")
@@ -1489,10 +1783,7 @@ mod tests {
                 .iter()
                 .any(|file| { file.relative_path.starts_with("ios") })
         );
-        assert!(
-            plan.details()
-                .contains("Web artwork, separate Android splash artwork")
-        );
+        assert!(plan.details().contains("Separate Android splash artwork"));
     }
 
     #[test]
@@ -1502,6 +1793,11 @@ mod tests {
         for folder in ["web", "windows", "linux"] {
             fs::create_dir_all(root.join(folder)).unwrap();
         }
+        fs::write(
+            root.join("web/index.html"),
+            "<html><body>\n<script src=\"flutter_bootstrap.js\" async></script>\n</body></html>\n",
+        )
+        .unwrap();
 
         let details = preview_splash_plan(root, "#112233", "").unwrap().details();
 
@@ -1509,11 +1805,221 @@ mod tests {
             "Detected platform folders: Android present, iOS present, Web present, Windows present, macOS absent, Linux present."
         ));
         assert!(details.contains(
-            "Only the verified default Android template and standard iOS LaunchScreen are supported; Web and desktop targets are not generated."
+            "Supported outputs are the standard Android template, standard iOS LaunchScreen, and Web index.html"
         ));
         assert!(details.contains(
             "Android product flavors and iOS schemes are not detected or generated."
         ));
+    }
+
+    #[test]
+    fn web_only_splash_is_previewed_and_reversible_without_touching_bootstrap() {
+        let project = web_project();
+        let root = project.path();
+        let index_path = root.join("web/index.html");
+        let original = fs::read(&index_path).unwrap();
+
+        let plan = preview_splash_plan(root, "#112233", "#445566").unwrap();
+        let web_change = plan
+            .files
+            .iter()
+            .find(|file| file.relative_path == Path::new("web/index.html"))
+            .expect("Web index should be part of the preview");
+        let proposed = String::from_utf8_lossy(&web_change.after);
+        assert!(
+            proposed.contains("<!-- Sparrow splash screen: managed web start -->")
+        );
+        assert!(
+            proposed.contains("<!-- Sparrow splash screen: managed web end -->")
+        );
+        assert!(proposed.contains("flutter-first-frame"));
+        assert!(proposed.contains("#112233"));
+        assert!(proposed.contains("#445566"));
+        assert!(proposed.contains("$FLUTTER_BASE_HREF"));
+        assert_eq!(proposed.matches("flutter_bootstrap.js").count(), 1);
+        assert!(
+            plan.details()
+                .contains("Web uses a managed HTML/CSS splash")
+        );
+        assert_eq!(fs::read(&index_path).unwrap(), original);
+
+        plan.apply().unwrap();
+        let applied = fs::read(&index_path).unwrap();
+        let repeated = preview_splash_plan(root, "#112233", "#445566").unwrap();
+        let repeated_index = repeated
+            .files
+            .iter()
+            .find(|file| file.relative_path == Path::new("web/index.html"))
+            .unwrap();
+        assert_eq!(repeated_index.after, applied);
+
+        revert_last_splash(root).unwrap();
+        assert_eq!(fs::read(&index_path).unwrap(), original);
+    }
+
+    #[test]
+    fn web_preview_refuses_missing_bootstrap_without_writing() {
+        let project = web_project();
+        let root = project.path();
+        let index_path = root.join("web/index.html");
+        let customized = fs::read_to_string(&index_path)
+            .unwrap()
+            .replace("flutter_bootstrap.js", "custom-loader.js");
+        fs::write(&index_path, &customized).unwrap();
+
+        let error = preview_splash_plan(root, "#112233", "").unwrap_err();
+
+        assert!(
+            error.contains("exactly one Flutter flutter_bootstrap.js script tag")
+        );
+        assert_eq!(fs::read_to_string(index_path).unwrap(), customized);
+        assert!(!root.join(".sparrow").exists());
+    }
+
+    #[test]
+    fn web_preview_refuses_bootstrap_outside_body_without_writing() {
+        let project = web_project();
+        let root = project.path();
+        let index_path = root.join("web/index.html");
+        let customized = "<html><head><script src=\"flutter_bootstrap.js\"></script></head><body></body></html>";
+        fs::write(&index_path, customized).unwrap();
+
+        let error = preview_splash_plan(root, "#112233", "").unwrap_err();
+
+        assert!(error.contains("must be inside the standard body element"));
+        assert_eq!(fs::read_to_string(index_path).unwrap(), customized);
+        assert!(!root.join(".sparrow").exists());
+    }
+
+    #[test]
+    fn web_preview_refuses_unmanaged_splash_ids_without_writing() {
+        let project = web_project();
+        let root = project.path();
+        let index_path = root.join("web/index.html");
+        let customized = fs::read_to_string(&index_path)
+            .unwrap()
+            .replace("<body>", "<body><div id=\"sparrow-splash\"></div>");
+        fs::write(&index_path, &customized).unwrap();
+
+        let error = preview_splash_plan(root, "#112233", "").unwrap_err();
+
+        assert!(error.contains("already uses a reserved Sparrow splash element ID"));
+        assert_eq!(fs::read_to_string(index_path).unwrap(), customized);
+        assert!(!root.join(".sparrow").exists());
+    }
+
+    #[test]
+    fn web_splash_image_is_previewed_applied_and_reverted() {
+        let project = web_project();
+        let root = project.path();
+        let source_project = tempfile::tempdir().unwrap();
+        let source_path = write_launch_source(source_project.path());
+        let index_path = root.join("web/index.html");
+        let original_index = fs::read(&index_path).unwrap();
+        let source_bytes = fs::read(&source_path).unwrap();
+
+        let plan = preview_splash_plan_with_options(
+            root,
+            "#112233",
+            "#445566",
+            false,
+            Some(&source_path),
+        )
+        .unwrap();
+        let image_change = plan
+            .files
+            .iter()
+            .find(|file| file.relative_path == Path::new(WEB_SPLASH_IMAGE))
+            .expect("Web splash image should be part of the preview");
+        assert_eq!(image_change.after, source_bytes);
+        let index_change = plan
+            .files
+            .iter()
+            .find(|file| file.relative_path == Path::new("web/index.html"))
+            .unwrap();
+        assert!(
+            String::from_utf8_lossy(&index_change.after)
+                .contains("src=\"sparrow_splash/splash.png\"")
+        );
+        assert_eq!(fs::read(&index_path).unwrap(), original_index);
+        assert!(!root.join(WEB_SPLASH_IMAGE).exists());
+
+        plan.apply().unwrap();
+        assert_eq!(fs::read(root.join(WEB_SPLASH_IMAGE)).unwrap(), source_bytes);
+        revert_last_splash(root).unwrap();
+
+        assert_eq!(fs::read(index_path).unwrap(), original_index);
+        assert!(!root.join(WEB_SPLASH_IMAGE).exists());
+        assert!(!root.join("web/sparrow_splash").exists());
+    }
+
+    #[test]
+    fn web_splash_clear_removes_managed_image_and_revert_restores_it() {
+        let project = web_project();
+        let root = project.path();
+        let source_project = tempfile::tempdir().unwrap();
+        let source_path = write_launch_source(source_project.path());
+        let source_bytes = fs::read(&source_path).unwrap();
+
+        preview_splash_plan_with_options(
+            root,
+            "#112233",
+            "",
+            false,
+            Some(&source_path),
+        )
+        .unwrap()
+        .apply()
+        .unwrap();
+        let clear =
+            preview_splash_plan_with_options(root, "#112233", "", false, None)
+                .unwrap();
+        let image_removal = clear
+            .files
+            .iter()
+            .find(|file| file.relative_path == Path::new(WEB_SPLASH_IMAGE))
+            .expect("Clearing should remove the managed Web image");
+        assert!(image_removal.delete);
+
+        clear.apply().unwrap();
+        assert!(!root.join(WEB_SPLASH_IMAGE).exists());
+        assert!(
+            !fs::read_to_string(root.join("web/index.html"))
+                .unwrap()
+                .contains("sparrow_splash/splash.png")
+        );
+        revert_last_splash(root).unwrap();
+
+        assert_eq!(fs::read(root.join(WEB_SPLASH_IMAGE)).unwrap(), source_bytes);
+        assert!(
+            fs::read_to_string(root.join("web/index.html"))
+                .unwrap()
+                .contains("sparrow_splash/splash.png")
+        );
+    }
+
+    #[test]
+    fn web_preview_refuses_unmanaged_splash_image_collision() {
+        let project = web_project();
+        let root = project.path();
+        let source_project = tempfile::tempdir().unwrap();
+        let source_path = write_launch_source(source_project.path());
+        let target_path = root.join(WEB_SPLASH_IMAGE);
+        fs::create_dir_all(target_path.parent().unwrap()).unwrap();
+        fs::write(&target_path, b"user-owned image").unwrap();
+
+        let error = preview_splash_plan_with_options(
+            root,
+            "#112233",
+            "",
+            false,
+            Some(&source_path),
+        )
+        .unwrap_err();
+
+        assert!(error.contains("already exists and is not Sparrow-managed"));
+        assert_eq!(fs::read(target_path).unwrap(), b"user-owned image");
+        assert!(!root.join(".sparrow").exists());
     }
 
     #[test]
@@ -1522,13 +2028,14 @@ mod tests {
         let root = project.path();
         fs::remove_dir_all(root.join("android")).unwrap();
         fs::remove_dir_all(root.join("ios")).unwrap();
-        fs::create_dir_all(root.join("web")).unwrap();
+        fs::create_dir_all(root.join("linux")).unwrap();
 
         let error = preview_splash_plan(root, "#112233", "").unwrap_err();
 
-        assert!(error.contains("Android or iOS platform folder is required"));
+        assert!(error.contains("Android, iOS, or Web platform folder is required"));
         assert!(error.contains("iOS absent"));
-        assert!(error.contains("Web present"));
+        assert!(error.contains("Web absent"));
+        assert!(error.contains("Linux present"));
         assert!(error.contains("does not add missing platforms"));
     }
 

@@ -1,4 +1,4 @@
-//! Flutter Android, Windows, Apple and Web launcher generation with reversible project changes.
+//! Flutter Android, Windows, Apple, Web and Linux icon generation with reversible project changes.
 
 use super::project_changes::{
     BackupEntry, GeneratedFileDrift, ProjectFileChange, apply_project_changes,
@@ -49,6 +49,15 @@ const WEB_ICON_DIRECTORY: &str = "web/icons";
 const WEB_MASKABLE_CONTENT_PERCENT: u32 = 56;
 const WINDOWS_ICON_PATH: &str = "windows/runner/resources/app_icon.ico";
 const WINDOWS_ICON_SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
+const LINUX_ICON_SIZES: [u32; 2] = [48, 256];
+const LINUX_ICON_DIRECTORIES: [&str; 6] = [
+    "linux/icons",
+    "linux/icons/hicolor",
+    "linux/icons/hicolor/48x48",
+    "linux/icons/hicolor/48x48/apps",
+    "linux/icons/hicolor/256x256",
+    "linux/icons/hicolor/256x256/apps",
+];
 const IOS_APPICON_SET: &str = "ios/Runner/Assets.xcassets/AppIcon.appiconset";
 const MACOS_APPICON_SET: &str = "macos/Runner/Assets.xcassets/AppIcon.appiconset";
 const IOS_ICON_FILES: [&str; 15] = [
@@ -90,6 +99,7 @@ pub(super) struct LauncherIconPlan {
     drift: Vec<GeneratedFileDrift>,
     android_outputs: bool,
     windows_outputs: bool,
+    linux_application_id: Option<String>,
     ios_catalog: Option<AppleCatalogSnapshot>,
     macos_catalog: Option<AppleCatalogSnapshot>,
     web_background: Option<[u8; 3]>,
@@ -127,6 +137,8 @@ struct BackupMetadata {
     web_outputs: bool,
     #[serde(default)]
     windows_outputs: bool,
+    #[serde(default)]
+    linux_application_id: Option<String>,
 }
 
 #[cfg(test)]
@@ -190,6 +202,7 @@ pub(super) fn preview_launcher_icon_plan(
             "The standard Windows Runner.rc references app_icon.ico; a multi-resolution ICO will be generated without changing Runner.rc.".into(),
         );
     }
+    let linux_application_id = linux_icon_target_available(&root, &mut warnings);
 
     let (ios_catalog, ios_files) =
         apple_icon_outputs(&root, "ios", &source, remove_ios_alpha, &mut warnings)?;
@@ -215,6 +228,9 @@ pub(super) fn preview_launcher_icon_plan(
             after: windows_icon_file(&source)?,
             size: None,
         });
+    }
+    if let Some(application_id) = &linux_application_id {
+        files.extend(linux_icon_files(&root, application_id, &source)?);
     }
     files.extend(ios_files);
     files.extend(macos_files);
@@ -255,7 +271,7 @@ pub(super) fn preview_launcher_icon_plan(
 
     if files.is_empty() {
         return Err(if warnings.is_empty() {
-            "No supported Android, Windows, iOS, macOS or Flutter Web icon target was found in this project.".into()
+            "No supported Android, Windows, iOS, macOS, Flutter Web or standard Linux icon target was found in this project.".into()
         } else {
             format!(
                 "No supported launcher icon targets were found. {}",
@@ -287,6 +303,7 @@ pub(super) fn preview_launcher_icon_plan(
         drift,
         android_outputs,
         windows_outputs: windows_output.is_some(),
+        linux_application_id,
         ios_catalog,
         macos_catalog,
         web_background,
@@ -344,6 +361,9 @@ impl LauncherIconPlan {
         if self.windows_outputs {
             validate_windows_project(&self.root)?;
         }
+        if let Some(application_id) = &self.linux_application_id {
+            validate_linux_project(&self.root, application_id)?;
+        }
         if let Some(snapshot) = &self.ios_catalog {
             validate_apple_catalog_snapshot(&self.root, "ios", snapshot)?;
         }
@@ -388,7 +408,7 @@ impl LauncherIconPlan {
             "icon",
             |files, created_directories| {
                 let metadata = BackupMetadata {
-                    version: 5,
+                    version: 6,
                     backup_id: self.backup_id.clone(),
                     reverted: false,
                     files,
@@ -401,6 +421,7 @@ impl LauncherIconPlan {
                         .iter()
                         .any(|file| file.relative_path.starts_with("web")),
                     windows_outputs: self.windows_outputs,
+                    linux_application_id: self.linux_application_id.clone(),
                 };
                 serde_json::to_value(metadata).map_err(|error| {
                     format!("Could not record the icon backup: {error}")
@@ -447,7 +468,7 @@ pub(super) fn revert_last_launcher_icons(root: &Path) -> Result<(), String> {
     if metadata.version < 4 || metadata.android_outputs {
         validate_android_project(&root)?;
     }
-    if metadata.version == 5 && metadata.windows_outputs {
+    if metadata.version >= 5 && metadata.windows_outputs {
         validate_windows_project(&root)?;
     }
     metadata.reverted = true;
@@ -661,6 +682,153 @@ fn validate_windows_project(root: &Path) -> Result<(), String> {
         }
     })?;
     Ok(())
+}
+
+fn linux_icon_target_available(
+    root: &Path,
+    warnings: &mut Vec<String>,
+) -> Option<String> {
+    let linux_directory = root.join("linux");
+    match fs::symlink_metadata(&linux_directory) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            warnings.push(
+                "Linux icon export skipped because the linux path is not a regular directory."
+                    .into(),
+            );
+            return None;
+        }
+        Err(error) => {
+            warnings.push(format!(
+                "Linux icon export skipped because linux could not be inspected: {error}"
+            ));
+            return None;
+        }
+        Ok(_) => {}
+    }
+
+    let cmake_path = match safe_project_path(root, Path::new("linux/CMakeLists.txt"))
+    {
+        Ok(path) => path,
+        Err(error) => {
+            warnings.push(format!(
+                "Linux icon export skipped because CMakeLists.txt could not be inspected: {error}"
+            ));
+            return None;
+        }
+    };
+    let bytes = match read_regular_file_or_missing(&cmake_path) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => {
+            warnings.push(
+                "Linux icon export skipped because linux/CMakeLists.txt is missing."
+                    .into(),
+            );
+            return None;
+        }
+        Err(error) => {
+            warnings.push(format!(
+                "Linux icon export skipped because CMakeLists.txt could not be read: {error}"
+            ));
+            return None;
+        }
+    };
+    let Ok(cmake) = std::str::from_utf8(&bytes) else {
+        warnings.push(
+            "Linux icon export skipped because linux/CMakeLists.txt is not valid UTF-8.".into(),
+        );
+        return None;
+    };
+    let Some(application_id) = parse_linux_application_id(cmake) else {
+        warnings.push(
+            "Linux icon export skipped because linux/CMakeLists.txt does not declare one safe standard set(APPLICATION_ID \"…\") value.".into(),
+        );
+        return None;
+    };
+
+    warnings.push(format!(
+        "Linux icons are staged for manual Freedesktop installation as {application_id}: install them under share/icons/hicolor and set Icon={application_id} in a .desktop entry; Sparrow does not edit the desktop entry or Linux native runner."
+    ));
+    Some(application_id)
+}
+
+fn parse_linux_application_id(cmake: &str) -> Option<String> {
+    let mut assignments = cmake.lines().filter(|line| {
+        let line = line.trim();
+        let Some(remainder) = line.strip_prefix("set(APPLICATION_ID") else {
+            return false;
+        };
+        remainder.chars().next().is_some_and(char::is_whitespace)
+    });
+    let assignment = assignments.next()?.trim();
+    if assignments.next().is_some() {
+        return None;
+    }
+    let remainder = assignment.strip_prefix("set(APPLICATION_ID")?.trim();
+    let value = remainder.strip_suffix(')')?.trim();
+    let value = value.strip_prefix('"')?.strip_suffix('"')?;
+    is_safe_linux_application_id(value).then(|| value.to_string())
+}
+
+fn is_safe_linux_application_id(application_id: &str) -> bool {
+    !application_id.is_empty()
+        && application_id.len() <= 255
+        && application_id.split('.').all(|part| {
+            !part.is_empty()
+                && part.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
+                })
+        })
+}
+
+fn validate_linux_project(
+    root: &Path,
+    expected_application_id: &str,
+) -> Result<(), String> {
+    let mut warnings = Vec::new();
+    let application_id = linux_icon_target_available(root, &mut warnings).ok_or_else(|| {
+        format!(
+            "The Linux application ID could not be validated after the preview. {}",
+            warnings.join(" ")
+        )
+    })?;
+    if application_id != expected_application_id {
+        return Err(
+            "The Linux APPLICATION_ID changed after the preview. Preview the icon changes again before applying.".into(),
+        );
+    }
+    Ok(())
+}
+
+fn linux_icon_files(
+    root: &Path,
+    application_id: &str,
+    source: &RgbaImage,
+) -> Result<Vec<PlannedFile>, String> {
+    let filename = format!("{application_id}.png");
+    let mut files = Vec::with_capacity(LINUX_ICON_SIZES.len());
+    for size in LINUX_ICON_SIZES {
+        let relative_path = Path::new("linux/icons/hicolor")
+            .join(format!("{size}x{size}"))
+            .join("apps")
+            .join(&filename);
+        let target = safe_project_path(root, &relative_path)?;
+        let before = read_regular_file_or_missing(&target)?;
+        let pixels = render_square(source, size);
+        let mut bytes = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(pixels)
+            .write_to(&mut bytes, ImageFormat::Png)
+            .map_err(|error| {
+                format!("Could not encode the {size}×{size} Linux icon: {error}")
+            })?;
+        files.push(PlannedFile {
+            relative_path,
+            before,
+            after: bytes.into_inner(),
+            size: Some(size),
+        });
+    }
+    Ok(files)
 }
 
 fn windows_icon_file(source: &RgbaImage) -> Result<Vec<u8>, String> {
@@ -1303,7 +1471,7 @@ fn path_to_manifest(path: &Path) -> String {
 }
 
 fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
-    if !matches!(metadata.version, 1 | 2 | 3 | 4 | 5) || metadata.reverted {
+    if !matches!(metadata.version, 1 | 2 | 3 | 4 | 5 | 6) || metadata.reverted {
         return Err("There is no unreverted launcher icon change to restore.".into());
     }
     if metadata.version < 4
@@ -1319,6 +1487,21 @@ fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
     if metadata.version < 5 && metadata.windows_outputs {
         return Err(
             "The launcher icon backup record has an unexpected Windows output flag."
+                .into(),
+        );
+    }
+    if metadata.version < 6 && metadata.linux_application_id.is_some() {
+        return Err(
+            "The launcher icon backup record has an unexpected Linux application ID.".into(),
+        );
+    }
+    if metadata
+        .linux_application_id
+        .as_deref()
+        .is_some_and(|application_id| !is_safe_linux_application_id(application_id))
+    {
+        return Err(
+            "The launcher icon backup record has an invalid Linux application ID."
                 .into(),
         );
     }
@@ -1339,8 +1522,16 @@ fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
             expected.push(PathBuf::from(ADAPTIVE_XML_PATH));
         }
     }
-    if metadata.version == 5 && metadata.windows_outputs {
+    if metadata.version >= 5 && metadata.windows_outputs {
         expected.push(PathBuf::from(WINDOWS_ICON_PATH));
+    }
+    if let Some(application_id) = &metadata.linux_application_id {
+        expected.extend(LINUX_ICON_SIZES.iter().map(|size| {
+            Path::new("linux/icons/hicolor")
+                .join(format!("{size}x{size}"))
+                .join("apps")
+                .join(format!("{application_id}.png"))
+        }));
     }
     if metadata.version == 3 && metadata.web_outputs {
         expected.extend(WEB_OUTPUTS.iter().map(|(path, _, _)| PathBuf::from(path)));
@@ -1389,14 +1580,18 @@ fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
     }
     let allows_adaptive_directory = metadata.version >= 2 && has_android_outputs;
     let allows_web_directory = metadata.version >= 3 && metadata.web_outputs;
-    if metadata.created_directories.len() > 2
+    let allows_linux_directories =
+        metadata.version >= 6 && metadata.linux_application_id.is_some();
+    if metadata.created_directories.len() > 8
         || metadata
             .created_directories
             .iter()
             .enumerate()
             .any(|(index, path)| {
                 ((path != ADAPTIVE_DIRECTORY || !allows_adaptive_directory)
-                    && (path != WEB_ICON_DIRECTORY || !allows_web_directory))
+                    && (path != WEB_ICON_DIRECTORY || !allows_web_directory)
+                    && (!allows_linux_directories
+                        || !LINUX_ICON_DIRECTORIES.contains(&path.as_str())))
                     || metadata.created_directories[..index].contains(path)
             })
         || (metadata.version == 1 && !metadata.created_directories.is_empty())
@@ -1450,6 +1645,18 @@ mod tests {
             fs::create_dir_all(root.join("android/app/src/main/res").join(density))
                 .unwrap();
         }
+        directory
+    }
+
+    fn project_with_linux() -> tempfile::TempDir {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::create_dir_all(root.join("linux")).unwrap();
+        fs::write(
+            root.join("linux/CMakeLists.txt"),
+            "set(BINARY_NAME \"sparrow_probe\")\nset(APPLICATION_ID \"com.example.sparrow_probe\")\n",
+        )
+        .unwrap();
         directory
     }
 
@@ -2120,6 +2327,113 @@ mod tests {
         path
     }
 
+    #[test]
+    fn linux_hicolor_icons_are_previewed_and_reverted_without_runner_edits() {
+        let project = project_with_linux();
+        let source = source_png(project.path(), 600, 400);
+        let cmake_path = project.path().join("linux/CMakeLists.txt");
+        let original_cmake = fs::read(&cmake_path).unwrap();
+        let paths = [
+            "linux/icons/hicolor/48x48/apps/com.example.sparrow_probe.png",
+            "linux/icons/hicolor/256x256/apps/com.example.sparrow_probe.png",
+        ];
+
+        let plan =
+            preview_launcher_icon_plan(project.path(), &source, true).unwrap();
+
+        assert_eq!(plan.files.len(), 2);
+        assert!(plan.details().contains("manual Freedesktop installation"));
+        for (path, size) in paths.into_iter().zip([48, 256]) {
+            assert!(plan.details().contains(path));
+            assert!(!project.path().join(path).exists());
+            let image = image::load_from_memory(
+                &plan
+                    .files
+                    .iter()
+                    .find(|file| file.relative_path == Path::new(path))
+                    .unwrap()
+                    .after,
+            )
+            .unwrap();
+            assert_eq!(image.dimensions(), (size, size));
+        }
+
+        plan.apply().unwrap();
+        assert_eq!(fs::read(&cmake_path).unwrap(), original_cmake);
+        assert!(paths.iter().all(|path| project.path().join(path).is_file()));
+
+        revert_last_launcher_icons(project.path()).unwrap();
+
+        assert_eq!(fs::read(&cmake_path).unwrap(), original_cmake);
+        assert!(paths.iter().all(|path| !project.path().join(path).exists()));
+        assert!(!project.path().join("linux/icons").exists());
+    }
+
+    #[test]
+    fn linux_application_id_changes_invalidate_icon_preview() {
+        let project = project_with_linux();
+        let source = source_png(project.path(), 1024, 1024);
+        let plan =
+            preview_launcher_icon_plan(project.path(), &source, true).unwrap();
+        fs::write(
+            project.path().join("linux/CMakeLists.txt"),
+            "set(APPLICATION_ID \"com.example.changed\")\n",
+        )
+        .unwrap();
+
+        let error = plan.apply().unwrap_err();
+
+        assert!(error.contains("changed after the preview"));
+        assert!(
+            !project
+                .path()
+                .join("linux/icons/hicolor/48x48/apps/com.example.sparrow_probe.png")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn linux_icon_revert_refuses_a_user_edited_export() {
+        let project = project_with_linux();
+        let root = project.path();
+        let source = source_png(root, 1024, 1024);
+        preview_launcher_icon_plan(root, &source, true)
+            .unwrap()
+            .apply()
+            .unwrap();
+        let edited = root
+            .join("linux/icons/hicolor/48x48/apps/com.example.sparrow_probe.png");
+        fs::write(&edited, b"user-edited icon").unwrap();
+
+        let error = revert_last_launcher_icons(root).unwrap_err();
+
+        assert!(error.contains("changed after icon generation"));
+        assert_eq!(fs::read(&edited).unwrap(), b"user-edited icon");
+        assert!(
+            root.join(
+                "linux/icons/hicolor/256x256/apps/com.example.sparrow_probe.png"
+            )
+            .is_file()
+        );
+    }
+
+    #[test]
+    fn unsafe_linux_application_ids_are_skipped() {
+        let project = project_with_linux();
+        fs::write(
+            project.path().join("linux/CMakeLists.txt"),
+            "set(APPLICATION_ID \"com.example/escape\")\n",
+        )
+        .unwrap();
+        let source = source_png(project.path(), 1024, 1024);
+
+        let error =
+            preview_launcher_icon_plan(project.path(), &source, true).unwrap_err();
+
+        assert!(error.contains("Linux icon export skipped"));
+        assert!(!project.path().join("linux/icons").exists());
+    }
+
     fn output_path(root: &Path, density: &str) -> PathBuf {
         root.join("android/app/src/main/res")
             .join(density)
@@ -2603,6 +2917,7 @@ mod tests {
                 macos_outputs: false,
                 web_outputs,
                 windows_outputs: false,
+                linux_application_id: None,
             };
 
             assert!(

@@ -1,5 +1,6 @@
-//! Preview, apply, and revert for Flutter Android, Apple and Web launcher icons.
+//! Preview, apply, and revert for supported Flutter launcher icons.
 
+use crate::widgets::tooltip::TooltipExt;
 use crate::{
     config::color::SparrowColor,
     panel::resource_manager::launcher_icons::{
@@ -237,9 +238,15 @@ impl AndroidIconForm {
             label(|| "Cross-platform launcher icons")
                 .style(|style| style.font_bold()),
             label(|| {
-                "Generates Android/Web icons, standard Windows multi-resolution ICOs, and standard iOS/macOS AppIcon catalogs. iOS alpha removal is enabled by default. Custom targets are skipped; Linux output, platform selection, iOS 18 variants, layer editing, monochrome icons, and mask preview are not supported yet."
+                "Linux icon output is export-only; hicolor installation and .desktop wiring are manual."
             })
-            .style(|style| style.text_ellipsis()),
+            .style(|style| style.text_ellipsis())
+            .tooltip(|| {
+                label(|| {
+                    "Generates Android/Web icons, Windows ICOs, Apple AppIcon catalogs, and Linux hicolor (48/256 px) exports. Linux installation and desktop-entry integration are manual; custom targets are skipped. iOS alpha removal is on by default; platform selection, iOS 18 variants, layer editing, monochrome icons, and mask preview are unsupported."
+                })
+                .style(|style| style.max_width(700.0))
+            }),
             remove_ios_alpha,
             stack((
                 label(move || {
