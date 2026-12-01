@@ -27,7 +27,7 @@
 - **Root cause:** No provider infrastructure existed; current implementation remains local Ollama only.
 - **Fix:** Partial; selected-path prompt preview, local model discovery/generation, redaction, limits, editable suggestions, request cancellation, per-repository opt-out, and bounded recent-subject style matching are implemented. Cloud providers remain unavailable.
 - **Regression test:** AI tests cover local mocks, path scope, exclusions, truncation, redaction, endpoint validation, subject cleanup, request cancellation, repository preference persistence, and recent-style bounds/redaction/opt-in behavior. Cloud provider workflows still need implementation.
-- **Status:** Open / partial; OpenRouter PKCE, GitHub Models, BYO endpoints/consent, and streaming remain unimplemented.
+- **Status:** Open / partial; OpenRouter PKCE, BYO endpoints/consent, and streaming remain unimplemented. GitHub Models was retired by GitHub on July 30, 2026 and is intentionally not implemented.
 
 ## QA-ENV-001 · Private socket binding denied
 
