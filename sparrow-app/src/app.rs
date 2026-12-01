@@ -370,7 +370,7 @@ impl AppData {
             }),
             Some(sparrow_window_config().title("Sparrow").show_titlebar(false)
                 .undecorated(true).with_transparent(true).resizable(false)
-                .apply_default_theme(false).size((290.0, 200.0))),
+                .apply_default_theme(false).size((640.0, 440.0))),
         )
     }
 
