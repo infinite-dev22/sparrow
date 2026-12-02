@@ -38,11 +38,38 @@ pub struct WindowInfo {
     pub tabs: TabsInfo,
 }
 
+fn make_window_info(
+    size: Size,
+    pos: Point,
+    maximised: bool,
+    tabs: TabsInfo,
+) -> WindowInfo {
+    WindowInfo {
+        size,
+        pos,
+        maximised,
+        tabs,
+    }
+}
+
+fn initial_layout_size(size: Size) -> Size {
+    if size.width.is_finite()
+        && size.height.is_finite()
+        && size.width > 0.0
+        && size.height > 0.0
+    {
+        size
+    } else {
+        Size::new(900.0, 640.0)
+    }
+}
+
 #[derive(Clone)]
 pub struct WindowCommonData {
     pub window_command: Listener<WindowCommand>,
     pub window_scale: RwSignal<f64>,
     pub size: RwSignal<Size>,
+    pub geometry_revision: RwSignal<u64>,
     pub num_window_tabs: Memo<usize>,
     pub window_maximized: RwSignal<bool>,
     pub window_tab_header_height: RwSignal<f64>,
@@ -94,6 +121,7 @@ impl WindowData {
         app_command: Listener<AppCommand>,
     ) -> Self {
         let cx = Scope::new();
+        let initial_size = initial_layout_size(info.size);
         let config = SparrowConfig::load(
             &SparrowWorkspace::default(),
             &[],
@@ -108,8 +136,9 @@ impl WindowData {
 
         let window_command = Listener::new_empty(cx);
         let ime_allowed = cx.create_rw_signal(false);
-        let window_maximized = cx.create_rw_signal(false);
-        let size = cx.create_rw_signal(Size::ZERO);
+        let window_maximized = cx.create_rw_signal(info.maximised);
+        let size = cx.create_rw_signal(initial_size);
+        let geometry_revision = cx.create_rw_signal(0);
         let window_tab_header_height = cx.create_rw_signal(0.0);
         let cursor_blink_timer = cx.create_rw_signal(TimerToken::INVALID);
         let hide_cursor = cx.create_rw_signal(false);
@@ -118,6 +147,7 @@ impl WindowData {
             window_command,
             window_scale,
             size,
+            geometry_revision,
             num_window_tabs,
             window_maximized,
             window_tab_header_height,
@@ -387,15 +417,15 @@ impl WindowData {
             .iter()
             .map(|(_, t)| (*t.workspace).clone())
             .collect();
-        WindowInfo {
-            size: self.common.size.get_untracked(),
-            pos: self.position.get_untracked(),
-            maximised: false,
-            tabs: TabsInfo {
+        make_window_info(
+            self.common.size.get_untracked(),
+            self.position.get_untracked(),
+            self.common.window_maximized.get_untracked(),
+            TabsInfo {
                 active_tab: self.active.get_untracked(),
                 workspaces,
             },
-        }
+        )
     }
 
     pub fn active_window_tab(&self) -> Option<Rc<WindowTabData>> {
@@ -422,5 +452,42 @@ impl WindowData {
             tabs.insert(to_index, tab);
         });
         self.active.set(to_index);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initial_layout_size_uses_saved_window_dimensions() {
+        let saved = Size::new(1440.0, 900.0);
+
+        assert_eq!(initial_layout_size(saved), saved);
+    }
+
+    #[test]
+    fn initial_layout_size_falls_back_for_empty_dimensions() {
+        assert_eq!(initial_layout_size(Size::ZERO), Size::new(900.0, 640.0));
+    }
+
+    #[test]
+    fn serialized_window_info_remembers_geometry_and_maximized_state() {
+        let expected = make_window_info(
+            Size::new(1440.0, 900.0),
+            Point::new(24.0, 36.0),
+            true,
+            TabsInfo {
+                active_tab: 0,
+                workspaces: Vec::new(),
+            },
+        );
+
+        let encoded = serde_json::to_string(&expected).unwrap();
+        let restored: WindowInfo = serde_json::from_str(&encoded).unwrap();
+
+        assert_eq!(restored.size, expected.size);
+        assert_eq!(restored.pos, expected.pos);
+        assert!(restored.maximised);
     }
 }

@@ -380,6 +380,7 @@ impl AppData {
         info: WindowInfo,
         files: Vec<PathObject>,
     ) -> impl View + use<> {
+        let restore_maximized = info.maximised;
         let app_view_id = create_rw_signal(floem::ViewId::new());
         let window_data = WindowData::new(
             window_id,
@@ -420,6 +421,19 @@ impl AppData {
         self.windows.update(|windows| {
             windows.insert(window_id, window_data.clone());
         });
+        let geometry_revision = window_data.common.geometry_revision;
+        let save_geometry_revision = geometry_revision;
+        let save_geometry_command = window_data.app_command.clone();
+        floem::action::debounce_action(
+            geometry_revision,
+            std::time::Duration::from_millis(500),
+            move || {
+                if save_geometry_revision.get_untracked() > 0 {
+                    save_geometry_command.send(AppCommand::SaveApp);
+                }
+            },
+        );
+        let maximize_on_focus = create_rw_signal(restore_maximized);
         let window_size = window_data.common.size;
         let position = window_data.position;
         let window_scale = window_data.window_scale;
@@ -643,15 +657,25 @@ impl AppData {
             .on_event_stop(EventListener::WindowResized, move |event| {
                 if let Event::WindowResized(size) = event {
                     window_size.set(*size);
+                    geometry_revision.update(|revision| {
+                        *revision = revision.wrapping_add(1);
+                    });
                     crate::ui_test_guard::size(size.width, size.height);
                 }
             })
             .on_event_stop(EventListener::WindowMoved, move |event| {
                 if let Event::WindowMoved(point) = event {
                     position.set(*point);
+                    geometry_revision.update(|revision| {
+                        *revision = revision.wrapping_add(1);
+                    });
                 }
             })
             .on_event_stop(EventListener::WindowGotFocus, move |_| {
+                if maximize_on_focus.get_untracked() {
+                    maximize_on_focus.set(false);
+                    floem::action::set_window_maximized(true);
+                }
                 crate::ui_test_guard::focus(true);
                 app_command.send(AppCommand::WindowGotFocus(window_id));
             })
@@ -857,6 +881,7 @@ fn window(window_data: WindowData) -> impl View {
     let window_focus = create_rw_signal(false);
     let ime_enabled = window_data.ime_enabled;
     let window_maximized = window_data.common.window_maximized;
+    let geometry_revision = window_data.common.geometry_revision;
 
     tab(active, items, key, move |(_, window_tab_data)| {
         window_tab(window_tab_data, window_tabs)
@@ -885,6 +910,9 @@ fn window(window_data: WindowData) -> impl View {
         .on_event_cont(EventListener::WindowMaximizeChanged, move |event| {
             if let Event::WindowMaximizeChanged(maximized) = event {
                 window_maximized.set(*maximized);
+                geometry_revision.update(|revision| {
+                    *revision = revision.wrapping_add(1);
+                });
             }
         })
         .window_menu(move || {
