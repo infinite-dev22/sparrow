@@ -562,6 +562,7 @@ pub fn source_control_panel(
                         CheckboxState::from_selection(total, selected)
                     })
                 })
+                    .config(config)
                     .colors(move || crate::widgets::m3_from_config(config))
                     .on_change(move |selected| {
                         untracked.with_untracked(|untracked| {
@@ -737,6 +738,7 @@ pub fn source_control_panel(
         .style(|s| s.flex_grow(1.0_f32).min_height(40.0).width_full()),
         M3Checkbox::new(move || amend.get())
             .label(|| "Amend last commit")
+            .config(config)
             .colors(move || crate::widgets::m3_from_config(config))
             .on_change(move |checked| amend_source.set_amend(checked))
             .into_view()

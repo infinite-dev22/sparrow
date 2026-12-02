@@ -66,6 +66,7 @@ pub(super) fn file_diffs_view(
                     diffs.get(&selection_path).is_some_and(|(_, checked)| *checked)
                 })
             })
+            .config(config)
             .colors(move || crate::widgets::m3_from_config(config))
             .on_change(move |selected| {
                 file_diffs.update(|diffs| {

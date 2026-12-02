@@ -205,6 +205,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         stack((
             crate::widgets::M3Checkbox::new(move || show.get())
                 .label(|| "Preview")
+                .config(config)
                 .colors(move || crate::widgets::m3_from_config(config))
                 .on_change(move |checked| show.set(checked))
                 .into_view(),

@@ -551,6 +551,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         checkbox_keyboard.control(
             crate::widgets::M3Checkbox::new(move || value.get())
                 .label(move || text)
+                .config(config)
                 .colors(move || crate::widgets::m3_from_config(config))
                 .on_change(move |checked| value.set(checked))
                 .into_view()

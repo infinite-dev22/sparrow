@@ -209,6 +209,7 @@ pub(super) fn settings_item_view(
                 container(
                     stack((
                         crate::widgets::M3Checkbox::new(move || checked.get())
+                            .config(config)
                             .colors(move || crate::widgets::m3_from_config(config))
                             .on_change(move |value| checked.set(value))
                             .into_view(),

@@ -79,6 +79,7 @@ pub(in crate::panel) fn breakpoints_view(
                         )
                         .on_event_stop(EventListener::PointerDown, |_| {}),
                         crate::widgets::M3Checkbox::new(move || breakpoint.active)
+                            .config(config)
                             .colors(move || crate::widgets::m3_from_config(config))
                             .on_change(move |active| {
                                 breakpoints.update(|breakpoints| {

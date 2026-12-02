@@ -208,6 +208,7 @@ fn scaffold_view(window: Rc<WindowTabData>) -> impl View {
         focus.control(
             crate::widgets::M3Checkbox::new(move || auto_register.get())
                 .label(|| "Automatically register router and providers")
+                .config(config)
                 .colors(move || crate::widgets::m3_from_config(config))
                 .on_change(move |checked| {
                     auto_register.set(checked);

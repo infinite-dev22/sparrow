@@ -123,6 +123,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             input,
             crate::widgets::M3Checkbox::new(move || comments.get())
                 .label(|| "Search in comments and strings")
+                .config(config)
                 .colors(move || crate::widgets::m3_from_config(config))
                 .on_change(move |checked| {
                     comments.set(checked);

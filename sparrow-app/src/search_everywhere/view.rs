@@ -232,6 +232,7 @@ pub(crate) fn view(window: Rc<WindowTabData>) -> impl View {
         .control(
             M3Checkbox::new(move || places.get() == Places::All)
                 .label(|| "Include non-project items")
+                .config(config)
                 .colors(move || m3_from_config(config))
                 .on_change(move |on| {
                     places.set(if on { Places::All } else { Places::Project })

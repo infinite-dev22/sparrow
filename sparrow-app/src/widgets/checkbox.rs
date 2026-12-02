@@ -3,6 +3,7 @@
 //! ```ignore
 //! M3Checkbox::new(move || selected.get())
 //!     .label(|| "Match case")
+//!     .config(config)
 //!     .colors(move || m3_from_config(config))
 //!     .on_change(move |checked| selected.set(checked))
 //!
@@ -11,19 +12,22 @@
 //!     .on_change(move |all| select_all(all))
 //! ```
 //!
-use std::{fmt::Display, rc::Rc, time::Duration};
+use std::{fmt::Display, rc::Rc, sync::Arc, time::Duration};
 
+use crate::{
+    config::{icon::SparrowIcons, SparrowConfig},
+    widgets::M3Colors,
+};
 use floem::{
-    AnyView, IntoView,
     peniko::Color,
+    reactive::{ReadSignal, SignalGet},
     style::{CursorStyle, Style, Transition},
     views::{
-        Checkbox, CheckboxClass, Decorators, container, empty, h_stack, label, stack,
+        container, empty, h_stack, label, stack, svg, Checkbox, CheckboxClass,
+        Decorators,
     },
+    AnyView, IntoView,
 };
-
-use crate::widgets::M3Colors;
-
 // ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
@@ -52,15 +56,29 @@ impl CheckboxState {
 // Spec constants (dp)
 // ---------------------------------------------------------------------------
 
-const BOX: f32 = 18.0;
-const STROKE: f32 = 2.0;
-const RADIUS: f32 = 2.0;
+const BOX: f32 = 16.0;
+const STROKE: f32 = 1.2;
+const RADIUS: f32 = 4.0;
 const STATE_LAYER: f32 = 40.0;
 const LABEL_GAP: f32 = 4.0;
 const LABEL_SIZE: f32 = 14.0;
 const HOVER: f32 = 0.08;
 const PRESSED: f32 = 0.10;
 const DISABLED: f32 = 0.38;
+const CHECK_SVG: &str = include_str!("../../../icons/lucide/check.svg");
+const MINUS_SVG: &str = include_str!("../../../icons/codicons/remove.svg");
+
+fn icon_svg(
+    config: Option<ReadSignal<Arc<SparrowConfig>>>,
+    icon: &'static str,
+    fallback: &'static str,
+) -> impl Fn() -> String + 'static {
+    move || {
+        config
+            .map(|config| config.get().ui_svg(icon))
+            .unwrap_or_else(|| fallback.to_owned())
+    }
+}
 
 fn anim() -> Transition {
     Transition::ease_in_out(Duration::from_millis(100))
@@ -160,6 +178,7 @@ fn box_class_style(s: Style, l: Look, disabled: bool) -> Style {
 pub struct M3Checkbox {
     state: Rc<dyn Fn() -> CheckboxState>,
     colors: Rc<dyn Fn() -> M3Colors>,
+    config: Option<ReadSignal<Arc<SparrowConfig>>>,
     label: Option<AnyView>,
     error: Option<Rc<dyn Fn() -> bool>>,
     disabled: Option<Rc<dyn Fn() -> bool>>,
@@ -189,6 +208,7 @@ impl M3Checkbox {
         Self {
             state: Rc::new(state),
             colors: Rc::new(move || fallback),
+            config: None,
             label: None,
             error: None,
             disabled: None,
@@ -198,6 +218,12 @@ impl M3Checkbox {
 
     pub fn colors(mut self, colors: impl Fn() -> M3Colors + 'static) -> Self {
         self.colors = Rc::new(colors);
+        self
+    }
+
+    /// Resolves checkbox marks using the active icon theme.
+    pub fn config(mut self, config: ReadSignal<Arc<SparrowConfig>>) -> Self {
+        self.config = Some(config);
         self
     }
 
@@ -236,6 +262,7 @@ impl M3Checkbox {
         let M3Checkbox {
             state,
             colors,
+            config,
             label,
             error,
             disabled,
@@ -259,38 +286,54 @@ impl M3Checkbox {
         // state layer and label arrive through the row handler below. Both
         // report the same value.
 
-        let mut core = Checkbox::new({
-            let state = state.clone();
-            move || state() == CheckboxState::Checked
-        });
+        let mut core = Checkbox::new_custom(
+            {
+                let state = state.clone();
+                move || state() == CheckboxState::Checked
+            },
+            "",
+        );
         if let Some(f) = on_change.clone() {
             core = core.on_update(move |v| f(v));
         }
 
-        // Indeterminate dash drawn over the box (floem's svg only draws a tick).
-        let dash = container(empty().style({
-            let resolve = resolve.clone();
-            move |s| {
-                s.width(10.0)
-                    .height(2.0)
-                    .border_radius(1.0)
-                    .background(resolve().mark)
-            }
-        }))
-        .style({
-            let state = state.clone();
-            move |s| {
-                s.absolute()
-                    .size(BOX, BOX)
-                    .items_center()
-                    .justify_center()
-                    .pointer_events_none()
-                    .apply_if(state() != CheckboxState::Mixed, |s| s.hide())
-            }
-        });
+        let check_mark = svg(icon_svg(config, SparrowIcons::CHECK, CHECK_SVG))
+            .style({
+                let resolve = resolve.clone();
+                move |s| s.size(BOX, BOX).color(resolve().mark)
+            })
+            .style({
+                let state = state.clone();
+                move |s| {
+                    s.absolute()
+                        .size(BOX, BOX)
+                        .items_center()
+                        .justify_center()
+                        .pointer_events_none()
+                        .apply_if(state() != CheckboxState::Checked, |s| s.hide())
+                }
+            });
 
-        let box_stack =
-            stack((core, dash)).style(|s| s.size(BOX, BOX).flex_shrink(0.0_f32));
+        // Indeterminate minus drawn over the box (floem's svg only draws a tick).
+        let dash = svg(icon_svg(config, SparrowIcons::REMOVE, MINUS_SVG))
+            .style({
+                let resolve = resolve.clone();
+                move |s| s.size(BOX, BOX).color(resolve().mark)
+            })
+            .style({
+                let state = state.clone();
+                move |s| {
+                    s.absolute()
+                        .size(BOX, BOX)
+                        .items_center()
+                        .justify_center()
+                        .pointer_events_none()
+                        .apply_if(state() != CheckboxState::Mixed, |s| s.hide())
+                }
+            });
+
+        let box_stack = stack((core, check_mark, dash))
+            .style(|s| s.size(BOX, BOX).flex_shrink(0.0_f32));
 
         // --- 40dp state layer ----------------------------------------------
 
@@ -378,5 +421,15 @@ mod tests {
         ] {
             assert_eq!(CheckboxState::from_selection(total, selected), state);
         }
+    }
+
+    #[test]
+    fn checkbox_mark_sources_are_svg_markup() {
+        let check_svg =
+            super::icon_svg(None, super::SparrowIcons::CHECK, super::CHECK_SVG)();
+        let minus_svg =
+            super::icon_svg(None, super::SparrowIcons::REMOVE, super::MINUS_SVG)();
+        assert!(check_svg.trim_start().starts_with("<svg"));
+        assert!(minus_svg.trim_start().starts_with("<svg"));
     }
 }

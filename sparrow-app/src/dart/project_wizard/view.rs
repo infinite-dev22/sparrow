@@ -45,6 +45,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                 radio_group(template, TEMPLATES.map(str::to_owned), config),
                 M3Checkbox::new(move || empty.get())
                     .label(|| "Empty skeleton (apps); otherwise counter template")
+                    .config(config)
                     .colors(move || m3_from_config(config))
                     .on_change(move |checked| empty.set(checked))
                     .into_view(),
@@ -57,6 +58,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                                 platforms.with(|items| items.iter().any(|p| p == platform))
                             })
                             .label(move || platform)
+                            .config(config)
                             .colors(move || m3_from_config(config))
                             .on_change(move |checked| {
                                 platforms.update(|items| {

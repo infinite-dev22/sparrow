@@ -186,6 +186,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         focus.control(
             M3Checkbox::new(move || mask_enabled.get())
                 .label(|| "File mask")
+                .config(config)
                 .colors(move || m3_from_config(config))
                 .on_change(move |checked| mask_enabled.set(checked))
                 .into_view(),

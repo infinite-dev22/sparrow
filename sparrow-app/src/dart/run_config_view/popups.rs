@@ -463,6 +463,7 @@ pub(super) fn env_dialog(d: Rc<Dialog>, popups: Popups, cx: Scope) -> impl View 
         user_table,
         M3Checkbox::new(move || include_system.get())
             .label(|| "Include system environment variables")
+            .config(config)
             .colors(move || m3_from_config(config))
             .on_change(move |v| include_system.set(v))
             .into_view(),

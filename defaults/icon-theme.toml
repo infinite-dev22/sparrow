@@ -72,6 +72,7 @@ name = "sparrow Modern"
 "file_picker_up"  = "arrow-up.svg"               # Lucide: arrow-up
 "image_loading"   = "refresh-cw.svg"             # Lucide: refresh-cw
 "image_error"     = "circle-alert.svg"           # Lucide: circle-alert
+"check" = "check.svg"
 
 # ── Source control ───────────────────────────────────────────────────────
 "scm.icon"           = "git.svg"                 # Lucide: git

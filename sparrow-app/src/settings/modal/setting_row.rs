@@ -70,6 +70,7 @@ pub(super) fn setting_row(
                         checkbox_name.clone()
                     }
                 })
+                .config(config)
                 .colors(move || crate::widgets::m3_from_config(config))
                 .on_change(move |checked| value.set(checked.to_string()))
                 .into_view())
