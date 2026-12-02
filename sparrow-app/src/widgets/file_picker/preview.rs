@@ -23,7 +23,7 @@ use super::{Browser, Config, tree};
 use crate::widgets::image_preview::{decode_raster, fitted_image};
 use crate::{
     config::color::SparrowColor,
-    widgets::{ButtonKind, button, sparrow_scroll},
+    widgets::{ButtonKind, sparrow_scroll},
 };
 
 #[derive(Clone)]
@@ -454,7 +454,10 @@ pub(super) fn view(browser: Browser, config: Config) -> impl View {
         }),
         folder_view,
         stack((
-            button(|| "Previous", ButtonKind::Outlined, config)
+            crate::widgets::M3Button::new(|| "Previous")
+                .kind(ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| {
                     let jump = if media(&preview_path.get_untracked())
                         == Some(Media::Video)
@@ -474,7 +477,10 @@ pub(super) fn view(browser: Browser, config: Config) -> impl View {
                     format!("Page {}", step.get() + 1)
                 }
             }),
-            button(|| "Next", ButtonKind::Outlined, config)
+            crate::widgets::M3Button::new(|| "Next")
+                .kind(ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| {
                     let jump = if media(&preview_path.get_untracked())
                         == Some(Media::Video)

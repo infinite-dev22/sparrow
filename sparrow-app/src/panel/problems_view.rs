@@ -359,7 +359,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
             |tab| *tab,
             move |item| {
                 let title = title.clone();
-                strip.button(
+                strip.tab(
                     stack((
                         label(move || match item {
                             Tab::File => {
@@ -848,11 +848,10 @@ fn empty_state(
                 colors::readable(tone, config.color(SparrowColor::PANEL_BACKGROUND)),
             )
         }),
-        crate::widgets::button(
-            || "Inspect Code…",
-            crate::widgets::ButtonKind::Primary,
-            config,
-        )
+        crate::widgets::M3Button::new(|| "Inspect Code…")
+            .kind(crate::widgets::ButtonKind::Primary)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
         .on_click_stop(move |_| inspection.start(&start))
         .style(move |s| {
             s.apply_if(
@@ -860,11 +859,10 @@ fn empty_state(
                 |s| s.hide(),
             )
         }),
-        crate::widgets::button(
-            || "Reset filters",
-            crate::widgets::ButtonKind::Outlined,
-            config,
-        )
+        crate::widgets::M3Button::new(|| "Reset filters")
+            .kind(crate::widgets::ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
         .on_click_stop(move |_| {
             options.show.set([true; 4]);
             excluded.set(Vec::new());

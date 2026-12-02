@@ -5,7 +5,7 @@ use crate::panel::resource_manager::{
     AssetDeletePlan, AssetImportUndo, preview_asset_delete,
 };
 use crate::{
-    widgets::{ButtonKind, compact_button, sparrow_scroll, toggle_row},
+    widgets::{ButtonKind, sparrow_scroll, toggle_row},
     window_tab::WindowTabData,
 };
 use floem::{
@@ -262,22 +262,17 @@ impl DeleteForm {
                 .style(move |s| s.width_full().max_height(240.0)),
             label(move || error.get()),
             crate::widgets::action_group((
-                compact_button(
-                    move || match pub_get_state.get() {
+                crate::widgets::M3Button::new(move || match pub_get_state.get() {
                         PubGetState::Offer | PubGetState::Failed => "Not now",
                         PubGetState::Complete => "Close",
                         _ => "Cancel",
-                    },
-                    ButtonKind::Outlined,
-                    config,
-                )
+                    }).kind(ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
                 .disabled(move || {
                     deleting.get() || previewing.get()
                         || pub_get_state.get() == PubGetState::Running
                 })
                 .on_click_stop(move |_| close_from_cancel()),
-                compact_button(
-                    move || match pub_get_state.get() {
+                crate::widgets::M3Button::new(move || match pub_get_state.get() {
                         PubGetState::Offer => "Run flutter pub get",
                         PubGetState::Running => "Resolving dependencies…",
                         PubGetState::Complete => "Close",
@@ -289,10 +284,7 @@ impl DeleteForm {
                                 "Preparing preview…"
                             }
                         }
-                    },
-                    ButtonKind::Primary,
-                    config,
-                )
+                    }).kind(ButtonKind::Primary).colors(move || crate::widgets::m3_from_config(config)).into_view()
                 .disabled(move || {
                     deleting.get()
                         || previewing.get()

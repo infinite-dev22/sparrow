@@ -8,7 +8,7 @@ use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
     db::SparrowDb,
     widgets::{
-        ButtonKind, button, clickable_icon,
+        ButtonKind, clickable_icon,
         popup_menu::{Menu, MenuItem, show_context_menu},
         sparrow_scroll,
     },
@@ -97,7 +97,10 @@ pub(super) fn view(tab: Rc<WindowTabData>) -> impl View {
         floem::views::stack_from_iter(actions.iter().map(|(title, command)| {
             let title = *title;
             let command = *command;
-            button(move || title, ButtonKind::Outlined, config)
+            crate::widgets::M3Button::new(move || title)
+                .kind(ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| command.run(workbench, window, config))
                 .style(|s| s.height(30).padding_horiz(10))
         }))
@@ -314,7 +317,10 @@ pub(super) fn view(tab: Rc<WindowTabData>) -> impl View {
                     },
                 ),
                 initial_actions,
-                button(|| "Clone Repository", ButtonKind::Plain, config)
+                crate::widgets::M3Button::new(|| "Clone Repository")
+                    .kind(ButtonKind::Plain)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .into_view()
                     .on_click_stop(move |_| workbench.send(Command::CloneRepository))
                     .style(|s| s.height(28).padding_horiz(12)),
             ))

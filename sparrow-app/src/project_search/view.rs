@@ -14,7 +14,7 @@ use crate::{
     editor_tab::EditorTabChild,
     panel::kind::PanelKind,
     widgets::{
-        ButtonKind, Divider, button, empty_state,
+        ButtonKind, Divider, empty_state,
         floating_search::{floating_search, search_field},
         labeled_checkbox,
         modal_focus::{ModalChoice, ModalFocus, restore_workbench_on_close},
@@ -200,11 +200,12 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             .style(|s| s.width(92)),
         focus
             .menu_if(
-                crate::widgets::button_with_content(
+                crate::widgets::M3Button::with_content(
                     crate::widgets::tree_chevron(config, || true, || true),
-                    ButtonKind::Plain,
-                    config,
-                ),
+                )
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view(),
                 move || mask_enabled.get_untracked(),
                 move || {
                     [
@@ -247,7 +248,10 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                     .flex_basis(0)
             }),
         focus.control(
-            button(|| "Browse…", ButtonKind::Plain, config).on_click_stop(
+            crate::widgets::M3Button::new(|| "Browse…")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view().on_click_stop(
                 move |_| {
                     let mut options =
                         crate::widgets::file_picker::FileDialogOptions::new()
@@ -276,17 +280,13 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     });
     let module_menu = focus
         .menu(
-            button(
-                move || {
+            crate::widgets::M3Button::new(move || {
                     if module.with(|p| p.as_os_str().is_empty()) {
                         "Root module".into()
                     } else {
                         module.with(|p| p.display().to_string())
                     }
-                },
-                ButtonKind::Outlined,
-                config,
-            ),
+                }).kind(ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view(),
             move || {
                 let mut choices = vec![ModalChoice::new("Root module", move || {
                     module.set(PathBuf::new())
@@ -307,17 +307,13 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         .style(move |s| s.apply_if(scope.get() != FileScope::Module, |s| s.hide()));
     let scope_menu = focus
         .menu(
-            button(
-                move || {
+            crate::widgets::M3Button::new(move || {
                     if open_only.get() {
                         "Open Files"
                     } else {
                         "Project Files"
                     }
-                },
-                ButtonKind::Outlined,
-                config,
-            ),
+                }).kind(ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view(),
             move || {
                 [("Project Files", false), ("Open Files", true)]
                     .into_iter()
@@ -406,13 +402,19 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     let transfer = window.clone();
     let replace_buttons = stack((
         focus.control_if(
-            button(|| "Replace All", ButtonKind::Outlined, config)
+            crate::widgets::M3Button::new(|| "Replace All")
+                .kind(ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| apply_all.apply(all_window.clone(), None))
                 .disabled(move || !enabled() || results.with(|r| r.truncated)),
             move || enabled() && !results.with(|r| r.truncated),
         ),
         focus.control_if(
-            button(|| "Replace", ButtonKind::Primary, config)
+            crate::widgets::M3Button::new(|| "Replace")
+                .kind(ButtonKind::Primary)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| {
                     apply_one
                         .apply(one_window.clone(), Some(selected.get_untracked()))
@@ -426,7 +428,10 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         label(move || state.message.get())
             .style(|s| s.flex_grow(1.0_f32).min_width(0).text_ellipsis()),
         focus.control_if(
-            button(|| "Open in Find Window", ButtonKind::Outlined, config)
+            crate::widgets::M3Button::new(|| "Open in Find Window")
+                .kind(ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| {
                     if enabled() {
                         let hits = results.with_untracked(|r| r.hits.clone());
@@ -447,7 +452,10 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             enabled,
         ),
         replace_buttons,
-        focus.control(button(|| "Close", ButtonKind::Plain, config).on_click_stop(
+        focus.control(crate::widgets::M3Button::new(|| "Close")
+            .kind(ButtonKind::Plain)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view().on_click_stop(
             move |_| {
                 if !busy.get_untracked() {
                     active.set(false);

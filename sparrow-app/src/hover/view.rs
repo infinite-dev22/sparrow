@@ -30,17 +30,13 @@ pub(crate) fn hover(window_tab_data: Rc<WindowTabData>) -> impl View {
             floem::views::stack((
                 floem::views::label(move || hover_data.diagnostics.get().join("\n"))
                     .style(|s| s.max_width(600.0)),
-                crate::widgets::button(
-                    move || {
+                crate::widgets::M3Button::new(move || {
                         hover_data
                             .suggestion
                             .get()
                             .map(|title| format!("Quick fixes · {title}"))
                             .unwrap_or_else(|| "Quick fixes (Alt+Enter)".into())
-                    },
-                    crate::widgets::ButtonKind::Outlined,
-                    config,
-                )
+                    }).kind(crate::widgets::ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
                 .on_click_stop(move |_| {
                     if let Some(editor) =
                         actions_window.main_split.active_editor.get_untracked()

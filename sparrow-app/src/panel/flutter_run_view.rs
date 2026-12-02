@@ -44,7 +44,7 @@ pub fn flutter_run_panel(
             |(id, process)| (*id, process.config.name.clone(), process.stopped),
             move |(id, process)| {
                 let close = tab_terminal.clone();
-                strip.button(
+                strip.tab(
                     stack((
                         label(move || process.config.name.clone())
                             .style(|s| s.max_width(220.0).text_ellipsis()),

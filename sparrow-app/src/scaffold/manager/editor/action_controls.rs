@@ -11,7 +11,7 @@ use floem::{
     },
 };
 use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc};
-use crate::widgets::{ButtonKind, action_group, compact_button, sparrow_scroll};
+use crate::widgets::{ButtonKind, action_group, sparrow_scroll};
 use super::{Draft, analyzer};
 
 pub(super) fn action_controls(
@@ -35,12 +35,18 @@ pub(super) fn action_controls(
     let row_focus=focus.clone();
     stack((
         action_group((
-            focus.control(compact_button(|| "Dart Actions…  Alt+Enter", ButtonKind::Plain, config).on_click_stop(move |_| {
+            focus.control(crate::widgets::M3Button::new(|| "Dart Actions…  Alt+Enter")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view().on_click_stop(move |_| {
                 plan.set(None);
                 if let Some(ed)=request_handle.borrow().as_ref() { request_session.request_actions(ed,selected); }
                 else {message.set("Open a Dart template first.".into());}
             })),
-            focus.control_if(compact_button(|| "Apply Action", ButtonKind::Primary, config).disabled(move ||preview.get().is_none()).on_click_stop(move |_| {
+            focus.control_if(crate::widgets::M3Button::new(|| "Apply Action")
+                .kind(ButtonKind::Primary)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view().disabled(move ||preview.get().is_none()).on_click_stop(move |_| {
                 match apply_session.apply_action(draft,&apply_documents.borrow(),plan,false) {
                     Ok(())=>{
                         error.set(String::new());
@@ -58,7 +64,10 @@ pub(super) fn action_controls(
                     Err(e)=>error.set(e),
                 }
             }),move ||preview.get_untracked().is_some()),
-            focus.control_if(compact_button(|| "Undo Action", ButtonKind::Outlined, config).disabled(move ||undo.get().is_none()).on_click_stop(move |_| {
+            focus.control_if(crate::widgets::M3Button::new(|| "Undo Action")
+                .kind(ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view().disabled(move ||undo.get().is_none()).on_click_stop(move |_| {
                 match undo_session.apply_action(draft,&documents.borrow(),plan,true) {
                     Ok(())=>{
                         error.set(String::new());
@@ -76,7 +85,10 @@ pub(super) fn action_controls(
                     Err(e)=>error.set(e),
                 }
             }),move ||undo.get_untracked().is_some()),
-            focus.control(compact_button(|| "Cancel Action", ButtonKind::Plain, config).on_click_stop(move |_|cancel.clear())),
+            focus.control(crate::widgets::M3Button::new(|| "Cancel Action")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view().on_click_stop(move |_|cancel.clear())),
         )),
         label(move ||message.get()).style(|s|s.font_size(12.0)),
         sparrow_scroll(dyn_stack(move ||list.get().into_iter().enumerate().collect::<Vec<_>>(),

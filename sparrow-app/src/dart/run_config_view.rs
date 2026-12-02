@@ -560,18 +560,14 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     };
     let button_keyboard = keyboard.clone();
     let button_draft = d.clone();
-    let button = move |text: &'static str| {
+    let run_action = move |text: &'static str| {
         let draft = button_draft.clone();
         button_keyboard.control_if(
-            crate::widgets::button(
-                move || text,
-                if text == "OK" {
+            crate::widgets::M3Button::new(move || text).kind(if text == "OK" {
                     crate::widgets::ButtonKind::Primary
                 } else {
                     crate::widgets::ButtonKind::Outlined
-                },
-                config,
-            )
+                }).colors(move || crate::widgets::m3_from_config(config)).into_view()
                 .style(|s| s.min_width(72.0).height(24.0).padding_horiz(14.0)),
             move || match text {
                 "Apply" => draft.dirty(),
@@ -583,7 +579,10 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         )
     };
     let launch_options = keyboard.menu_if(
-        crate::widgets::button(|| "▾", crate::widgets::ButtonKind::Outlined, config)
+        crate::widgets::M3Button::new(|| "▾")
+            .kind(crate::widgets::ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .style(|s| s.size(24.0, 24.0))
             .disabled(move || !has_selected.get() || templates_mode.get()),
         move || has_selected.get_untracked() && !templates_mode.get_untracked(),
@@ -714,7 +713,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             label(move ||error.get()).style(move |s|s.color(config.get().color(SparrowColor::SPARROW_ERROR)).selectable(true)),
         )).style(|s|s.flex_col().padding(16.0).width_full())).style(move |s|s.flex_grow(1.0_f32).flex_basis(0.0).min_width(0.0).height_full().apply_if(!has_selected.get(),|s|s.hide()))))
             .style(|s|s.width_full().flex_grow(1.0_f32).flex_basis(0.0).min_height(0.0)),
-        stack((empty().style(|s|s.flex_grow(1.0_f32)),stack((button("▷ Run").disabled(move || !has_selected.get() || templates_mode.get()).on_click_stop(move |_|run.launch(RunDebugMode::Run, false)),launch_options)).style(|s|s.gap(0.0)),button("OK").on_click_stop(move |_|{if ok.apply(){visible.set(false);}}),button("Cancel").on_click_stop(move |_|visible.set(false)),button("Apply").on_click_stop(move |_|{apply.apply();}).disabled(move ||!dirty.dirty())))
+        stack((empty().style(|s|s.flex_grow(1.0_f32)),stack((run_action("▷ Run").disabled(move || !has_selected.get() || templates_mode.get()).on_click_stop(move |_|run.launch(RunDebugMode::Run, false)),launch_options)).style(|s|s.gap(0.0)),run_action("OK").on_click_stop(move |_|{if ok.apply(){visible.set(false);}}),run_action("Cancel").on_click_stop(move |_|visible.set(false)),run_action("Apply").on_click_stop(move |_|{apply.apply();}).disabled(move ||!dirty.dirty())))
             .style(move |s|s.height(46.0).width_full().padding_horiz(16.0).gap(12.0).items_center().flex_shrink(0.0_f32).border_top(1.0).border_color(config.get().color(SparrowColor::SPARROW_BORDER))),
     )).style(|s|s.flex_col().size_full())).style(move |s|s.font_family(config.get().ui.font_family.clone()).font_size(13.0).width(916.0).height(732.0).max_width_pct(96.0).max_height_pct(92.0).flex_col().color(config.get().color(SparrowColor::EDITOR_FOREGROUND)).background(config.get().color(SparrowColor::PANEL_BACKGROUND)).border_radius(8.0)), env_overlay, add_overlay))
         .on_event_stop(EventListener::PointerDown,|_|{})

@@ -194,11 +194,10 @@ impl SplashForm {
             );
         })
         .disabled(move || busy.get());
-        let clear_splash_image = crate::widgets::compact_button(
-            || "Clear splash image",
-            crate::widgets::ButtonKind::Outlined,
-            config,
-        )
+        let clear_splash_image = crate::widgets::M3Button::new(|| "Clear splash image")
+            .kind(crate::widgets::ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
         .disabled(move || busy.get() || ios_image.with(|path| path.is_none()))
         .on_click_stop(move |_| {
             ios_image.set(None);
@@ -209,8 +208,7 @@ impl SplashForm {
                     .into(),
             );
         });
-        let preview = crate::widgets::compact_button(
-            move || {
+        let preview = crate::widgets::M3Button::new(move || {
                 if busy.get() {
                     "Working…"
                 } else if plan.with(|plan| plan.is_some()) {
@@ -218,10 +216,7 @@ impl SplashForm {
                 } else {
                     "Preview changes"
                 }
-            },
-            crate::widgets::ButtonKind::Primary,
-            config,
-        )
+            }).kind(crate::widgets::ButtonKind::Primary).colors(move || crate::widgets::m3_from_config(config)).into_view()
         .disabled(move || busy.get() || !project_is_open)
         .on_click_stop(move |_| {
             if busy.get_untracked() {
@@ -311,11 +306,10 @@ impl SplashForm {
         });
 
         let revert_root = root.clone();
-        let revert = crate::widgets::compact_button(
-            || "Revert last splash change",
-            crate::widgets::ButtonKind::Outlined,
-            config,
-        )
+        let revert = crate::widgets::M3Button::new(|| "Revert last splash change")
+            .kind(crate::widgets::ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
         .disabled(move || busy.get() || !can_revert.get())
         .on_click_stop(move |_| {
             let Some(root) = revert_root.clone() else {
@@ -363,11 +357,10 @@ impl SplashForm {
             std::thread::spawn(move || send(revert_last_splash(&root)));
         });
 
-        let copy_background = crate::widgets::compact_button(
-            || "Copy Dart color line",
-            crate::widgets::ButtonKind::Outlined,
-            config,
-        )
+        let copy_background = crate::widgets::M3Button::new(|| "Copy Dart color line")
+            .kind(crate::widgets::ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
         .disabled(move || dart_background_snippet(&light_background.get()).is_none())
         .on_click_stop(move |_| {
             if let Some(snippet) =
@@ -381,11 +374,10 @@ impl SplashForm {
             }
         });
 
-        let copy_androidx = crate::widgets::compact_button(
-            || "Copy AndroidX example",
-            crate::widgets::ButtonKind::Outlined,
-            config,
-        )
+        let copy_androidx = crate::widgets::M3Button::new(|| "Copy AndroidX example")
+            .kind(crate::widgets::ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
         .on_click_stop(move |_| {
             SystemClipboard::new().put_string(ANDROIDX_KEEP_ON_SCREEN_SNIPPET);
             message.set(
@@ -480,11 +472,10 @@ impl SplashForm {
             }),
             label(move || message.get()).style(|style| style.text_ellipsis()),
             crate::widgets::action_group((
-                crate::widgets::compact_button(
-                    || "Close",
-                    crate::widgets::ButtonKind::Outlined,
-                    config,
-                )
+                crate::widgets::M3Button::new(|| "Close")
+                    .kind(crate::widgets::ButtonKind::Outlined)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .into_view()
                 .disabled(move || busy.get())
                 .on_click_stop(move |_| open.set(false)),
                 preview,

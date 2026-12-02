@@ -79,11 +79,10 @@ pub(super) fn keyboard_picker_view(
                     .background(config.color(SparrowColor::EDITOR_BACKGROUND))
             }),
             stack((
-                crate::widgets::button(
-                    || "Save",
-                    crate::widgets::ButtonKind::Primary,
-                    config,
-                )
+                crate::widgets::M3Button::new(|| "Save")
+                    .kind(crate::widgets::ButtonKind::Primary)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .into_view()
                 .style(|s| s.width(100.0).padding_vert(8.0))
                 .on_click_stop(move |_| {
                     let keymap = picker.keymap.get_untracked();
@@ -100,11 +99,10 @@ pub(super) fn keyboard_picker_view(
                         );
                     }
                 }),
-                crate::widgets::button(
-                    || "Cancel",
-                    crate::widgets::ButtonKind::Outlined,
-                    config,
-                )
+                crate::widgets::M3Button::new(|| "Cancel")
+                    .kind(crate::widgets::ButtonKind::Outlined)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .into_view()
                 .style(|s| s.width(100.0).padding_vert(8.0))
                 .on_click_stop(move |_| {
                     picker.keymap.set(None);

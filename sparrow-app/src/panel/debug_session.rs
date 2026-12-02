@@ -81,7 +81,7 @@ pub(super) fn panel(
                     )
                     .style(|s| s.size(18.0, 18.0).padding(2.0).margin_left(6.0)),
                 ));
-                strip.button(
+                strip.tab(
                     content,
                     move || active.get() == Some(id),
                     move || {
@@ -387,13 +387,13 @@ pub(super) fn panel(
     let toolbar = crate::widgets::tab_strip(|strip| {
         stack((
             controls,
-            strip.button(
+            strip.tab(
                 label(|| "Threads & Variables"),
                 move || !console_selected.get(),
                 move || console_selected.set(false),
                 config,
             ),
-            strip.button(
+            strip.tab(
                 label(|| "Console"),
                 move || console_selected.get(),
                 move || console_selected.set(true),

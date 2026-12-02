@@ -70,7 +70,7 @@ pub(super) fn panel(state: State) -> impl View {
                         config,
                     ),
                 ));
-                strip.button(
+                strip.tab(
                     content,
                     move || active.get() == id,
                     move || active.set(id),

@@ -10,7 +10,7 @@ use super::{Config, card, charts::plot, heading, secondary};
 use crate::{
     config::color::SparrowColor,
     dart::performance::PerformanceData,
-    widgets::{ButtonKind, button},
+    widgets::ButtonKind,
 };
 
 const FRAME_BUDGET: f64 = 1000.0 / 60.0;
@@ -44,9 +44,15 @@ pub(super) fn frames(data: PerformanceData, config: Config) -> impl View {
     stack((
         stack((
             heading("Frame timing", config).style(|s| s.flex_grow(1.0_f32)),
-            button(move || if data.paused.get() { "Resume" } else { "Pause" }, ButtonKind::Outlined, config)
+            crate::widgets::M3Button::new(move || if data.paused.get() { "Resume" } else { "Pause" })
+                .kind(ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| data.paused.update(|paused| *paused = !*paused)),
-            button(|| "Clear", ButtonKind::Plain, config)
+            crate::widgets::M3Button::new(|| "Clear")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| data.frames.update(|frames| frames.clear())),
         )).style(|s| s.items_center().gap(4.0).flex_wrap(floem::style::FlexWrap::Wrap)),
         secondary(|| "Reference budget  ·  16.7 ms at 60 Hz", config),

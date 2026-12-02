@@ -35,7 +35,7 @@ use crate::{
     config::color::SparrowColor,
     popup_menu::{Menu, MenuItem, PopupMenuExt},
     widgets::{
-        ButtonKind, Divider, TextField, button, dialog_surface, m3_from_config,
+        ButtonKind, Divider, TextField, dialog_surface, m3_from_config,
         sparrow_scroll,
     },
     window_tab::WindowTabData,
@@ -510,27 +510,29 @@ pub(super) fn view(window: Rc<WindowTabData>) -> impl View {
         stack((
             label(|| "IDE Logs")
                 .style(|s| s.font_bold().font_size(17.0).flex_grow(1.0_f32)),
-            button(|| "Open Log Folder", ButtonKind::Plain, config).on_click_stop(
+            crate::widgets::M3Button::new(|| "Open Log Folder")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view().on_click_stop(
                 move |_| {
                     workbench.send(
                         crate::command::SparrowWorkbenchCommand::OpenLogsDirectory,
                     )
                 },
             ),
-            button(|| "Close", ButtonKind::Plain, config)
+            crate::widgets::M3Button::new(|| "Close")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| visible.set(false)),
         ))
         .style(|s| s.items_center().width_full().gap(8.0)),
         stack((
-            button(
-                move || {
+            crate::widgets::M3Button::new(move || {
                     snapshot
                         .with(|data| data.file.clone())
                         .unwrap_or_else(|| "Log files".into())
-                },
-                ButtonKind::Outlined,
-                config,
-            )
+                }).kind(ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
             .ide_popout_menu(move || {
                 snapshot.with(|data| {
                     data.files.iter().fold(
@@ -556,14 +558,10 @@ pub(super) fn view(window: Rc<WindowTabData>) -> impl View {
                     )
                 })
             }),
-            button(
-                move || match minimum_level.get() {
+            crate::widgets::M3Button::new(move || match minimum_level.get() {
                     Level::Other => "All levels".to_owned(),
                     level => format!("{} and above", level.label()),
-                },
-                ButtonKind::Outlined,
-                config,
-            )
+                }).kind(ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
             .ide_popout_menu(move || {
                 Level::ALL.into_iter().fold(
                     Menu::new("Minimum level"),
@@ -580,19 +578,18 @@ pub(super) fn view(window: Rc<WindowTabData>) -> impl View {
                 )
             }),
             search,
-            button(
-                move || {
+            crate::widgets::M3Button::new(move || {
                     if live.get() {
                         "Pause live"
                     } else {
                         "Start live"
                     }
-                },
-                ButtonKind::Outlined,
-                config,
-            )
+                }).kind(ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
             .on_click_stop(move |_| live.update(|active| *active = !*active)),
-            button(|| "Refresh", ButtonKind::Outlined, config)
+            crate::widgets::M3Button::new(|| "Refresh")
+                .kind(ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| refresh.update(|count| *count += 1)),
         ))
         .style(|s| {

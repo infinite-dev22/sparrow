@@ -29,7 +29,7 @@ use floem::{
 use crate::{
     config::{SparrowConfig, color::SparrowColor},
     widgets::{
-        ButtonKind, Divider, DividerVariant, TextField, button, m3_from_config,
+        ButtonKind, Divider, DividerVariant, TextField, m3_from_config,
     },
 };
 
@@ -615,10 +615,16 @@ fn dialog(
     });
     let folder_field = stack((
         folder_input,
-        button(|| "Create", ButtonKind::Primary, config)
+        crate::widgets::M3Button::new(|| "Create")
+            .kind(ButtonKind::Primary)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .on_click_stop(move |_| create.create_folder())
             .style(|s| s.padding_horiz(12).height(27)),
-        button(|| "Dismiss", ButtonKind::Plain, config)
+        crate::widgets::M3Button::new(|| "Dismiss")
+            .kind(ButtonKind::Plain)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .on_click_stop(move |_| new_folder.set(false)),
     ))
     .style(move |s| {
@@ -709,8 +715,7 @@ fn dialog(
                     .min_width(0)
                     .color(config.get().color(SparrowColor::PANEL_FOREGROUND_DIM))
             }),
-            button(
-                move || {
+            crate::widgets::M3Button::new(move || {
                     if overwrite.get().is_some() {
                         "Replace"
                     } else if save {
@@ -718,10 +723,7 @@ fn dialog(
                     } else {
                         "Open"
                     }
-                },
-                ButtonKind::Primary,
-                config,
-            )
+                }).kind(ButtonKind::Primary).colors(move || crate::widgets::m3_from_config(config)).into_view()
             .on_click_stop(move |_| submit.submit(&options, &confirm))
             .style(move |s| {
                 s.padding_horiz(16).height(30).color(
@@ -730,7 +732,10 @@ fn dialog(
                         .color(SparrowColor::SPARROW_BUTTON_PRIMARY_FOREGROUND),
                 )
             }),
-            button(|| "Cancel", ButtonKind::Outlined, config)
+            crate::widgets::M3Button::new(|| "Cancel")
+                .kind(ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| cancel(None))
                 .style(|s| s.padding_horiz(13).height(30)),
         ))

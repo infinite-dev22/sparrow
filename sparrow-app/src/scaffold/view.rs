@@ -238,33 +238,39 @@ fn scaffold_view(window: Rc<WindowTabData>) -> impl View {
         label(move || error.get()).style(|s| s.width_full()),
         crate::widgets::action_group((
             focus.control(
-                crate::widgets::compact_button(move || {
+                crate::widgets::M3Button::new(move || {
                     if export_mode.get() {
                         "Preview Export"
                     } else {
                         "Preview Changes"
                     }
-                }, crate::widgets::ButtonKind::Outlined, config)
+                }).kind(crate::widgets::ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
                 .on_click_stop(move |_| preview.preview(&w))
                 .disabled(move || busy.get()),
             ),
             focus.control(
-                crate::widgets::compact_button(move || {
+                crate::widgets::M3Button::new(move || {
                     if undoing.get() {
                         "Undo Scaffold"
                     } else {
                         "Apply Changes"
                     }
-                }, crate::widgets::ButtonKind::Primary, config)
+                }).kind(crate::widgets::ButtonKind::Primary).colors(move || crate::widgets::m3_from_config(config)).into_view()
                 .on_click_stop(move |_| apply.apply(&aw))
                 .disabled(move || plan.get().is_none() || busy.get()),
             ),
             focus.control(
-                crate::widgets::compact_button(|| "Undo Last Scaffold…", crate::widgets::ButtonKind::Outlined, config)
+                crate::widgets::M3Button::new(|| "Undo Last Scaffold…")
+                    .kind(crate::widgets::ButtonKind::Outlined)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .into_view()
                     .on_click_stop(move |_| undo.open_undo())
                     .disabled(move || history.get().is_empty()),
             ),
-            focus.control(crate::widgets::compact_button(|| "Pub Get", crate::widgets::ButtonKind::Outlined, config).on_click_stop(move |_| {
+            focus.control(crate::widgets::M3Button::new(|| "Pub Get")
+                .kind(crate::widgets::ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view().on_click_stop(move |_| {
                 let Some(root) = pub_window.workspace.path.as_deref() else {
                     return;
                 };
@@ -291,7 +297,10 @@ fn scaffold_view(window: Rc<WindowTabData>) -> impl View {
                 }
             })).style(move |s| s.apply_if(export_mode.get(), |s| s.hide())),
             focus.control(
-                crate::widgets::compact_button(|| "Close", crate::widgets::ButtonKind::Outlined, config).on_click_stop(move |_| active.set(false)),
+                crate::widgets::M3Button::new(|| "Close")
+                    .kind(crate::widgets::ButtonKind::Outlined)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .into_view().on_click_stop(move |_| active.set(false)),
             ),
         )),
         focus.control(

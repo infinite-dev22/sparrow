@@ -13,7 +13,7 @@ use floem::{
 
 use crate::{
     config::SparrowConfig,
-    widgets::{ButtonKind, button, sparrow_scroll, tooltip_label},
+    widgets::{ButtonKind, sparrow_scroll, tooltip_label},
 };
 
 use super::{
@@ -188,7 +188,10 @@ fn launcher(session: Session, config: Config) -> impl View {
     let screen = session.screen;
     stack((
         label(|| "Home").style(|s| s.font_size(22).font_bold()),
-        button(|| "Resume preview", ButtonKind::Outlined, config)
+        crate::widgets::M3Button::new(|| "Resume preview")
+            .kind(ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .on_click_stop(move |_| {
                 if let Some(app) = active.get_untracked() {
                     open.open(app);
@@ -198,10 +201,16 @@ fn launcher(session: Session, config: Config) -> impl View {
                 s.padding(7.0)
                     .apply_if(active.get().is_none(), |s| s.hide())
             }),
-        button(|| "Files", ButtonKind::Outlined, config)
+        crate::widgets::M3Button::new(|| "Files")
+            .kind(ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .on_click_stop(move |_| screen.set(Screen::Files))
             .style(|s| s.padding(7.0)),
-        button(|| "Recent apps", ButtonKind::Plain, config)
+        crate::widgets::M3Button::new(|| "Recent apps")
+            .kind(ButtonKind::Plain)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .on_click_stop(move |_| screen.set(Screen::Recents))
             .style(|s| s.padding(7.0)),
     ))
@@ -220,7 +229,10 @@ fn recents(session: Session, config: Config) -> impl View {
     stack((
         stack((
             label(|| "Recent apps").style(|s| s.font_bold().flex_grow(1.0_f32)),
-            button(|| "Clear all", ButtonKind::Plain, config)
+            crate::widgets::M3Button::new(|| "Clear all")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| session.clear_recents())
                 .disabled(move || recent.get().is_empty()),
         ))
@@ -238,13 +250,14 @@ fn recents(session: Session, config: Config) -> impl View {
                     } else {
                         app.url.clone()
                     };
-                    crate::widgets::button_with_content(
+                    crate::widgets::M3Button::with_content(
                         label(move || title.clone()).style(|s| {
                             s.text_ellipsis().width_full().selectable(false)
                         }),
-                        ButtonKind::Outlined,
-                        config,
                     )
+                    .kind(ButtonKind::Outlined)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .into_view()
                     .on_click_stop(move |_| open.open(app.clone()))
                     .style(|s| s.width_full().padding(6.0).min_width(0))
                 },
@@ -364,11 +377,20 @@ fn navigation(session: Session, config: Config) -> impl View {
         });
     stack((
         stack((
-            button(|| "Back", ButtonKind::Plain, config)
+            crate::widgets::M3Button::new(|| "Back")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| back.back()),
-            button(|| "Home", ButtonKind::Plain, config)
+            crate::widgets::M3Button::new(|| "Home")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| screen.set(Screen::Home)),
-            button(|| "Recents", ButtonKind::Plain, config)
+            crate::widgets::M3Button::new(|| "Recents")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| screen.set(Screen::Recents)),
         ))
         .style(move |s| {

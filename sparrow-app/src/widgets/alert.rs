@@ -82,11 +82,10 @@ pub fn alert_box(alert_data: AlertBoxData) -> impl View {
                         button_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                     },
                     move |button| {
-                        crate::widgets::button(
-                            move || button.text.clone(),
-                            crate::widgets::ButtonKind::Outlined,
-                            config,
-                        )
+                        crate::widgets::M3Button::new(move || button.text.clone())
+                            .kind(crate::widgets::ButtonKind::Outlined)
+                            .colors(move || crate::widgets::m3_from_config(config))
+                            .into_view()
                         .on_click_stop(move |_| (button.action)())
                         .style(move |s| {
                             s.margin_top(10.0)
@@ -98,11 +97,10 @@ pub fn alert_box(alert_data: AlertBoxData) -> impl View {
                     },
                 )
                 .style(|s| s.flex_col().width_pct(100.0).margin_top(10.0)),
-                crate::widgets::button(
-                    || "Cancel",
-                    crate::widgets::ButtonKind::Outlined,
-                    config,
-                )
+                crate::widgets::M3Button::new(|| "Cancel")
+                    .kind(crate::widgets::ButtonKind::Outlined)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .into_view()
                 .on_click_stop(move |_| active.set(false))
                 .style(move |s| {
                     s.margin_top(20.0)

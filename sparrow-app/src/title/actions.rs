@@ -220,7 +220,7 @@ pub(super) fn run_actions(
             }
         });
 
-    // Hot Reload button (amber flash bolt)
+    // Hot Reload action (amber flash bolt)
     let hot_reload_button = {
         let hr = hot_reload.clone();
         tooltip_label(
@@ -258,7 +258,7 @@ pub(super) fn run_actions(
         )
     };
 
-    // Hot Restart button (blue cyclical restart)
+    // Hot Restart action (blue cyclical restart)
     let hot_restart_button = {
         let hr = hot_reload.clone();
         tooltip_label(
@@ -296,7 +296,7 @@ pub(super) fn run_actions(
         )
     };
 
-    // Stop button (crimson red stop square)
+    // Stop action (crimson red stop square)
     let stop_button = {
         tooltip_label(
             config,

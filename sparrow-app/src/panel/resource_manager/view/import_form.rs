@@ -476,22 +476,17 @@ impl ImportForm {
                           .style(move |s| s.width_full().max_height(180.0).apply_if(preview.get().is_empty(), |s| s.hide())),
                       label(move || error.get()),
                       crate::widgets::action_group((
-                          crate::widgets::compact_button(
-                              move || match pub_get_state.get() {
+                          crate::widgets::M3Button::new(move || match pub_get_state.get() {
                                   PubGetState::Offer | PubGetState::Failed => "Not now",
                                   PubGetState::Complete => "Close",
                                   _ => "Cancel",
-                              },
-                              crate::widgets::ButtonKind::Outlined,
-                              config,
-                          )
+                              }).kind(crate::widgets::ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
                               .disabled(move || importing.get() || pub_get_state.get() == PubGetState::Running)
                               .on_click_stop(move |_| {
                                   pub_get_state.set(PubGetState::Hidden);
                                   import_open.set(false);
                               }),
-                          crate::widgets::compact_button(
-                              move || match pub_get_state.get() {
+                          crate::widgets::M3Button::new(move || match pub_get_state.get() {
                                   PubGetState::Offer => "Run flutter pub get",
                                   PubGetState::Running => "Resolving dependencies…",
                                   PubGetState::Complete => "Close",
@@ -517,10 +512,7 @@ impl ImportForm {
                                           "Preview changes"
                                       }
                                   }
-                              },
-                              crate::widgets::ButtonKind::Primary,
-                              config,
-                          )
+                              }).kind(crate::widgets::ButtonKind::Primary).colors(move || crate::widgets::m3_from_config(config)).into_view()
                               .disabled(move || importing.get() || pub_get_state.get() == PubGetState::Running)
                               .on_click_stop(move |_| {
                                   match pub_get_state.get_untracked() {

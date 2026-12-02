@@ -3,7 +3,7 @@
 use super::record;
 use crate::panel::{kind::PanelKind, reference_tools::output};
 use crate::widgets::{
-    ButtonKind, TextField, button, dropdown_with_label, m3_from_config,
+    ButtonKind, TextField, dropdown_with_label, m3_from_config,
     sparrow_scroll,
 };
 use crate::{
@@ -577,7 +577,10 @@ pub fn pull_requests(window: Rc<WindowTabData>) -> impl View {
             })
             .collect::<Vec<_>>()
     });
-    let new_pull_button = button(|| "New PR", ButtonKind::Outlined, config)
+    let new_pull_button = crate::widgets::M3Button::new(|| "New PR")
+        .kind(ButtonKind::Outlined)
+        .colors(move || crate::widgets::m3_from_config(config))
+        .into_view()
         .on_click_stop(move |_| {
             create_status.set(String::new());
             create_open.set(true);
@@ -586,7 +589,10 @@ pub fn pull_requests(window: Rc<WindowTabData>) -> impl View {
             s.apply_if(data.with(|pulls| pulls.repository.is_empty()), |s| s.hide())
         });
 
-    let create_request_button = button(|| "Create Pull Request", ButtonKind::Primary, config)
+    let create_request_button = crate::widgets::M3Button::new(|| "Create Pull Request")
+        .kind(ButtonKind::Primary)
+        .colors(move || crate::widgets::m3_from_config(config))
+        .into_view()
         .on_click_stop(move |_| {
             if creating.get_untracked() {
                 return;
@@ -655,14 +661,20 @@ pub fn pull_requests(window: Rc<WindowTabData>) -> impl View {
             .placeholder("Description"),
         stack((
             create_request_button,
-            button(|| "Manage accounts", ButtonKind::Outlined, config)
+            crate::widgets::M3Button::new(|| "Manage accounts")
+                .kind(ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| {
                     create_settings_window
                         .settings_search_query
                         .set("accounts".into());
                     create_settings_window.settings_modal_visible.set(true);
                 }),
-            button(|| "Cancel", ButtonKind::Outlined, config)
+            crate::widgets::M3Button::new(|| "Cancel")
+                .kind(ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| create_open.set(false)),
         ))
         .style(|s| s.gap(8.0)),
@@ -683,7 +695,10 @@ pub fn pull_requests(window: Rc<WindowTabData>) -> impl View {
 
     let details_panel = stack((
         stack((
-            button(|| "Back to list", ButtonKind::Outlined, config)
+            crate::widgets::M3Button::new(|| "Back to list")
+                .kind(ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| selected_pull.set(None)),
             label(move || {
                 selected_pull.with(|pull| {
@@ -850,11 +865,10 @@ pub fn pull_requests(window: Rc<WindowTabData>) -> impl View {
                     s.hide()
                 })
         }),
-        button(
-            || "Add or replace account in Settings",
-            ButtonKind::Outlined,
-            config,
-        )
+        crate::widgets::M3Button::new(|| "Add or replace account in Settings")
+            .kind(ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
         .on_click_stop(move |_| {
             settings_window.settings_search_query.set("accounts".into());
             settings_window.settings_modal_visible.set(true);
@@ -909,7 +923,10 @@ pub fn pull_requests(window: Rc<WindowTabData>) -> impl View {
                     let detail_loading_signal = detail_loading;
                     let detail_generation_signal = detail_generation;
                     let pull_data = data;
-                    let detail_button = button(|| "Details", ButtonKind::Outlined, config)
+                    let detail_button = crate::widgets::M3Button::new(|| "Details")
+                        .kind(ButtonKind::Outlined)
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .into_view()
                         .on_click_stop(move |_| {
                             let pull = details_pull.clone();
                             let (host, repository) = pull_data.with_untracked(|pulls| {
@@ -937,7 +954,10 @@ pub fn pull_requests(window: Rc<WindowTabData>) -> impl View {
                                 send(load_pull_details(&host, &repository, &pull));
                             });
                         });
-                    let open_button = button(|| "Open", ButtonKind::Plain, config)
+                    let open_button = crate::widgets::M3Button::new(|| "Open")
+                        .kind(ButtonKind::Plain)
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .into_view()
                         .on_click_stop(move |_| {
                             if safe_pull_url(&url, &allowed_host)
                                 && let Err(error) = open::that(&url)

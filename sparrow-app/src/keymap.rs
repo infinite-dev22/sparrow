@@ -284,11 +284,12 @@ fn keymap_contents(common: Rc<CommonData>, focus: Option<ModalFocus>) -> impl Vi
                 }),
             ))
             .style(|s| s.size_full().items_center());
-            let row = crate::widgets::button_with_content(
+            let row = crate::widgets::M3Button::with_content(
                 contents,
-                crate::widgets::ButtonKind::Plain,
-                config,
             )
+            .kind(crate::widgets::ButtonKind::Plain)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .on_click_stop(move |_| {
                 let keymap = local_keymap.clone().unwrap_or_else(|| KeyMap {
                     command: local_cmd.kind.str().to_string(),

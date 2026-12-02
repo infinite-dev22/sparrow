@@ -59,23 +59,28 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         plan.set(None);
     });
     let refactor_button = focus.control(
-        crate::widgets::button(
-            move || if deleting.get() { "Delete" } else { "Refactor" },
-            crate::widgets::ButtonKind::Primary,
-            config,
-        )
+        crate::widgets::M3Button::new(move || if deleting.get() { "Delete" } else { "Refactor" })
+            .kind(crate::widgets::ButtonKind::Primary)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
         .on_click_stop(move |_| apply.run(w1.clone(), false))
         .disabled(move || busy.get())
         .style(|s| s.padding_horiz(12.0).height(26.0).border_radius(3.0).border(0.0)),
     );
     let preview_button = focus.control(
-        crate::widgets::button(|| "Preview", crate::widgets::ButtonKind::Plain, config)
+        crate::widgets::M3Button::new(|| "Preview")
+            .kind(crate::widgets::ButtonKind::Plain)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .on_click_stop(move |_| preview.run(w2.clone(), true))
             .disabled(move || busy.get())
             .style(|s| s.padding_horiz(8.0).height(26.0)),
     );
     let cancel_button = focus.control(
-        crate::widgets::button(|| "Cancel", crate::widgets::ButtonKind::Plain, config)
+        crate::widgets::M3Button::new(|| "Cancel")
+            .kind(crate::widgets::ButtonKind::Plain)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .on_click_stop(move |_| cancel.close(&w3))
             .disabled(move || busy.get())
             .style(|s| s.padding_horiz(8.0).height(26.0)),

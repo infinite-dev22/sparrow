@@ -6,7 +6,7 @@ use crate::{
     editor::location::{EditorLocation, EditorPosition},
     listener::Listener,
     widgets::{
-        ButtonKind, compact_button,
+        ButtonKind,
         image_preview::{decode_raster, next_zoom, zoomable_image},
     },
 };
@@ -131,14 +131,23 @@ fn open_viewer(
                 let zoom_out = zoom;
                 let zoom_in = zoom;
                 stack((
-                    compact_button(|| "−", ButtonKind::Outlined, config)
+                    crate::widgets::M3Button::new(|| "−")
+                        .kind(ButtonKind::Outlined)
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .into_view()
                         .on_click_stop(move |_| {
                             zoom_out
                                 .update(|value| *value = next_zoom(*value, false));
                         }),
-                    compact_button(|| "Fit", ButtonKind::Outlined, config)
+                    crate::widgets::M3Button::new(|| "Fit")
+                        .kind(ButtonKind::Outlined)
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .into_view()
                         .on_click_stop(move |_| zoom.set(1.0)),
-                    compact_button(|| "+", ButtonKind::Outlined, config)
+                    crate::widgets::M3Button::new(|| "+")
+                        .kind(ButtonKind::Outlined)
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .into_view()
                         .on_click_stop(move |_| {
                             zoom_in.update(|value| *value = next_zoom(*value, true));
                         }),
@@ -155,7 +164,10 @@ fn open_viewer(
                         s.text_ellipsis().min_width(0).flex_grow(1.0_f32)
                     }),
                     zoom_controls,
-                    compact_button(|| "Close", ButtonKind::Outlined, config)
+                    crate::widgets::M3Button::new(|| "Close")
+                        .kind(ButtonKind::Outlined)
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .into_view()
                         .on_click_stop(move |_| floem::close_window(window)),
                 ))
                 .style(|s| s.width_full().items_center().gap(12).padding(12)),

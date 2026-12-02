@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use floem::{
     IntoView, View, ViewId,
@@ -8,7 +8,7 @@ use floem::{
         ReadSignal, RwSignal, SignalGet, SignalTrack, SignalUpdate, create_effect,
         create_rw_signal,
     },
-    views::{Decorators, Scroll, button},
+    views::{Decorators, Scroll},
 };
 
 use crate::config::{SparrowConfig, color::SparrowColor};
@@ -20,8 +20,13 @@ pub fn tab_button(
     select: impl FnMut() + 'static,
     config: ReadSignal<Arc<SparrowConfig>>,
 ) -> impl View {
-    super::button::native_button_keyboard(button(content).action(select)).style(
-        move |s| {
+    let select = Rc::new(RefCell::new(select));
+    super::M3Button::with_content(content)
+        .text()
+        .colors(move || super::m3_from_config(config))
+        .on_click(move || (select.borrow_mut())())
+        .into_view()
+        .style(move |s| {
             let config = config.get();
             let selected = selected();
             super::selectable_row_style(
@@ -43,8 +48,7 @@ pub fn tab_button(
             .focus_visible(|s| {
                 s.border_color(config.color(SparrowColor::EDITOR_CARET))
             })
-        },
-    )
+        })
 }
 
 /// Close affordance for compact tab strips. Use the same glyph size and hit
@@ -73,7 +77,7 @@ pub struct TabStrip {
 }
 
 impl TabStrip {
-    pub fn button(
+    pub fn tab(
         self,
         content: impl IntoView + 'static,
         selected: impl Fn() -> bool + Clone + 'static,

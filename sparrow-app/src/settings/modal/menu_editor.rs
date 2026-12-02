@@ -12,7 +12,7 @@ use floem::{
 use crate::{
     config::{SparrowConfig, icon::SparrowIcons},
     menus::{QUICK_ACTIONS, quick_action},
-    widgets::{ButtonKind, button, dropdown, modal_focus::ModalFocus},
+    widgets::{ButtonKind, dropdown, modal_focus::ModalFocus},
 };
 
 use super::{Edit, Pending, Type, form, tokens};
@@ -79,7 +79,10 @@ pub(super) fn view(
         })
     };
     let add = keyboard.control_if(
-        button(|| "Add action", ButtonKind::Outlined, config)
+        crate::widgets::M3Button::new(|| "Add action")
+            .kind(ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .disabled(unavailable)
             .on_click_stop(move |_| {
                 if let Some(id) = candidate() {
@@ -96,7 +99,10 @@ pub(super) fn view(
     );
     let clear_disabled = move || current(pending, settings).is_empty();
     let clear = keyboard.control_if(
-        button(|| "Clear list", ButtonKind::Plain, config)
+        crate::widgets::M3Button::new(|| "Clear list")
+            .kind(ButtonKind::Plain)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .on_click_stop(move |_| {
                 settings.with(|config| {
                     update(pending, &config.ui.quick_actions, Vec::new())

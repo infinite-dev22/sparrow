@@ -4,10 +4,13 @@ use floem::{
     View,
     reactive::{ReadSignal, SignalGet},
     style::CursorStyle,
-    views::{Decorators, button, label, stack, svg},
+    views::{Decorators, label, stack, svg},
 };
 
-use crate::config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons};
+use crate::config::{
+    SparrowConfig, color::SparrowColor, icon::SparrowIcons, m3_from_config,
+};
+use crate::widgets::M3Button;
 
 use super::popup_menu::{Menu, PopupMenuExt};
 
@@ -17,7 +20,7 @@ pub fn menu_button<T: Display + 'static>(
     menu: impl Fn() -> Menu + 'static,
     config: ReadSignal<Arc<SparrowConfig>>,
 ) -> impl View {
-    button(
+    M3Button::with_content(
         stack((
             label(text)
                 .style(|s| s.min_width(0.0).text_ellipsis().selectable(false)),
@@ -31,6 +34,9 @@ pub fn menu_button<T: Display + 'static>(
         ))
         .style(|s| s.min_width(0.0).items_center().gap(4.0)),
     )
+    .text()
+    .colors(move || m3_from_config(config))
+    .into_view()
     .ide_popout_menu(menu)
     .style(move |s| {
         let config = config.get();

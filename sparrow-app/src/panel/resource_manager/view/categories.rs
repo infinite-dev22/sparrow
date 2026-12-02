@@ -29,7 +29,7 @@ pub(super) fn resource_categories(
             |k| *k,
             move |tab| {
                 strip
-                    .button(
+                    .tab(
                         label(move || tab.title()),
                         move || kind.get() == tab,
                         move || kind.set(tab),

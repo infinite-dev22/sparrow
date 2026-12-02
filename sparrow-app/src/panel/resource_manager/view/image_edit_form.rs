@@ -5,7 +5,7 @@ use crate::{
     config::color::SparrowColor,
     panel::resource_manager::image_edit::{Edit, ImagePlan, preview},
     widgets::{
-        ButtonKind, TextField, action_group, compact_button, dropdown_with_label,
+        ButtonKind, TextField, action_group, dropdown_with_label,
         m3_from_config, sparrow_scroll,
     },
     window_tab::WindowTabData,
@@ -138,15 +138,18 @@ impl ImageEditForm {
             }),
             label(move || message.get()).style(|s| s.width_full()),
             action_group((
-                compact_button(move || if offer_pub_get.get() { "Done" } else { "Cancel" }, ButtonKind::Outlined, config)
+                crate::widgets::M3Button::new(move || if offer_pub_get.get() { "Done" } else { "Cancel" })
+                    .kind(ButtonKind::Outlined)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .into_view()
                     .disabled(move || busy.get()).on_click_stop(move |_| {
                         if !busy.get_untracked() { close(); }
                     }),
-                compact_button(move || {
+                crate::widgets::M3Button::new(move || {
                     if offer_pub_get.get() { "Run Pub Get" }
                     else if plan.with(Option::is_some) { "Apply" }
                     else { "Preview" }
-                }, ButtonKind::Primary, config)
+                }).kind(ButtonKind::Primary).colors(move || crate::widgets::m3_from_config(config)).into_view()
                     .disabled(move || busy.get() || import.is_busy())
                     .on_click_stop(move |_| {
                         if busy.get_untracked() || import.is_busy() { return; }

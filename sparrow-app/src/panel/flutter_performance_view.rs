@@ -93,7 +93,7 @@ pub fn flutter_performance_panel(
                 (Page::Diagnostics, "Diagnostics"),
             ]
             .map(|(value, title)| {
-                strip.button(
+                strip.tab(
                     label(move || title),
                     move || page.get() == value,
                     move || page.set(value),
@@ -262,11 +262,10 @@ fn diagnostics(
                 config,
             )
             .disabled(disabled),
-            crate::widgets::button(
-                || "Reassemble widget tree",
-                crate::widgets::ButtonKind::Outlined,
-                config,
-            )
+            crate::widgets::M3Button::new(|| "Reassemble widget tree")
+                .kind(crate::widgets::ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
             .on_click_stop(move |_| reassemble.reassemble(None))
             .disabled(disabled),
         ))

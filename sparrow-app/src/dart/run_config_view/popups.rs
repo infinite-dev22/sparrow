@@ -15,7 +15,7 @@ use crate::{
     config::color::SparrowColor,
     dart::run_config::{self},
     widgets::{
-        ButtonKind, TextField, button, dropdown_with_label, labeled_checkbox,
+        ButtonKind, TextField, dropdown_with_label, labeled_checkbox,
         m3_from_config, sparrow_scroll,
     },
 };
@@ -435,13 +435,19 @@ pub(super) fn env_dialog(d: Rc<Dialog>, popups: Popups, cx: Scope) -> impl View 
             .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
     });
 
-    let ok = button(|| "OK", ButtonKind::Primary, config)
+    let ok = crate::widgets::M3Button::new(|| "OK")
+        .kind(ButtonKind::Primary)
+        .colors(move || crate::widgets::m3_from_config(config))
+        .into_view()
         .style(|s| s.min_width(72.0).height(24.0).padding_horiz(14.0))
         .on_click_stop(move |_| {
             field.set(format_env(&snapshot()));
             open.set(false);
         });
-    let cancel = button(|| "Cancel", ButtonKind::Outlined, config)
+    let cancel = crate::widgets::M3Button::new(|| "Cancel")
+        .kind(ButtonKind::Outlined)
+        .colors(move || crate::widgets::m3_from_config(config))
+        .into_view()
         .style(|s| s.min_width(72.0).height(24.0).padding_horiz(14.0))
         .on_click_stop(move |_| open.set(false));
 
@@ -672,7 +678,10 @@ pub(super) fn add_task_popup(d: Rc<Dialog>, popups: Popups, cx: Scope) -> impl V
     // Launch Web Browser dialog.
     let browser_dialog = {
         let d = d.clone();
-        let ok = button(|| "OK", ButtonKind::Primary, config)
+        let ok = crate::widgets::M3Button::new(|| "OK")
+            .kind(ButtonKind::Primary)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .style(|s| s.min_width(72.0).height(24.0).padding_horiz(14.0))
             .on_click_stop(move |_| {
                 let text = url.get_untracked();
@@ -685,7 +694,10 @@ pub(super) fn add_task_popup(d: Rc<Dialog>, popups: Popups, cx: Scope) -> impl V
                 add_preset(&d, &program, &args);
                 close();
             });
-        let cancel = button(|| "Cancel", ButtonKind::Outlined, config)
+        let cancel = crate::widgets::M3Button::new(|| "Cancel")
+            .kind(ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .style(|s| s.min_width(72.0).height(24.0).padding_horiz(14.0))
             .on_click_stop(move |_| close());
         stack((

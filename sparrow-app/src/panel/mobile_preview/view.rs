@@ -17,7 +17,7 @@ use crate::{
     config::color::SparrowColor,
     panel::kind::PanelKind,
     widgets::{
-        ButtonKind, TextField, button, dropdown_with_label, m3_from_config,
+        ButtonKind, TextField, dropdown_with_label, m3_from_config,
         sparrow_scroll, toggle_row,
     },
     window_tab::WindowTabData,
@@ -239,7 +239,10 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         .flex_basis(0)
                         .flex_grow(1.0_f32)
                 }),
-            button(|| "Open", ButtonKind::Outlined, config)
+            crate::widgets::M3Button::new(|| "Open")
+                .kind(ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| open())
                 .style(|s| s.padding_horiz(8.0)),
         ))
@@ -247,17 +250,13 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
         {
             let limitations_open = create_rw_signal(false);
             stack((
-                button(
-                    move || {
+                crate::widgets::M3Button::new(move || {
                         if limitations_open.get() {
                             "Hide preview limitations"
                         } else {
                             "Preview limitations"
                         }
-                    },
-                    ButtonKind::Plain,
-                    config,
-                )
+                    }).kind(ButtonKind::Plain).colors(move || crate::widgets::m3_from_config(config)).into_view()
                 .on_click_stop(move |_| {
                     limitations_open.update(|open| *open = !*open);
                 }),
@@ -344,7 +343,10 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
             .apply_if(log_entries.get().is_empty(), |s| s.hide())
     });
     let diagnostic_button =
-        button(|| "Copy diagnostic", ButtonKind::Outlined, config)
+        crate::widgets::M3Button::new(|| "Copy diagnostic")
+            .kind(ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .on_click_stop(move |_| {
                 let report = diagnostics.diagnostic_report();
                 SystemClipboard::new().put_string(&report);
@@ -356,7 +358,10 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
             "Approximate Flutter web preview; not a replacement for testing on a device."
         })
         .style(|s| s.min_width(0).flex_grow(1.0_f32).font_size(11.0)),
-        button(|| "Dismiss", ButtonKind::Plain, config)
+        crate::widgets::M3Button::new(|| "Dismiss")
+            .kind(ButtonKind::Plain)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .on_click_stop(move |_| {
                 notice_visible.set(false);
                 if !save_preview_preference("approximation-notice-dismissed", true) {
@@ -384,10 +389,16 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
             stack((
                 stack((
                     presets.style(|s| s.min_width(0).flex_grow(1.0_f32)),
-                    button(|| "Rotate", ButtonKind::Plain, config).on_click_stop(
+                    crate::widgets::M3Button::new(|| "Rotate")
+                        .kind(ButtonKind::Plain)
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .into_view().on_click_stop(
                         move |_| landscape.update(|rotated| *rotated = !*rotated),
                     ),
-                    button(|| "Options", ButtonKind::Plain, config).on_click_stop(
+                    crate::widgets::M3Button::new(|| "Options")
+                        .kind(ButtonKind::Plain)
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .into_view().on_click_stop(
                         move |_| options.update(|open| *open = !*open),
                     ),
                 ))
@@ -425,11 +436,10 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                             config.get().color(SparrowColor::PANEL_FOREGROUND_DIM),
                         )
                     }),
-                    button(
-                        move || if folded.get() { "Unfold" } else { "Fold" },
-                        ButtonKind::Outlined,
-                        config,
-                    )
+                    crate::widgets::M3Button::new(move || if folded.get() { "Unfold" } else { "Fold" })
+                        .kind(ButtonKind::Outlined)
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .into_view()
                     .on_click_stop(move |_| folded.update(|value| *value = !*value))
                     .style(move |s| {
                         s.padding_horiz(8.0).apply_if(
@@ -443,19 +453,34 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                 ))
                 .style(|s| s.items_center().gap(5.0).width_full()),
                 stack((
-                    button(|| "Run app", ButtonKind::Outlined, config)
+                    crate::widgets::M3Button::new(|| "Run app")
+                        .kind(ButtonKind::Outlined)
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .into_view()
                         .on_click_stop(move |_| run(Mode::App))
                         .style(|s| s.padding(6.0)),
-                    button(|| "Widget Previewer", ButtonKind::Primary, config)
+                    crate::widgets::M3Button::new(|| "Widget Previewer")
+                        .kind(ButtonKind::Primary)
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .into_view()
                         .on_click_stop(move |_| widgets(Mode::Widgets))
                         .style(|s| s.padding(6.0)),
-                    button(|| "Hot reload", ButtonKind::Outlined, config)
+                    crate::widgets::M3Button::new(|| "Hot reload")
+                        .kind(ButtonKind::Outlined)
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .into_view()
                         .on_click_stop(move |_| hot_reload.hot_reload())
                         .style(move |s| s.padding(6.0).apply_if(!can_reload.get(), |s| s.hide())),
-                    button(|| "Hot restart", ButtonKind::Outlined, config)
+                    crate::widgets::M3Button::new(|| "Hot restart")
+                        .kind(ButtonKind::Outlined)
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .into_view()
                         .on_click_stop(move |_| hot_restart.hot_restart())
                         .style(move |s| s.padding(6.0).apply_if(!can_reload.get(), |s| s.hide())),
-                    button(|| "Stop", ButtonKind::Plain, config)
+                    crate::widgets::M3Button::new(|| "Stop")
+                        .kind(ButtonKind::Plain)
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .into_view()
                         .on_click_stop(move |_| stop.stop())
                         .style(|s| s.padding(6.0)),
                 ))

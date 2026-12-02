@@ -1,7 +1,7 @@
 //! Dart formatting dialog and scope chooser.
 
 use crate::{
-    widgets::{ButtonKind, action_group, compact_button, dropdown_with_label},
+    widgets::{ButtonKind, action_group, dropdown_with_label},
     window_tab::WindowTabData,
 };
 use floem::{
@@ -96,12 +96,18 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             .style(|s| s.width_full()),
         action_group((
             focus.control(
-                compact_button(|| "Run", ButtonKind::Primary, config)
+                crate::widgets::M3Button::new(|| "Run")
+                    .kind(ButtonKind::Primary)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .into_view()
                     .on_click_stop(move |_| run.run(w.clone()))
                     .disabled(move || busy.get()),
             ),
             focus.control(
-                compact_button(|| "Close", ButtonKind::Outlined, config)
+                crate::widgets::M3Button::new(|| "Close")
+                    .kind(ButtonKind::Outlined)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .into_view()
                     .on_click_stop(move |_| active.set(false))
                     .disabled(move || busy.get()),
             ),

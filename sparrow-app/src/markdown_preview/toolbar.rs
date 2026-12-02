@@ -30,11 +30,10 @@ pub fn toolbar(window: Rc<WindowTabData>) -> impl View {
     .map(|(choice, icon, title)| {
         crate::widgets::tooltip_label(
             config,
-            crate::widgets::button(
-                move || icon,
-                crate::widgets::ButtonKind::Plain,
-                config,
-            )
+            crate::widgets::M3Button::new(move || icon)
+                .kind(crate::widgets::ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
             .on_click_stop(move |_| {
                 if let Some(path) = path.get_untracked() {
                     views.update(|views| {

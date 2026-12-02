@@ -699,19 +699,18 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             }, config)
         },
     ).style(|s| s.flex_col().items_start().width_full());
-    let button_keyboard = keyboard.clone();
-    let button = move |text: &'static str| {
-        button_keyboard.control_if(
-            crate::widgets::button(
-                move || text,
-                if text == "OK" {
+    let settings_action_keyboard = keyboard.clone();
+    let settings_action = move |text: &'static str| {
+        settings_action_keyboard.control_if(
+            crate::widgets::M3Button::new(move || text)
+                .kind(if text == "OK" {
                     crate::widgets::ButtonKind::Primary
                 } else {
                     crate::widgets::ButtonKind::Outlined
-                },
-                config,
-            )
-            .style(layout::button_minimum),
+                })
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
+                .style(layout::button_minimum),
             move || text != "Apply" || dirty.get_untracked(),
         )
     };
@@ -1054,17 +1053,16 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             }),
         stack((
             keyboard.control(
-                crate::widgets::button(
-                    || tokens::text("footer", "help_label"),
-                    crate::widgets::ButtonKind::Plain,
-                    config,
-                )
+                crate::widgets::M3Button::new(|| tokens::text("footer", "help_label"))
+                    .kind(crate::widgets::ButtonKind::Plain)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .into_view()
                 .on_click_stop(move |_| help_open.update(|open| *open = !*open)),
             ),
             empty().style(|s| s.flex_grow(1.0_f32)),
-            button(tokens::text("footer", "ok_label")).on_click_stop(move |_| accept()),
-            button(tokens::text("footer", "cancel_label")).on_click_stop(move |_| close()),
-            button(tokens::text("footer", "apply_label"))
+            settings_action(tokens::text("footer", "ok_label")).on_click_stop(move |_| accept()),
+            settings_action(tokens::text("footer", "cancel_label")).on_click_stop(move |_| close()),
+            settings_action(tokens::text("footer", "apply_label"))
                 .on_click_stop(move |_| { save(); })
                 .disabled(move || !dirty.get()),
         ))

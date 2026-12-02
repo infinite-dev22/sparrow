@@ -273,11 +273,10 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                 || "Refresh resources",
                 config,
             ),
-            crate::widgets::compact_button(
-                || "Undo last asset change",
-                crate::widgets::ButtonKind::Outlined,
-                config,
-            )
+            crate::widgets::M3Button::new(|| "Undo last asset change")
+                .kind(crate::widgets::ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
             .disabled(move || {
                 import.is_busy() || import.last_undo.with(|undo| undo.is_none())
             })
@@ -731,19 +730,17 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                 config,
             ),
             empty().style(|s| s.flex_grow(1.0_f32)),
-            crate::widgets::button(
-                || "−",
-                crate::widgets::ButtonKind::Outlined,
-                config,
-            )
+            crate::widgets::M3Button::new(|| "−")
+                .kind(crate::widgets::ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
             .on_click_stop(move |_| size.update(|v| *v = (*v - 8.0).max(24.0)))
             .disabled(move || size.get() <= 24.0)
             .style(|s| s.size(24.0, 24.0)),
-            crate::widgets::button(
-                || "+",
-                crate::widgets::ButtonKind::Outlined,
-                config,
-            )
+            crate::widgets::M3Button::new(|| "+")
+                .kind(crate::widgets::ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
             .on_click_stop(move |_| size.update(|v| *v = (*v + 8.0).min(128.0)))
             .disabled(move || size.get() >= 128.0)
             .style(|s| s.size(24.0, 24.0)),

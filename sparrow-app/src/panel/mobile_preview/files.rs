@@ -8,7 +8,7 @@ use floem::{
 };
 
 use crate::widgets::{
-    ButtonKind, button,
+    ButtonKind,
     file_picker::{FileDialogOptions, open_file, save_as},
 };
 
@@ -65,7 +65,10 @@ pub(super) fn view(session: Session, config: Config) -> impl View {
     });
     stack((
         label(|| "Device files").style(|s| s.font_bold()),
-        button(|| "Import files…", ButtonKind::Outlined, config)
+        crate::widgets::M3Button::new(|| "Import files…")
+            .kind(ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .on_click_stop(move |_| importer())
             .style(|s| s.padding(5.0)),
         label(|| "This device contains only the files you import.")
@@ -96,7 +99,10 @@ pub(super) fn view(session: Session, config: Config) -> impl View {
                     label(move || name.clone()).style(|s| {
                         s.min_width(0).text_ellipsis().flex_grow(1.0_f32)
                     }),
-                    button(|| "Export…", ButtonKind::Plain, config).on_click_stop(
+                    crate::widgets::M3Button::new(|| "Export…")
+                        .kind(ButtonKind::Plain)
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .into_view().on_click_stop(
                         move |_| {
                             let path = path.clone();
                             save_as(

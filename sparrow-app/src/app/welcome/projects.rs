@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     config::color::SparrowColor,
     widgets::{
-        ButtonKind, button,
+        ButtonKind,
         file_picker::{self, FileDialogOptions},
         popup_menu::{Menu, MenuItem},
         TextField, m3_from_config,
@@ -118,10 +118,16 @@ impl Projects {
         });
         stack((
             input,
-            button(|| "Create Group", ButtonKind::Outlined, config)
+            crate::widgets::M3Button::new(|| "Create Group")
+                .kind(ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| add.create_group())
                 .style(|s| s.height(28).padding_horiz(8)),
-            button(|| "Cancel", ButtonKind::Plain, config)
+            crate::widgets::M3Button::new(|| "Cancel")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| visible.set(None))
                 .style(|s| s.height(28).padding_horiz(8)),
         ))

@@ -1,6 +1,6 @@
 //! Template document editor, diagnostics, completion and rendered preview.
 
-use crate::widgets::{ButtonKind, action_group, compact_button};
+use crate::widgets::{ButtonKind, action_group};
 use crate::scaffold::manager::stage;
 use crate::{config::color::SparrowColor, window_tab::WindowTabData};
 use floem::{
@@ -478,12 +478,18 @@ pub(in crate::scaffold::manager) fn view(window: Rc<WindowTabData>) -> impl View
         stack((files,code_panel,output)).style(|s|s.width_full().height(430.0).gap(10.0)),
         action_group((
             focus.input(new_file, config).style(|s|s.width(270.0)),
-            focus.control(compact_button(||"Add File", ButtonKind::Plain, config).on_click_stop(move |_| {
+            focus.control(crate::widgets::M3Button::new(||"Add File")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view().on_click_stop(move |_| {
                 let mut result = Err("No draft".to_string());
                 draft.update(|d| {if let Some(d)=d {result=d.add_file(&new_file.get_untracked());}});
                 match result {Ok(path)=>selected.set(path),Err(e)=>add_window.scaffold.error.set(e)}
             })),
-            focus.control(compact_button(||"Remove File", ButtonKind::Plain, config).on_click_stop(move |_| {
+            focus.control(crate::widgets::M3Button::new(||"Remove File")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view().on_click_stop(move |_| {
                 let mut result = Err("No draft".to_string());
                 draft.update(|d| {if let Some(d)=d {result=d.remove_file(&selected.get_untracked());}});
                 match result {Ok(())=>selected.set("pack.yaml".into()),Err(e)=>remove_window.scaffold.error.set(e)}
@@ -491,13 +497,19 @@ pub(in crate::scaffold::manager) fn view(window: Rc<WindowTabData>) -> impl View
         )),
         label(move ||error.get()),
         action_group((
-            focus.control(compact_button(||"Preview Save", ButtonKind::Plain, config).on_click_stop(move |_| {
+            focus.control(crate::widgets::M3Button::new(||"Preview Save")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view().on_click_stop(move |_| {
                 save_actions.clear();
                 let result = draft.get_untracked().ok_or("No draft".into()).and_then(|d|d.save_plan(&sample.get_untracked()));
                 save_window.scaffold.undoing.set(false);
                 stage(&save_window,result);
             })),
-            focus.control(compact_button(||"Apply Save", ButtonKind::Primary, config).disabled(move ||plan.get().is_none()).on_click_stop(move |_| {
+            focus.control(crate::widgets::M3Button::new(||"Apply Save")
+                .kind(ButtonKind::Primary)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view().disabled(move ||plan.get().is_none()).on_click_stop(move |_| {
                 apply_window.scaffold.apply(&apply_window);
                 if plan.get_untracked().is_none() {
                     draft.update(|d| {if let Some(d)=d {d.mark_saved();}});
@@ -505,9 +517,18 @@ pub(in crate::scaffold::manager) fn view(window: Rc<WindowTabData>) -> impl View
                     error.set("Template saved. Undo Last Change is available in the manager.".into());
                 }
             })),
-            focus.control(compact_button(||"Generated Preview", ButtonKind::Plain, config).on_click_stop(move |_| {generated_actions.clear();plan.set(None);} )),
-            focus.control(compact_button(||"Back to Manager", ButtonKind::Plain, config).on_click_stop(move |_| {plan.set(None);open.set(false);})),
-            focus.control(compact_button(||"Discard Draft", ButtonKind::Plain, config).on_click_stop(move |_| {
+            focus.control(crate::widgets::M3Button::new(||"Generated Preview")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view().on_click_stop(move |_| {generated_actions.clear();plan.set(None);} )),
+            focus.control(crate::widgets::M3Button::new(||"Back to Manager")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view().on_click_stop(move |_| {plan.set(None);open.set(false);})),
+            focus.control(crate::widgets::M3Button::new(||"Discard Draft")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view().on_click_stop(move |_| {
                 draft.set(None);plan.set(None);open.set(false);
                 discard_window.scaffold.error.set("Draft discarded; saved files are unchanged.".into());
             })),

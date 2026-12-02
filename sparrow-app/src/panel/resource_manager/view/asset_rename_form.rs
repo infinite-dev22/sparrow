@@ -6,7 +6,7 @@ use crate::panel::resource_manager::{
 };
 use crate::{
     widgets::{
-        ButtonKind, TextField, compact_button, m3_from_config, sparrow_scroll,
+        ButtonKind, TextField, m3_from_config, sparrow_scroll,
         toggle_row,
     },
     window_tab::WindowTabData,
@@ -288,19 +288,14 @@ impl AssetRenameForm {
             .style(move |s| s.width_full().max_height(240.0)),
             label(move || error.get()),
             crate::widgets::action_group((
-                compact_button(
-                    move || match pub_get_state.get() {
+                crate::widgets::M3Button::new(move || match pub_get_state.get() {
                         PubGetState::Offer | PubGetState::Failed => "Not now",
                         PubGetState::Complete => "Close",
                         _ => "Cancel",
-                    },
-                    ButtonKind::Outlined,
-                    config,
-                )
+                    }).kind(ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
                 .disabled(move || busy.get() || pub_get_state.get() == PubGetState::Running)
                 .on_click_stop(move |_| close_from_cancel()),
-                compact_button(
-                    move || match pub_get_state.get() {
+                crate::widgets::M3Button::new(move || match pub_get_state.get() {
                         PubGetState::Offer => "Run flutter pub get",
                         PubGetState::Running => "Resolving dependencies…",
                         PubGetState::Complete => "Close",
@@ -314,10 +309,7 @@ impl AssetRenameForm {
                                 "Preview rename"
                             }
                         }
-                    },
-                    ButtonKind::Primary,
-                    config,
-                )
+                    }).kind(ButtonKind::Primary).colors(move || crate::widgets::m3_from_config(config)).into_view()
                 .disabled(move || busy.get() || pub_get_state.get() == PubGetState::Running)
                 .on_click_stop(move |_| click()),
             )),

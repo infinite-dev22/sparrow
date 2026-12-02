@@ -488,9 +488,14 @@ fn item_view(dd: Rc<Dd>, item: Item) -> AnyView {
             let debug_dd = dd.clone();
             let more_dd = dd.clone();
 
-            let button = move |inner: AnyView, on_click: Box<dyn Fn()>| -> AnyView {
-                container(inner)
-                    .on_click_stop(move |_| on_click())
+            let run_config_action = move |inner: AnyView,
+                                          on_click: Box<dyn Fn()>|
+                  -> AnyView {
+                crate::widgets::M3Button::with_content(inner)
+                    .text()
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .on_click(move || on_click())
+                    .into_view()
                     .style(move |s| {
                         let c = config.get();
                         s.size(26.0, 20.0)
@@ -506,7 +511,7 @@ fn item_view(dd: Rc<Dd>, item: Item) -> AnyView {
                     .into_any()
             };
 
-            let run_btn = button(
+            let run_btn = run_config_action(
                 svg(move || config.get().ui_svg(SparrowIcons::START))
                     .style(move |s| {
                         s.size(16.0, 16.0).color(
@@ -518,7 +523,7 @@ fn item_view(dd: Rc<Dd>, item: Item) -> AnyView {
                     activate(&run_dd, Sel::Config(id), Some(RunDebugMode::Run))
                 }),
             );
-            let debug_btn = button(
+            let debug_btn = run_config_action(
                 svg(move || config.get().ui_svg(SparrowIcons::DEBUG))
                     .style(move |s| {
                         s.size(16.0, 16.0).color(
@@ -537,7 +542,7 @@ fn item_view(dd: Rc<Dd>, item: Item) -> AnyView {
                     .selectable(false)
             });
             more_holder.set(Some(more_inner.id()));
-            let more_btn = button(
+            let more_btn = run_config_action(
                 more_inner.into_any(),
                 Box::new(move || {
                     let at = more_id

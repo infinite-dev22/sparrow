@@ -19,7 +19,7 @@ use super::{Browser, Complete, Config, FileDialogOptions};
 use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
     widgets::{
-        ButtonKind, TextField, breadcrumb_item, button, clickable_icon,
+        ButtonKind, TextField, breadcrumb_item, clickable_icon,
         dropdown::Dropdown, horizontal_scroll, m3_from_config, tooltip_label,
     },
 };
@@ -384,7 +384,10 @@ pub(super) fn location(
                     let edit = browser.clone();
                     breadcrumb_item(
                         index == 0,
-                        button(move || name.clone(), ButtonKind::Plain, config)
+                        crate::widgets::M3Button::new(move || name.clone())
+                            .kind(ButtonKind::Plain)
+                            .colors(move || crate::widgets::m3_from_config(config))
+                            .into_view()
                             .on_click_stop(move |_| {
                                 if current {
                                     edit.edit_location();

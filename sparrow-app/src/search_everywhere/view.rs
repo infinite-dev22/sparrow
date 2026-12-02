@@ -5,7 +5,7 @@ use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
     project_search::{preview, view::open_files},
     widgets::{
-        ButtonKind, Divider, button, empty_state,
+        ButtonKind, Divider, empty_state,
         floating_search::{floating_search, search_field},
         labeled_checkbox,
         modal_focus::{ModalChoice, ModalFocus, restore_workbench_on_close},
@@ -217,7 +217,7 @@ pub(crate) fn view(window: Rc<WindowTabData>) -> impl View {
     });
     let tabs = tab_strip(|strip| {
         stack_from_iter(Tab::ALL.map(|(mode, name)| {
-            focus.control(strip.button(
+            focus.control(strip.tab(
                 label(move || name),
                 move || tab.get() == mode,
                 move || {
@@ -238,7 +238,10 @@ pub(crate) fn view(window: Rc<WindowTabData>) -> impl View {
         .style(move |s| s.apply_if(tab.get() != Tab::All, |s| s.hide()));
     let scope = focus
         .menu(
-            button(move || places.get().label(), ButtonKind::Plain, config),
+            crate::widgets::M3Button::new(move || places.get().label())
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view(),
             move || {
                 [Places::Project, Places::Open, Places::All]
                     .into_iter()
@@ -425,7 +428,10 @@ pub(crate) fn view(window: Rc<WindowTabData>) -> impl View {
             }),
             focus
                 .control_if(
-                    button(|| "Open in Right Split", ButtonKind::Plain, config)
+                    crate::widgets::M3Button::new(|| "Open in Right Split")
+                        .kind(ButtonKind::Plain)
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .into_view()
                         .on_click_stop(move |_| accept_split(true))
                         .disabled(move || !can_split()),
                     can_split,

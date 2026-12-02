@@ -9,6 +9,7 @@ use floem::{
 };
 
 use crate::config::{SparrowConfig, color::SparrowColor};
+use crate::widgets::{M3Button, m3_from_config};
 
 use super::tooltip_label;
 
@@ -116,7 +117,7 @@ fn icon_button_view(
     appearance: impl Fn() -> IconButtonStyle + Clone + 'static,
 ) -> impl View {
     let icon_appearance = appearance.clone();
-    container(
+    let icon = container(
         svg(move || config.get().ui_svg(icon()))
             .style(move |s| {
                 let config = config.get();
@@ -144,38 +145,47 @@ fn icon_button_view(
             })
             .disabled(disabled),
     )
-    .disabled(disabled)
-    .style(move |s| {
-        let config = config.get();
-        let appearance = appearance();
-        let icon_size = appearance.icon_size.unwrap_or(config.ui.icon_size() as f64);
-        let size = appearance.size.unwrap_or(icon_size + 10.0);
-        s.size(size, size)
-            .flex_shrink(0.0_f32)
-            .items_center()
-            .justify_center()
-            .border_radius(appearance.radius.unwrap_or(4.0))
-            .background(appearance.background.unwrap_or(Color::TRANSPARENT))
-            .border(1.0)
-            .border_color(Color::TRANSPARENT)
-            .apply_if(active(), |s| {
-                s.border_color(config.color(SparrowColor::EDITOR_CARET))
-            })
-            .apply_if(!disabled(), |s| {
-                s.hover(|s| {
-                    s.cursor(CursorStyle::Pointer).background(
-                        appearance.background.unwrap_or_else(|| {
-                            config.color(SparrowColor::PANEL_HOVERED_BACKGROUND)
-                        }),
-                    )
+    .disabled(disabled);
+
+    M3Button::with_content(icon)
+        .text()
+        .colors(move || m3_from_config(config))
+        .disabled(disabled)
+        .into_view()
+        .style(move |s| {
+            let config = config.get();
+            let appearance = appearance();
+            let icon_size =
+                appearance.icon_size.unwrap_or(config.ui.icon_size() as f64);
+            let size = appearance.size.unwrap_or(icon_size + 10.0);
+            s.size(size, size)
+                .padding(8.0)
+                .flex_shrink(0.0_f32)
+                .items_center()
+                .justify_center()
+                .border_radius(appearance.radius.unwrap_or(4.0))
+                .background(appearance.background.unwrap_or(Color::TRANSPARENT))
+                .border(1.0)
+                .border_color(Color::TRANSPARENT)
+                .apply_if(active(), |s| {
+                    s.border_color(config.color(SparrowColor::EDITOR_CARET))
                 })
-                .active(|s| {
-                    s.background(appearance.background.unwrap_or_else(|| {
-                        config.color(SparrowColor::PANEL_HOVERED_ACTIVE_BACKGROUND)
-                    }))
+                .apply_if(!disabled(), |s| {
+                    s.hover(|s| {
+                        s.cursor(CursorStyle::Pointer).background(
+                            appearance.background.unwrap_or_else(|| {
+                                config.color(SparrowColor::PANEL_HOVERED_BACKGROUND)
+                            }),
+                        )
+                    })
+                    .active(|s| {
+                        s.background(appearance.background.unwrap_or_else(|| {
+                            config
+                                .color(SparrowColor::PANEL_HOVERED_ACTIVE_BACKGROUND)
+                        }))
+                    })
                 })
-            })
-    })
+        })
 }
 
 #[cfg(test)]

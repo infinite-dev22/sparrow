@@ -15,7 +15,7 @@ use crate::{
     panel::workflow_tools::{Notice, record},
     vcs_credentials::{self, Account, AccountProvider, AccountStatus, StorageKind},
     widgets::{
-        ButtonKind, TextField, button, dropdown_with_label, m3_from_config,
+        ButtonKind, TextField, dropdown_with_label, m3_from_config,
     },
 };
 
@@ -75,17 +75,13 @@ pub(super) fn view(
     let save_working = working;
     let save_reload = reload;
     let save_fallback = allow_session_fallback;
-    let add = button(
-        move || {
+    let add = crate::widgets::M3Button::new(move || {
             if save_provider.get() == "github" {
                 "Test & Add / Replace Token"
             } else {
                 "Save Generic HTTPS Credential"
             }
-        },
-        ButtonKind::Primary,
-        config,
-    )
+        }).kind(ButtonKind::Primary).colors(move || crate::widgets::m3_from_config(config)).into_view()
         .on_click_stop(move |_| {
             if save_working.get_untracked() {
                 return;
@@ -174,11 +170,10 @@ pub(super) fn view(
 
     let link_host = host;
     let link_status = status;
-    let token_page = button(
-        || "Create token on this host…",
-        ButtonKind::Outlined,
-        config,
-    )
+    let token_page = crate::widgets::M3Button::new(|| "Create token on this host…")
+        .kind(ButtonKind::Outlined)
+        .colors(move || crate::widgets::m3_from_config(config))
+        .into_view()
     .on_click_stop(move |_| {
         let host = link_host.get_untracked();
         match vcs_credentials::token_creation_page(&host) {
@@ -209,17 +204,13 @@ pub(super) fn view(
         },
         |_| {},
     );
-    let fallback_toggle = button(
-        move || {
+    let fallback_toggle = crate::widgets::M3Button::new(move || {
             if allow_session_fallback.get() {
                 "✓ Allow session-only memory fallback (default)"
             } else {
                 "Allow session-only memory fallback"
             }
-        },
-        ButtonKind::Plain,
-        config,
-    )
+        }).kind(ButtonKind::Plain).colors(move || crate::widgets::m3_from_config(config)).into_view()
     .on_click_stop(move |_| {
         allow_session_fallback.update(|enabled| *enabled = !*enabled);
     });
@@ -233,15 +224,11 @@ pub(super) fn view(
             let select_status = status;
             let select_reload = reload;
             let is_active = account.active;
-            let select = button(
-                move || if is_active { "Selected" } else { "Use for Git" },
-                if account.active {
+            let select = crate::widgets::M3Button::new(move || if is_active { "Selected" } else { "Use for Git" }).kind(if account.active {
                     ButtonKind::Plain
                 } else {
                     ButtonKind::Outlined
-                },
-                config,
-            )
+                }).colors(move || crate::widgets::m3_from_config(config)).into_view()
             .on_click_stop(move |_| {
                 let host = select_host.clone();
                 let username = select_user.clone();
@@ -258,7 +245,10 @@ pub(super) fn view(
             let check_account = account.clone();
             let check_status = status;
             let check_reload = reload;
-            let verify = button(|| "Test", ButtonKind::Outlined, config)
+            let verify = crate::widgets::M3Button::new(|| "Test")
+                .kind(ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| {
                     let account = check_account.clone();
                     check_status.set("Checking saved credential…".into());
@@ -314,7 +304,10 @@ pub(super) fn view(
             let replace_token = token;
             let replace_status = status;
             let replace_account = account.clone();
-            let replace = button(|| "Replace", ButtonKind::Outlined, config)
+            let replace = crate::widgets::M3Button::new(|| "Replace")
+                .kind(ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| {
                     replace_host.set(replace_account.host.clone());
                     replace_username.set(replace_account.username.clone());
@@ -328,7 +321,10 @@ pub(super) fn view(
                         replace_account.username
                     ));
                 });
-            let remove = button(|| "Remove", ButtonKind::Outlined, config)
+            let remove = crate::widgets::M3Button::new(|| "Remove")
+                .kind(ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| {
                     let host = remove_host.clone();
                     let username = remove_user.clone();

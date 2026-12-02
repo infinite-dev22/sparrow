@@ -108,8 +108,7 @@ impl AndroidIconForm {
 
         let preview_root = root.clone();
         let ios_alpha_setting = remove_ios_alpha;
-        let preview = crate::widgets::compact_button(
-            move || {
+        let preview = crate::widgets::M3Button::new(move || {
                 if busy.get() {
                     "Working…"
                 } else if plan.with(|plan| plan.is_some()) {
@@ -117,10 +116,7 @@ impl AndroidIconForm {
                 } else {
                     "Preview changes"
                 }
-            },
-            crate::widgets::ButtonKind::Primary,
-            config,
-        )
+            }).kind(crate::widgets::ButtonKind::Primary).colors(move || crate::widgets::m3_from_config(config)).into_view()
         .disabled(move || busy.get() || source.with(|source| source.is_none()))
         .on_click_stop(move |_| {
             if busy.get_untracked() {
@@ -192,11 +188,10 @@ impl AndroidIconForm {
         });
 
         let revert_root = root.clone();
-        let revert = crate::widgets::compact_button(
-            || "Revert last icon change",
-            crate::widgets::ButtonKind::Outlined,
-            config,
-        )
+        let revert = crate::widgets::M3Button::new(|| "Revert last icon change")
+            .kind(crate::widgets::ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
         .disabled(move || busy.get() || !can_revert.get())
         .on_click_stop(move |_| {
             let Some(root) = revert_root.clone() else {
@@ -277,11 +272,10 @@ impl AndroidIconForm {
             }),
             label(move || message.get()).style(|style| style.text_ellipsis()),
             crate::widgets::action_group((
-                crate::widgets::compact_button(
-                    || "Close",
-                    crate::widgets::ButtonKind::Outlined,
-                    config,
-                )
+                crate::widgets::M3Button::new(|| "Close")
+                    .kind(crate::widgets::ButtonKind::Outlined)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .into_view()
                 .disabled(move || busy.get())
                 .on_click_stop(move |_| open.set(false)),
                 preview,

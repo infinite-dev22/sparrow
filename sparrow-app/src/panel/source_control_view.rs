@@ -115,11 +115,10 @@ pub fn source_control_panel(
         },
     );
     let refresh_models_window = ai_window.clone();
-    let refresh_models = crate::widgets::button(
-        || "Refresh local models",
-        crate::widgets::ButtonKind::Outlined,
-        config,
-    )
+    let refresh_models = crate::widgets::M3Button::new(|| "Refresh local models")
+        .kind(crate::widgets::ButtonKind::Outlined)
+        .colors(move || crate::widgets::m3_from_config(config))
+        .into_view()
     .on_click_stop(move |_| {
         let endpoint = refresh_models_window
             .common
@@ -149,11 +148,10 @@ pub fn source_control_panel(
             || ai_generating.get()
     });
     let open_ai_settings_window = ai_window.clone();
-    let open_ai_settings = crate::widgets::button(
-        || "Settings",
-        crate::widgets::ButtonKind::Plain,
-        config,
-    )
+    let open_ai_settings = crate::widgets::M3Button::new(|| "Settings")
+        .kind(crate::widgets::ButtonKind::Plain)
+        .colors(move || crate::widgets::m3_from_config(config))
+        .into_view()
     .on_click_stop(move |_| {
         open_ai_settings_window
             .settings_search_query
@@ -180,11 +178,10 @@ pub fn source_control_panel(
     .style(|s| s.flex_grow(1.0_f32).min_height(80.0).width_full());
     let start_ai_source = source.clone();
     let start_ai_window = ai_window.clone();
-    let ai_button = crate::widgets::button(
-        || "AI ✦",
-        crate::widgets::ButtonKind::Outlined,
-        config,
-    )
+    let ai_button = crate::widgets::M3Button::new(|| "AI ✦")
+        .kind(crate::widgets::ButtonKind::Outlined)
+        .colors(move || crate::widgets::m3_from_config(config))
+        .into_view()
     .on_click_stop(move |_| {
         if ai_loading.get_untracked()
             || ai_generating.get_untracked()
@@ -286,11 +283,10 @@ pub fn source_control_panel(
 
     let generate_window = ai_window.clone();
     let generate_cancellation = ai_cancellation.clone();
-    let generate_button = crate::widgets::button(
-        || "Generate on local Ollama",
-        crate::widgets::ButtonKind::Primary,
-        config,
-    )
+    let generate_button = crate::widgets::M3Button::new(|| "Generate on local Ollama")
+        .kind(crate::widgets::ButtonKind::Primary)
+        .colors(move || crate::widgets::m3_from_config(config))
+        .into_view()
     .on_click_stop(move |_| {
         if ai_generating.get_untracked() || ai_loading.get_untracked() {
             return;
@@ -360,11 +356,10 @@ pub fn source_control_panel(
     .style(move |s| s.apply_if(ai_generating.get(), |s| s.hide()));
 
     let cancel_request = ai_cancellation.clone();
-    let cancel_button = crate::widgets::button(
-        || "Cancel generation",
-        crate::widgets::ButtonKind::Outlined,
-        config,
-    )
+    let cancel_button = crate::widgets::M3Button::new(|| "Cancel generation")
+        .kind(crate::widgets::ButtonKind::Outlined)
+        .colors(move || crate::widgets::m3_from_config(config))
+        .into_view()
     .on_click_stop(move |_| {
         if let Some(cancel) = cancel_request.lock().take() {
             let _ = cancel.send(());
@@ -374,11 +369,10 @@ pub fn source_control_panel(
     .style(move |s| s.apply_if(!ai_generating.get(), |s| s.hide()));
 
     let replace_source = source.clone();
-    let apply_replace = crate::widgets::button(
-        || "Replace message",
-        crate::widgets::ButtonKind::Outlined,
-        config,
-    )
+    let apply_replace = crate::widgets::M3Button::new(|| "Replace message")
+        .kind(crate::widgets::ButtonKind::Outlined)
+        .colors(move || crate::widgets::m3_from_config(config))
+        .into_view()
     .on_click_stop(move |_| {
         let message = ai_suggestion.get_untracked();
         if message.trim().is_empty() {
@@ -394,11 +388,10 @@ pub fn source_control_panel(
     })
     .style(move |s| s.apply_if(ai_suggestion.get().trim().is_empty(), |s| s.hide()));
     let append_source = source.clone();
-    let apply_append = crate::widgets::button(
-        || "Append message",
-        crate::widgets::ButtonKind::Outlined,
-        config,
-    )
+    let apply_append = crate::widgets::M3Button::new(|| "Append message")
+        .kind(crate::widgets::ButtonKind::Outlined)
+        .colors(move || crate::widgets::m3_from_config(config))
+        .into_view()
     .on_click_stop(move |_| {
         let suggestion = ai_suggestion.get_untracked();
         if suggestion.trim().is_empty() {
@@ -426,17 +419,13 @@ pub fn source_control_panel(
     .style(move |s| s.apply_if(ai_suggestion.get().trim().is_empty(), |s| s.hide()));
     let repository_setting_window = ai_window.clone();
     let repository_setting_cancellation = ai_cancellation.clone();
-    let repository_setting_button = crate::widgets::button(
-        move || {
+    let repository_setting_button = crate::widgets::M3Button::new(move || {
             if ai_repository_enabled.get() {
                 "Disable AI for this repository"
             } else {
                 "Enable AI for this repository"
             }
-        },
-        crate::widgets::ButtonKind::Outlined,
-        config,
-    )
+        }).kind(crate::widgets::ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
     .on_click_stop(move |_| {
         if ai_repository_setting.get_untracked() || ai_loading.get_untracked() {
             return;
@@ -495,11 +484,10 @@ pub fn source_control_panel(
             open_ai_settings,
             generate_button,
             cancel_button,
-            crate::widgets::button(
-                || "Close",
-                crate::widgets::ButtonKind::Plain,
-                config,
-            )
+            crate::widgets::M3Button::new(|| "Close")
+                .kind(crate::widgets::ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
             .on_click_stop(move |_| {
                 ai_open.set(false);
                 if ai_generating.get_untracked() {
@@ -626,8 +614,7 @@ pub fn source_control_panel(
                 .apply_if(count() == 0, |s| s.hide())
         })
     };
-    let commit_button = crate::widgets::button(
-        move || {
+    let commit_button = crate::widgets::M3Button::new(move || {
             if busy.get() {
                 "Committing…"
             } else if amend.get() {
@@ -635,36 +622,28 @@ pub fn source_control_panel(
             } else {
                 "Commit"
             }
-        },
-        crate::widgets::ButtonKind::Outlined,
-        config,
-    )
+        }).kind(crate::widgets::ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
     .on_click_stop(move |_| commit.commit())
     .disabled(move || busy.get())
     .style(|s| s.padding_horiz(12.0).height(26.0));
     let commit_button_id = commit_button.id();
     commit_action.set(Some(commit_button_id));
-    let push_button = crate::widgets::button(
-        || "Commit and Push…",
-        crate::widgets::ButtonKind::Outlined,
-        config,
-    )
+    let push_button = crate::widgets::M3Button::new(|| "Commit and Push…")
+        .kind(crate::widgets::ButtonKind::Outlined)
+        .colors(move || crate::widgets::m3_from_config(config))
+        .into_view()
     .on_click_stop(move |_| push.commit_with_options(true))
     .disabled(move || busy.get())
     .style(|s| s.padding_horiz(12.0).height(26.0));
     let pending_window = window.clone();
-    let pending_push_button = crate::widgets::button(
-        move || {
+    let pending_push_button = crate::widgets::M3Button::new(move || {
             lease.with(|pending| {
                 pending
                     .as_ref()
                     .map(|pending| format!("{}…", pending.label()))
                     .unwrap_or_default()
             })
-        },
-        crate::widgets::ButtonKind::Outlined,
-        config,
-    )
+        }).kind(crate::widgets::ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
     .on_click_stop(move |_| {
         let Some(pending) = lease.get_untracked() else {
             return;

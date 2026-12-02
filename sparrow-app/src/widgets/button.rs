@@ -9,23 +9,20 @@
 //!     .on_click(move || save())
 //! ```
 //!
-//! The existing `button(..)` / `button_with_content(..)` functions are kept as
-//! thin wrappers, and the focus-manager helpers are unchanged.
+//! The focus-manager helpers are part of the shared button implementation.
 
-use std::{cell::RefCell, collections::HashMap, fmt::Display, rc::Rc, sync::Arc};
+use std::{cell::RefCell, collections::HashMap, fmt::Display, rc::Rc};
 
 use floem::{
     AnyView, IntoView, View, ViewId,
     event::{Event, EventListener, EventPropagation},
     keyboard::{KeyCode, PhysicalKey},
     peniko::Color,
-    reactive::ReadSignal,
     style::CursorStyle,
     text::Weight,
     views::{Decorators, button as floem_button, container, empty, h_stack, label},
 };
 
-use crate::config::{SparrowConfig, m3_from_config};
 use crate::widgets::M3Colors;
 // ---------------------------------------------------------------------------
 // Public API
@@ -126,8 +123,8 @@ impl M3Button {
 // Spec constants (dp)
 // ---------------------------------------------------------------------------
 
-const HEIGHT: f32 = 40.0;
-const RADIUS: f32 = 20.0; // fully rounded
+const HEIGHT: f32 = 32.0;
+const RADIUS: f32 = 8.0; // fully rounded
 const PAD_H: f32 = 24.0;
 const PAD_H_ICON_START: f32 = 16.0;
 const ICON: f32 = 18.0;
@@ -236,10 +233,8 @@ fn contrasting_text(background: Color) -> Color {
 // View construction
 // ---------------------------------------------------------------------------
 
-impl IntoView for M3Button {
-    type V = AnyView;
-
-    fn into_view(self) -> AnyView {
+impl M3Button {
+    pub fn into_view(self) -> AnyView {
         let M3Button {
             content,
             kind,
@@ -305,7 +300,7 @@ impl IntoView for M3Button {
                     // color is inherited, so the label and icon pick it up
                     .color(p.content)
                     .font_size(LABEL)
-                    .font_weight(Weight::MEDIUM)
+                    .font_weight(Weight::BOLD)
                     .cursor(if disabled {
                         CursorStyle::Default
                     } else {
@@ -324,32 +319,12 @@ impl IntoView for M3Button {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Compatibility wrappers (same signatures as before)
-// ---------------------------------------------------------------------------
+impl IntoView for M3Button {
+    type V = AnyView;
 
-/// A themed text button. Attach the click handler and register the returned
-/// view with the dialog's focus manager where needed.
-pub fn button<T: Display + 'static>(
-    text: impl Fn() -> T + 'static,
-    kind: ButtonKind,
-    config: ReadSignal<Arc<SparrowConfig>>,
-) -> impl View {
-    M3Button::new(text)
-        .kind(kind)
-        .colors(move || m3_from_config(config))
-        .into_view()
-}
-
-pub(crate) fn button_with_content(
-    content: impl IntoView + 'static,
-    kind: ButtonKind,
-    config: ReadSignal<Arc<SparrowConfig>>,
-) -> impl View {
-    M3Button::with_content(content)
-        .kind(kind)
-        .colors(move || m3_from_config(config))
-        .into_view()
+    fn into_view(self) -> AnyView {
+        M3Button::into_view(self)
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -21,11 +21,11 @@ pub(super) fn project_header(window: Rc<WindowTabData>) -> impl View {
     let new_data = window.file_explorer.clone();
     let options = window.clone();
     let hide = window.panel.clone();
-    let button = move |icon, tip| {
+    let icon_action = move |icon, tip| {
         icon_button(move || icon, move || tip, config, IconButtonStyle::default)
     };
     let actions = stack((
-        button(SparrowIcons::ADD, "New").ide_popout_menu(move || {
+        icon_action(SparrowIcons::ADD, "New").ide_popout_menu(move || {
             let base = new_data
                 .select
                 .get_untracked()
@@ -40,7 +40,7 @@ pub(super) fn project_header(window: Rc<WindowTabData>) -> impl View {
                 .unwrap_or_else(|| new_data.root.with_untracked(|r| r.path.clone()));
             new_data.creation_menu(base)
         }),
-        button(SparrowIcons::WINDOW_MORE, "More").ide_popout_menu(move || {
+        icon_action(SparrowIcons::WINDOW_MORE, "More").ide_popout_menu(move || {
             let refresh = options.file_explorer.clone();
             let mut menu = Menu::new("Project Options")
                 .entry(MenuItem::new("Refresh").action(move || refresh.reload()))
