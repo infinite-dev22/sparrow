@@ -56,18 +56,21 @@ pub struct M3Colors {
     pub surface_container_highest: Color,
     /// Error state.
     pub error: Color,
+    /// Content on `error` (checkmark on an error-state checkbox).
+    pub on_error: Color,
+    /// Content on `primary` (filled button label).
+    pub on_primary: Color,
+    /// Tonal button / selected container fill.
+    pub secondary_container: Color,
+    /// Content on `secondary_container`.
+    pub on_secondary_container: Color,
 }
 
 impl M3Colors {
     /// Derives a full scheme from the four colours an editor theme usually has.
     /// Everything else is computed the way M3 does it: tonal blends of
     /// on-surface over surface.
-    pub fn derive(
-        surface: Color,
-        on_surface: Color,
-        primary: Color,
-        outline: Color,
-    ) -> Self {
+    pub fn derive(surface: Color, on_surface: Color, primary: Color, outline: Color) -> Self {
         let dark = luminance(surface) < 0.5;
         Self {
             primary,
@@ -82,6 +85,18 @@ impl M3Colors {
             } else {
                 Color::from_rgb8(0xB3, 0x26, 0x1E)
             },
+            on_error: if dark {
+                Color::from_rgb8(0x60, 0x14, 0x10)
+            } else {
+                Color::from_rgb8(0xFF, 0xFF, 0xFF)
+            },
+            on_primary: if luminance(primary) > 0.5 {
+                Color::from_rgb8(0x1C, 0x1B, 0x1F)
+            } else {
+                Color::from_rgb8(0xFF, 0xFF, 0xFF)
+            },
+            secondary_container: blend(surface, primary, 0.24),
+            on_secondary_container: on_surface,
         }
     }
 }
