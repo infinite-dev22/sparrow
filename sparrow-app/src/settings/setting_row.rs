@@ -208,8 +208,10 @@ pub(super) fn settings_item_view(
 
                 container(
                     stack((
-                        crate::widgets::checkbox(move || checked.get(), config)
-                            .on_update(move |value| checked.set(value)),
+                        crate::widgets::M3Checkbox::new(move || checked.get())
+                            .colors(move || crate::widgets::m3_from_config(config))
+                            .on_change(move |value| checked.set(value))
+                            .into_view(),
                         label(|| " ".to_string()).style(|s| s.line_height(1.8)),
                     ))
                     .style(|s| s.items_center()),

@@ -121,15 +121,14 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                 }
             }),
             input,
-            crate::widgets::labeled_checkbox(
-                move || comments.get(),
-                || "Search in comments and strings",
-                move |checked| {
+            crate::widgets::M3Checkbox::new(move || comments.get())
+                .label(|| "Search in comments and strings")
+                .colors(move || crate::widgets::m3_from_config(config))
+                .on_change(move |checked| {
                     comments.set(checked);
                     plan.set(None);
-                },
-                config,
-            ),
+                })
+                .into_view(),
             label(|| "Scope:"),
             label(move || {
                 if scope.get() {

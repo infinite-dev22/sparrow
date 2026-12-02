@@ -7,7 +7,7 @@ use crate::{
     widgets::{
         ButtonKind, Divider, empty_state,
         floating_search::{floating_search, search_field},
-        labeled_checkbox,
+        M3Checkbox,
         modal_focus::{ModalChoice, ModalFocus, restore_workbench_on_close},
         search_match_options::search_match_options,
         search_result_row::{search_result_bounds, search_result_row},
@@ -229,12 +229,15 @@ pub(crate) fn view(window: Rc<WindowTabData>) -> impl View {
         }))
     });
     let include = focus
-        .control(labeled_checkbox(
-            move || places.get() == Places::All,
-            || "Include non-project items",
-            move |on| places.set(if on { Places::All } else { Places::Project }),
-            config,
-        ))
+        .control(
+            M3Checkbox::new(move || places.get() == Places::All)
+                .label(|| "Include non-project items")
+                .colors(move || m3_from_config(config))
+                .on_change(move |on| {
+                    places.set(if on { Places::All } else { Places::Project })
+                })
+                .into_view(),
+        )
         .style(move |s| s.apply_if(tab.get() != Tab::All, |s| s.hide()));
     let scope = focus
         .menu(

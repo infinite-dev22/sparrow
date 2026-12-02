@@ -56,9 +56,10 @@ pub(super) fn setting_row(
     let checkbox_name = name.clone();
     let control = match item.value {
         SettingsValue::Bool(_) => keyboard
-            .control(crate::widgets::labeled_checkbox(
-                move || value.with(|value| value == "true"),
-                move || {
+            .control(crate::widgets::M3Checkbox::new(move || {
+                value.with(|value| value == "true")
+            })
+                .label(move || {
                     if highlight.with(Option::is_some) {
                         if value.with(|value| value == "true") {
                             "Enabled".into()
@@ -68,10 +69,10 @@ pub(super) fn setting_row(
                     } else {
                         checkbox_name.clone()
                     }
-                },
-                move |checked| value.set(checked.to_string()),
-                config,
-            ))
+                })
+                .colors(move || crate::widgets::m3_from_config(config))
+                .on_change(move |checked| value.set(checked.to_string()))
+                .into_view())
             .into_any(),
         SettingsValue::Dropdown(info) => keyboard
             .control(

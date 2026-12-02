@@ -547,14 +547,13 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     let project = d.project;
     let error = d.error;
     let checkbox_keyboard = keyboard.clone();
-    let checkbox = move |value: RwSignal<bool>, text: &'static str| {
+    let m3_checkbox = move |value: RwSignal<bool>, text: &'static str| {
         checkbox_keyboard.control(
-            crate::widgets::labeled_checkbox(
-                move || value.get(),
-                move || text,
-                move |checked| value.set(checked),
-                config,
-            )
+            crate::widgets::M3Checkbox::new(move || value.get())
+                .label(move || text)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .on_change(move |checked| value.set(checked))
+                .into_view()
                 .style(|s| s.padding_vert(4.0).flex_shrink(0.0_f32)),
         )
     };
@@ -690,7 +689,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         stack((empty().style(|s|s.width(26.0)),label(||"Run/Debug Configurations").style(|s|s.flex_grow(1.0_f32).items_center().justify_center().font_bold()),clickable_icon(||SparrowIcons::CLOSE,move ||visible.set(false),||false,||false,||"Close",config)))
             .style(move |s|s.height(36.0).width_full().items_center().flex_shrink(0.0_f32).background(floem::peniko::Color::from_rgb8(40,40,40))),
         stack((sidebar,label(||"Add a Dart or Flutter configuration to get started.").style(move |s|s.flex_grow(1.0_f32).items_center().justify_center().apply_if(has_selected.get(),|s|s.hide())),sparrow_scroll(stack((
-            stack((form_row("Name:",d.fields[0],"").style(move |s|s.flex_grow(1.0_f32).flex_basis(0.0).min_width(0.0).apply_if(templates_mode.get(),|s|s.hide())),label(||"Defaults for new configurations").style(move |s|s.flex_grow(1.0_f32).font_bold().apply_if(!templates_mode.get(),|s|s.hide())),checkbox(project,"Store as project file"))).style(|s|s.items_center().gap(16.0).margin_bottom(16.0)),
+            stack((form_row("Name:",d.fields[0],"").style(move |s|s.flex_grow(1.0_f32).flex_basis(0.0).min_width(0.0).apply_if(templates_mode.get(),|s|s.hide())),label(||"Defaults for new configurations").style(move |s|s.flex_grow(1.0_f32).font_bold().apply_if(!templates_mode.get(),|s|s.hide())),m3_checkbox(project,"Store as project file"))).style(|s|s.items_center().gap(16.0).margin_bottom(16.0)),
             stack((form_row("Dart entrypoint:",entry,"The entry-point for the application (e.g. lib/main.dart).").style(|s|s.flex_grow(1.0_f32).flex_basis(0.0).min_width(0.0)),browse_entry)).style(|s|s.items_start()),
             stack((form_row("Working directory:", d.fields[8], "Leave empty to use the project directory. ${workspace} is supported.").style(|s|s.flex_grow(1.0_f32).flex_basis(0.0).min_width(0.0)), browse_cwd)).style(|s|s.items_start()),
             form_row("Additional run args:",d.fields[2],"Additional arguments to 'flutter run'."),
@@ -709,7 +708,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                 sparrow_scroll(tasks).style(move |s|s.height(72.0).width_full().apply_if(!editing_task.get(),|s|s.hide())),
                 stack((form_row("Program:",before,""),form_row("Arguments:",before_args,""))).style(move |s|s.flex_col().padding(8.0).width_full().apply_if(!editing_task.get(),|s|s.hide())),
             )).style(move |s|s.flex_col().min_height(134.0).margin_left(24.0).border(1.0).border_color(config.get().color(SparrowColor::SPARROW_BORDER))),
-            stack((checkbox(activate,"Activate tool window"),checkbox(focus,"Focus tool window"))).style(|s|s.gap(12.0).margin_top(4.0)),
+            stack((m3_checkbox(activate,"Activate tool window"),m3_checkbox(focus,"Focus tool window"))).style(|s|s.gap(12.0).margin_top(4.0)),
             label(move ||error.get()).style(move |s|s.color(config.get().color(SparrowColor::SPARROW_ERROR)).selectable(true)),
         )).style(|s|s.flex_col().padding(16.0).width_full())).style(move |s|s.flex_grow(1.0_f32).flex_basis(0.0).min_width(0.0).height_full().apply_if(!has_selected.get(),|s|s.hide()))))
             .style(|s|s.width_full().flex_grow(1.0_f32).flex_basis(0.0).min_height(0.0)),

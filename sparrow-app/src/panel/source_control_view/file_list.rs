@@ -21,7 +21,6 @@ use crate::{
     },
     config::color::SparrowColor,
     source_control::SourceControlData,
-    widgets::checkbox,
 };
 
 pub(super) fn file_diffs_view(
@@ -62,15 +61,20 @@ pub(super) fn file_diffs_view(
             .to_string();
         let style_path = path.clone();
         stack((
-            checkbox(move || file_diffs.with(|diffs| {
-                diffs.get(&selection_path).is_some_and(|(_, checked)| *checked)
-            }), config).on_update(move |selected| {
+            crate::widgets::M3Checkbox::new(move || {
+                file_diffs.with(|diffs| {
+                    diffs.get(&selection_path).is_some_and(|(_, checked)| *checked)
+                })
+            })
+            .colors(move || crate::widgets::m3_from_config(config))
+            .on_change(move |selected| {
                 file_diffs.update(|diffs| {
                     if let Some((_, checked)) = diffs.get_mut(&full_path) {
                         *checked = selected;
                     }
                 });
-            }),
+            })
+            .into_view(),
             svg(move || config.get().file_svg(&path).0).style(move |s| {
                 let config = config.get();
                 let size = config.ui.icon_size() as f32;

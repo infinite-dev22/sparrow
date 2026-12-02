@@ -15,8 +15,8 @@ use crate::{
     config::color::SparrowColor,
     dart::run_config::{self},
     widgets::{
-        ButtonKind, TextField, dropdown_with_label, labeled_checkbox,
-        m3_from_config, sparrow_scroll,
+        ButtonKind, M3Checkbox, TextField, dropdown_with_label, m3_from_config,
+        sparrow_scroll,
     },
 };
 use floem::{
@@ -461,12 +461,11 @@ pub(super) fn env_dialog(d: Rc<Dialog>, popups: Popups, cx: Scope) -> impl View 
         ))
         .style(|s| s.items_center().width_full()),
         user_table,
-        labeled_checkbox(
-            move || include_system.get(),
-            move || "Include system environment variables",
-            move |v| include_system.set(v),
-            config,
-        ),
+        M3Checkbox::new(move || include_system.get())
+            .label(|| "Include system environment variables")
+            .colors(move || m3_from_config(config))
+            .on_change(move |v| include_system.set(v))
+            .into_view(),
         label(|| "System environment variables:")
             .style(move |s| s.apply_if(!include_system.get(), |s| s.hide())),
         system_table.style(move |s| s.apply_if(!include_system.get(), |s| s.hide())),

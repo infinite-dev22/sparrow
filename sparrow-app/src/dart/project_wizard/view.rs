@@ -2,7 +2,7 @@
 
 use super::{PLATFORMS, TEMPLATES};
 use crate::widgets::{
-    TextField, labeled_checkbox, m3_from_config, radio_group,
+    M3Checkbox, TextField, m3_from_config, radio_group,
 };
 use crate::{config::color::SparrowColor, window_tab::WindowTabData};
 use floem::{
@@ -43,23 +43,22 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                     .colors(move || m3_from_config(config)),
                 label(|| "Project type"),
                 radio_group(template, TEMPLATES.map(str::to_owned), config),
-                labeled_checkbox(
-                    move || empty.get(),
-                    || "Empty skeleton (apps); otherwise counter template",
-                    move |checked| empty.set(checked),
-                    config,
-                ),
+                M3Checkbox::new(move || empty.get())
+                    .label(|| "Empty skeleton (apps); otherwise counter template")
+                    .colors(move || m3_from_config(config))
+                    .on_change(move |checked| empty.set(checked))
+                    .into_view(),
                 label(|| "Platforms (apps and plugins; packages choose their native targets)"),
                 dyn_stack(
                     || PLATFORMS.to_vec(),
                     |s| *s,
                     move |platform| {
-                        labeled_checkbox(
-                            move || {
+                        M3Checkbox::new(move || {
                                 platforms.with(|items| items.iter().any(|p| p == platform))
-                            },
-                            move || platform,
-                            move |checked| {
+                            })
+                            .label(move || platform)
+                            .colors(move || m3_from_config(config))
+                            .on_change(move |checked| {
                                 platforms.update(|items| {
                                     if checked {
                                         if !items.iter().any(|p| p == platform) {
@@ -69,9 +68,8 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                                         items.retain(|p| p != platform);
                                     }
                                 });
-                            },
-                            config,
-                        )
+                            })
+                            .into_view()
                     },
                 ),
                 label(move || message.get())

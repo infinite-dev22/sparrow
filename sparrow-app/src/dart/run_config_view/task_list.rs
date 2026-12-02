@@ -67,10 +67,12 @@ pub(super) fn task_list(d: Rc<Dialog>) -> impl View {
                 keyboard.control(
                     stack((
                         keyboard.control(
-                            crate::widgets::checkbox(checked, config)
-                                .on_update(set_enabled)
+                            crate::widgets::M3Checkbox::new(checked)
+                                .colors(move || crate::widgets::m3_from_config(config))
+                                .on_change(set_enabled)
+                                .into_view()
                                 // ModalFocus moves focus to the wrapper. Pointer clicks
-                                // still use the native checkbox's on_update handler.
+                                // still use the checkbox's change handler.
                                 .on_event(EventListener::KeyDown, move |event| {
                                     if let Event::KeyDown(key) = event {
                                         if matches!(

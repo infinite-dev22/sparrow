@@ -13,7 +13,7 @@ use super::{kind::PanelKind, position::PanelPosition};
 use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
     editor::view::editor_view,
-    widgets::{CheckboxState, group_checkbox, labeled_checkbox},
+    widgets::{CheckboxState, M3Checkbox},
     window_tab::{Focus, WindowTabData},
 };
 
@@ -557,13 +557,13 @@ pub fn source_control_panel(
                 crate::widgets::tree_chevron(config, move || open.get(), || true)
                     .on_click_stop(move |_| open.update(|v| *v = !*v))
                     .style(|s| s.margin_right(6.0)),
-                group_checkbox(
-                    move || {
-                        selection.with(|&(total, selected)| {
-                            CheckboxState::from_selection(total, selected)
-                        })
-                    },
-                    move |selected| {
+                M3Checkbox::tri(move || {
+                    selection.with(|&(total, selected)| {
+                        CheckboxState::from_selection(total, selected)
+                    })
+                })
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .on_change(move |selected| {
                         untracked.with_untracked(|untracked| {
                             files.update(|items| {
                                 for (diff, checked) in items.values_mut() {
@@ -574,9 +574,8 @@ pub fn source_control_panel(
                                 }
                             });
                         });
-                    },
-                    config,
-                ),
+                    })
+                    .into_view(),
                 label(move || {
                     format!(
                         "{}  {} files",
@@ -736,19 +735,18 @@ pub fn source_control_panel(
                 .style(|s| s.flex_col().width_full()),
         )
         .style(|s| s.flex_grow(1.0_f32).min_height(40.0).width_full()),
-        labeled_checkbox(
-            move || amend.get(),
-            || "Amend last commit",
-            move |checked| amend_source.set_amend(checked),
-            config,
-        )
-        .style(move |s| {
-            s.height(30.0)
-                .padding_horiz(8.0)
-                .items_center()
-                .border_top(1.0)
-                .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
-        }),
+        M3Checkbox::new(move || amend.get())
+            .label(|| "Amend last commit")
+            .colors(move || crate::widgets::m3_from_config(config))
+            .on_change(move |checked| amend_source.set_amend(checked))
+            .into_view()
+            .style(move |s| {
+                s.height(30.0)
+                    .padding_horiz(8.0)
+                    .items_center()
+                    .border_top(1.0)
+                    .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
+            }),
         container(
             sparrow_scroll(message_view)
                 .on_move(move |point| origin.set(point + (8.0, 8.0)))

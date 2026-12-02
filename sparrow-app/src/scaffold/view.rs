@@ -206,24 +206,23 @@ fn scaffold_view(window: Rc<WindowTabData>) -> impl View {
         )),
         input.style(move |s| s.apply_if(export_mode.get(), |s| s.hide())),
         focus.control(
-            crate::widgets::labeled_checkbox(
-                move || auto_register.get(),
-                || "Automatically register router and providers",
-                move |checked| {
+            crate::widgets::M3Checkbox::new(move || auto_register.get())
+                .label(|| "Automatically register router and providers")
+                .colors(move || crate::widgets::m3_from_config(config))
+                .on_change(move |checked| {
                     auto_register.set(checked);
                     registration_plan.set(None);
-                },
-                config,
-            )
-            .disabled(move || busy.get())
-            .style(move |s| {
-                s.apply_if(
-                    undoing.get()
-                        || export_mode.get()
-                        || !template.get().is_some_and(|t| t.registration),
-                    |s| s.hide(),
-                )
-            }),
+                })
+                .disabled(move || busy.get())
+                .into_view()
+                .style(move |s| {
+                    s.apply_if(
+                        undoing.get()
+                            || export_mode.get()
+                            || !template.get().is_some_and(|t| t.registration),
+                        |s| s.hide(),
+                    )
+                }),
         ),
         sparrow_scroll(label(move || {
             plan.get().map(|p| p.notes.join("\n")).unwrap_or_default()

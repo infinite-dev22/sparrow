@@ -13,7 +13,6 @@ use crate::{
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
     editor::location::{EditorLocation, EditorPosition},
-    widgets::checkbox,
     widgets::clickable_icon,
     window_tab::WindowTabData,
 };
@@ -79,8 +78,9 @@ pub(in crate::panel) fn breakpoints_view(
                             config,
                         )
                         .on_event_stop(EventListener::PointerDown, |_| {}),
-                        checkbox(move || breakpoint.active, config)
-                            .on_update(move |active| {
+                        crate::widgets::M3Checkbox::new(move || breakpoint.active)
+                            .colors(move || crate::widgets::m3_from_config(config))
+                            .on_change(move |active| {
                                 breakpoints.update(|breakpoints| {
                                     if let Some(breakpoints) =
                                         breakpoints.get_mut(&full_path)
@@ -93,6 +93,7 @@ pub(in crate::panel) fn breakpoints_view(
                                     }
                                 });
                             })
+                            .into_view()
                             .style(|s| s.margin_right(6.0)),
                         text(format!("{file_name}:{}", breakpoint.line + 1)).style(
                             move |s| {

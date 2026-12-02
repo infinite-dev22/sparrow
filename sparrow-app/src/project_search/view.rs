@@ -16,7 +16,7 @@ use crate::{
     widgets::{
         ButtonKind, Divider, empty_state,
         floating_search::{floating_search, search_field},
-        labeled_checkbox,
+        M3Checkbox,
         modal_focus::{ModalChoice, ModalFocus, restore_workbench_on_close},
         search_match_options::search_match_options,
         search_result_row::{search_result_bounds, search_result_row},
@@ -183,12 +183,13 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         .style(move |s| s.apply_if(!replacement.get(), |s| s.hide()));
 
     let mask_options = stack((
-        focus.control(labeled_checkbox(
-            move || mask_enabled.get(),
-            || "File mask",
-            move |checked| mask_enabled.set(checked),
-            config,
-        )),
+        focus.control(
+            M3Checkbox::new(move || mask_enabled.get())
+                .label(|| "File mask")
+                .colors(move || m3_from_config(config))
+                .on_change(move |checked| mask_enabled.set(checked))
+                .into_view(),
+        ),
         focus
             .text_field_if(
                 TextField::new(mask)
