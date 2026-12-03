@@ -9,7 +9,6 @@ use crate::panel::resource_manager::{
 };
 use crate::text_input::{TextField, m3_from_config};
 use crate::{
-    config::color::SparrowColor,
     widgets::{
         IconButtonStyle,
         file_picker::{FileDialogOptions, open_file},
@@ -24,7 +23,7 @@ use floem::{
         RwSignal, Scope, SignalGet, SignalUpdate, SignalWith, create_effect,
         create_rw_signal,
     },
-    views::{Decorators, label, stack},
+    views::{Decorators, container, label, stack},
 };
 use std::{
     path::{Path, PathBuf},
@@ -383,7 +382,7 @@ impl ImportForm {
         })
         .disabled(move || importing.get())
         .style(move |s| s.apply_if(create_kind.get().is_some(), |s| s.hide()));
-        stack((
+        let form = stack((
                   label(move || if duplicate_group.get().is_some() {
                       "Duplicate resolution group"
                   } else { match create_kind.get() {
@@ -392,7 +391,7 @@ impl ImportForm {
                       _ if replace_target.get().is_some() => "Replace asset",
                       _ => "Import resource"
                   }}).style(|s| s.font_bold()),
-                  stack((
+                  sparrow_scroll(stack((
                       TextField::new(source)
                           .colors(move || m3_from_config(config))
                           .placeholder("Source or replacement file path / resource value")
@@ -475,7 +474,9 @@ impl ImportForm {
                       sparrow_scroll(label(move || preview.get()))
                           .style(move |s| s.width_full().max_height(180.0).apply_if(preview.get().is_empty(), |s| s.hide())),
                       label(move || error.get()),
-                      crate::widgets::action_group((
+                  )).style(|s| s.flex_col().width_full().gap(12.0)))
+                      .style(|s| s.width_full().min_height(0.0)),
+                  crate::widgets::action_group((
                           crate::widgets::M3Button::new(move || match pub_get_state.get() {
                                   PubGetState::Offer | PubGetState::Failed => "Not now",
                                   PubGetState::Complete => "Close",
@@ -778,8 +779,8 @@ impl ImportForm {
                                       })
                                   });
                               }),
-                      )),
-                  ))
+                  )),
+              ))
                       .on_event(EventListener::DroppedFile, move |event| {
                           if !import_open.get_untracked() {
                               return EventPropagation::Continue;
@@ -822,22 +823,30 @@ impl ImportForm {
                           }
                           EventPropagation::Stop
                       })
-                      .style(move |s| {
-                          s.absolute()
-                              .inset_left(12.0)
-                              .inset_right(12.0)
-                              .inset_top(100.0)
-                              .padding(16.0)
-                              .gap(12.0)
-                              .flex_col()
-                              .border(1.0)
-                              .border_radius(5.0)
-                              .background(config.get().color(SparrowColor::PANEL_BACKGROUND))
-                              .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
-                              .z_index(50)
-                              .apply_if(!import_open.get(), |s| s.hide())
-                      })
-        ))
+              .style(move |s| {
+                  crate::widgets::dialog_surface(
+                      s.flex_col()
+                          .width_full()
+                          .max_width(520.0)
+                          .max_height_pct(100.0)
+                          .min_height(0.0)
+                          .padding(12.0)
+                          .gap(12.0),
+                      &config.get(),
+                  )
+              });
+        container(form).style(move |s| {
+            s.absolute()
+                .inset_top(0.0)
+                .inset_left(0.0)
+                .size_full()
+                .padding(8.0)
+                .items_center()
+                .justify_center()
+                .z_index(50)
+                .apply_if(!import_open.get(), |s| s.hide())
+        })
+
     }
 }
 
