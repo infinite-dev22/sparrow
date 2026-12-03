@@ -3,7 +3,7 @@ use std::{rc::Rc, sync::Arc};
 use floem::{
     IntoView, View,
     event::{Event, EventListener},
-    reactive::{SignalGet, SignalUpdate, SignalWith, create_memo, create_rw_signal},
+    reactive::{SignalGet, SignalUpdate, SignalWith, create_effect, create_memo, create_rw_signal},
     views::{Decorators, container, dyn_container, label, stack},
 };
 use parking_lot::Mutex;
@@ -11,6 +11,7 @@ use sparrow_core::buffer::rope_text::RopeText;
 
 use super::{kind::PanelKind, position::PanelPosition};
 use crate::{
+    ai_commit::providers::Provider,
     config::{color::SparrowColor, icon::SparrowIcons},
     editor::view::editor_view,
     widgets::{CheckboxState, M3Checkbox},
@@ -19,7 +20,7 @@ use crate::{
 
 mod file_list;
 
-use crate::widgets::sparrow_scroll;
+use crate::widgets::{sparrow_scroll, tooltip::TooltipExt};
 use file_list::file_diffs_view;
 
 pub fn source_control_panel(
@@ -61,7 +62,27 @@ pub fn source_control_panel(
     let ai_window = window.clone();
     let ai_model = create_rw_signal(config.get_untracked().ai_commit.model.clone());
     let ai_models = create_rw_signal(Vec::<String>::new());
+    let model_discovery_target = create_memo(move |_| {
+        let settings = config.get();
+        (settings.ai_commit.provider.clone(), settings.ai_commit.base_url.clone(), settings.ai_commit.cloud_base_url.clone())
+    });
+    create_effect(move |_| {
+        let _ = model_discovery_target.get();
+        ai_models.set(Vec::new());
+    });
     let ai_context = create_rw_signal(None::<crate::ai_commit::PromptContext>);
+    let cloud_consent = create_rw_signal(false);
+    let approved_cloud = create_rw_signal(None::<(crate::ai_commit::providers::CloudEndpoint, String)>);
+    let ai_reviewed_files = create_rw_signal(Vec::<sparrow_rpc::source_control::FileDiff>::new());
+    let ai_files = source.file_diffs;
+    let use_cloud = move || config.get().ai_commit.provider != "ollama";
+    create_effect(move |_| {
+        let _ = config.get();
+        ai_context.with(|_| ());
+        ai_files.with(|_| ());
+        cloud_consent.set(false);
+        approved_cloud.set(None);
+    });
     let ai_open = create_rw_signal(false);
     let ai_loading = create_rw_signal(false);
     let ai_generating = create_rw_signal(false);
@@ -76,7 +97,7 @@ pub fn source_control_panel(
         move || ai_models.get(),
         move |models| {
             if models.is_empty() {
-                label(|| "No local models loaded. Refresh models or enter one in Settings.")
+                label(|| "No models loaded. Refresh models or enter an ID in Settings.")
                     .into_any()
             } else {
                 let selected_model = ai_model;
@@ -90,7 +111,7 @@ pub fn source_control_panel(
                     move |model| {
                         if crate::config::SparrowConfig::update_file(
                             "ai-commit",
-                            "model",
+                            if use_cloud() { "cloud-model" } else { "model" },
                             model.clone().into(),
                         )
                         .is_some()
@@ -99,7 +120,7 @@ pub fn source_control_panel(
                             update_window.reload_config();
                         } else {
                             picker_status.set(
-                                "Unable to save the selected local model.".into(),
+                                "Unable to save the selected model.".into(),
                             );
                         }
                     },
@@ -115,38 +136,49 @@ pub fn source_control_panel(
         },
     );
     let refresh_models_window = ai_window.clone();
-    let refresh_models = crate::widgets::M3Button::new(|| "Refresh local models")
+    let refresh_models = crate::widgets::M3Button::new(|| "Refresh models")
         .kind(crate::widgets::ButtonKind::Outlined)
         .colors(move || crate::widgets::m3_from_config(config))
         .into_view()
-    .on_click_stop(move |_| {
-        let endpoint = refresh_models_window
-            .common
-            .config
-            .get_untracked()
-            .ai_commit
-            .base_url
-            .clone();
-        ai_status.set("Checking the local Ollama model list…".into());
-        let send = floem::ext_event::create_ext_action(
-            refresh_models_window.scope,
-            move |result: Result<Vec<String>, String>| match result {
-                Ok(models) => {
-                    let count = models.len();
-                    ai_models.set(models);
-                    ai_status.set(format!("Found {count} local models."));
+        .on_click_stop(move |_| {
+            let settings = config.get_untracked();
+            let endpoint = match Provider::configured(&settings.ai_commit) {
+                Ok(provider) => provider.cloud_endpoint(),
+                Err(error) => {
+                    ai_status.set(error);
+                    return;
                 }
-                Err(error) => ai_status.set(error),
-            },
-        );
-        std::thread::spawn(move || send(crate::ai_commit::list_models(&endpoint)));
-    })
-    .disabled(move || {
-        !ai_repository_enabled.get()
-            || ai_repository_setting.get()
-            || ai_loading.get()
-            || ai_generating.get()
-    });
+            };
+            let local_url = settings.ai_commit.base_url.clone();
+            let target = model_discovery_target.get_untracked();
+            ai_status.set("Refreshing the model list…".into());
+            let send = floem::ext_event::create_ext_action(
+                refresh_models_window.scope,
+                move |result: Result<Vec<String>, String>| {
+                    if target != model_discovery_target.get_untracked() {
+                        return;
+                    }
+                    match result {
+                        Ok(models) => {
+                            let count = models.len();
+                            ai_models.set(models);
+                            ai_status.set(format!("Found {count} models."));
+                        }
+                        Err(error) => ai_status.set(error),
+                    }
+                },
+            );
+            std::thread::spawn(move || send(match endpoint {
+                Some(endpoint) => endpoint.list_models(),
+                None => crate::ai_commit::list_models(&local_url),
+            }));
+        })
+        .disabled(move || {
+            !ai_repository_enabled.get()
+                || ai_repository_setting.get()
+                || ai_loading.get()
+                || ai_generating.get()
+        });
     let open_ai_settings_window = ai_window.clone();
     let open_ai_settings = crate::widgets::M3Button::new(|| "Settings")
         .kind(crate::widgets::ButtonKind::Plain)
@@ -215,6 +247,9 @@ pub fn source_control_panel(
             return;
         }
         ai_open.set(true);
+        ai_model.set(if use_cloud() { ai_config.cloud_model.clone() } else { ai_config.model.clone() });
+        ai_reviewed_files.set(selected.clone());
+        cloud_consent.set(false);
         ai_context.set(None);
         ai_suggestion.set(String::new());
         ai_loading.set(true);
@@ -283,7 +318,18 @@ pub fn source_control_panel(
 
     let generate_window = ai_window.clone();
     let generate_cancellation = ai_cancellation.clone();
-    let generate_button = crate::widgets::M3Button::new(|| "Generate on local Ollama")
+    let cloud_destination_label = move || {
+        let config = config.get();
+        match Provider::configured(&config.ai_commit) {
+            Ok(provider) => provider.cloud_endpoint().map_or_else(String::new, |endpoint| {
+                format!("Destination {} · Model {}", endpoint.label(), config.ai_commit.cloud_model)
+            }),
+            Err(error) => error,
+        }
+    };
+    let generate_button = crate::widgets::M3Button::new(move || {
+        if use_cloud() { "Send reviewed prompt" } else { "Generate on local Ollama" }
+    })
         .kind(crate::widgets::ButtonKind::Primary)
         .colors(move || crate::widgets::m3_from_config(config))
         .into_view()
@@ -305,13 +351,53 @@ pub fn source_control_panel(
             return;
         };
         let ai_config = config.get_untracked().ai_commit.clone();
-        let model = ai_model.get_untracked();
-        if model.trim().is_empty() {
-            ai_status.set("Choose an installed local model before generating.".into());
+        if !ai_config.enabled {
+            ai_status.set("AI commit messages are disabled in Settings.".into());
             return;
         }
+        let checked = ai_files.with_untracked(|items| {
+            items.values().filter(|(_, checked)| *checked)
+                .map(|(diff, _)| diff.clone()).collect::<Vec<_>>()
+        });
+        if checked != ai_reviewed_files.get_untracked() {
+            ai_status.set("The checked files changed. Open AI again to rebuild the prompt.".into());
+            return;
+        }
+        let provider = match Provider::configured(&ai_config) {
+            Ok(provider) => provider,
+            Err(error) => {
+                ai_status.set(error);
+                return;
+            }
+        };
+        let endpoint = provider.cloud_endpoint();
+        let approval = if cloud_consent.get_untracked() {
+            approved_cloud.get_untracked()
+                .filter(|(target, model)| Some(target) == endpoint.as_ref() && model == &ai_config.cloud_model)
+                .map(|(target, _)| target)
+        } else {
+            None
+        };
+        let model = if endpoint.is_some() {
+            ai_config.cloud_model.clone()
+        } else {
+            ai_model.get_untracked()
+        };
+        if model.trim().is_empty() {
+            ai_status.set("Choose a model in Settings before generating.".into());
+            return;
+        }
+        if endpoint.is_some() && approval.is_none() {
+            ai_status.set("Review and approve sending the prompt to this provider.".into());
+            return;
+        }
+        cloud_consent.set(false);
+        approved_cloud.set(None);
         ai_generating.set(true);
-        ai_status.set("Generating locally. Your selected diff is sent only to Ollama on this device.".into());
+        ai_status.set(endpoint.as_ref().map_or_else(
+            || "Generating on local Ollama…".to_owned(),
+            |target| format!("Sending the reviewed prompt to {}…", target.label()),
+        ));
         let (cancel_sender, cancel_receiver) = tokio::sync::oneshot::channel();
         *generate_cancellation.lock() = Some(cancel_sender);
         let completion_cancellation = generate_cancellation.clone();
@@ -331,14 +417,25 @@ pub fn source_control_panel(
         );
         std::thread::spawn(move || {
             let result = match crate::ai_commit::repository_ai_enabled(&root) {
-                Ok(true) => crate::ai_commit::generate_message_cancellable(
-                    &ai_config.base_url,
-                    &model,
-                    &ai_config.style,
-                    &ai_config.language,
-                    &context,
-                    cancel_receiver,
-                ),
+                Ok(true) => match endpoint {
+                    Some(endpoint) => crate::ai_commit::generate_cloud_message(
+                        &endpoint,
+                        approval.as_ref(),
+                        &model,
+                        &ai_config.style,
+                        &ai_config.language,
+                        &context,
+                        cancel_receiver,
+                    ),
+                    None => crate::ai_commit::generate_message_cancellable(
+                        &ai_config.base_url,
+                        &model,
+                        &ai_config.style,
+                        &ai_config.language,
+                        &context,
+                        cancel_receiver,
+                    ),
+                },
                 Ok(false) => Err("AI features are disabled for this repository.".into()),
                 Err(error) => Err(error),
             };
@@ -351,7 +448,12 @@ pub fn source_control_panel(
             || ai_repository_setting.get()
             || ai_context.get().is_none()
             || !ai_repository_enabled.get()
-            || ai_model.get().trim().is_empty()
+            || !config.get().ai_commit.enabled
+            || if use_cloud() {
+                !cloud_consent.get() || config.get().ai_commit.cloud_model.trim().is_empty()
+            } else {
+                ai_model.get().trim().is_empty()
+            }
     })
     .style(move |s| s.apply_if(ai_generating.get(), |s| s.hide()));
 
@@ -363,7 +465,7 @@ pub fn source_control_panel(
     .on_click_stop(move |_| {
         if let Some(cancel) = cancel_request.lock().take() {
             let _ = cancel.send(());
-            ai_status.set("Cancelling local inference…".into());
+            ai_status.set("Cancelling generation…".into());
         }
     })
     .style(move |s| s.apply_if(!ai_generating.get(), |s| s.hide()));
@@ -477,7 +579,7 @@ pub fn source_control_panel(
     let close_cancellation = ai_cancellation.clone();
     let ai_panel = stack((
         stack((
-            label(|| "Local AI commit message · exact redacted prompt preview")
+            label(|| "AI commit message · redacted prompt preview")
                 .style(|s| s.flex_grow(1.0_f32).min_width(0.0).text_ellipsis()),
             refresh_models,
             model_picker,
@@ -490,11 +592,12 @@ pub fn source_control_panel(
                 .into_view()
             .on_click_stop(move |_| {
                 ai_open.set(false);
+                cloud_consent.set(false);
                 if ai_generating.get_untracked() {
                     if let Some(cancel) = close_cancellation.lock().take() {
                         let _ = cancel.send(());
                     }
-                    ai_status.set("Cancelling local inference…".into());
+                    ai_status.set("Cancelling generation…".into());
                 }
             }),
         ))
@@ -509,7 +612,30 @@ pub fn source_control_panel(
         ))
         .style(|s| s.width_full().items_center().gap(8.0)),
         ai_preview,
-        label(|| "Local inference may take up to 90 seconds. Cancel generation or close this preview to stop the request.")
+        stack((
+            label(cloud_destination_label)
+                .style(|s| s.width_full().text_ellipsis())
+                .tooltip(move || label(cloud_destination_label)),
+            crate::widgets::toggle_row(
+                "Approve sending this prompt off this device",
+                Some("The destination receives source-code diffs. Retention and charges depend on its terms and account settings."),
+                cloud_consent,
+                move |approved| {
+                    let settings = config.get_untracked();
+                    let target = if approved {
+                        Provider::configured(&settings.ai_commit).ok()
+                            .and_then(|provider| provider.cloud_endpoint())
+                            .map(|target| (target, settings.ai_commit.cloud_model.clone()))
+                    } else {
+                        None
+                    };
+                    approved_cloud.set(target);
+                },
+                config,
+            ).disabled(move || ai_context.get().is_none() || ai_generating.get()),
+        ))
+        .style(move |s| s.flex_col().width_full().apply_if(!use_cloud(), |s| s.hide())),
+        label(|| "Cancel generation or close this preview to stop the request.")
             .style(move |s| s.font_size(10.0).color(config.get().color(SparrowColor::PANEL_FOREGROUND_DIM))),
         crate::widgets::TextField::new(ai_suggestion)
             .colors(move || crate::widgets::m3_from_config(config))

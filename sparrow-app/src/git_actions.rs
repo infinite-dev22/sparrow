@@ -74,19 +74,26 @@ fn sanitize_git_output(output: &str, secrets: &[Zeroizing<String>]) -> String {
     .into_owned()
 }
 
-fn remote_url(root: &Path, remote: &str) -> Option<String> {
+fn resolved_remote_urls(root: &Path, remote: &str, push: bool) -> Vec<String> {
     if remote.contains("://") || remote.contains('@') {
-        return Some(remote.to_string());
+        return vec![remote.to_owned()];
     }
-    let output = std::process::Command::new("git")
-        .args(["remote", "get-url", remote])
-        .current_dir(root)
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
+    let mut command = std::process::Command::new("git");
+    command.args(["remote", "get-url"]);
+    if push {
+        command.args(["--push", "--all"]);
+    }
+    let Ok(output) = command.arg("--").arg(remote).current_dir(root).output() else {
+        return Vec::new();
+    };
+    if !output.status.success() {
+        return Vec::new();
+    }
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|url| !url.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn configured_remotes(root: &Path) -> Result<Vec<String>, String> {
@@ -101,7 +108,7 @@ fn configured_remotes(root: &Path) -> Result<Vec<String>, String> {
         .collect())
 }
 
-fn default_remote(root: &Path) -> String {
+fn default_remote(root: &Path, push: bool, remotes: &[String]) -> String {
     let branch = std::process::Command::new("git")
         .args(["branch", "--show-current"])
         .current_dir(root)
@@ -110,19 +117,31 @@ fn default_remote(root: &Path) -> String {
         .filter(|output| output.status.success())
         .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
         .filter(|branch| !branch.is_empty());
-    if let Some(branch) = branch
-        && let Ok(output) = std::process::Command::new("git")
-            .args(["config", "--get", &format!("branch.{branch}.remote")])
+    let mut keys = Vec::new();
+    if push {
+        if let Some(branch) = &branch {
+            keys.push(format!("branch.{branch}.pushRemote"));
+        }
+        keys.push("remote.pushDefault".into());
+    }
+    if let Some(branch) = branch {
+        keys.push(format!("branch.{branch}.remote"));
+    }
+    keys.into_iter().find_map(|key| {
+        let output = std::process::Command::new("git")
+            .args(["config", "--get", &key])
             .current_dir(root)
             .output()
-        && output.status.success()
-    {
-        let remote = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if !remote.is_empty() {
-            return remote;
+            .ok()?;
+        if !output.status.success() {
+            return None;
         }
-    }
-    "origin".into()
+        let remote = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        (!remote.is_empty()).then_some(remote)
+    }).unwrap_or_else(|| match remotes {
+        [only] => only.clone(),
+        _ => "origin".into(),
+    })
 }
 
 fn remote_urls(root: &Path, args: &[String]) -> Result<Vec<String>, String> {
@@ -149,12 +168,13 @@ fn remote_urls(root: &Path, args: &[String]) -> Result<Vec<String>, String> {
     if operation == "fetch" && args.iter().any(|arg| arg == "--all") {
         return Ok(configured_remotes(root)?
             .iter()
-            .filter_map(|remote| remote_url(root, remote))
+            .flat_map(|remote| resolved_remote_urls(root, remote, false))
             .collect());
     }
     let remotes = configured_remotes(root)?;
+    let push = operation == "push";
     if let Some(remote) = args.iter().skip(1).find(|arg| remotes.contains(arg)) {
-        return Ok(remote_url(root, remote).into_iter().collect());
+        return Ok(resolved_remote_urls(root, remote, push));
     }
     if let Some(remote) = args.iter().skip(1).find(|arg| {
         arg.starts_with("https://")
@@ -164,9 +184,7 @@ fn remote_urls(root: &Path, args: &[String]) -> Result<Vec<String>, String> {
     }) {
         return Ok(Some(remote.clone()).into_iter().collect());
     }
-    Ok(remote_url(root, &default_remote(root))
-        .into_iter()
-        .collect())
+    Ok(resolved_remote_urls(root, &default_remote(root, push, &remotes), push))
 }
 
 fn configure_git_auth(
@@ -192,11 +210,13 @@ fn configure_git_auth(
 
     let mut secrets = Vec::new();
     let mut session_accounts = Vec::new();
+    let mut credential_hosts = Vec::new();
     for host in hosts {
         let Some(account) = crate::vcs_credentials::active_account(&host)? else {
             continue;
         };
         let secret = crate::vcs_credentials::token(&account)?;
+        credential_hosts.push(host.clone());
         if account.storage == crate::vcs_credentials::StorageKind::SessionOnly {
             session_accounts.push((
                 host,
@@ -219,6 +239,7 @@ fn configure_git_auth(
         .env("GIT_ASKPASS", askpass)
         .env("GIT_ASKPASS_REQUIRE", "force")
         .env("SPARROW_GIT_ASKPASS_MODE", "1")
+        .env("SPARROW_GIT_ASKPASS_HOSTS", credential_hosts.join("\n"))
         .env(
             "SPARROW_GIT_SESSION_COUNT",
             session_accounts.len().to_string(),
@@ -512,6 +533,34 @@ mod tests {
         );
         assert!(!sanitized.contains("password"));
         assert!(!sanitized.contains("other-secret"));
+    }
+
+    #[test]
+    fn git_push_uses_all_push_urls_and_respects_remote_precedence() {
+        let repo = tempfile::tempdir().unwrap();
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .args(args).current_dir(repo.path()).output().unwrap();
+            assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["remote", "add", "origin", "https://fetch.example/main.git"]);
+        git(&["remote", "add", "publish", "https://pull-publish.example/main.git"]);
+        git(&["remote", "add", "branch-publish", "https://branch.example/main.git"]);
+        git(&["remote", "set-url", "--push", "publish", "https://push-one.example/main.git"]);
+        git(&["remote", "set-url", "--add", "--push", "publish", "https://push-two.example/main.git"]);
+        git(&["config", "branch.main.remote", "origin"]);
+        git(&["config", "remote.pushDefault", "publish"]);
+        let push = vec!["push".into()];
+        assert_eq!(remote_urls(repo.path(), &push).unwrap(), [
+            "https://push-one.example/main.git", "https://push-two.example/main.git"
+        ]);
+        git(&["config", "branch.main.pushRemote", "branch-publish"]);
+        assert_eq!(remote_urls(repo.path(), &push).unwrap(), ["https://branch.example/main.git"]);
+        assert_eq!(remote_urls(repo.path(), &["pull".into()]).unwrap(), ["https://fetch.example/main.git"]);
+        assert_eq!(remote_urls(repo.path(), &["push".into(), "publish".into()]).unwrap(), [
+            "https://push-one.example/main.git", "https://push-two.example/main.git"
+        ]);
     }
 
     #[test]

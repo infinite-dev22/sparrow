@@ -110,6 +110,21 @@ impl Session {
             visible
                 .send(Input::Visible(visible.screen.get() == Screen::App && shown));
         });
+        let lifetime = session.clone();
+        create_effect(move |was_visible: Option<bool>| {
+            let shown = lifetime.panel_visible.get();
+            if was_visible == Some(true) && !shown {
+                let running = lifetime.engine.borrow().is_some()
+                    || lifetime
+                        .servers
+                        .iter()
+                        .any(|server| server.borrow().is_some());
+                if running {
+                    lifetime.stop();
+                }
+            }
+            shown
+        });
         let bars = session.clone();
         create_effect(move |_| {
             bars.screen.get();
@@ -335,6 +350,12 @@ impl Session {
                         url,
                         widgets: mode == Mode::Widgets,
                     });
+                }
+                Some(server::Event::AppStarted) => {
+                    session.can_reload.set(mode == Mode::App);
+                }
+                Some(server::Event::Building) => {
+                    session.status.set("Building Flutter preview…".into());
                 }
                 Some(server::Event::Failed(error)) => {
                     server.borrow_mut().take();
@@ -590,5 +611,42 @@ mod tests {
         session.shutdown();
 
         assert_eq!(updates.get_untracked(), 1);
+    }
+
+    #[test]
+    fn closing_preview_stops_both_servers_and_releases_renderer() {
+        let session = Session::new(true);
+        let (renderer, renderer_commands) = crossbeam_channel::unbounded();
+        session.engine.replace(Some(renderer));
+        let servers = session.servers.each_ref().map(|slot| {
+            let (sender, receiver) = crossbeam_channel::unbounded();
+            slot.replace(Some(sender));
+            receiver
+        });
+        session.active.set(Some(App {
+            url: "http://localhost".into(),
+            widgets: false,
+        }));
+        session.can_reload.set(true);
+        session.panel_visible.set(false);
+
+        for server in servers {
+            assert!(matches!(server.try_recv(), Ok(server::ServerCommand::Stop)));
+            assert!(server.try_recv().is_err());
+        }
+        while renderer_commands.try_recv().is_ok() {}
+        assert!(matches!(
+            renderer_commands.try_recv(),
+            Err(crossbeam_channel::TryRecvError::Disconnected)
+        ));
+        assert!(session.active.get_untracked().is_none());
+        assert!(!session.can_reload.get_untracked());
+        assert_eq!(session.screen.get_untracked(), Screen::Home);
+        assert_eq!(
+            session
+                .server_generations
+                .map(|signal| signal.get_untracked()),
+            [1, 1],
+        );
     }
 }

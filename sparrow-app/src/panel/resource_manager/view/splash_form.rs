@@ -9,7 +9,7 @@ use crate::{
     },
     widgets::file_picker::{FileDialogOptions, open_file},
     widgets::{
-        IconButtonStyle, TextField, icon_button, m3_from_config, sparrow_scroll,
+        IconButtonStyle, TextField, horizontal_scroll, icon_button, m3_from_config, sparrow_scroll,
     },
     window_tab::WindowTabData,
 };
@@ -22,7 +22,7 @@ use floem::{
     views::{
         Decorators,
         editor::{core::register::Clipboard, text::SystemClipboard},
-        label, stack,
+        dyn_container, img, label, stack, stack_from_iter,
     },
 };
 use std::{path::PathBuf, rc::Rc};
@@ -457,13 +457,37 @@ impl SplashForm {
                     .style(|style| style.flex_grow(1.0_f32).min_width(0.0)),
             ))
             .style(move |style| style.width_full().height(36.0).items_center().gap(8.0).apply_if(!has_android && !has_web, |s| s.hide())),
-            sparrow_scroll(label(move || {
-                plan.with(|plan| {
-                    plan.as_ref()
-                        .map(SplashPlan::details)
-                        .unwrap_or_default()
-                })
-            }))
+            sparrow_scroll(
+                stack((
+                    label(|| "Static splash preview. Android shows the background color."),
+                    dyn_container(
+                        move || {
+                            plan.with(|plan| {
+                                plan.as_ref().map(|plan| plan.previews.clone()).unwrap_or_default()
+                            })
+                        },
+                        move |previews| {
+                            let cards = previews.into_iter().map(|preview| {
+                                let size = preview.size;
+                                stack((
+                                    img(move || preview.png.to_vec()).style(move |s| {
+                                        s.size(f64::from(size.0), f64::from(size.1))
+                                            .border(1.0)
+                                            .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
+                                    }),
+                                    label(move || preview.label),
+                                ))
+                                .style(|s| s.flex_col().items_center().gap(4.0))
+                            });
+                            horizontal_scroll(stack_from_iter(cards).style(|s| s.gap(12.0)))
+                        },
+                    ),
+                    label(move || {
+                        plan.with(|plan| plan.as_ref().map(SplashPlan::details).unwrap_or_default())
+                    }),
+                ))
+                .style(|s| s.width_full().flex_col().gap(8.0)),
+            )
             .style(move |style| {
                 style
                     .width_full()

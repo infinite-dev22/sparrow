@@ -21,6 +21,7 @@ use std::{
     sync::Arc,
 };
 mod accounts;
+mod ai_cloud;
 mod catalog;
 mod form;
 mod layout;
@@ -668,6 +669,15 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         accounts::view(config, window.notifications).style(move |s| {
             s.apply_if(displayed_page.get() != Page::VersionControl, |s| s.hide())
         });
+    let ai_cloud_settings = dyn_stack(
+        move || if visible.get() && displayed_page.get() == Page::AiCommit && show_page_actions() {
+            vec![()]
+        } else {
+            Vec::new()
+        },
+        |_| (),
+        move |_| ai_cloud::view(config),
+    ).style(|s| s.flex_col().width_full());
     let tools_keyboard = keyboard.clone();
     let external_buttons = dyn_stack(
         move || {
@@ -915,6 +925,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                 overview,
                 external_buttons,
                 account_settings,
+                ai_cloud_settings,
                 menu_editor,
                 label(|| "No settings match your search.").style(move |s| {
                     s.margin_top(12.0)

@@ -87,3 +87,45 @@
 - Add Linux launcher icons as a staging/export path only: use the Freedesktop `hicolor` locations for 48×48 and 256×256 PNGs, name them from the single safe quoted `APPLICATION_ID` in the verified Flutter Linux CMake template, and do not edit the Linux runner or invent a `.desktop` file/install rule.
 - Before Apply, re-read and compare the Linux application ID; use the shared transaction for prior bytes, stale-file checks, generated-output checksums, empty-directory cleanup, and guarded Revert. Store the identifier in backup schema version 6 and keep versions 1–5 readable.
 - Be explicit in the UI and docs that users/package maintainers must install the staged files and set `Icon=<APPLICATION_ID>` in a desktop entry. Do not claim Linux package/desktop integration until tested in the consuming distribution.
+
+### 2026-12-03 follow-up
+
+- Read the existing Reduce Motion setting at startup. On Linux and Windows the OS query runs in the background. On macOS the AppKit property is read on the main thread. The animation stays still while the query is pending, and startup proceeds independently. An unavailable OS preference falls back to Sparrow's own setting. OS changes take effect on the next launch.
+- Show square, rounded, squircle, and circle samples from the planned Android and Web output. Those shapes are representative. Other targets show source artwork samples. The samples are read-only and are excluded from generated project files and backups.
+- Keep the checkpoint in the working tree. The sandbox denied creating a new branch under the read-only Git metadata. It also denied both private Unix socket and loopback TCP binds. The unattended run requires no permission prompts or desktop access.
+
+### 2026-12-03 unattended continuation
+
+- Use one logical Flutter asset path for the base file and its scale siblings. Preview and Apply enumerate the source group and guard against changes to its membership. Rename and Duplicate also check the full destination group. For Replace, choose an individual variant in the details list.
+- Preserve the YAML scalar style when it can represent the new path. Quote a replacement if the existing plain form would change its YAML meaning. Structured declarations require review outside the automatic rewrite.
+- Use the controlled signal as the source for dropdown labels and selection. Overlay widths resolve against the current trigger width each time.
+- Use a shell fixture and anonymous pipes for Flutter machine-protocol integration. The fake process publishes a URL without binding a listening socket, and the test never connects to it.
+- Show static splash samples after Preview changes. The iOS sample uses the generated PNG and storyboard slot dimensions. Web uses the planned PNG and the same size constraints as its generated CSS. Android shows background colors because the system launcher-icon layer and composition are separate.
+
+### 2026-12-03 provider and launcher continuation
+
+- Preserve Ollama as the default. Cloud generation uses the same redacted completion pipeline and requires approval for the displayed destination and model on every request. A verified API base URL is HTTPS-only. HTTP redirects are disabled for completions and discovery.
+- Use the OS store for cloud keys, indexed by a hash of the canonical endpoint in an AI-specific service. The key/code setup action reads the clipboard only on explicit click. There is no embedded key or plaintext fallback. Browser-code entry uses OpenRouter's documented no-callback S256 flow.
+- Bind OpenRouter automatic callbacks to IPv4 loopback with an ephemeral port and verify the returned state. Bound the request line, read time, exchange deadline, and reply size. The listener closes before exchange and on cancellation or expiry.
+- Resolve Git fetch and push endpoints separately. Allow the credential helper to answer only for the HTTPS hosts selected for that invocation.
+- Preselect launcher platform directories found in the project. Keep the existing per-platform safety checks on the chosen targets. Missing platforms are visible and disabled.
+
+### 2026-12-03 isolated Wayland retry
+
+- Generate the bundled startup SVG and ordered path fragments from Sparrow’s checked-in logo at build time. The named attachment is still unavailable. Use offscreen vector rendering to check that both generated forms preserve the source pixels.
+- Gate startup instrumentation on `SPARROW_STARTUP_TIMING=1`. A layout or paint marker records when Sparrow reached that stage. A compositor trace is still needed for first-visible timing. Keep the existing animation and handoff pending the baseline.
+- Use the scale folder immediately containing an asset to identify a resolution variant. Keep higher ancestors and the filename in the logical asset path. Share this rule across inventory, grouped actions, and raster edits.
+- Preserve pre-existing Android 12+ theme XML while reviewing a change to the system splash background item. If the item is already present, show its value change. Keep the platform’s icon override and use the existing guarded Apply/Revert.
+- Export a snapshot of the current Flutter viewport through Sparrow’s file picker. Encode it on a worker and commit it to a new file. The existing rendered viewport supplies all pixels, so export does not request a desktop capture.
+
+### 2026-12-03 Wayland portal and preview controls
+
+- Use the normal Wayland session only through the XDG Remote Desktop and ScreenCast portals. Request one shared application window, keyboard and pointer, and no persistent grant. Use a disposable project and private app config, cache, and data. Close the portal session after the check.
+- Measure startup separately on a private Mutter virtual monitor. Record the first sampled frame that differs from the idle compositor after the splash layout marker, and use Sparrow’s workbench paint marker for app readiness. This measures sampled visibility and app readiness on the fixture.
+- Fit the Flutter preview to its panel by default. Manual zoom scales the frame relative to Fit, preserving its aspect ratio and browser viewport. Keep horizontal scrolling inside the frame host. On panel dismissal, stop both preview servers and disconnect the renderer so reopening starts with a clear session.
+
+### Animated startup preloader
+
+- Generate vector geometry and colors from Sparrow’s checked-in SVG. The intro staggers the facets by distance from the center and uses their original strokes. A brief sweep uses the logo’s lightest color. The settled mark and Reduce Motion state use the original SVG.
+- Keep the handoff independent of the animation clock. Allow 34 ms for the compositor to present the splash before workbench construction, replacing the previous 140 ms wait. Keep the theme backdrop visible while the workbench is being sized. Remove the extra placeholder logo so it cannot overlap the splash logo during window transitions.
+- Evaluate flashes with private Wayland capture. Benchmark matched baseline and updated launches separately with no capture pipeline. Use Mutter’s temporary display configuration and confirm the scale reported by Sparrow.

@@ -4,11 +4,11 @@ use crate::widgets::tooltip::TooltipExt;
 use crate::{
     config::color::SparrowColor,
     panel::resource_manager::launcher_icons::{
-        LauncherIconPlan, has_revertible_launcher_icons, preview_launcher_icon_plan,
-        revert_last_launcher_icons,
+        LauncherIconPlan, LauncherMaskPreview, LauncherTarget, has_revertible_launcher_icons,
+        preview_launcher_icon_plan_for_targets, revert_last_launcher_icons,
     },
     widgets::file_picker::{FileDialogOptions, open_file},
-    widgets::{IconButtonStyle, icon_button, sparrow_scroll},
+    widgets::{IconButtonStyle, M3Checkbox, horizontal_scroll, icon_button, sparrow_scroll},
     window_tab::WindowTabData,
 };
 use floem::{
@@ -16,9 +16,27 @@ use floem::{
     reactive::{
         RwSignal, Scope, SignalGet, SignalUpdate, SignalWith, create_rw_signal,
     },
-    views::{Decorators, label, stack},
+    views::{Decorators, dyn_container, img, label, stack, stack_from_iter},
 };
 use std::{path::PathBuf, rc::Rc};
+
+fn mask_previews(previews: Vec<LauncherMaskPreview>) -> impl View {
+    let rows = previews.into_iter().map(|preview| {
+        let samples = preview.samples.into_iter().map(|(shape, png)| {
+            stack((
+                img(move || png.to_vec()).style(|s| s.size(64.0, 64.0)),
+                label(move || shape).style(|s| s.font_size(11.0)),
+            ))
+            .style(|s| s.flex_col().items_center().gap(4.0))
+        });
+        stack((
+            label(move || format!("{} mask preview", preview.target)),
+            horizontal_scroll(stack_from_iter(samples).style(|s| s.gap(8.0))),
+        ))
+        .style(|s| s.flex_col().width_full().gap(6.0))
+    });
+    stack_from_iter(rows).style(|s| s.flex_col().width_full().gap(8.0))
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct AndroidIconForm {
@@ -30,6 +48,7 @@ pub(super) struct AndroidIconForm {
     can_revert: RwSignal<bool>,
     message: RwSignal<String>,
     remove_ios_alpha: RwSignal<bool>,
+    targets: RwSignal<Vec<LauncherTarget>>,
 }
 
 impl AndroidIconForm {
@@ -43,6 +62,7 @@ impl AndroidIconForm {
             can_revert: create_rw_signal(false),
             message: create_rw_signal(String::new()),
             remove_ios_alpha: create_rw_signal(true),
+            targets: create_rw_signal(Vec::new()),
         }
     }
 
@@ -52,6 +72,9 @@ impl AndroidIconForm {
         self.plan.set(None);
         self.message.set(String::new());
         self.remove_ios_alpha.set(true);
+        self.targets.set(LauncherTarget::ALL.into_iter().filter(|target| {
+            root.as_deref().is_some_and(|root| target.present(root))
+        }).collect());
         self.can_revert
             .set(root.as_deref().is_some_and(has_revertible_launcher_icons));
         self.open.set(true);
@@ -73,6 +96,7 @@ impl AndroidIconForm {
             can_revert,
             message,
             remove_ios_alpha,
+            targets,
         } = self;
         let config = window.common.config;
         let browse = icon_button(
@@ -117,7 +141,7 @@ impl AndroidIconForm {
                     "Preview changes"
                 }
             }).kind(crate::widgets::ButtonKind::Primary).colors(move || crate::widgets::m3_from_config(config)).into_view()
-        .disabled(move || busy.get() || source.with(|source| source.is_none()))
+        .disabled(move || busy.get() || source.with(|source| source.is_none()) || targets.with(Vec::is_empty))
         .on_click_stop(move |_| {
             if busy.get_untracked() {
                 return;
@@ -159,11 +183,16 @@ impl AndroidIconForm {
             let requested_icon = icon.clone();
             let remove_ios_alpha = ios_alpha_setting.get_untracked();
             let current_source = source;
+            let requested_targets = targets.get_untracked();
+            let plan_targets = requested_targets.clone();
             let send = floem::ext_event::create_ext_action(
                 scope,
                 move |result: Result<LauncherIconPlan, String>| {
                     busy.set(false);
-                    if current_source.get_untracked().as_ref() != Some(&requested_icon) {
+                    if current_source.get_untracked().as_ref() != Some(&requested_icon)
+                        || targets.get_untracked() != requested_targets
+                        || ios_alpha_setting.get_untracked() != remove_ios_alpha
+                    {
                         return;
                     }
                     match result {
@@ -179,10 +208,11 @@ impl AndroidIconForm {
                 },
             );
             std::thread::spawn(move || {
-                send(preview_launcher_icon_plan(
+                send(preview_launcher_icon_plan_for_targets(
                     &root,
                     &icon,
                     remove_ios_alpha,
+                    &plan_targets,
                 ));
             });
         });
@@ -227,7 +257,28 @@ impl AndroidIconForm {
             },
             config,
         )
-        .disabled(move || busy.get());
+        .disabled(move || busy.get())
+        .style(move |s| s.apply_if(!targets.with(|targets| targets.contains(&LauncherTarget::Ios)), |s| s.hide()));
+        let target_root = root.clone();
+        let target_picker = stack_from_iter(LauncherTarget::ALL.into_iter().map(move |target| {
+            let present = target_root.as_deref().is_some_and(|root| target.present(root));
+            M3Checkbox::new(move || targets.with(|targets| targets.contains(&target)))
+                .config(config)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .label(move || target.label())
+                .on_change(move |enabled| {
+                    targets.update(|targets| {
+                        targets.retain(|candidate| *candidate != target);
+                        if enabled && present {
+                            targets.push(target);
+                        }
+                    });
+                    plan.set(None);
+                    message.set("Preview the generated files before applying.".into());
+                })
+                .disabled(move || !present || busy.get())
+        }))
+        .style(|s| s.gap(8.0).flex_wrap(floem::taffy::FlexWrap::Wrap));
 
         stack((
             label(|| "Cross-platform launcher icons")
@@ -238,10 +289,11 @@ impl AndroidIconForm {
             .style(|style| style.text_ellipsis())
             .tooltip(|| {
                 label(|| {
-                    "Generates Android/Web icons, Windows ICOs, Apple AppIcon catalogs, and Linux hicolor (48/256 px) exports. Linux installation and desktop-entry integration are manual; custom targets are skipped. iOS alpha removal is on by default; platform selection, iOS 18 variants, layer editing, monochrome icons, and mask preview are unsupported."
+                    "Generates Android/Web icons, Windows ICOs, Apple AppIcon catalogs, and Linux hicolor (48/256 px) exports. Linux installation and desktop-entry integration are manual; custom targets are skipped. The selected platforms are previewed before files are written. iOS 18 variants, layer editing, and monochrome icons remain unsupported."
                 })
                 .style(|style| style.max_width(700.0))
             }),
+            target_picker,
             remove_ios_alpha,
             stack((
                 label(move || {
@@ -257,13 +309,28 @@ impl AndroidIconForm {
                 browse,
             ))
             .style(|style| style.width_full().height(32.0).items_center().gap(8.0)),
-            sparrow_scroll(label(move || {
-                plan.with(|plan| {
-                    plan.as_ref()
-                        .map(LauncherIconPlan::details)
-                        .unwrap_or_default()
-                })
-            }))
+            sparrow_scroll(
+                stack((
+                    dyn_container(
+                        move || {
+                            plan.with(|plan| {
+                                plan.as_ref()
+                                    .map(|plan| plan.mask_previews.clone())
+                                    .unwrap_or_default()
+                            })
+                        },
+                        mask_previews,
+                    ),
+                    label(move || {
+                        plan.with(|plan| {
+                            plan.as_ref()
+                                .map(LauncherIconPlan::details)
+                                .unwrap_or_default()
+                        })
+                    }),
+                ))
+                .style(|s| s.width_full().flex_col().gap(8.0)),
+            )
             .style(move |style| {
                 style
                     .width_full()

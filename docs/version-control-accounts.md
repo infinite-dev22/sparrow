@@ -14,7 +14,7 @@ The Pull Requests panel follows the repository's HTTPS or SSH remote and lists u
 
 Choose **Generic HTTPS Git host** for a server that accepts HTTPS Git credentials but is not using Sparrow's GitHub-compatible PR API. Enter the host, username, and secret; Sparrow cannot validate this credential until the host is used by a Git operation. Generic accounts are not used for PR API requests.
 
-HTTPS clone, fetch, pull, and push use Sparrow's askpass flow. Credentials are not added to command-line arguments, remote URLs, `.git/config`, or normal account metadata. Git output is sanitized before it appears in the UI. SSH remotes do not use these tokens; configure an SSH agent or change the remote to HTTPS.
+HTTPS clone, fetch, pull, and push use Sparrow's askpass flow. Push resolves each configured push URL and respects branch-specific and repository-wide push remotes. The helper only answers for HTTPS hosts matched to saved credentials for that invocation. [Git remote configuration](https://git-scm.com/docs/git-config#Documentation/git-config.txt-remoteltnamegtpushurl) Credentials are not added to command-line arguments, remote URLs, `.git/config`, or normal account metadata. Git output is sanitized before it appears in the UI. SSH remotes do not use these tokens; configure an SSH agent or change the remote to HTTPS.
 
 ## Secret storage and privacy
 

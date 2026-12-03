@@ -101,6 +101,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
         .path
         .clone()
         .filter(|_| window.workspace.kind.is_local());
+    let variant_root = root.clone();
     let inventory = create_rw_signal(Inventory::default());
     let refresh = create_rw_signal(0u64);
     let busy = create_rw_signal(false);
@@ -444,11 +445,19 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         let find_name = menu_resource.name.clone();
                         let duplicate_source = (duplicate_root.is_some()
                             && menu_resource.kind == Kind::Asset
-                            && menu_resource.variants.len() == 1)
+                            && menu_resource.variants.len() == 1
+                            && menu_resource.variants[0].qualifier == "Flutter asset")
                             .then(|| menu_resource.variants[0].path.clone());
-                        let delete_item = duplicate_source.clone().map(|source| {
+                        let asset_source = if duplicate_root.is_some() && menu_resource.kind == Kind::Asset {
+                            variant.as_ref().map(|variant| variant.path.clone())
+                        } else {
+                            None
+                        };
+                        let grouped = menu_resource.variants.len() > 1
+                            || variant.as_ref().is_some_and(|variant| variant.qualifier != "Flutter asset");
+                        let delete_item = asset_source.clone().map(|source| {
                             let delete = duplicate_delete;
-                            MenuItem::new("Delete asset…").action(move || {
+                            MenuItem::new(if grouped { "Delete resolution group…" } else { "Delete asset…" }).action(move || {
                                 delete.show(&source);
                             })
                         });
@@ -491,39 +500,34 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                                 import.show_duplicate(&source, &destination);
                             })
                         });
-                        let duplicate_group_item = (duplicate_root.is_some()
-                            && menu_resource.kind == Kind::Asset
-                            && menu_resource.variants.len() > 1
-                            && menu_resource
-                                .variants
-                                .iter()
-                                .any(|variant| variant.qualifier == "Flutter asset"))
-                            .then(|| {
-                                let root = duplicate_root.clone();
-                                let group = menu_resource.clone();
-                                let import = duplicate_import;
-                                MenuItem::new("Duplicate resolution group…").action(move || {
-                                    let Some(root) = &root else {
-                                        return;
-                                    };
-                                    let Some(base) = group
-                                        .variants
-                                        .iter()
-                                        .find(|variant| variant.qualifier == "Flutter asset")
-                                    else {
-                                        return;
-                                    };
-                                    let Ok(relative) = base.path.strip_prefix(root) else {
-                                        return;
-                                    };
-                                    let Some(parent) = relative.parent() else {
-                                        return;
-                                    };
-                                    let destination =
-                                        parent.to_string_lossy().replace('\\', "/");
-                                    import.show_duplicate_group(&group.variants, &destination);
-                                })
-                            });
+                        let duplicate_group_item = (grouped && asset_source.is_some()).then(|| {
+                            let root = duplicate_root.clone();
+                            let group = menu_resource.clone();
+                            let import = duplicate_import;
+                            MenuItem::new("Duplicate resolution group…").action(move || {
+                                let Some(root) = &root else {
+                                    return;
+                                };
+                                let Some(variant) = group.variants.first() else {
+                                    return;
+                                };
+                                let Ok(relative) = variant.path.strip_prefix(root) else {
+                                    return;
+                                };
+                                let Some(parent) = relative.parent() else {
+                                    return;
+                                };
+                                let parent = if variant.qualifier == "Flutter asset" {
+                                    parent
+                                } else {
+                                    parent.parent().unwrap_or(parent)
+                                };
+                                import.show_duplicate_group(
+                                    &group.variants,
+                                    &parent.to_string_lossy().replace('\\', "/"),
+                                );
+                            })
+                        });
                         let rename_item =
                             if rename_target.module.starts_with("android/") {
                                 let form = rename_form;
@@ -534,11 +538,9 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                                     },
                                 ))
                             } else if rename_target.kind == Kind::Asset {
-                                (rename_target.variants.len() == 1).then(|| {
+                                asset_source.map(|source| {
                                     let form = asset_rename;
-                                    let source =
-                                        rename_target.variants[0].path.clone();
-                                    MenuItem::new("Rename asset…")
+                                    MenuItem::new(if grouped { "Rename resolution group…" } else { "Rename asset…" })
                                         .action(move || form.show(&source))
                                 })
                             } else {
@@ -699,9 +701,26 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                 Variant::clone,
                 move |variant| {
                     let text = variant_label(&variant);
+                    let replace_target = variant.path.clone();
+                    let root = variant_root.clone();
                     label(move || text.clone())
                         .on_click_stop(move |_| {
                             image_viewer::open_variant(&variant, config, internal);
+                        })
+                        .ide_context_menu(move || {
+                            let can_replace = selected.with(|resource| {
+                                resource.as_ref().is_some_and(|resource| resource.kind == Kind::Asset)
+                            }) && root.as_ref().is_some_and(|root| {
+                                replace_target.strip_prefix(root).is_ok_and(|path| path.starts_with("assets"))
+                            });
+                            if can_replace {
+                                let path = replace_target.clone();
+                                Menu::new("").entry(MenuItem::new("Replace this variant…").action(move || {
+                                    import.show_replace(&path);
+                                }))
+                            } else {
+                                Menu::new("")
+                            }
                         })
                         .style(move |s| {
                             s.height(24.0)

@@ -13,6 +13,9 @@ approximation-notice-dismissed = false
 
 [ai-commit]
 enabled = true
+provider = "ollama"
+cloud-base-url = ""
+cloud-model = ""
 base-url = "http://127.0.0.1:11434"
 model = ""
 style = "imperative"

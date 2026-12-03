@@ -65,6 +65,8 @@ mod grammars;
 pub(crate) mod logging;
 mod log_viewer;
 mod startup;
+mod startup_logo;
+mod startup_timing;
 mod welcome;
 mod window_messages;
 mod workbench;
@@ -932,6 +934,7 @@ fn window(window_data: WindowData) -> impl View {
 }
 
 pub fn launch() {
+    startup_timing::enable(std::time::Instant::now());
     let cli = Cli::parse();
     if let Some(json)=cli.run_config_task.as_deref(){let code=match crate::dart::run_config::execute_task_snapshot(json){Ok(code)=>code,Err(error)=>{eprintln!("{error}");1}};std::process::exit(code);}
 
@@ -1144,6 +1147,8 @@ pub fn launch() {
     let windows = scope.create_rw_signal(im::HashMap::new());
     let config =
         SparrowConfig::load(&SparrowWorkspace::default(), &[], &plugin_paths);
+
+    startup_timing::mark(startup_timing::Stage::ConfigLoaded);
 
     // Restore scale from config
     window_scale.set(config.ui.scale());

@@ -22,6 +22,8 @@ pub(super) enum Event {
         url: String,
         app_id: Option<String>,
     },
+    AppStarted,
+    Building,
     Failed(String),
     Notice(String),
     RuntimeVersion(String),
@@ -223,6 +225,16 @@ fn run(
             Ok(line) => {
                 if let Some(id) = machine_app_id(&line) {
                     app_id = Some(id);
+                    if ready {
+                        output
+                            .send(Event::AppStarted)
+                            .map_err(|error| error.to_string())?;
+                    }
+                }
+                if !ready && is_build_progress(&line) {
+                    output
+                        .send(Event::Building)
+                        .map_err(|error| error.to_string())?;
                 }
                 if !ready && let Some(url) = launch_url(&line) {
                     output
@@ -415,6 +427,15 @@ fn machine_values(line: &str) -> Option<Vec<Value>> {
     serde_json::from_str(line.trim()).ok()
 }
 
+fn is_build_progress(line: &str) -> bool {
+    machine_values(line).is_some_and(|messages| {
+        messages.iter().any(|message| {
+            message["event"].as_str() == Some("app.progress")
+                && message["params"]["finished"].as_bool() == Some(false)
+        })
+    })
+}
+
 fn machine_app_id(line: &str) -> Option<String> {
     machine_values(line)?.iter().find_map(|value| {
         (value["event"].as_str() == Some("app.start"))
@@ -435,7 +456,9 @@ fn machine_response(line: &str, id: &str) -> Option<Result<(), String>> {
             .unwrap_or_else(|| error.to_string())));
     }
     let result = &response["result"];
-    let code = result["code"].as_i64().unwrap_or(0);
+    let Some(code) = result["code"].as_i64() else {
+        return Some(Err("Flutter returned an invalid reload response.".into()));
+    };
     if code == 0 {
         Some(Ok(()))
     } else {
@@ -589,6 +612,137 @@ mod tests {
             &root.join(".dart_tool/package.dart")
         ));
         assert!(!reloadable_path(root, &root.join("web/main.js")));
+    }
+
+    #[cfg(unix)]
+    fn fake_flutter(root: &Path, script: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = root.join("flutter");
+        std::fs::write(
+            &path,
+            format!(
+                r#"#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '%s\n' '{{"frameworkVersion":"fixture","channel":"test","dartSdkVersion":"fixture"}}'
+  exit 0
+fi
+[ "$*" = "run -d web-server --web-hostname 127.0.0.1 --web-port 0 --machine" ] || exit 1
+printf '%s\n' "$$" > flutter.pid
+{script}
+"#,
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fake_flutter_preview_builds_reloads_restarts_and_stops() {
+        let project = tempfile::tempdir().unwrap();
+        let root = project.path();
+        std::fs::create_dir(root.join("lib")).unwrap();
+        let source = root.join("lib/main.dart");
+        std::fs::write(&source, "void main() {}\n").unwrap();
+        let flutter = fake_flutter(
+            root,
+            r#"
+set -eu
+printf '%s\n' '[{"event":"app.progress","params":{"finished":false}}]'
+printf '%s\n' '[{"event":"app.webLaunchUrl","params":{"url":"http://127.0.0.1:7499"}}]'
+printf '%s\n' '[{"event":"app.start","params":{"appId":"fixture-app"}}]'
+IFS= read -r request
+case "$request" in
+  *'"id":"sparrow-preview-0"'*'"method":"app.restart"'*'"appId":"fixture-app"'*'"fullRestart":false'*) ;;
+  *) printf '%s\n' 'unexpected automatic reload request' >&2; exit 20 ;;
+esac
+printf '%s\n' '[{"id":"unrelated","result":{"code":1,"message":"ignore this response"}}]'
+printf '%s\n' '[{"id":"sparrow-preview-0","result":{"code":0}}]'
+IFS= read -r request
+case "$request" in
+  *'"id":"sparrow-preview-1"'*'"method":"app.restart"'*'"appId":"fixture-app"'*'"fullRestart":true'*) ;;
+  *) printf '%s\n' 'unexpected hot restart request' >&2; exit 21 ;;
+esac
+printf '%s\n' '[{"id":"sparrow-preview-1","result":{"code":1,"message":"fixture compile failed"}}]'
+while IFS= read -r request; do :; done
+"#,
+        );
+        let (commands, events) = start(flutter, root.to_path_buf(), Mode::App, true);
+        let next = || events.recv_timeout(Duration::from_secs(8)).unwrap();
+
+        assert!(
+            matches!(next(), Event::RuntimeVersion(version) if version.contains("fixture"))
+        );
+        assert!(matches!(next(), Event::Building));
+        assert!(
+            matches!(next(), Event::Ready { url, app_id: None } if url == "http://127.0.0.1:7499/")
+        );
+        assert!(matches!(next(), Event::AppStarted));
+        std::fs::write(source, "void main() {} // saved\n").unwrap();
+        assert!(matches!(
+            next(),
+            Event::OperationStarted {
+                operation: Operation::Reload,
+                automatic: true
+            }
+        ));
+        assert!(matches!(
+            next(),
+            Event::OperationFinished {
+                operation: Operation::Reload,
+                automatic: true,
+                result: Ok(())
+            }
+        ));
+
+        commands.send(ServerCommand::Restart).unwrap();
+        assert!(matches!(
+            next(),
+            Event::OperationStarted {
+                operation: Operation::Restart,
+                automatic: false
+            }
+        ));
+        assert!(
+            matches!(next(), Event::OperationFinished { operation: Operation::Restart, automatic: false, result: Err(text) } if text == "fixture compile failed")
+        );
+
+        let pid = std::fs::read_to_string(root.join("flutter.pid")).unwrap();
+        commands.send(ServerCommand::Stop).unwrap();
+        assert!(matches!(
+            events.recv_timeout(Duration::from_secs(8)),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+        ));
+        let still_alive = Command::new("kill")
+            .args(["-0", pid.trim()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(!still_alive, "Flutter preview child was not reaped");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fake_flutter_preview_reports_a_startup_error() {
+        let project = tempfile::tempdir().unwrap();
+        let flutter = fake_flutter(
+            project.path(),
+            "printf '%s\n' 'fixture startup compile error' >&2\nexit 1",
+        );
+        let (_commands, events) =
+            start(flutter, project.path().to_path_buf(), Mode::App, false);
+        assert!(matches!(
+            events.recv_timeout(Duration::from_secs(8)).unwrap(),
+            Event::RuntimeVersion(_)
+        ));
+        assert!(matches!(
+            events.recv_timeout(Duration::from_secs(8)).unwrap(),
+            Event::Failed(error) if error.contains("fixture startup compile error")
+        ));
     }
 
     #[test]

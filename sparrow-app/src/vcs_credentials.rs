@@ -251,6 +251,15 @@ pub fn remote_host(remote: &str) -> Result<RemoteHost, String> {
     }
 }
 
+pub(crate) fn with_keyring_lock<T>(
+    operation: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let _guard = KEYRING_LOCK
+        .lock()
+        .map_err(|_| "Operating-system credential storage is unavailable.".to_owned())?;
+    operation()
+}
+
 fn keyring_entry(host: &str, username: &str) -> Result<keyring::Entry, String> {
     let identity = format!("{}:{host}{username}", host.len());
     keyring::Entry::new(KEYRING_SERVICE, &identity).map_err(|_| {
@@ -907,13 +916,19 @@ fn session_credential(host: &str) -> Option<(String, Zeroizing<String>)> {
     None
 }
 
+fn allowed_prompt_host(prompt: &str, allowed_hosts: &str) -> Option<String> {
+    let host = host_from_prompt(prompt)?;
+    allowed_hosts.lines().any(|allowed| allowed == host).then_some(host)
+}
+
 /// Entry point used only when Git launches Sparrow as `GIT_ASKPASS`.
 pub fn askpass() -> i32 {
     if std::env::var_os("SPARROW_GIT_ASKPASS_MODE").is_none() {
         return 1;
     }
     let prompt = std::env::args().nth(1).unwrap_or_default();
-    let Some(host) = host_from_prompt(&prompt) else {
+    let allowed = std::env::var("SPARROW_GIT_ASKPASS_HOSTS").unwrap_or_default();
+    let Some(host) = allowed_prompt_host(&prompt, &allowed) else {
         return 1;
     };
     let session = session_credential(&host);
@@ -1133,6 +1148,15 @@ mod tests {
         assert!(!error.message.contains("session-secret"));
         assert!(error.auth_required);
         assert!(!error.invalid_token);
+    }
+
+    #[test]
+    fn git_askpass_refuses_other_hosts_even_if_an_account_exists() {
+        let allowed = "git.example.com:8443\nmirror.example.com";
+        assert_eq!(allowed_prompt_host("Password for 'https://ada@git.example.com:8443': ", allowed), Some("git.example.com:8443".into()));
+        assert!(allowed_prompt_host("Password for 'https://git.example.com': ", allowed).is_none());
+        assert!(allowed_prompt_host("Password for 'https://git.example.com.evil.test': ", allowed).is_none());
+        assert!(allowed_prompt_host("Password for 'https://mirror.example.com': ", "").is_none());
     }
 
     #[test]

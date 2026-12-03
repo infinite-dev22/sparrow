@@ -1,7 +1,9 @@
-//! Reviewed, reversible renames for individual Flutter asset files.
+//! Reviewed, reversible renames for Flutter assets and their resolution variants.
 
 use super::{
-    apply_asset_project_changes, asset_import_backup_id, edit_pubspec_asset,
+    apply_asset_project_changes,
+    asset_group::{AssetGroup, edit_manifest, group_files, manifest_path},
+    asset_import_backup_id,
     project_changes::{self, ProjectFileChange},
     walk,
 };
@@ -29,8 +31,10 @@ struct DartReferenceScan {
 #[derive(Clone)]
 pub(super) struct AssetRenamePlan {
     root: PathBuf,
-    old_relative: PathBuf,
-    new_relative: PathBuf,
+    group: AssetGroup,
+    new_base: PathBuf,
+    manifest_before: String,
+    moves: Vec<(PathBuf, PathBuf)>,
     changes: Vec<ProjectFileChange>,
     backup_id: String,
     pubspec_changed: bool,
@@ -53,11 +57,12 @@ impl AssetRenamePlan {
             .collect()
     }
 
-    pub(super) fn moved_paths(&self) -> (PathBuf, PathBuf) {
-        (
-            self.root.join(&self.old_relative),
-            self.root.join(&self.new_relative),
-        )
+    pub(super) fn moved_paths(
+        &self,
+    ) -> impl Iterator<Item = (PathBuf, PathBuf)> + '_ {
+        self.moves
+            .iter()
+            .map(|(old, new)| (self.root.join(old), self.root.join(new)))
     }
 
     pub(super) fn text_updates(&self) -> Vec<(PathBuf, String)> {
@@ -66,7 +71,6 @@ impl AssetRenamePlan {
             .filter(|change| {
                 !change.delete
                     && change.before.is_some()
-                    && change.relative_path != self.new_relative
                     && (change.relative_path == Path::new("pubspec.yaml")
                         || change
                             .relative_path
@@ -87,6 +91,25 @@ impl AssetRenamePlan {
             self.backup_id.clone(),
             &self.changes,
             self.pubspec_changed,
+            || {
+                self.group.verify(&self.root)?;
+                if !group_files(&self.root, &self.new_base)?.is_empty() {
+                    return Err(
+                        "A file already exists in the destination resolution group."
+                            .into(),
+                    );
+                }
+                let manifest = project_changes::safe_project_path(
+                    &self.root,
+                    Path::new("pubspec.yaml"),
+                )?;
+                if std::fs::read_to_string(manifest).ok().as_deref()
+                    != Some(&self.manifest_before)
+                {
+                    return Err("pubspec.yaml changed after preview. Preview the rename again.".into());
+                }
+                Ok(())
+            },
         )
     }
 }
@@ -97,40 +120,17 @@ pub(super) fn preview_asset_rename(
     new_stem: &str,
     update_references: bool,
 ) -> Result<AssetRenamePlan, String> {
-    let root = root
-        .canonicalize()
-        .map_err(|error| format!("Could not open the Flutter project: {error}"))?;
-    let metadata = std::fs::symlink_metadata(source)
-        .map_err(|error| format!("Could not inspect the asset: {error}"))?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
-        return Err("Only a regular asset file can be renamed.".into());
-    }
-    let source = source
-        .canonicalize()
-        .map_err(|error| format!("Could not resolve the asset path: {error}"))?;
-    let old_relative = source
-        .strip_prefix(&root)
-        .map_err(|_| "The asset is outside the open Flutter project.".to_string())?
-        .to_path_buf();
-    if !old_relative.starts_with("assets") {
-        return Err(
-            "Rename is currently supported only for files under assets/.".into(),
-        );
-    }
-    if is_resolution_variant(&source) {
-        return Err(
-            "Rename is unavailable for resolution-aware asset groups; rename the complete group together.".into(),
-        );
-    }
-
-    let file_name = source
+    let (root, group) = AssetGroup::from_source(root, source)?;
+    let file_name = group
+        .base
         .file_name()
         .and_then(|name| name.to_str())
-        .ok_or_else(|| "The asset filename is not valid UTF-8.".to_string())?;
-    let stem = source
+        .ok_or("The asset filename is not valid UTF-8.")?;
+    let stem = group
+        .base
         .file_stem()
         .and_then(|name| name.to_str())
-        .ok_or_else(|| "The asset filename is not valid UTF-8.".to_string())?;
+        .ok_or("The asset filename is not valid UTF-8.")?;
     let extension = source.extension().and_then(|value| value.to_str());
     if !is_safe_filename_stem(new_stem) {
         return Err(
@@ -143,98 +143,62 @@ pub(super) fn preview_asset_rename(
     let new_file_name = extension
         .map(|extension| format!("{new_stem}.{extension}"))
         .unwrap_or_else(|| new_stem.to_string());
-    let new_relative = old_relative
-        .parent()
-        .unwrap_or_else(|| Path::new("assets"))
-        .join(&new_file_name);
-    let new_path = project_changes::safe_project_path(&root, &new_relative)?;
-    if project_changes::read_regular_file_or_missing(&new_path)?.is_some() {
-        return Err("A file already exists at the renamed asset destination.".into());
+    let new_base = group.base.with_file_name(&new_file_name);
+    if !group_files(&root, &new_base)?.is_empty() {
+        return Err(
+            "A file already exists in the destination resolution group.".into()
+        );
     }
-
-    let old_target = project_changes::safe_project_path(&root, &old_relative)?;
-    let before = project_changes::read_regular_file_or_missing(&old_target)?
-        .ok_or_else(|| {
-            "The asset no longer exists; refresh and preview again.".to_string()
-        })?;
-    let old_asset_path = manifest_path(&old_relative);
-    let new_asset_path = manifest_path(&new_relative);
-    let pubspec_path = root.join("pubspec.yaml");
+    let pubspec_path =
+        project_changes::safe_project_path(&root, Path::new("pubspec.yaml"))?;
     let original_manifest = std::fs::read_to_string(&pubspec_path)
         .map_err(|error| format!("Could not read pubspec.yaml: {error}"))?;
-    let manifest: serde_yaml::Value = serde_yaml::from_str(&original_manifest)
-        .map_err(|error| format!("Could not parse pubspec.yaml: {error}"))?;
-    let entries = manifest
-        .get("flutter")
-        .and_then(|flutter| flutter.get("assets"))
-        .and_then(serde_yaml::Value::as_sequence);
-    let matching_scalar_count = entries
-        .into_iter()
-        .flatten()
-        .filter(|entry| entry.as_str() == Some(&old_asset_path))
-        .count();
-    let destination_scalar_count = entries
-        .into_iter()
-        .flatten()
-        .filter(|entry| entry.as_str() == Some(&new_asset_path))
-        .count();
-    let has_mapped_path = entries.into_iter().flatten().any(|entry| {
-        entry.get("path").and_then(serde_yaml::Value::as_str)
-            == Some(&old_asset_path)
-    });
-    if has_mapped_path {
-        return Err(
-            "This asset uses a structured pubspec.yaml entry that Sparrow cannot safely rename; edit that declaration manually.".into(),
-        );
-    }
-    if matching_scalar_count > 1 {
-        return Err(
-            "Multiple exact pubspec.yaml entries declare this asset; consolidate them before renaming.".into(),
-        );
-    }
-    if destination_scalar_count > 0 {
-        return Err(
-            "pubspec.yaml already declares the rename destination; choose a different filename.".into(),
-        );
-    }
-    let pubspec_change = if matching_scalar_count == 1 {
-        let updated = edit_pubspec_asset(
-            &original_manifest,
-            Some(&old_asset_path),
-            Some(&new_asset_path),
-        )?;
-        (updated != original_manifest).then_some(updated)
-    } else {
-        None
-    };
-
-    let references = scan_dart_references(
-        &root,
-        &source,
-        &old_asset_path,
-        &new_asset_path,
-        update_references,
-    );
+    let paths = group
+        .logical_paths()
+        .map(|old| {
+            (
+                manifest_path(old),
+                manifest_path(&old.with_file_name(&new_file_name)),
+            )
+        })
+        .collect::<Vec<_>>();
+    let pubspec_change = edit_manifest(
+        &original_manifest,
+        paths
+            .iter()
+            .map(|(old, new)| (old.clone(), Some(new.clone()))),
+    )?;
+    let references =
+        scan_dart_references(&root, &group.files, &paths, update_references);
     if update_references && references.truncated {
         return Err(format!(
             "Found matching paths in more than {MAX_DART_REFERENCE_FILES} Dart files; narrow the references and preview again."
         ));
     }
 
-    let mut changes = vec![
-        ProjectFileChange {
-            relative_path: old_relative.clone(),
+    let moves = group
+        .files
+        .iter()
+        .map(|old| (old.clone(), old.with_file_name(&new_file_name)))
+        .collect::<Vec<_>>();
+    let mut changes = Vec::with_capacity(moves.len() * 2);
+    for (old, new) in &moves {
+        let old_target = project_changes::safe_project_path(&root, old)?;
+        let before = project_changes::read_regular_file_or_missing(&old_target)?
+            .ok_or("An asset file no longer exists. Refresh and preview again.")?;
+        changes.push(ProjectFileChange {
+            relative_path: old.clone(),
             before: Some(before.clone()),
             after: Vec::new(),
             delete: true,
-        },
-        ProjectFileChange {
-            relative_path: new_relative.clone(),
+        });
+        changes.push(ProjectFileChange {
+            relative_path: new.clone(),
             before: None,
             after: before,
             delete: false,
-        },
-    ];
+        });
+    }
     if let Some(updated_manifest) = &pubspec_change {
         changes.push(ProjectFileChange {
             relative_path: PathBuf::from("pubspec.yaml"),
@@ -254,9 +218,14 @@ pub(super) fn preview_asset_rename(
 
     let mut details = vec![
         format!("Rename {file_name} → {new_file_name}"),
-        "The existing file extension is preserved. Only one regular file is changed; resolution-aware groups are not supported.".into(),
+        "The file extension and resolution directories are preserved.".into(),
         "Dart references are literal path matches only; dynamic references are not analyzed.".into(),
     ];
+    details.extend(
+        moves
+            .iter()
+            .map(|(old, new)| format!("{} → {}", old.display(), new.display())),
+    );
     match (references.file_count, update_references) {
         (0, _) => details.push(
             "No matching literal paths were found in the scanned Dart files.".into(),
@@ -325,8 +294,10 @@ pub(super) fn preview_asset_rename(
 
     Ok(AssetRenamePlan {
         root,
-        old_relative,
-        new_relative,
+        group,
+        new_base,
+        manifest_before: original_manifest,
+        moves,
         changes,
         backup_id: asset_import_backup_id(),
         pubspec_changed: pubspec_change.is_some(),
@@ -334,60 +305,19 @@ pub(super) fn preview_asset_rename(
     })
 }
 
-fn manifest_path(path: &Path) -> String {
-    path.components()
-        .filter_map(|component| match component {
-            std::path::Component::Normal(value) => Some(value.to_string_lossy()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("/")
-}
-
-fn is_resolution_variant(path: &Path) -> bool {
-    let Some(parent) = path.parent() else {
-        return false;
-    };
-    if parent
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| super::resolution_scale(name).is_some())
-    {
-        return true;
-    }
-    let Some(file_name) = path.file_name() else {
-        return false;
-    };
-    std::fs::read_dir(parent)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .any(|entry| {
-            entry.file_type().is_ok_and(|kind| kind.is_dir())
-                && entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| super::resolution_scale(name).is_some())
-                && std::fs::symlink_metadata(entry.path().join(file_name)).is_ok_and(
-                    |metadata| {
-                        metadata.is_file() && !metadata.file_type().is_symlink()
-                    },
-                )
-        })
-}
-
 fn scan_dart_references(
     root: &Path,
-    source_path: &Path,
-    old_asset_path: &str,
-    new_asset_path: &str,
+    asset_files: &[PathBuf],
+    asset_paths: &[(String, String)],
     include_changes: bool,
 ) -> DartReferenceScan {
     let mut paths = Vec::new();
     walk(root, &mut paths, 0);
     let mut scan = DartReferenceScan::default();
     for path in paths {
-        if path == source_path
+        if path
+            .strip_prefix(root)
+            .is_ok_and(|relative| asset_files.iter().any(|asset| asset == relative))
             || path.extension().and_then(|extension| extension.to_str())
                 != Some("dart")
             || path.strip_prefix(root).is_ok_and(|relative| {
@@ -412,8 +342,17 @@ fn scan_dart_references(
             scan.skipped_large_files = true;
             continue;
         };
-        let (after, occurrences) =
-            replace_literal_path(text, old_asset_path, new_asset_path);
+        let mut after = None;
+        let mut occurrences = 0;
+        for (old, new) in asset_paths {
+            let source = after.as_deref().unwrap_or(text);
+            if source.contains(old.as_str()) {
+                let (updated, count) = replace_literal_path(source, old, new);
+                occurrences += count;
+                after = Some(updated);
+            }
+        }
+        let after = after.unwrap_or_default();
         if occurrences == 0 {
             continue;
         }
@@ -773,24 +712,10 @@ mod tests {
     }
 
     #[test]
-    fn asset_rename_rejects_resolution_groups_and_path_like_names() {
+    fn asset_rename_rejects_path_like_names() {
         let root = project(
             "name: probe\nflutter:\n  assets:\n    - assets/images/old.png\n",
         );
-        std::fs::create_dir_all(root.path().join("assets/images/2.0x")).unwrap();
-        std::fs::write(root.path().join("assets/images/2.0x/old.png"), b"variant")
-            .unwrap();
-        assert!(
-            preview_asset_rename(
-                root.path(),
-                &root.path().join("assets/images/old.png"),
-                "new",
-                false,
-            )
-            .is_err()
-        );
-        std::fs::remove_file(root.path().join("assets/images/2.0x/old.png"))
-            .unwrap();
         assert!(
             preview_asset_rename(
                 root.path(),
@@ -809,6 +734,81 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn asset_rename_moves_all_variants_and_reverts_exactly() {
+        let manifest = "name: probe\r\nflutter:\r\n  assets:\r\n    - 'assets/images/old.png' # keep\r\n    - assets/images/2.0x/old.png # explicit\r\n";
+        let project = project(manifest);
+        let root = project.path();
+        let dir = root.join("assets/images");
+        let base = dir.join("old.png");
+        let variant = dir.join("2.0x/old.png");
+        std::fs::create_dir_all(variant.parent().unwrap()).unwrap();
+        std::fs::write(&variant, b"2x bytes").unwrap();
+        let dart = root.join("lib/main.dart");
+        let references = "const base = 'assets/images/old.png';\nconst variant = 'assets/images/2.0x/old.png';\n";
+        std::fs::write(&dart, references).unwrap();
+
+        let plan = preview_asset_rename(root, &variant, "new", true).unwrap();
+        assert_eq!(plan.moved_paths().count(), 2);
+        assert!(base.is_file());
+        assert_eq!(
+            std::fs::read_to_string(root.join("pubspec.yaml")).unwrap(),
+            manifest
+        );
+        let undo = plan.apply().unwrap();
+
+        assert!(!base.exists() && !variant.exists());
+        assert_eq!(std::fs::read(dir.join("new.png")).unwrap(), b"image bytes");
+        assert_eq!(
+            std::fs::read(dir.join("2.0x/new.png")).unwrap(),
+            b"2x bytes"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&dart).unwrap(),
+            references.replace("old.png", "new.png")
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("pubspec.yaml")).unwrap(),
+            manifest.replace("old.png", "new.png")
+        );
+
+        undo.revert().unwrap();
+        assert_eq!(std::fs::read(base).unwrap(), b"image bytes");
+        assert_eq!(std::fs::read(variant).unwrap(), b"2x bytes");
+        assert_eq!(std::fs::read_to_string(dart).unwrap(), references);
+        assert_eq!(
+            std::fs::read_to_string(root.join("pubspec.yaml")).unwrap(),
+            manifest
+        );
+    }
+
+    #[test]
+    fn asset_rename_refuses_a_changed_source_or_destination_group() {
+        let project = project(
+            "name: probe\nflutter:\n  assets:\n    - assets/images/old.png\n",
+        );
+        let root = project.path();
+        let dir = root.join("assets/images");
+        let original = dir.join("old.png");
+        let plan = preview_asset_rename(root, &original, "new", false).unwrap();
+
+        std::fs::create_dir_all(dir.join("2.0x")).unwrap();
+        let variant = dir.join("2.0x/old.png");
+        std::fs::write(&variant, b"late source").unwrap();
+        assert!(plan.apply().is_err());
+        assert!(original.is_file());
+        assert_eq!(std::fs::read(&variant).unwrap(), b"late source");
+
+        let plan = preview_asset_rename(root, &original, "new", false).unwrap();
+        std::fs::create_dir_all(dir.join("3.0x")).unwrap();
+        let collision = dir.join("3.0x/new.png");
+        std::fs::write(&collision, b"late destination").unwrap();
+        assert!(plan.apply().is_err());
+        assert_eq!(std::fs::read(collision).unwrap(), b"late destination");
+        assert!(original.is_file() && variant.is_file());
+        assert!(!dir.join("new.png").exists());
     }
 
     #[test]

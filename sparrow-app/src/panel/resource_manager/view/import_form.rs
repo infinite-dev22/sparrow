@@ -241,10 +241,7 @@ impl ImportForm {
         variants: &[Variant],
         destination: &str,
     ) {
-        if !variants
-            .iter()
-            .any(|variant| variant.qualifier == "Flutter asset")
-        {
+        if variants.is_empty() {
             return;
         }
         let paths = variants

@@ -70,6 +70,8 @@ structdesc       = { git = "https://github.com/lapce/structdesc", rev = "bb56969
 base64           = { version = "0.21.7" }
 image            = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "ico"] }
 cosmic-text      = "0.14.2"
+futures-lite     = "2"
+getrandom        = "0.3.3"
 sha2             = { version = "0.10.8" }
 zip              = { version = "0.6.6", default-features = false, features = ["deflate"] }
 percent-encoding = { version = "2.3.1" }
@@ -102,9 +104,12 @@ updater        = []
 vendored-fonts = []
 ui-automation  = []
 
+[build-dependencies]
+roxmltree = "0.20"
+
 [dev-dependencies]
 criterion = "0.5"
-futures-lite = "2"
+resvg = { version = "0.45.1", default-features = false }
 
 [[bench]]
 name    = "visual_line"

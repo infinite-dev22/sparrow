@@ -25,9 +25,22 @@ use super::{
 
 pub(super) type Config = ReadSignal<Arc<SparrowConfig>>;
 
+fn frame_layout(
+    (width, height): (u32, u32),
+    available: f64,
+    zoom_pct: Option<u16>,
+) -> (f64, f64, f64) {
+    let (width, height) = (f64::from(width), f64::from(height));
+    let fit = (available.min(520.0) / width).min(700.0 / height);
+    let scale = fit * f64::from(zoom_pct.unwrap_or(100)) / 100.0;
+    let frame_height = height * scale;
+    (width * scale, frame_height, frame_height.min(height * fit))
+}
+
 pub(super) fn phone(
     session: Session,
     available: RwSignal<f64>,
+    zoom_pct: RwSignal<Option<u16>>,
     config: Config,
 ) -> impl View {
     let screen = session.screen;
@@ -38,6 +51,14 @@ pub(super) fn phone(
     let nav = session.clone();
     let cutout_state = session.clone();
     let frame_state = session.clone();
+    let bounds = Rc::new(move || {
+        let viewport = sizing
+            .viewport()
+            .map(|viewport| viewport.size)
+            .unwrap_or((400, 800));
+        frame_layout(viewport, available.get(), zoom_pct.get())
+    });
+    let frame_bounds = bounds.clone();
     let cutout = dyn_container(
         move || {
             cutout_state
@@ -113,9 +134,7 @@ pub(super) fn phone(
         .style(|s| s.size_full()),
     )
     .style(move |s| {
-        let (w, h) = sizing.viewport().map(|v| v.size).unwrap_or((400, 800));
-        let width = available.get().min(520.0);
-        let scale = (width / f64::from(w)).min(700.0 / f64::from(h));
+        let (width, height, _) = frame_bounds();
         let (corner_radius, frame_color) = frame_state.device.get().device().map_or(
             (22.0, Color::from_rgb8(65, 69, 77)),
             |device| {
@@ -129,9 +148,10 @@ pub(super) fn phone(
                 )
             },
         );
-        s.width(f64::from(w) * scale)
-            .height(f64::from(h) * scale)
+        s.width(width)
+            .height(height)
             .min_width(0)
+            .flex_shrink(0.0_f32)
             .border(3.0)
             .border_radius(corner_radius)
             .border_color(frame_color)
@@ -139,7 +159,7 @@ pub(super) fn phone(
             .color(foreground(dark.get()))
     });
     let id = frame.id();
-    frame.on_event_cont(EventListener::PointerMove, move |event| {
+    let frame = frame.on_event_cont(EventListener::PointerMove, move |event| {
         if let Event::PointerMove(pointer) = event
             && !session.bars.get_untracked()
             && let Some(size) = id.get_size()
@@ -149,7 +169,35 @@ pub(super) fn phone(
         {
             session.reveal_bars();
         }
-    })
+    });
+    let content_bounds = bounds.clone();
+    sparrow_scroll(stack((frame,)).style(move |s| {
+        s.width_full()
+            .min_width(content_bounds().0)
+            .justify_center()
+    }))
+    .style(move |s| s.width_full().height(bounds().2).flex_shrink(0.0_f32))
+}
+
+#[cfg(test)]
+mod frame_size_tests {
+    use super::frame_layout;
+
+    #[test]
+    fn fit_and_manual_zoom_preserve_device_aspect_with_rotation() {
+        let portrait = (400, 800);
+        let landscape = (800, 400);
+        assert_eq!(frame_layout(portrait, 300.0, None), (300.0, 600.0, 600.0));
+        assert_eq!(
+            frame_layout(portrait, 300.0, Some(200)),
+            (600.0, 1200.0, 600.0),
+        );
+        assert_eq!(
+            frame_layout(landscape, 300.0, Some(50)),
+            (150.0, 75.0, 75.0),
+        );
+        assert_eq!(frame_layout(portrait, 700.0, None), (350.0, 700.0, 700.0));
+    }
 }
 
 fn cutout_shape(shape: CutoutShape) -> impl View {

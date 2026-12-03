@@ -1,4 +1,9 @@
-//! Local-only context building and Ollama commit-message generation.
+//! Redacted context building and commit-message generation.
+
+pub(crate) mod openrouter;
+pub(crate) mod providers;
+
+use providers::{ChatProvider, CloudEndpoint, LocalChat};
 
 use std::{
     path::{Component, Path, PathBuf},
@@ -523,7 +528,7 @@ pub fn generate_message(
         .build()
         .map_err(|_| "Unable to start the local AI request runtime.".to_string())?;
     runtime.block_on(generate_message_async(
-        endpoint,
+        &LocalChat(endpoint),
         model,
         style,
         language,
@@ -545,6 +550,30 @@ pub fn generate_message_cancellable(
         .build()
         .map_err(|_| "Unable to start the local AI request runtime.".to_string())?;
     runtime.block_on(generate_message_async(
+        &LocalChat(endpoint),
+        model,
+        style,
+        language,
+        context,
+        cancellation,
+    ))
+}
+
+pub(crate) fn generate_cloud_message(
+    endpoint: &CloudEndpoint,
+    approved_endpoint: Option<&CloudEndpoint>,
+    model: &str,
+    style: &str,
+    language: &str,
+    context: &PromptContext,
+    cancellation: tokio::sync::oneshot::Receiver<()>,
+) -> Result<String, String> {
+    require_cloud_consent(endpoint, approved_endpoint)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "Unable to start the AI request runtime.".to_owned())?;
+    runtime.block_on(generate_message_async(
         endpoint,
         model,
         style,
@@ -554,26 +583,58 @@ pub fn generate_message_cancellable(
     ))
 }
 
+fn require_cloud_consent(
+    endpoint: &CloudEndpoint,
+    approved: Option<&CloudEndpoint>,
+) -> Result<(), String> {
+    if approved != Some(endpoint) {
+        return Err(
+            "Review the prompt and approve sending it to this endpoint.".into()
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn test_cloud_connection(
+    endpoint: &CloudEndpoint,
+    model: &str,
+) -> Result<(), String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "Unable to start the AI request runtime.".to_owned())?;
+    let request = chat_request(
+        model,
+        ["Respond with OK.".into(), "Connection check".into()],
+    );
+    runtime
+        .block_on(send_chat(endpoint, request, std::future::pending()))
+        .map(|_| ())
+}
+
 async fn generate_message_async(
-    endpoint: &str,
+    provider: &impl ChatProvider,
     model: &str,
     style: &str,
     language: &str,
     context: &PromptContext,
-    mut cancellation: impl std::future::Future<
+    cancellation: impl std::future::Future<
         Output = Result<(), tokio::sync::oneshot::error::RecvError>,
     > + Unpin,
 ) -> Result<String, String> {
     if model.trim().is_empty() {
-        return Err("Choose an installed Ollama model in Settings → Version Control → AI Commit Messages.".into());
+        return Err(
+            "Choose a model in Settings → Version Control → AI Commit Messages."
+                .into(),
+        );
     }
-    let base = local_base(endpoint)?;
-    let url = base
-        .join("v1/chat/completions")
-        .map_err(|_| "Invalid local Ollama endpoint.".to_string())?;
-    let [system, user] = prompt_messages(context, style, language);
-    let request = ChatRequest {
-        model,
+    let request = chat_request(model, prompt_messages(context, style, language));
+    send_chat(provider, request, cancellation).await
+}
+
+fn chat_request(model: &str, [system, user]: [String; 2]) -> ChatRequest<'_> {
+    ChatRequest {
+        model: model.trim(),
         stream: false,
         temperature: 0.1,
         max_tokens: 80,
@@ -587,62 +648,118 @@ async fn generate_message_async(
                 content: user,
             },
         ],
-    };
+    }
+}
+
+async fn send_chat(
+    provider: &impl ChatProvider,
+    mut payload: ChatRequest<'_>,
+    mut cancellation: impl std::future::Future<
+        Output = Result<(), tokio::sync::oneshot::error::RecvError>,
+    > + Unpin,
+) -> Result<String, String> {
+    if payload.model.is_empty() {
+        return Err("Choose a model before sending a request.".into());
+    }
+    let url = provider.completion_url()?;
     let client = reqwest::Client::builder()
         .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(90))
         .build()
-        .map_err(|_| "Unable to prepare a local Ollama request.".to_string())?;
+        .map_err(|_| "Unable to prepare an AI request.".to_owned())?;
     const MAX_RESPONSE_BYTES: usize = 256 * 1024;
     let request = async {
-        let mut response = client
-            .post(url)
-            .json(&request)
-            .send()
-            .await
-            .map_err(|_| {
-                "Ollama did not complete the request. Check the local service and model."
-                    .to_string()
-            })?;
+        let key = provider.credential()?;
+        // Let a cancellation that arrived during the OS credential lookup win
+        // before the request starts.
+        tokio::task::yield_now().await;
+        let request = completion_request(
+            &client,
+            url,
+            &mut payload,
+            key.as_deref().map(String::as_str),
+        )?;
+        let mut response = client.execute(request).await.map_err(|error| {
+            if error.is_timeout() {
+                "The provider timed out. Retry when the model is available."
+                    .to_owned()
+            } else {
+                "Could not reach the AI provider. Check the endpoint and connection."
+                    .to_owned()
+            }
+        })?;
         if !response.status().is_success() {
-            return Err(format!(
-                "Ollama returned HTTP {} while generating a commit subject.",
-                response.status().as_u16()
-            ));
+            return Err(provider.status_message(response.status()));
         }
         let mut response_bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| "Ollama returned an unreadable completion.".to_string())?
-        {
+        while let Some(chunk) = response.chunk().await.map_err(|_| {
+            "The provider returned an unreadable completion.".to_owned()
+        })? {
             if response_bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES
             {
                 return Err(
-                    "Ollama's completion response exceeded the size limit.".into()
+                    "The provider's completion exceeded the response size limit."
+                        .into(),
                 );
             }
             response_bytes.extend_from_slice(&chunk);
         }
-        let response: ChatResponse = serde_json::from_slice(&response_bytes)
-            .map_err(|_| "Ollama returned an unreadable completion.".to_string())?;
-        let generated = response
-            .choices
-            .into_iter()
-            .next()
-            .map(|choice| choice.message.content)
-            .ok_or_else(|| "Ollama returned no commit subject.".to_string())?;
-        let (cleaned, _) = redact_secrets(&clean_subject(&generated));
-        if cleaned.is_empty() {
-            return Err("Ollama returned an empty commit subject.".into());
-        }
-        Ok(cleaned)
+        parse_completion(&response_bytes, key.as_deref().map(String::as_str))
     };
     tokio::select! {
         biased;
         _ = &mut cancellation => Err("Generation cancelled.".into()),
         result = request => result,
     }
+}
+
+fn completion_request(
+    client: &reqwest::Client,
+    url: url::Url,
+    payload: &mut ChatRequest<'_>,
+    key: Option<&str>,
+) -> Result<reqwest::Request, String> {
+    let post = client.post(url);
+    let post = if let Some(key) = key {
+        if payload.model.contains(key) {
+            return Err(
+                "The model ID contains the API key. Correct the model in Settings."
+                    .into(),
+            );
+        }
+        for message in &mut payload.messages {
+            message.content = crate::vcs_credentials::redact(&message.content, key);
+        }
+        post.bearer_auth(key)
+    } else {
+        post
+    };
+    post.json(payload)
+        .build()
+        .map_err(|_| "Could not build the AI completion request.".to_owned())
+}
+
+fn parse_completion(bytes: &[u8], key: Option<&str>) -> Result<String, String> {
+    let response: ChatResponse = serde_json::from_slice(bytes)
+        .map_err(|_| "The provider returned an unreadable completion.".to_owned())?;
+    let generated = response
+        .choices
+        .into_iter()
+        .next()
+        .map(|choice| choice.message.content)
+        .ok_or_else(|| "The provider returned no commit subject.".to_owned())?;
+    let generated = if let Some(key) = key {
+        crate::vcs_credentials::redact(&generated, key)
+    } else {
+        generated
+    };
+    let (redacted, _) = redact_secrets(&generated);
+    let cleaned = clean_subject(&redacted);
+    if cleaned.is_empty() {
+        return Err("The provider returned an empty commit subject.".into());
+    }
+    Ok(cleaned)
 }
 
 pub fn prompt_messages(
@@ -726,6 +843,91 @@ mod tests {
         net::TcpListener,
         thread,
     };
+
+    #[test]
+    fn cloud_consent_is_bound_to_the_reviewed_endpoint() {
+        use crate::config::ai_commit::AiCommitConfig;
+        let mut config = AiCommitConfig::default();
+        config.provider = "openrouter".into();
+        let approved = providers::Provider::configured(&config)
+            .unwrap()
+            .cloud_endpoint()
+            .unwrap();
+        config.provider = "compatible".into();
+        config.cloud_base_url = "https://fixture.example/v1".into();
+        let other = providers::Provider::configured(&config)
+            .unwrap()
+            .cloud_endpoint()
+            .unwrap();
+        assert!(require_cloud_consent(&approved, None).is_err());
+        assert!(require_cloud_consent(&approved, Some(&approved)).is_ok());
+        assert!(require_cloud_consent(&other, Some(&approved)).is_err());
+    }
+
+    #[test]
+    fn cloud_request_filters_the_key_from_payload_and_completion() {
+        let client = reqwest::Client::new();
+        let key = "exact-fixture-credential";
+        let mut payload = chat_request(
+            "test-model",
+            ["system".into(), format!("diff includes {key}")],
+        );
+        let request = completion_request(
+            &client,
+            url::Url::parse("https://fixture.example/chat/completions").unwrap(),
+            &mut payload,
+            Some(key),
+        )
+        .unwrap();
+        assert_eq!(
+            request.headers()["authorization"].to_str().unwrap(),
+            format!("Bearer {key}")
+        );
+        assert!(request.headers()["authorization"].is_sensitive());
+        let bytes = request.body().unwrap().as_bytes().unwrap();
+        let text = std::str::from_utf8(bytes).unwrap();
+        assert!(!text.contains(key));
+        assert!(text.contains("[REDACTED]"));
+
+        let reply = serde_json::json!({"choices": [{"message": {"content": format!("Add fixture {key}")}}]});
+        let output =
+            parse_completion(&serde_json::to_vec(&reply).unwrap(), Some(key))
+                .unwrap();
+        assert!(!output.contains(key));
+        assert!(parse_completion(b"not JSON", Some(key)).is_err());
+        assert!(parse_completion(br#"{"choices":[]}"#, Some(key)).is_err());
+    }
+
+    #[test]
+    fn cancelled_cloud_request_does_not_load_a_key_or_connect() {
+        struct Fixture;
+        impl ChatProvider for Fixture {
+            fn completion_url(&self) -> Result<url::Url, String> {
+                Ok(url::Url::parse("https://fixture.example/completions").unwrap())
+            }
+            fn credential(
+                &self,
+            ) -> Result<Option<zeroize::Zeroizing<String>>, String> {
+                panic!("cancelled request must not load credentials");
+            }
+            fn status_message(&self, _: reqwest::StatusCode) -> String {
+                panic!("cancelled request must not receive a response");
+            }
+        }
+
+        let (cancel, receiver) = tokio::sync::oneshot::channel();
+        cancel.send(()).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let result = runtime.block_on(send_chat(
+            &Fixture,
+            chat_request("model", ["system".into(), "user".into()]),
+            receiver,
+        ));
+        assert_eq!(result.unwrap_err(), "Generation cancelled.");
+    }
 
     #[test]
     fn selected_added_files_are_redacted_bounded_and_exclusions_are_respected() {

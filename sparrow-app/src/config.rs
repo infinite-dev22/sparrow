@@ -957,6 +957,13 @@ impl SparrowConfig {
     /// update the dropdown items.
     pub fn get_dropdown_info(&self, kind: &str, key: &str) -> Option<DropdownInfo> {
         match (kind, key) {
+            ("ai-commit", "provider") => {
+                let options = ["ollama", "openrouter", "compatible"];
+                Some(DropdownInfo {
+                    active_index: options.iter().position(|option| *option == self.ai_commit.provider).unwrap_or(0),
+                    items: options.into_iter().map(str::to_owned).collect(),
+                })
+            }
             ("core", "color-theme") => Some(DropdownInfo {
                 active_index: self
                     .color_theme_list

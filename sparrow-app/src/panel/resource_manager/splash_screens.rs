@@ -3,8 +3,9 @@
 use super::project_changes::{
     BackupEntry, GeneratedFileDrift, ProjectFileChange, apply_project_changes,
     preview_generated_file_drift, read_regular_file_or_missing,
-    revert_project_changes, safe_project_path,
+    revert_project_changes, safe_project_path, text_diff,
 };
+use super::splash_preview::{SplashPreview, render_previews};
 use image::{
     ImageFormat, Rgba, RgbaImage,
     imageops::{self, FilterType},
@@ -30,11 +31,18 @@ const IOS_IMAGE_MARKER: &str =
     "<!-- Sparrow splash screen: managed iOS image content mode -->";
 const WEB_MANAGED_START: &str = "<!-- Sparrow splash screen: managed web start -->";
 const WEB_MANAGED_END: &str = "<!-- Sparrow splash screen: managed web end -->";
-const WEB_SPLASH_IMAGE: &str = "web/sparrow_splash/splash.png";
+pub(super) const WEB_SPLASH_IMAGE: &str = "web/sparrow_splash/splash.png";
+pub(super) const WEB_IMAGE_VW: u32 = 70;
+pub(super) const WEB_IMAGE_VH: u32 = 55;
+pub(super) const WEB_IMAGE_MAX_PX: u32 = 360;
+pub(super) const WEB_LOADER_GAP: u32 = 20;
+pub(super) const WEB_LOADER_DIAMETER: u32 = 28;
+pub(super) const WEB_LOADER_BORDER: u32 = 3;
 const LAUNCHER_ICON_MARKER: &str = "<!-- Sparrow splash screen: launcher icon -->";
-const IOS_LAUNCH_IMAGE_SET: &str = "ios/Runner/Assets.xcassets/LaunchImage.imageset";
+pub(super) const IOS_LAUNCH_IMAGE_SET: &str =
+    "ios/Runner/Assets.xcassets/LaunchImage.imageset";
 // Flutter's template declares 168×185 pt; output pixels are points × 1x/2x/3x.
-const IOS_LAUNCH_IMAGES: [(&str, u32, u32); 3] = [
+pub(super) const IOS_LAUNCH_IMAGES: [(&str, u32, u32); 3] = [
     ("LaunchImage.png", 168, 185),
     ("LaunchImage@2x.png", 336, 370),
     ("LaunchImage@3x.png", 504, 555),
@@ -44,6 +52,7 @@ const ANDROID_NS: &str = "http://schemas.android.com/apk/res/android";
 const DEPRECATED_SPLASH_METADATA: &str =
     "io.flutter.embedding.android.SplashScreenDrawable";
 const COLOR_NAME: &str = "sparrow_splash_background";
+const SYSTEM_BACKGROUND_ATTRIBUTE: &str = "android:windowSplashScreenBackground";
 static NEXT_BACKUP_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy)]
@@ -84,6 +93,7 @@ pub(super) struct SplashPlan {
     ios_launch_image_catalog: Option<Vec<u8>>,
     source_image_snapshot: Option<(PathBuf, [u8; 32])>,
     warnings: Vec<String>,
+    pub(super) previews: Vec<SplashPreview>,
 }
 
 enum IosImageSelection<'a> {
@@ -263,6 +273,14 @@ fn preview_splash_plan_with_selection(
         }
     }
 
+    let previews = render_previews(
+        &files,
+        &light_color,
+        dark_color.as_deref().unwrap_or(&light_color),
+        has_android,
+        has_ios,
+        has_web,
+    )?;
     let settings = SplashSettings {
         version: 1,
         light_background: light_color,
@@ -293,6 +311,7 @@ fn preview_splash_plan_with_selection(
         ios_launch_image_catalog,
         source_image_snapshot,
         warnings: image_warnings,
+        previews,
     })
 }
 
@@ -399,7 +418,18 @@ fn android_splash_files(
             "@android:style/Theme.Black.NoTitleBar",
         ),
     ] {
-        files.push(changed_file(root, path, api_31_styles(parent))?);
+        let before = read_regular_file_or_missing(&safe_project_path(root, &path)?)?;
+        let after = match before.as_deref() {
+            Some(bytes) => update_api_31_styles(bytes)
+                .map_err(|error| format!("{}: {error}", path.display()))?,
+            None => api_31_styles(parent),
+        };
+        files.push(ProjectFileChange {
+            relative_path: path,
+            before,
+            after,
+            delete: false,
+        });
     }
     Ok((files, launcher_icon_manifest))
 }
@@ -633,7 +663,7 @@ fn web_splash_block(
         &format!(
             "@media(prefers-color-scheme:dark){{html,body,#sparrow-splash{{background-color:{dark_color};}}}}"
         ),
-        "#sparrow-splash.sparrow-splash-hidden{opacity:0;visibility:hidden;pointer-events:none;}#sparrow-splash .sparrow-splash-content{display:flex;flex-direction:column;align-items:center;gap:20px;max-width:90vw;}#sparrow-splash .sparrow-splash-image{display:block;max-width:min(70vw,360px);max-height:55vh;object-fit:contain;}#sparrow-splash .sparrow-splash-loader{width:28px;height:28px;border:3px solid currentColor;border-top-color:transparent;border-radius:50%;animation:sparrow-splash-spin 900ms linear infinite;color:#333;}@keyframes sparrow-splash-spin{to{transform:rotate(360deg);}}",
+        &format!("#sparrow-splash.sparrow-splash-hidden{{opacity:0;visibility:hidden;pointer-events:none;}}#sparrow-splash .sparrow-splash-content{{display:flex;flex-direction:column;align-items:center;gap:{WEB_LOADER_GAP}px;max-width:90vw;}}#sparrow-splash .sparrow-splash-image{{display:block;max-width:min({WEB_IMAGE_VW}vw,{WEB_IMAGE_MAX_PX}px);max-height:{WEB_IMAGE_VH}vh;object-fit:contain;}}#sparrow-splash .sparrow-splash-loader{{width:{WEB_LOADER_DIAMETER}px;height:{WEB_LOADER_DIAMETER}px;border:{WEB_LOADER_BORDER}px solid currentColor;border-top-color:transparent;border-radius:50%;animation:sparrow-splash-spin 900ms linear infinite;color:#333;}}@keyframes sparrow-splash-spin{{to{{transform:rotate(360deg);}}}}"),
         "@media(prefers-color-scheme:dark){#sparrow-splash .sparrow-splash-loader{color:#eee;}}@media(prefers-reduced-motion:reduce){#sparrow-splash{transition:none;}#sparrow-splash .sparrow-splash-loader{animation:none;border-top-color:currentColor;}}",
         "</style>",
         &format!("<div id=\"sparrow-splash\" role=\"status\" aria-label=\"Loading app\"><div class=\"sparrow-splash-content\">{image_markup}<div class=\"sparrow-splash-loader\" aria-hidden=\"true\"></div></div></div>"),
@@ -1142,17 +1172,6 @@ fn changed_file(
     let path = safe_project_path(root, &relative_path)?;
     let before = read_regular_file_or_missing(&path)?;
     if let Some(bytes) = &before
-        && relative_path.to_string_lossy().contains("styles")
-        && !bytes
-            .windows(MANAGED_MARKER.len())
-            .any(|window| window == MANAGED_MARKER.as_bytes())
-    {
-        return Err(format!(
-            "{} already exists and is not Sparrow-managed; it was left untouched.",
-            relative_path.display()
-        ));
-    }
-    if let Some(bytes) = &before
         && relative_path
             .to_string_lossy()
             .contains("sparrow_splash_colors")
@@ -1300,9 +1319,85 @@ fn color_resources(color: &str) -> Vec<u8> {
 
 fn api_31_styles(parent: &str) -> Vec<u8> {
     format!(
-        "{MANAGED_MARKER}\n<resources>\n    <style name=\"LaunchTheme\" parent=\"{parent}\">\n        <item name=\"android:windowSplashScreenBackground\">@color/{COLOR_NAME}</item>\n        <item name=\"android:windowBackground\">@drawable/launch_background</item>\n    </style>\n</resources>\n"
+        "{MANAGED_MARKER}\n<resources>\n    <style name=\"LaunchTheme\" parent=\"{parent}\">\n        <item name=\"{SYSTEM_BACKGROUND_ATTRIBUTE}\">@color/{COLOR_NAME}</item>\n        <item name=\"android:windowBackground\">@drawable/launch_background</item>\n    </style>\n</resources>\n"
     )
     .into_bytes()
+}
+
+fn update_api_31_styles(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let xml = std::str::from_utf8(bytes)
+        .map_err(|_| "The version-qualified Android theme is not valid UTF-8.")?;
+    let document = roxmltree::Document::parse(xml)
+        .map_err(|error| format!("Invalid Android theme XML: {error}"))?;
+    let resources = document.root_element();
+    if !resources.has_tag_name("resources") {
+        return Err("Expected an Android resources file.".into());
+    }
+    let mut themes = resources.children().filter(|node| {
+        node.has_tag_name("style") && node.attribute("name") == Some("LaunchTheme")
+    });
+    let style = themes
+        .next()
+        .ok_or("Expected a LaunchTheme in this file.")?;
+    if themes.next().is_some() {
+        return Err("The resources file defines more than one LaunchTheme.".into());
+    }
+    let mut items = style.children().filter(|node| {
+        node.has_tag_name("item")
+            && node.attribute("name") == Some(SYSTEM_BACKGROUND_ATTRIBUTE)
+    });
+    let mut updated = xml.to_owned();
+    let value = format!("@color/{COLOR_NAME}");
+    if let Some(item) = items.next() {
+        if items.next().is_some() {
+            return Err(
+                "LaunchTheme defines the system splash background twice.".into()
+            );
+        }
+        let range = item.range();
+        let element = &xml[range.clone()];
+        let Some((open, body)) = element.split_once('>') else {
+            return Err("The system splash background item is malformed.".into());
+        };
+        let content = body
+            .rsplit_once("</item")
+            .map(|(content, _)| content)
+            .ok_or("Expected a system splash background value inside the item.")?;
+        if content.contains(['<', '>']) || content.trim().is_empty() {
+            return Err("Expected a plain system splash background value.".into());
+        }
+        let start = range.start + open.len() + 1;
+        updated.replace_range(
+            start + content.len() - content.trim_start().len()
+                ..start + content.trim_end().len(),
+            &value,
+        );
+    } else {
+        let range = style.range();
+        let element = &xml[range.clone()];
+        let line_end = if xml.contains("\r\n") { "\r\n" } else { "\n" };
+        let indent = xml[..range.start]
+            .rsplit_once('\n')
+            .map_or("", |(_, tail)| tail);
+        let indent = if indent.trim().is_empty() { indent } else { "" };
+        let item = format!(
+            "{line_end}{indent}    <item name=\"{SYSTEM_BACKGROUND_ATTRIBUTE}\">{value}</item>"
+        );
+        if let Some(close) = element.rfind("</style") {
+            let start = element[..close]
+                .trim_end_matches([' ', '\t', '\r', '\n'])
+                .len();
+            updated.insert_str(range.start + start, &item);
+        } else if element.ends_with("/>") {
+            updated.replace_range(
+                range.end - 2..range.end,
+                &format!(">{item}{line_end}{indent}</style>"),
+            );
+        } else {
+            return Err("The LaunchTheme closing tag is malformed.".into());
+        }
+    }
+    Ok(updated.into_bytes())
 }
 
 pub(super) fn platform_folder_present(root: &Path, folder: &str) -> bool {
@@ -1430,6 +1525,14 @@ impl SplashPlan {
                     file.relative_path.display(),
                     file.after.len()
                 )
+            } else if file.relative_path.ends_with("styles.xml")
+                && let Some(before) = &file.before
+            {
+                text_diff(
+                    &file.relative_path.to_string_lossy(),
+                    &String::from_utf8_lossy(before),
+                    &String::from_utf8_lossy(&file.after),
+                )
             } else {
                 format!(
                     "Proposed contents — {}\n{}",
@@ -1444,11 +1547,11 @@ impl SplashPlan {
             .any(|file| file.relative_path.starts_with("android"))
         {
             lines.push(
-            "Android 12+ uses the existing launcher icon; only its system background color is customized.".into(),
+            "Android 12+ changes the system background color and keeps any existing icon override. Android uses the project's launcher icon by default.".into(),
         );
             if self.launcher_icon_manifest.is_some() {
                 lines.push(
-                "Android 11 and earlier center the project's @mipmap/ic_launcher: APIs 21–22 use bitmap resources, APIs 23–30 use drawable resources, and API 31+ relies on the system launcher icon without a duplicate layer. AndroidManifest.xml is not changed.".into(),
+                "Android 11 and earlier center the project's @mipmap/ic_launcher. APIs 21–22 use bitmap resources and APIs 23–30 use drawable resources. API 31+ uses the system splash icon. AndroidManifest.xml is unchanged.".into(),
             );
             }
             lines.push(
@@ -1717,7 +1820,7 @@ mod tests {
         assert!(details.contains("drawable/launch_background.xml"));
         assert!(details.contains("values-v31/styles.xml"));
         assert!(details.contains("windowSplashScreenBackground"));
-        assert!(details.contains("Android 12+ uses the existing launcher icon"));
+        assert!(details.contains("keeps any existing icon override"));
         assert!(details.contains("compile SDK 31 or newer"));
         assert!(details.contains("iOS uses the light color for every appearance"));
         assert!(details.contains("Apple recommends a static launch screen that mirrors the first app screen and avoids text"));
@@ -1943,6 +2046,25 @@ mod tests {
         );
         assert_eq!(fs::read(&index_path).unwrap(), original_index);
         assert!(!root.join(WEB_SPLASH_IMAGE).exists());
+        for (label, expected) in [
+            ("Web light", [0x11, 0x22, 0x33, 255]),
+            ("Web dark", [0x44, 0x55, 0x66, 255]),
+        ] {
+            let preview = plan
+                .previews
+                .iter()
+                .find(|preview| preview.label == label)
+                .unwrap();
+            let pixels = image::load_from_memory(&preview.png).unwrap().into_rgba8();
+            assert_eq!(pixels.dimensions(), preview.size);
+            assert_eq!(pixels.get_pixel(0, 0).0, expected);
+            assert!(pixels.pixels().any(|pixel| pixel.0 == [255, 0, 0, 255]));
+        }
+        assert!(
+            plan.previews
+                .iter()
+                .all(|preview| preview.label.starts_with("Web"))
+        );
 
         plan.apply().unwrap();
         assert_eq!(fs::read(root.join(WEB_SPLASH_IMAGE)).unwrap(), source_bytes);
@@ -2116,6 +2238,64 @@ mod tests {
     }
 
     #[test]
+    fn existing_android_12_themes_are_reviewed_and_reverted_without_losing_settings()
+    {
+        let project = project();
+        let root = project.path();
+        let res = root.join("android/app/src/main/res");
+        let light_path = res.join("values-v31/styles.xml");
+        let dark_path = res.join("values-night-v31/styles.xml");
+        let light = concat!(
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n",
+            "<resources>\r\n",
+            "    <!-- Keep this comment and unrelated styles. -->\r\n",
+            "    <style parent=\"@style/Custom\" name=\"LaunchTheme\">\r\n",
+            "        <item name=\"android:windowSplashScreenAnimatedIcon\">@drawable/custom_icon</item>\r\n",
+            "        <item name=\"android:windowSplashScreenBackground\">  @color/old  </item>\r\n",
+            "        <item name=\"android:windowBackground\">@drawable/launch_background</item>\r\n",
+            "    </style>\r\n",
+            "    <style name=\"Unrelated\"/>\r\n",
+            "</resources>\r\n",
+        );
+        let dark = "<resources>\n    <style name=\"LaunchTheme\" parent=\"@style/CustomDark\">\n        <!-- Keep dark overrides. -->\n    </style>\n</resources>\n";
+        fs::create_dir_all(light_path.parent().unwrap()).unwrap();
+        fs::create_dir_all(dark_path.parent().unwrap()).unwrap();
+        fs::write(&light_path, light).unwrap();
+        fs::write(&dark_path, dark).unwrap();
+
+        let plan = preview_splash_plan(root, "#112233", "#445566").unwrap();
+        assert!(plan.details().contains("--- current: android/"));
+        assert!(plan.details().contains("@color/old"));
+        assert_eq!(fs::read(&light_path).unwrap(), light.as_bytes());
+        assert_eq!(fs::read(&dark_path).unwrap(), dark.as_bytes());
+
+        plan.apply().unwrap();
+        assert_eq!(
+            fs::read(&light_path).unwrap(),
+            light
+                .replace("@color/old", "@color/sparrow_splash_background")
+                .as_bytes(),
+        );
+        let item = "<item name=\"android:windowSplashScreenBackground\">@color/sparrow_splash_background</item>";
+        assert_eq!(
+            fs::read_to_string(&dark_path).unwrap(),
+            dark.replace("    </style>", &format!("        {item}\n    </style>")),
+        );
+        revert_last_splash(root).unwrap();
+        assert_eq!(fs::read(&light_path).unwrap(), light.as_bytes());
+        assert_eq!(fs::read(&dark_path).unwrap(), dark.as_bytes());
+    }
+
+    #[test]
+    fn existing_android_12_theme_rejects_ambiguous_background_items() {
+        let xml = br#"<resources><style name="LaunchTheme">
+            <item name="android:windowSplashScreenBackground">#123456</item>
+            <item name="android:windowSplashScreenBackground">#654321</item>
+        </style></resources>"#;
+        assert!(update_api_31_styles(xml).unwrap_err().contains("twice"));
+    }
+
+    #[test]
     fn apply_and_revert_restore_the_android_template_byte_for_byte() {
         let project = project();
         let root = project.path();
@@ -2248,7 +2428,7 @@ mod tests {
         assert!(plan.details().contains("APIs 21–22 use bitmap resources"));
         assert!(
             plan.details()
-                .contains("API 31+ relies on the system launcher icon")
+                .contains("API 31+ uses the system splash icon")
         );
         assert!(plan.files.iter().all(|file| {
             file.relative_path
@@ -2425,6 +2605,19 @@ mod tests {
             "<!-- Sparrow splash screen: managed iOS image content mode -->"
         ));
         assert!(plan.details().contains("will be upscaled"));
+        let preview = plan
+            .previews
+            .iter()
+            .find(|preview| preview.label == "iOS light")
+            .unwrap();
+        let preview = image::load_from_memory(&preview.png).unwrap().into_rgba8();
+        assert_eq!(preview.get_pixel(0, 0).0, [0x11, 0x22, 0x33, 255]);
+        assert_eq!(
+            preview
+                .get_pixel(preview.width() / 2, preview.height() / 2)
+                .0,
+            [255, 0, 0, 255]
+        );
         assert!(!plan.files.iter().any(|file| {
             file.relative_path
                 .ends_with("LaunchImage.imageset/Contents.json")

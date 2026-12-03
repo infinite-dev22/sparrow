@@ -316,13 +316,7 @@ impl<T: 'static + Clone> View for Dropdown<T> {
                 }
                 Message::ListSelect(val) => {
                     if let Ok(val) = val.downcast::<T>() {
-                        let close_on_accept = self.style.close_on_accept();
-                        commit_then_close(*val, self.on_accept.clone(), || {
-                            if close_on_accept {
-                                self.close_dropdown();
-                                self.id.request_focus();
-                            }
-                        });
+                        self.accept_selection(*val);
                     }
                 }
                 Message::ActiveElement(val) => {
@@ -475,9 +469,6 @@ impl<T: Clone> Dropdown<T> {
                 let inner_list = list(iterator.into_iter().map(|value| {
                     let selected = value.clone();
                     list_item_fn(value).on_click_stop(move |_| {
-                        dropdown_id.update_state(Message::ActiveElement(Box::new(
-                            selected.clone(),
-                        )));
                         dropdown_id.update_state(Message::ListSelect(Box::new(
                             selected.clone(),
                         )));
@@ -490,9 +481,6 @@ impl<T: Clone> Dropdown<T> {
                 .on_accept(move |opt_idx| {
                     if let Some(idx) = opt_idx {
                         if let Some(val) = iter_clone.clone().into_iter().nth(idx) {
-                            dropdown_id.update_state(Message::ActiveElement(
-                                Box::new(val.clone()),
-                            ));
                             dropdown_id
                                 .update_state(Message::ListSelect(Box::new(val)));
                         }
@@ -707,6 +695,16 @@ impl<T: Clone> Dropdown<T> {
         self
     }
 
+    fn accept_selection(&mut self, value: T) {
+        let close_on_accept = self.style.close_on_accept();
+        commit_then_close(value, self.on_accept.clone(), || {
+            if close_on_accept {
+                self.close_dropdown();
+                self.id.request_focus();
+            }
+        });
+    }
+
     fn swap_state(&self) {
         if self.overlay_id.is_some() {
             self.id.update_state(Message::OpenState(false));
@@ -721,10 +719,10 @@ impl<T: Clone> Dropdown<T> {
             self.id.request_layout();
             cx.app_state_mut().compute_layout();
             if let Some(layout) = self.id.get_layout() {
-                self.update_list_style(layout.size.width as f64);
+                let list_style = self.resolved_list_style(layout.size.width as f64);
                 let point = self.window_origin.unwrap_or_default()
                     + (0., layout.size.height as f64);
-                self.create_overlay(point);
+                self.create_overlay(point, list_style);
 
                 if let Some(on_open) = &self.on_open {
                     on_open(true);
@@ -742,16 +740,16 @@ impl<T: Clone> Dropdown<T> {
         }
     }
 
-    fn update_list_style(&mut self, width: f64) {
-        if let PxPctAuto::Pct(pct) = self.list_style.get(Width) {
-            let new_width = width * pct / 100.0;
-            self.list_style = self.list_style.clone().width(new_width);
+    fn resolved_list_style(&self, width: f64) -> Style {
+        let style = self.list_style.clone();
+        match style.get(Width) {
+            PxPctAuto::Pct(pct) => style.width(width * pct / 100.0),
+            _ => style,
         }
     }
 
-    fn create_overlay(&mut self, point: Point) {
+    fn create_overlay(&mut self, point: Point, list_style: Style) {
         let list = self.list_view.clone();
-        let list_style = self.list_style.clone();
         let list_item_fn = self.list_item_fn.clone();
         let active_item = self.active_item.clone();
         let options = self.options.clone();
@@ -930,6 +928,42 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejected_selection_keeps_the_controlled_value() {
+        let controlled = floem::reactive::create_rw_signal("A");
+        let mut dropdown = Dropdown::new(move || controlled.get(), ["A", "B", "C"])
+            .on_accept(move |value| {
+                if value != "B" {
+                    controlled.set(value);
+                }
+            });
+
+        dropdown.accept_selection("B");
+        assert_eq!(controlled.get_untracked(), "A");
+        assert_eq!(dropdown.current_value, "A");
+        assert_eq!(
+            selected_option_index(&dropdown.options, &(dropdown.active_item)(), |a, b| a == b),
+            Some(0),
+        );
+
+        dropdown.accept_selection("C");
+        assert_eq!(controlled.get_untracked(), "C");
+        assert_eq!(
+            selected_option_index(&dropdown.options, &(dropdown.active_item)(), |a, b| a == b),
+            Some(2),
+        );
+    }
+
+    #[test]
+    fn percentage_popup_width_resolves_again_after_resize() {
+        let mut dropdown = Dropdown::new(|| "A", ["A", "B"]);
+        dropdown.list_style = Style::new().width_pct(100.0);
+
+        assert_eq!(dropdown.resolved_list_style(120.0).get(Width), PxPctAuto::Px(120.0));
+        assert_eq!(dropdown.resolved_list_style(210.0).get(Width), PxPctAuto::Px(210.0));
+        assert_eq!(dropdown.list_style.get(Width), PxPctAuto::Pct(100.0));
+    }
 
     #[test]
     fn popup_selection_matches_controlled_value() {

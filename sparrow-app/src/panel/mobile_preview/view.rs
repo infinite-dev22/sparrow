@@ -3,8 +3,11 @@ use std::rc::Rc;
 
 use floem::{
     IntoView, View,
+    ext_event::create_ext_action,
+    file::FileSpec,
     reactive::{
-        SignalGet, SignalTrack, SignalUpdate, create_effect, create_rw_signal,
+        SignalGet, SignalTrack, SignalUpdate, SignalWith, create_effect,
+        create_rw_signal,
     },
     views::{
         Decorators,
@@ -17,17 +20,19 @@ use crate::{
     config::color::SparrowColor,
     panel::kind::PanelKind,
     widgets::{
-        ButtonKind, TextField, dropdown_with_label, m3_from_config,
-        sparrow_scroll, toggle_row,
+        ButtonKind, TextField, dropdown_with_label,
+        file_picker::{FileDialogOptions, save_as},
+        m3_from_config, sparrow_scroll, toggle_row,
     },
     window_tab::WindowTabData,
 };
 
 use super::{
     device::{DeviceCategory, DeviceChoice, DevicePlatform, PreviewLocale, devices},
+    files::save_screenshot,
     screen,
     server::Mode,
-    session::{App, Session},
+    session::{App, Screen, Session},
 };
 
 fn save_preview_preference(key: &str, value: bool) -> bool {
@@ -63,6 +68,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     let options = create_rw_signal(false);
     let url = create_rw_signal(String::new());
     let width = create_rw_signal(320.0_f64);
+    let zoom_pct = create_rw_signal(None);
     let root = window
         .workspace
         .path
@@ -264,8 +270,8 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                     "This is not the native iOS/Android runtime. Plugins without web support \
                      do not work; fonts and platform-specific rendering can differ; camera, \
                      sensors, biometrics and native permission prompts are unavailable. Pinch \
-                     gestures, system font-scale emulation, and saving screenshot files are \
-                     unsupported. Safe-area insets and system bars are approximated overlays; \
+                     gestures and system font-scale emulation are unsupported. PNG exports \
+                     contain the Flutter viewport. Safe-area insets and system bars are approximated overlays; \
                      use a real device for native verification."
                 })
                 .style(move |s| {
@@ -325,33 +331,98 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     let status = session.status;
     let log_entries = session.logs;
     let diagnostics = session.clone();
-    let recent_log = label(move || {
-        let mut entries = log_entries
-            .get()
-            .into_iter()
-            .rev()
-            .take(6)
-            .collect::<Vec<_>>();
-        entries.reverse();
-        entries.join("\n")
-    })
+    let log_open = create_rw_signal(false);
+    let build_output = stack((
+        crate::widgets::M3Button::new(move || {
+            if log_open.get() {
+                "Hide Flutter output"
+            } else {
+                "Show Flutter output"
+            }
+        })
+        .kind(ButtonKind::Plain)
+        .colors(move || m3_from_config(config))
+        .into_view()
+        .on_click_stop(move |_| log_open.update(|open| *open = !*open)),
+        label(move || {
+            if log_open.get() {
+                log_entries.get().join("\n")
+            } else {
+                String::new()
+            }
+        })
+        .style(move |s| {
+            s.width_full()
+                .min_width(0)
+                .selectable(true)
+                .font_size(11.0)
+                .apply_if(!log_open.get(), |s| s.hide())
+        }),
+    ))
     .style(move |s| {
-        s.width_full()
-            .min_width(0)
-            .selectable(true)
-            .font_size(11.0)
-            .apply_if(log_entries.get().is_empty(), |s| s.hide())
+        s.flex_col()
+            .items_start()
+            .apply_if(log_entries.with(Vec::is_empty), |s| s.hide())
     });
-    let diagnostic_button =
-        crate::widgets::M3Button::new(|| "Copy diagnostic")
-            .kind(ButtonKind::Outlined)
-            .colors(move || crate::widgets::m3_from_config(config))
-            .into_view()
-            .on_click_stop(move |_| {
-                let report = diagnostics.diagnostic_report();
-                SystemClipboard::new().put_string(&report);
-            })
-            .style(|s| s.padding(5.0));
+    let screenshot_frame = session.frame;
+    let screenshot_screen = session.screen;
+    let screenshot_scope = window.scope;
+    let screenshot_status = create_rw_signal(String::new());
+    let screenshot_button = crate::widgets::M3Button::new(|| "Save screenshot…")
+        .kind(ButtonKind::Outlined)
+        .colors(move || m3_from_config(config))
+        .disabled(move || {
+            screenshot_screen.get() != Screen::App
+                || screenshot_frame.with(Option::is_none)
+        })
+        .into_view()
+        .on_click_stop(move |_| {
+            if screenshot_screen.get_untracked() != Screen::App {
+                return;
+            }
+            let Some(frame) = screenshot_frame.get_untracked() else {
+                return;
+            };
+            save_as(
+                FileDialogOptions::new()
+                    .title("Save Flutter preview screenshot")
+                    .default_name("flutter-preview.png")
+                    .allowed_types(vec![FileSpec {
+                        name: "PNG image",
+                        extensions: &["png"],
+                    }]),
+                config,
+                move |file| {
+                    let Some(path) = file.and_then(|mut file| file.path.pop())
+                    else {
+                        return;
+                    };
+                    screenshot_status.set("Saving screenshot…".into());
+                    let ready = create_ext_action(screenshot_scope, move |result| {
+                        screenshot_status.set(match result {
+                            Ok(()) => "Screenshot saved.".into(),
+                            Err(error) => {
+                                format!("Could not save screenshot. {error}")
+                            }
+                        });
+                    });
+                    let frame = frame.clone();
+                    std::thread::spawn(move || {
+                        ready(save_screenshot(&frame, &path))
+                    });
+                },
+            );
+        })
+        .style(|s| s.padding(6.0));
+    let diagnostic_button = crate::widgets::M3Button::new(|| "Copy diagnostic")
+        .kind(ButtonKind::Outlined)
+        .colors(move || crate::widgets::m3_from_config(config))
+        .into_view()
+        .on_click_stop(move |_| {
+            let report = diagnostics.diagnostic_report();
+            SystemClipboard::new().put_string(&report);
+        })
+        .style(|s| s.padding(5.0));
     let notice_session = session.clone();
     let notice = stack((
         label(|| {
@@ -515,16 +586,41 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         .font_size(11.0)
                         .apply_if(status.get().is_empty(), |s| s.hide())
                 }),
-                recent_log,
+                stack((
+                    screenshot_button,
+                    label(move || screenshot_status.get()).style(move |s| {
+                        s.font_size(11.0)
+                            .selectable(true)
+                            .apply_if(screenshot_status.get().is_empty(), |s| s.hide())
+                    }),
+                ))
+                .style(|s| s.flex_col().items_start().gap(4.0).width_full()),
+                build_output,
                 stack((
                     label(|| {
                         "Copied diagnostics omit project paths, URLs, source code and raw Flutter output."
                     })
-                    .style(|s| s.min_width(0).flex_grow(1.0_f32).font_size(10.0)),
+                    .style(|s| s.flex_basis(180.0).min_width(0).flex_grow(1.0_f32).font_size(10.0)),
                     diagnostic_button,
                 ))
-                .style(|s| s.width_full().items_center().gap(6.0)),
-                screen::phone(session, width, config),
+                .style(|s| {
+                    s.width_full()
+                        .items_center()
+                        .gap(6.0)
+                        .flex_wrap(floem::style::FlexWrap::Wrap)
+                }),
+                dropdown_with_label(
+                    zoom_pct,
+                    vec![None, Some(50), Some(75), Some(125), Some(150), Some(200)],
+                    config,
+                    |zoom| match zoom {
+                        Some(percent) => format!("Zoom · {percent}% of fit"),
+                        None => "Zoom · Fit".into(),
+                    },
+                    |_| {},
+                )
+                .style(|s| s.min_width(150.0)),
+                screen::phone(session, width, zoom_pct, config),
             ))
             .style(|s| {
                 s.flex_col()

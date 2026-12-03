@@ -5,9 +5,15 @@ use structdesc::FieldNames;
 #[serde(default, rename_all = "kebab-case")]
 pub struct AiCommitConfig {
     #[field_names(
-        desc = "Enable local AI commit-message generation in Source Control."
+        desc = "Enable AI commit-message generation in Source Control."
     )]
     pub enabled: bool,
+    #[field_names(desc = "AI provider for commit messages.")]
+    pub provider: String,
+    #[field_names(desc = "HTTPS API base URL for a custom OpenAI-compatible service, including any version path.")]
+    pub cloud_base_url: String,
+    #[field_names(desc = "Model ID for OpenRouter or a custom OpenAI-compatible service.")]
+    pub cloud_model: String,
     #[field_names(
         desc = "Local Ollama server URL. Sparrow only accepts loopback HTTP endpoints."
     )]
@@ -21,7 +27,7 @@ pub struct AiCommitConfig {
     #[field_names(desc = "Language for the generated commit subject.")]
     pub language: String,
     #[field_names(
-        desc = "Maximum number of redacted diff characters sent to the local model."
+        desc = "Maximum number of redacted diff characters sent to the selected model."
     )]
     pub max_diff_chars: usize,
     #[field_names(desc = "Comma-separated glob patterns excluded from AI context.")]
@@ -32,6 +38,9 @@ impl Default for AiCommitConfig {
     fn default() -> Self {
         Self {
             enabled: true,
+            provider: "ollama".into(),
+            cloud_base_url: String::new(),
+            cloud_model: String::new(),
             base_url: "http://127.0.0.1:11434".into(),
             model: String::new(),
             style: "imperative".into(),

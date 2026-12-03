@@ -4,7 +4,7 @@ use super::{
     AssetImportUndo, apply_asset_project_changes, asset_import_backup_id,
     manifest_diff,
     project_changes::{ProjectFileChange, safe_project_path},
-    register_asset, resolution_scale,
+    register_asset, resolution_variant,
 };
 use image::{
     DynamicImage, ImageFormat,
@@ -109,17 +109,21 @@ impl ImagePlan {
     }
 
     pub(super) fn apply(&self) -> Result<AssetImportUndo, String> {
-        let source = safe_project_path(&self.root, &self.source)?;
-        if read_image_bytes(&source)? != self.source_bytes {
-            return Err(
-                "The source image changed after Preview. Preview again.".into()
-            );
-        }
         apply_asset_project_changes(
             &self.root,
             asset_import_backup_id(),
             &self.changes,
             self.changes_pubspec(),
+            || {
+                let source = safe_project_path(&self.root, &self.source)?;
+                if read_image_bytes(&source)? != self.source_bytes {
+                    return Err(
+                        "The source image changed after Preview. Preview again."
+                            .into(),
+                    );
+                }
+                Ok(())
+            },
         )
     }
 }
@@ -181,10 +185,7 @@ pub(super) fn preview(
         return Err("Choose a raster image under assets/.".into());
     }
     let parent = source.parent().ok_or("The image has no parent folder.")?;
-    if parent
-        .iter()
-        .any(|part| part.to_str().and_then(resolution_scale).is_some())
-    {
+    if resolution_variant(source).is_some() {
         return Err("Select the base image to edit this resolution group.".into());
     }
     let format =
@@ -461,6 +462,24 @@ mod tests {
             undo.revert().unwrap();
             assert!(!output.exists());
         }
+    }
+
+    #[test]
+    fn image_edit_accepts_base_inside_a_scale_like_ancestor() {
+        let (root, _, original) = fixture();
+        let root = root.path();
+        let source = root.join("assets/2.0x/nested/logo.png");
+        let variant = root.join("assets/2.0x/nested/2.0x/logo.png");
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(&source, original).unwrap();
+        let undo = preview(root, &source, Edit::Double, "")
+            .unwrap()
+            .apply()
+            .unwrap();
+        assert_eq!(image::open(&variant).unwrap().dimensions(), (6, 4));
+        assert!(preview(root, &variant, Edit::Resize, "4,4").is_err());
+        undo.revert().unwrap();
+        assert!(!variant.exists());
     }
 
     #[test]

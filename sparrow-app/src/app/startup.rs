@@ -7,24 +7,29 @@ use std::{
 
 use floem::{
     Renderer, View,
-    action::{exec_after, TimerToken},
+    action::{TimerToken, exec_after},
     peniko::Color,
     reactive::{ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate},
     text::Weight,
-    views::{Decorators, empty, label, stack, svg},
+    views::{Decorators, empty, label, stack},
 };
+
+use sparrow_motion::{MotionSettings, SystemMotionPreference};
 
 use crate::{
     config::{SparrowConfig, color::SparrowColor},
     widgets::dialog_frame::dialog_frame,
 };
 
-// Replace with your existing accessibility preference when one is available.
-// No platform API or new SparrowConfig field is assumed here.
-const REDUCED_MOTION: bool = false;
+use super::{
+    startup_logo,
+    startup_timing::{self, Stage},
+};
+
 const FRAME_INTERVAL: Duration = Duration::from_millis(30);
+// Give the native surface a frame to present before constructing the workbench.
+const SPLASH_PRESENT_INTERVAL: Duration = Duration::from_millis(34);
 const SHELL_DEADLINE: Duration = Duration::from_secs(3);
-const HANDOFF_DELAY: Duration = Duration::from_millis(140);
 const TRACK_WIDTH: f64 = 160.0;
 const SEGMENT_WIDTH: f64 = 48.0;
 
@@ -38,7 +43,9 @@ fn luminance(color: Color) -> f64 {
         }
     };
     let color_rgb = color.to_rgba8();
-    0.2126 * linear(color_rgb.r) + 0.7152 * linear(color_rgb.g) + 0.0722 * linear(color_rgb.b)
+    0.2126 * linear(color_rgb.r)
+        + 0.7152 * linear(color_rgb.g)
+        + 0.0722 * linear(color_rgb.b)
 }
 
 // Adaptive fallback because the supplied API exposes no foreground/muted keys.
@@ -49,21 +56,38 @@ fn text_palette(background: Color) -> [Color; 3] {
     let white_contrast = 1.05 / (background_luminance + 0.05);
     let black_contrast = (background_luminance + 0.05) / 0.05;
     let (preferred, neutral) = if white_contrast >= black_contrast {
-        ([Color::from_rgb8(237, 243, 251), Color::from_rgb8(145, 161, 183),
-             Color::from_rgb8(125, 141, 163)], 255.0)
+        (
+            [
+                Color::from_rgb8(237, 243, 251),
+                Color::from_rgb8(145, 161, 183),
+                Color::from_rgb8(125, 141, 163),
+            ],
+            255.0,
+        )
     } else {
-        ([Color::from_rgb8(27, 42, 62), Color::from_rgb8(96, 115, 138),
-             Color::from_rgb8(107, 123, 142)], 0.0)
+        (
+            [
+                Color::from_rgb8(27, 42, 62),
+                Color::from_rgb8(96, 115, 138),
+                Color::from_rgb8(107, 123, 142),
+            ],
+            0.0,
+        )
     };
     preferred.map(|color| {
         // Move muted colors toward white/black only when contrast requires it.
         for step in 0..=16 {
             let amount = f64::from(step) / 16.0;
             let channel = |value: u8| {
-                (f64::from(value) + (neutral - f64::from(value)) * amount).round() as u8
+                (f64::from(value) + (neutral - f64::from(value)) * amount).round()
+                    as u8
             };
             let color_rgb = color.to_rgba8();
-            let candidate = Color::from_rgb8(channel(color_rgb.r), channel(color_rgb.g), channel(color_rgb.b));
+            let candidate = Color::from_rgb8(
+                channel(color_rgb.r),
+                channel(color_rgb.g),
+                channel(color_rgb.b),
+            );
             let foreground_luminance = luminance(candidate);
             let contrast = (foreground_luminance.max(background_luminance) + 0.05)
                 / (foreground_luminance.min(background_luminance) + 0.05);
@@ -80,23 +104,26 @@ struct Startup {
     animation: Option<TimerToken>,
     deadline: Option<TimerToken>,
     handoff: Option<TimerToken>,
+    slow_notice: Option<TimerToken>,
     committed: bool,
     closed: bool,
 }
 
 type SharedStartup = Rc<RefCell<Startup>>;
 
-fn animate(elapsed: RwSignal<f64>, started: Instant, state: SharedStartup) {
+fn animate(elapsed: RwSignal<Option<f64>>, started: Instant, state: SharedStartup) {
     let next = Rc::clone(&state);
     let token = exec_after(FRAME_INTERVAL, move |_| {
-        {
+        let time = started.elapsed().as_secs_f64();
+        let finished = {
             let mut state = next.borrow_mut();
             state.animation = None;
-            if state.closed || state.open.is_none() {
+            if state.closed {
                 return;
             }
-        }
-        if elapsed.try_update(|t| *t = started.elapsed().as_secs_f64()).is_some() {
+            state.open.is_none() && time >= startup_logo::RESOLVE_END
+        };
+        if elapsed.try_update(|t| *t = Some(time)).is_some() && !finished {
             animate(elapsed, started, next);
         }
     });
@@ -112,7 +139,12 @@ fn dispose_startup(scope: Scope, state: &SharedStartup) {
         }
         state.closed = true;
         (
-            [state.animation.take(), state.deadline.take(), state.handoff.take()],
+            [
+                state.animation.take(),
+                state.deadline.take(),
+                state.handoff.take(),
+                state.slow_notice.take(),
+            ],
             state.open.take(),
         )
     };
@@ -125,18 +157,16 @@ fn dispose_startup(scope: Scope, state: &SharedStartup) {
 }
 
 fn open_workspace(state: &SharedStartup) {
-    let (open, animation) = {
+    let open = {
         let mut state = state.borrow_mut();
         if state.closed {
             return;
         }
-        (state.open.take(), state.animation.take())
+        state.open.take()
     };
-    if let Some(timer) = animation {
-        timer.cancel();
-    }
     // open() may synchronously remove this view; never retain a mutable borrow.
     if let Some(open) = open {
+        startup_timing::mark(Stage::HandoffRequested);
         open();
     }
 }
@@ -147,19 +177,42 @@ pub(super) fn view(
     open: impl FnOnce() + 'static,
 ) -> impl View {
     let scope = Scope::new();
-    let elapsed = scope.create_rw_signal(0.0_f64);
+    let elapsed = scope.create_rw_signal(None::<f64>);
     let ready = scope.create_rw_signal(false);
     let state = Rc::new(RefCell::new(Startup {
         open: Some(Box::new(open)),
         animation: None,
         deadline: None,
         handoff: None,
+        slow_notice: None,
         committed: false,
         closed: false,
     }));
 
-    if !REDUCED_MOTION {
-        animate(elapsed, Instant::now(), Rc::clone(&state));
+    if !config.get_untracked().ui.reduce_motion {
+        let motion_state = Rc::clone(&state);
+        let start_motion = move |system_preference| {
+            let should_animate = startup_motion_enabled(system_preference);
+            if should_animate && !motion_state.borrow().closed {
+                elapsed.set(Some(0.0));
+                animate(elapsed, Instant::now(), motion_state);
+            }
+        };
+        // AppKit exposes the setting on the main thread. Portal and Windows
+        // queries can wait on other processes, so keep them off the UI thread.
+        #[cfg(target_os = "macos")]
+        start_motion(futures_lite::future::block_on(
+            crate::system_motion::read_system_motion_preference(),
+        ));
+        #[cfg(not(target_os = "macos"))]
+        {
+            let deliver = floem::ext_event::create_ext_action(scope, start_motion);
+            std::thread::spawn(move || {
+                deliver(futures_lite::future::block_on(
+                    crate::system_motion::read_system_motion_preference(),
+                ));
+            });
+        }
     }
 
     let timeout_state = Rc::clone(&state);
@@ -179,6 +232,11 @@ pub(super) fn view(
         open_workspace(&timeout_state);
     });
     state.borrow_mut().deadline = Some(deadline);
+    let slow = scope.create_rw_signal(false);
+    state.borrow_mut().slow_notice =
+        Some(exec_after(Duration::from_secs(10), move |_| {
+            slow.set(true);
+        }));
 
     let deliver_state = Rc::clone(&state);
     let deliver = floem::ext_event::create_ext_action(scope, move |environment| {
@@ -196,11 +254,10 @@ pub(super) fn view(
         super::apply_shell_env(environment);
         ready.set(true);
 
-        // Keep open in shared state until the timer fires, so closing cancels it.
-        let handoff_state = Rc::clone(&deliver_state);
-        let timer = exec_after(HANDOFF_DELAY, move |_| {
-            handoff_state.borrow_mut().handoff = None;
-            open_workspace(&handoff_state);
+        let handoff = Rc::clone(&deliver_state);
+        let timer = exec_after(SPLASH_PRESENT_INTERVAL, move |_| {
+            handoff.borrow_mut().handoff = None;
+            open_workspace(&handoff);
         });
         deliver_state.borrow_mut().handoff = Some(timer);
     });
@@ -212,112 +269,160 @@ pub(super) fn view(
         });
     });
 
-    // The logo is static. Only the halo and loading segment react to elapsed time.
     let identity = stack((
         stack((
             empty().style(move |s| {
-                let breath = (elapsed.get() * std::f64::consts::TAU / 3.6).sin();
+                let breath = (elapsed.get().unwrap_or_default()
+                    * std::f64::consts::TAU
+                    / 3.6)
+                    .sin();
                 let diameter = 152.0 + breath * 6.0;
                 s.absolute()
                     .size(diameter, diameter)
                     .border_radius(diameter / 2.0)
                     .box_shadow_blur(32.0)
-                    .box_shadow_color(config.get().color(SparrowColor::EDITOR_LINK)
-                        .multiply_alpha(0.04))
-                    .background(config.get().color(SparrowColor::EDITOR_LINK)
-                        .multiply_alpha(0.025))
+                    .box_shadow_color(
+                        config
+                            .get()
+                            .color(SparrowColor::EDITOR_LINK)
+                            .multiply_alpha(0.04),
+                    )
+                    .background(
+                        config
+                            .get()
+                            .color(SparrowColor::EDITOR_LINK)
+                            .multiply_alpha(0.025),
+                    )
             }),
             empty().style(move |s| {
-                let breath = (elapsed.get() * std::f64::consts::TAU / 3.6).sin();
+                let breath = (elapsed.get().unwrap_or_default()
+                    * std::f64::consts::TAU
+                    / 3.6)
+                    .sin();
                 let diameter = 126.0 + breath * 4.0;
                 s.absolute()
                     .size(diameter, diameter)
                     .border_radius(diameter / 2.0)
-                    .background(config.get().color(SparrowColor::EDITOR_LINK)
-                        .multiply_alpha(0.035))
+                    .background(
+                        config
+                            .get()
+                            .color(SparrowColor::EDITOR_LINK)
+                            .multiply_alpha(0.035),
+                    )
             }),
             empty().style(move |s| {
-                let breath = (elapsed.get() * std::f64::consts::TAU / 3.6).sin();
+                let breath = (elapsed.get().unwrap_or_default()
+                    * std::f64::consts::TAU
+                    / 3.6)
+                    .sin();
                 let diameter = 102.0 + breath * 2.0;
                 s.absolute()
                     .size(diameter, diameter)
                     .border_radius(diameter / 2.0)
-                    .background(config.get().color(SparrowColor::EDITOR_LINK)
-                        .multiply_alpha(0.045))
+                    .background(
+                        config
+                            .get()
+                            .color(SparrowColor::EDITOR_LINK)
+                            .multiply_alpha(0.045),
+                    )
             }),
-            svg(|| include_str!("../../../icons/sparrow/sparrow_logo.svg").to_owned())
-                .style(|s| s.size(84.0, 84.0)),
-        )).style(|s| s.size(168.0, 160.0).items_center().justify_center()),
+            startup_logo::view(elapsed),
+        ))
+        .style(|s| s.size(168.0, 160.0).items_center().justify_center()),
         label(|| "Sparrow").style(|s| {
-            s.font_size(40.0).font_weight(Weight::MEDIUM).margin_top(5.0)
+            s.font_size(40.0)
+                .font_weight(Weight::MEDIUM)
+                .margin_top(5.0)
         }),
         label(|| "Dart & Flutter IDE").style(move |s| {
-            s.font_size(13.0).margin_top(8.0)
-                .color(text_palette(config.get().color(SparrowColor::SPARROW_WINDOW_BACKGROUND))[1])
+            s.font_size(13.0).margin_top(8.0).color(
+                text_palette(
+                    config.get().color(SparrowColor::SPARROW_WINDOW_BACKGROUND),
+                )[1],
+            )
         }),
-        stack((
-            empty().style(move |s| {
-                let is_ready = ready.get();
-                let t = elapsed.get();
-                let travel = (1.0 - (t * std::f64::consts::TAU / 3.2).cos()) / 2.0;
-                let left = if is_ready || REDUCED_MOTION {
-                    0.0
-                } else {
-                    (TRACK_WIDTH - SEGMENT_WIDTH) * travel
-                };
-                s.absolute()
-                    .inset_left(left)
-                    .inset_top(0.0)
-                    .size(if is_ready { TRACK_WIDTH } else { SEGMENT_WIDTH }, 2.0)
-                    .border_radius(1.0)
-                    .background(config.get().color(SparrowColor::EDITOR_LINK))
-            }),
-        )).style(move |s| {
+        stack((empty().style(move |s| {
+            let t = elapsed.get().unwrap_or_default();
+            let travel = (1.0 - (t * std::f64::consts::TAU / 3.2).cos()) / 2.0;
+            s.absolute()
+                .inset_left((TRACK_WIDTH - SEGMENT_WIDTH) * travel)
+                .inset_top(0.0)
+                .size(SEGMENT_WIDTH, 2.0)
+                .border_radius(1.0)
+                .background(config.get().color(SparrowColor::EDITOR_LINK))
+        }),))
+        .style(move |s| {
             s.size(TRACK_WIDTH, 2.0)
                 .margin_top(34.0)
                 .border_radius(1.0)
-                .background(config.get().color(SparrowColor::EDITOR_LINK)
-                    .multiply_alpha(0.14))
+                .background(
+                    config
+                        .get()
+                        .color(SparrowColor::EDITOR_LINK)
+                        .multiply_alpha(0.14),
+                )
         }),
         label(move || {
-            if ready.get() {
+            if slow.get() {
+                "Startup is taking longer than usual…"
+            } else if ready.get() {
                 "Opening workspace…"
             } else if inherit_shell {
                 "Loading shell environment…"
             } else {
                 "Preparing workspace…"
             }
-        }).style(move |s| {
-            s.font_size(11.0).margin_top(13.0).height(18.0)
-                .color(text_palette(config.get().color(SparrowColor::SPARROW_WINDOW_BACKGROUND))[1])
+        })
+        .style(move |s| {
+            s.font_size(11.0).margin_top(13.0).height(18.0).color(
+                text_palette(
+                    config.get().color(SparrowColor::SPARROW_WINDOW_BACKGROUND),
+                )[1],
+            )
         }),
-    )).style(|s| s.flex_col().items_center().justify_center().margin_top(-56.0));
+    ))
+    .style(|s| {
+        s.flex_col()
+            .items_center()
+            .justify_center()
+            .margin_top(-56.0)
+    });
 
     let cleanup_state = Rc::clone(&state);
     let content = stack((
         identity,
         label(|| "Built with Rust").style(move |s| {
-            s.absolute().inset_bottom(22.0).font_size(11.0)
-                .color(text_palette(config.get().color(SparrowColor::SPARROW_WINDOW_BACKGROUND))[2])
+            s.absolute().inset_bottom(22.0).font_size(11.0).color(
+                text_palette(
+                    config.get().color(SparrowColor::SPARROW_WINDOW_BACKGROUND),
+                )[2],
+            )
         }),
     ))
-        .style(move |s| {
-            let background = config.get().color(SparrowColor::SPARROW_WINDOW_BACKGROUND);
-            s.size_full()
-                .items_center()
-                .justify_center()
-                .background(background)
-                .color(text_palette(background)[0])
-        })
-        .on_cleanup(move || dispose_startup(scope, &cleanup_state));
+    .style(move |s| {
+        let background = config.get().color(SparrowColor::SPARROW_WINDOW_BACKGROUND);
+        s.size_full()
+            .items_center()
+            .justify_center()
+            .background(background)
+            .color(text_palette(background)[0])
+    })
+    .on_cleanup(move || dispose_startup(scope, &cleanup_state));
 
     dialog_frame(
         content,
-        config.get_untracked().color(SparrowColor::SPARROW_WINDOW_BACKGROUND),
+        config
+            .get_untracked()
+            .color(SparrowColor::SPARROW_WINDOW_BACKGROUND),
     )
-        .on_event_cont(floem::event::EventListener::WindowClosed, move |_| {
-            dispose_startup(scope, &state);
-        })
+    .on_resize(|rect| {
+        if rect.width() > 0.0 && rect.height() > 0.0 {
+            startup_timing::mark(Stage::SplashLayout);
+        }
+    })
+    .on_event_cont(floem::event::EventListener::WindowClosed, move |_| {
+        dispose_startup(scope, &state);
+    })
 }
 
 const MAXIMIZE_WAIT: Duration = Duration::from_millis(750);
@@ -325,7 +430,6 @@ const MAXIMIZE_WAIT: Duration = Duration::from_millis(750);
 struct FirstWorkbenchFrame {
     id: floem::ViewId,
     child: floem::ViewId,
-    splash_mark: floem::ViewId,
     config: ReadSignal<Arc<SparrowConfig>>,
     ui_scale: ReadSignal<f64>,
     splash: Option<floem::window::WindowId>,
@@ -344,24 +448,10 @@ pub(super) fn first_workbench_frame(
 
     let id = floem::ViewId::new();
     let child = view.id();
-    let mark = stack((svg(|| {
-        include_str!("../../../icons/sparrow/sparrow_logo.svg").to_owned()
-    })
-    .style(|style| style.size(84.0, 84.0)),))
-    .style(|style| {
-        style
-            .absolute()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .pointer_events_none()
-    });
-    let splash_mark = mark.id();
-    id.set_children([view.into_any(), mark.into_any()]);
+    id.set_children([view.into_any()]);
     FirstWorkbenchFrame {
         id,
         child,
-        splash_mark,
         config,
         ui_scale,
         splash: Some(splash),
@@ -391,7 +481,9 @@ impl View for FirstWorkbenchFrame {
             .get_untracked()
             .color(SparrowColor::SPARROW_WINDOW_BACKGROUND);
         if self.splash.is_some() {
-            let Some(window) = cx.window.clone() else { return };
+            let Some(window) = cx.window.clone() else {
+                return;
+            };
             let pixels = window.surface_size();
             let scale = window.scale_factor() * self.ui_scale.get_untracked();
             let surface = floem::kurbo::Size::new(
@@ -421,7 +513,6 @@ impl View for FirstWorkbenchFrame {
                     .maximize_requested
                     .is_some_and(|requested| requested.elapsed() < MAXIMIZE_WAIT)
             {
-                cx.paint_view(self.splash_mark);
                 return;
             }
         } else {
@@ -430,10 +521,27 @@ impl View for FirstWorkbenchFrame {
 
         cx.paint_view(self.child);
         if let Some(splash) = self.splash.take() {
+            startup_timing::mark(Stage::WorkbenchPainted);
+            if let Some(window) = &cx.window {
+                let surface = window.surface_size();
+                startup_timing::workbench_surface(
+                    window.scale_factor(),
+                    surface.width,
+                    surface.height,
+                );
+            }
             // Let Floem finish presenting the frame before closing the splash.
             exec_after(Duration::ZERO, move |_| floem::close_window(splash));
         }
     }
+}
+
+fn startup_motion_enabled(system_preference: SystemMotionPreference) -> bool {
+    !MotionSettings {
+        system_preference,
+        app_reduce_motion: false,
+    }
+    .reduce_motion()
 }
 
 fn layout_covers_surface(
@@ -448,8 +556,66 @@ fn layout_covers_surface(
 
 #[cfg(test)]
 mod tests {
-    use super::layout_covers_surface;
+    use super::{layout_covers_surface, startup_motion_enabled};
     use floem::kurbo::Size;
+    use sparrow_motion::SystemMotionPreference;
+
+    mod facets {
+        include!(concat!(env!("OUT_DIR"), "/startup_logo_facets.rs"));
+    }
+
+    #[test]
+    fn generated_startup_logo_preserves_original_pixels_at_three_scales() {
+        let original = include_str!("../../../icons/sparrow/sparrow_logo.svg");
+        let generated = super::startup_logo::LOGO;
+        let logo = roxmltree::Document::parse(generated).unwrap();
+        let view_box = logo.root_element().attribute("viewBox").unwrap();
+        assert!(!generated.contains("Untitled-2"));
+        assert!(!generated.contains("<metadata"));
+        assert_eq!(facets::PATHS.len(), 27);
+        let reconstructed = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{view_box}\">{}</svg>",
+            facets::PATHS.join(""),
+        );
+
+        let render = |svg: &str, scale: u32| {
+            let tree =
+                resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default())
+                    .unwrap();
+            let mut pixels =
+                resvg::tiny_skia::Pixmap::new(84 * scale, 84 * scale).unwrap();
+            let size = tree.size();
+            let fit = (pixels.width() as f32 / size.width())
+                .min(pixels.height() as f32 / size.height());
+            resvg::render(
+                &tree,
+                resvg::tiny_skia::Transform::from_scale(fit, fit),
+                &mut pixels.as_mut(),
+            );
+            pixels
+        };
+        for scale in 1..=3 {
+            let reference = render(original, scale);
+            assert!(reference.data().chunks_exact(4).any(|rgba| rgba[3] > 0));
+            assert_eq!(
+                render(generated, scale).data(),
+                reference.data(),
+                "bundled SVG at {scale}x"
+            );
+            assert_eq!(
+                render(&reconstructed, scale).data(),
+                reference.data(),
+                "facet fragments at {scale}x"
+            );
+        }
+    }
+
+    #[test]
+    fn startup_disables_animation_when_the_system_requests_reduced_motion() {
+        assert!(!startup_motion_enabled(SystemMotionPreference::Reduce));
+        assert!(startup_motion_enabled(SystemMotionPreference::NoPreference));
+        assert!(startup_motion_enabled(SystemMotionPreference::Unavailable));
+    }
 
     #[test]
     fn startup_rejects_partial_and_unconfigured_workbench_frames() {

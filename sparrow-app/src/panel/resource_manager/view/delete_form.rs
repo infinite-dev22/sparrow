@@ -1,4 +1,4 @@
-//! Reviewed deletion for single-file Flutter assets.
+//! Reviewed deletion for Flutter assets and their resolution variants.
 
 use crate::config::color::SparrowColor;
 use crate::panel::resource_manager::{
@@ -203,13 +203,9 @@ impl DeleteForm {
             let Some(plan) = pending_plan.get_untracked() else {
                 return;
             };
-            let Some(source_path) = source.get_untracked() else {
-                return;
-            };
-            let asset_is_dirty =
-                delete_window.main_split.docs.with_untracked(|docs| {
-                    docs.get(&source_path).is_some_and(|doc| !doc.is_pristine())
-                });
+            let asset_is_dirty = delete_window.main_split.docs.with_untracked(|docs| {
+                plan.file_paths().any(|path| docs.get(&path).is_some_and(|doc| !doc.is_pristine()))
+            });
             let manifest_is_dirty = plan.changes_pubspec()
                 && delete_root.as_ref().is_some_and(|root| {
                     delete_window.main_split.docs.with_untracked(|docs| {
@@ -219,7 +215,7 @@ impl DeleteForm {
                 });
             if asset_is_dirty || manifest_is_dirty {
                 error.set(if asset_is_dirty {
-                    "Save the asset before deleting it.".into()
+                    "Save all modified files in the asset group before deleting it.".into()
                 } else {
                     "Save pubspec.yaml before removing its asset declaration.".into()
                 });
@@ -255,7 +251,7 @@ impl DeleteForm {
         stack((
             label(|| "Delete Flutter asset").style(|s| s.font_bold()),
             label(|| {
-                "Review the file and possible Dart references below. Deletion is backed up for this Sparrow session."
+                "Review the files and possible Dart references below. Deletion is backed up for this Sparrow session."
             }),
             remove_toggle,
             sparrow_scroll(label(move || preview.get()))

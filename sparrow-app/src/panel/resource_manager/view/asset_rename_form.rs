@@ -1,4 +1,4 @@
-//! Reviewed rename flow for a single Flutter asset file.
+//! Reviewed rename flow for Flutter assets and their resolution variants.
 
 use crate::config::color::SparrowColor;
 use crate::panel::resource_manager::{
@@ -257,7 +257,7 @@ impl AssetRenameForm {
             label(move || {
                 source.with(|source| {
                     source.as_ref().map_or_else(
-                        || "Choose a single-file asset to rename.".into(),
+                        || "Choose an asset to rename.".into(),
                         |source| {
                             format!(
                                 "{} · extension preserved",
@@ -333,28 +333,26 @@ impl AssetRenameForm {
 }
 
 fn update_open_documents(window: &WindowTabData, plan: &AssetRenamePlan) {
-    let (old_path, new_path) = plan.moved_paths();
-    let editors = window.main_split.editors.with_editors_untracked(|items| {
-        items
-            .values()
-            .filter(|editor| {
-                editor
-                    .doc()
-                    .content
-                    .with_untracked(|content| content.path() == Some(&old_path))
-            })
-            .cloned()
-            .collect::<Vec<_>>()
-    });
-    if !editors.is_empty() {
-        let (doc, _) = window.main_split.get_doc(new_path.clone(), None);
-        for editor in editors {
-            editor.update_doc(doc.clone());
+    for (old_path, new_path) in plan.moved_paths() {
+        let editors = window.main_split.editors.with_editors_untracked(|items| {
+            items
+                .values()
+                .filter(|editor| {
+                    editor.doc().content.with_untracked(|content| content.path() == Some(&old_path))
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        });
+        if !editors.is_empty() {
+            let (doc, _) = window.main_split.get_doc(new_path, None);
+            for editor in editors {
+                editor.update_doc(doc.clone());
+            }
         }
+        window.main_split.docs.update(|docs| {
+            docs.remove(&old_path);
+        });
     }
-    window.main_split.docs.update(|docs| {
-        docs.remove(&old_path);
-    });
     for (path, text) in plan.text_updates() {
         window.main_split.docs.with_untracked(|docs| {
             if let Some(doc) = docs.get(&path)

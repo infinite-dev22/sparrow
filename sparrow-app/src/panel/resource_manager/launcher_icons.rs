@@ -14,7 +14,10 @@ use std::{
     fs,
     io::Cursor,
     path::{Component, Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -38,10 +41,11 @@ const ADAPTIVE_OUTPUTS: [(&str, u32, u32); 5] = [
 const ADAPTIVE_XML_PATH: &str =
     "android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml";
 const ADAPTIVE_DIRECTORY: &str = "android/app/src/main/res/mipmap-anydpi-v26";
+const WEB_MASKABLE_192_PATH: &str = "web/icons/Icon-maskable-192.png";
 const WEB_OUTPUTS: [(&str, u32, bool); 5] = [
     ("web/icons/Icon-192.png", 192, false),
     ("web/icons/Icon-512.png", 512, false),
-    ("web/icons/Icon-maskable-192.png", 192, true),
+    (WEB_MASKABLE_192_PATH, 192, true),
     ("web/icons/Icon-maskable-512.png", 512, true),
     ("web/favicon.png", 16, false),
 ];
@@ -90,6 +94,54 @@ const BACKUP_METADATA: &str = ".sparrow/launcher-icons/last-backup.json";
 const BACKUP_DIRECTORY: &str = ".sparrow/launcher-icons/backups";
 static NEXT_BACKUP_ID: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum LauncherTarget {
+    Android,
+    Ios,
+    Macos,
+    Web,
+    Windows,
+    Linux,
+}
+
+impl LauncherTarget {
+    pub(super) const ALL: [Self; 6] = [
+        Self::Android,
+        Self::Ios,
+        Self::Macos,
+        Self::Web,
+        Self::Windows,
+        Self::Linux,
+    ];
+
+    fn directory(self) -> &'static str {
+        match self {
+            Self::Android => "android",
+            Self::Ios => "ios",
+            Self::Macos => "macos",
+            Self::Web => "web",
+            Self::Windows => "windows",
+            Self::Linux => "linux",
+        }
+    }
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Android => "Android",
+            Self::Ios => "iOS",
+            Self::Macos => "macOS",
+            Self::Web => "Web",
+            Self::Windows => "Windows",
+            Self::Linux => "Linux",
+        }
+    }
+
+    pub(super) fn present(self, root: &Path) -> bool {
+        std::fs::symlink_metadata(root.join(self.directory()))
+            .is_ok_and(|metadata| metadata.is_dir())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct LauncherIconPlan {
     root: PathBuf,
@@ -103,6 +155,13 @@ pub(super) struct LauncherIconPlan {
     ios_catalog: Option<AppleCatalogSnapshot>,
     macos_catalog: Option<AppleCatalogSnapshot>,
     web_background: Option<[u8; 3]>,
+    pub(super) mask_previews: Vec<LauncherMaskPreview>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct LauncherMaskPreview {
+    pub(super) target: &'static str,
+    pub(super) samples: Vec<(&'static str, Arc<[u8]>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -149,11 +208,29 @@ fn preview_android_icon_plan(
     preview_launcher_icon_plan(root, source, true)
 }
 
-pub(super) fn preview_launcher_icon_plan(
+#[cfg(test)]
+fn preview_launcher_icon_plan(
     root: &Path,
     source: &Path,
     remove_ios_alpha: bool,
 ) -> Result<LauncherIconPlan, String> {
+    preview_launcher_icon_plan_for_targets(
+        root,
+        source,
+        remove_ios_alpha,
+        &LauncherTarget::ALL,
+    )
+}
+
+pub(super) fn preview_launcher_icon_plan_for_targets(
+    root: &Path,
+    source: &Path,
+    remove_ios_alpha: bool,
+    targets: &[LauncherTarget],
+) -> Result<LauncherIconPlan, String> {
+    if targets.is_empty() {
+        return Err("Select at least one launcher icon target.".into());
+    }
     let root = root
         .canonicalize()
         .map_err(|error| format!("Could not open the Flutter project: {error}"))?;
@@ -190,29 +267,45 @@ pub(super) fn preview_launcher_icon_plan(
         ));
     }
 
-    let android_outputs = android_icon_target_available(&root, &mut warnings);
+    let android_outputs = targets.contains(&LauncherTarget::Android)
+        && android_icon_target_available(&root, &mut warnings);
     if android_outputs {
         warnings.push(
-            "The adaptive icon uses this PNG as a derived 66dp-safe-zone foreground over white; no pixel preview or monochrome layer is provided.".into(),
+            "The adaptive icon uses this PNG as a derived 66dp-safe-zone foreground over white.".into(),
         );
     }
-    let windows_output = windows_icon_target_available(&root, &mut warnings);
+    let windows_output = targets
+        .contains(&LauncherTarget::Windows)
+        .then(|| windows_icon_target_available(&root, &mut warnings))
+        .flatten();
     if windows_output.is_some() {
         warnings.push(
             "The standard Windows Runner.rc references app_icon.ico; a multi-resolution ICO will be generated without changing Runner.rc.".into(),
         );
     }
-    let linux_application_id = linux_icon_target_available(&root, &mut warnings);
+    let linux_application_id = targets
+        .contains(&LauncherTarget::Linux)
+        .then(|| linux_icon_target_available(&root, &mut warnings))
+        .flatten();
 
-    let (ios_catalog, ios_files) =
-        apple_icon_outputs(&root, "ios", &source, remove_ios_alpha, &mut warnings)?;
-    let (macos_catalog, macos_files) =
-        apple_icon_outputs(&root, "macos", &source, false, &mut warnings)?;
+    let (ios_catalog, ios_files) = if targets.contains(&LauncherTarget::Ios) {
+        apple_icon_outputs(&root, "ios", &source, remove_ios_alpha, &mut warnings)?
+    } else {
+        (None, Vec::new())
+    };
+    let (macos_catalog, macos_files) = if targets.contains(&LauncherTarget::Macos) {
+        apple_icon_outputs(&root, "macos", &source, false, &mut warnings)?
+    } else {
+        (None, Vec::new())
+    };
 
-    let web_background = web_icon_background(&root, &mut warnings);
+    let web_background = targets
+        .contains(&LauncherTarget::Web)
+        .then(|| web_icon_background(&root, &mut warnings))
+        .flatten();
     if let Some([red, green, blue]) = web_background {
         warnings.push(format!(
-            "Web maskable icons use the manifest background #{red:02X}{green:02X}{blue:02X} and a conservative 56% square safe inset; no rendered mask preview is provided."
+            "Web maskable icons use the manifest background #{red:02X}{green:02X}{blue:02X} and a conservative 56% square safe inset."
         ));
     }
     let mut files = Vec::new();
@@ -295,6 +388,7 @@ pub(super) fn preview_launcher_icon_plan(
         &transaction_files,
     )?;
 
+    let mask_previews = preview_masks(&files, &source)?;
     Ok(LauncherIconPlan {
         root,
         backup_id: new_backup_id(),
@@ -307,7 +401,90 @@ pub(super) fn preview_launcher_icon_plan(
         ios_catalog,
         macos_catalog,
         web_background,
+        mask_previews,
     })
+}
+
+fn preview_masks(
+    files: &[PlannedFile],
+    source: &RgbaImage,
+) -> Result<Vec<LauncherMaskPreview>, String> {
+    let mut previews = Vec::new();
+    if let Some(foreground) = files.iter().find(|file| {
+        file.relative_path
+            .ends_with("mipmap-xxxhdpi/ic_launcher_foreground.png")
+    }) {
+        let foreground = image::load_from_memory(&foreground.after)
+            .map_err(|err| err.to_string())?
+            .into_rgba8();
+        // Android reserves 18dp on each side of the 108dp layer.
+        // https://developer.android.com/develop/ui/compose/system/icon_design_adaptive
+        let margin = foreground.width() / 6;
+        let viewport = foreground.width() - 2 * margin;
+        let foreground =
+            imageops::crop_imm(&foreground, margin, margin, viewport, viewport)
+                .to_image();
+        let mut composite =
+            RgbaImage::from_pixel(viewport, viewport, Rgba([255; 4]));
+        imageops::overlay(&mut composite, &foreground, 0, 0);
+        previews.push(mask_samples("Android adaptive", &composite)?);
+    }
+    if let Some(web) = files
+        .iter()
+        .find(|file| file.relative_path == Path::new(WEB_MASKABLE_192_PATH))
+    {
+        let pixels = image::load_from_memory(&web.after)
+            .map_err(|err| err.to_string())?
+            .into_rgba8();
+        previews.push(mask_samples("Web maskable", &pixels)?);
+    }
+    if previews.is_empty() {
+        previews.push(mask_samples("Source artwork", &render_square(source, 64))?);
+    }
+    Ok(previews)
+}
+
+fn mask_samples(
+    target: &'static str,
+    source: &RgbaImage,
+) -> Result<LauncherMaskPreview, String> {
+    const SIZE: u32 = 64;
+    let image = imageops::resize(source, SIZE, SIZE, FilterType::Lanczos3);
+    type Mask = fn(f64, f64) -> bool;
+    let masks: [(&str, Mask); 4] = [
+        ("Square", |_, _| true),
+        ("Rounded", |x, y| {
+            (x - 0.6).max(0.0).hypot((y - 0.6).max(0.0)) <= 0.4
+        }),
+        ("Squircle", |x, y| x.powi(4) + y.powi(4) <= 1.0),
+        ("Circle", |x, y| x.hypot(y) <= 1.0),
+    ];
+    let samples = masks
+        .into_iter()
+        .map(|(label, contains)| {
+            let pixels = RgbaImage::from_fn(SIZE, SIZE, |x, y| {
+                let mut pixel = *image.get_pixel(x, y);
+                let mut coverage = 0;
+                for dy in [0.25, 0.75] {
+                    for dx in [0.25, 0.75] {
+                        let x = (2.0 * (f64::from(x) + dx) / f64::from(SIZE) - 1.0)
+                            .abs();
+                        let y = (2.0 * (f64::from(y) + dy) / f64::from(SIZE) - 1.0)
+                            .abs();
+                        coverage += u16::from(contains(x, y));
+                    }
+                }
+                pixel[3] = (u16::from(pixel[3]) * coverage / 4) as u8;
+                pixel
+            });
+            let mut png = Cursor::new(Vec::new());
+            image::DynamicImage::ImageRgba8(pixels)
+                .write_to(&mut png, ImageFormat::Png)
+                .map_err(|err| err.to_string())?;
+            Ok((label, Arc::from(png.into_inner())))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(LauncherMaskPreview { target, samples })
 }
 
 impl LauncherIconPlan {
@@ -2655,6 +2832,78 @@ mod tests {
             root.join("android/app/src/main/res/mipmap-mdpi/ic_launcher.png")
                 .exists()
         );
+    }
+
+    #[test]
+    fn launcher_selection_applies_and_reverts_only_selected_targets() {
+        let project = project_with_web();
+        let root = project.path();
+        let source = source_png(root, 256, 256);
+        assert!(LauncherTarget::Android.present(root));
+        assert!(LauncherTarget::Web.present(root));
+        assert!(!LauncherTarget::Windows.present(root));
+        assert!(
+            preview_launcher_icon_plan_for_targets(root, &source, true, &[])
+                .is_err()
+        );
+        let android =
+            root.join("android/app/src/main/res/mipmap-mdpi/ic_launcher.png");
+        std::fs::write(&android, b"existing Android icon").unwrap();
+        let old_android = std::fs::read(&android).unwrap();
+        let web = root.join("web/icons/Icon-192.png");
+        let old_web = std::fs::read(&web).ok();
+
+        let plan = preview_launcher_icon_plan_for_targets(
+            root,
+            &source,
+            true,
+            &[LauncherTarget::Web],
+        )
+        .unwrap();
+        assert_eq!(plan.files.len(), WEB_OUTPUTS.len());
+        assert!(
+            plan.files
+                .iter()
+                .all(|file| file.relative_path.starts_with("web"))
+        );
+        assert_eq!(std::fs::read(&web).ok(), old_web);
+        plan.apply().unwrap();
+        assert_ne!(std::fs::read(&web).ok(), old_web);
+        assert_eq!(std::fs::read(&android).unwrap(), old_android);
+        revert_last_launcher_icons(root).unwrap();
+        assert_eq!(std::fs::read(&web).ok(), old_web);
+        assert_eq!(std::fs::read(&android).unwrap(), old_android);
+    }
+
+    #[test]
+    fn mask_previews_use_generated_adaptive_and_web_artwork() {
+        let project = project_with_web();
+        let source = source_png(project.path(), 256, 256);
+        let plan = preview_android_icon_plan(project.path(), &source).unwrap();
+
+        assert_eq!(
+            plan.mask_previews
+                .iter()
+                .map(|preview| preview.target)
+                .collect::<Vec<_>>(),
+            ["Android adaptive", "Web maskable"]
+        );
+        for preview in plan.mask_previews {
+            let sample = |index: usize| {
+                image::load_from_memory(&preview.samples[index].1)
+                    .unwrap()
+                    .into_rgba8()
+            };
+            let square = sample(0);
+            assert_eq!(square.dimensions(), (64, 64));
+            assert_eq!(square.get_pixel(0, 0)[3], 255);
+            assert_eq!(*square.get_pixel(32, 32), Rgba([40, 100, 180, 255]));
+            for index in 1..=3 {
+                let masked = sample(index);
+                assert_eq!(masked.get_pixel(0, 0)[3], 0);
+                assert_eq!(masked.get_pixel(32, 32), square.get_pixel(32, 32));
+            }
+        }
     }
 
     #[test]

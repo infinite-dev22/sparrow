@@ -117,7 +117,7 @@ impl Page {
             Menus => "menus and toolbars quick actions",
             Keymap => "keymap keyboard shortcuts key bindings",
             VersionControl => "version control git accounts credentials tokens",
-            AiCommit => "ai commit messages ollama local model commit subject",
+            AiCommit => "ai commit messages ollama openrouter compatible cloud API key commit subject",
             Git => "git commit history repository",
             RunConfigurations => "run debug launch configurations",
             Devices => "android devices device manager running devices",
@@ -141,7 +141,7 @@ impl Page {
                 "Manage remote accounts, configure the diff editor, and open repository tools.",
             ),
             AiCommit => {
-                Some("Configure local Ollama-based commit-message generation.")
+                Some("Configure local Ollama or a cloud provider for commit messages.")
             }
             Run => Some("Set up launch configurations and debugger behavior."),
             Languages => {
@@ -242,7 +242,7 @@ mod tests {
         assert_eq!(section(Appearance, "reduce-motion"), "Workbench");
         assert!(
             UIConfig::DESCS[field_index]
-                .contains("current animations do not yet consume it")
+                .contains("startup splash")
         );
     }
 }

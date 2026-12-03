@@ -23,9 +23,11 @@
 
 - Start Sparrow from a cold launch and open the disposable Flutter project. Observe the startup screen from first appearance until the workbench opens.
 - Check the logo/branding, spacing, progress indicator, status text, text contrast against the current theme, and whether the splash closes cleanly when the workbench appears.
+- With motion enabled, check that the logo assembles from its facets, sweeps once, and settles into the original mark. If the workbench is ready during the intro, startup advances immediately. Check the edges of the full workbench through the handoff for a brief white, black, or desktop-colored frame.
 - Repeat once with a dark theme if available. If practical, close the startup window while it is visible, then relaunch and confirm there is no stuck timer, panic, duplicate window, or frozen process.
 - Expected: the status communicates preparation/shell loading and then workspace handoff; the screen does not remain indefinitely, and the workbench opens without a flash, blank gap, or duplicate splash.
-- Please note if the animation feels distracting, too slow/fast, or visually inconsistent. `ui.reduce-motion` is currently storage-only and is not connected to this startup animation; verify/report this as a limitation rather than expecting the setting to change it.
+- Repeat with Sparrow's Reduce Motion enabled, and with the OS preference enabled where available. The splash stays still while the OS preference is being read, and the workbench can open independently.
+- For timing, launch the app from the isolated session with `SPARROW_STARTUP_TIMING=1` and record stderr. The markers report elapsed time from app entry through configuration load, the first splash resize event, the workbench open request, and the first workbench paint with a full layout. Record the compositor's first-visible event separately, since a resize or paint callback does not establish that a frame was presented. Collect ten cold starts and report the median and worst values. A skipped splash can omit its layout marker.
 - If a login-shell environment takes longer than usual, record the duration/status. The implementation retains a three-second fallback, but no controlled slow-shell test or startup performance baseline has been accepted yet.
 
 ## 2. Dropdowns and Settings

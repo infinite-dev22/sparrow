@@ -73,7 +73,7 @@ pub struct UIConfig {
     pub rounded_corners: bool,
 
     #[field_names(
-        desc = "Store a reduced-motion preference; current animations do not yet consume it"
+        desc = "Keep the Sparrow startup splash still"
     )]
     pub reduce_motion: bool,
 
