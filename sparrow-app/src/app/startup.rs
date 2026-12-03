@@ -6,7 +6,7 @@ use std::{
 };
 
 use floem::{
-    View,
+    Renderer, View,
     action::{exec_after, TimerToken},
     peniko::Color,
     reactive::{ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate},
@@ -318,4 +318,148 @@ pub(super) fn view(
         .on_event_cont(floem::event::EventListener::WindowClosed, move |_| {
             dispose_startup(scope, &state);
         })
+}
+
+const MAXIMIZE_WAIT: Duration = Duration::from_millis(750);
+
+struct FirstWorkbenchFrame {
+    id: floem::ViewId,
+    child: floem::ViewId,
+    splash_mark: floem::ViewId,
+    config: ReadSignal<Arc<SparrowConfig>>,
+    ui_scale: ReadSignal<f64>,
+    splash: Option<floem::window::WindowId>,
+    maximize: bool,
+    maximize_requested: Option<Instant>,
+}
+
+pub(super) fn first_workbench_frame(
+    view: impl View + 'static,
+    config: ReadSignal<Arc<SparrowConfig>>,
+    ui_scale: ReadSignal<f64>,
+    maximize: bool,
+    splash: floem::window::WindowId,
+) -> impl View {
+    use floem::IntoView;
+
+    let id = floem::ViewId::new();
+    let child = view.id();
+    let mark = stack((svg(|| {
+        include_str!("../../../icons/sparrow/sparrow_logo.svg").to_owned()
+    })
+    .style(|style| style.size(84.0, 84.0)),))
+    .style(|style| {
+        style
+            .absolute()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .pointer_events_none()
+    });
+    let splash_mark = mark.id();
+    id.set_children([view.into_any(), mark.into_any()]);
+    FirstWorkbenchFrame {
+        id,
+        child,
+        splash_mark,
+        config,
+        ui_scale,
+        splash: Some(splash),
+        maximize,
+        maximize_requested: None,
+    }
+    .style(|style| style.flex_col().size_full())
+}
+
+impl View for FirstWorkbenchFrame {
+    fn id(&self) -> floem::ViewId {
+        self.id
+    }
+
+    fn paint(&mut self, cx: &mut floem::context::PaintCx) {
+        let size =
+            self.child
+                .get_layout()
+                .map_or(floem::kurbo::Size::ZERO, |layout| {
+                    floem::kurbo::Size::new(
+                        f64::from(layout.size.width),
+                        f64::from(layout.size.height),
+                    )
+                });
+        let background = self
+            .config
+            .get_untracked()
+            .color(SparrowColor::SPARROW_WINDOW_BACKGROUND);
+        if self.splash.is_some() {
+            let Some(window) = cx.window.clone() else { return };
+            let pixels = window.surface_size();
+            let scale = window.scale_factor() * self.ui_scale.get_untracked();
+            let surface = floem::kurbo::Size::new(
+                f64::from(pixels.width) / scale,
+                f64::from(pixels.height) / scale,
+            );
+
+            // The native surface can be visible before Floem sizes the root.
+            // Paint the startup backdrop against the surface, even with no layout.
+            cx.fill(&surface.to_rect().expand(), background.with_alpha(1.0), 0.0);
+            let layout_ready = layout_covers_surface(size, surface);
+            let waiting_to_maximize = self.maximize && !window.is_maximized();
+            if layout_ready
+                && waiting_to_maximize
+                && self.maximize_requested.is_none()
+            {
+                self.maximize_requested = Some(Instant::now());
+                window.set_maximized(true);
+                let id = self.id;
+                exec_after(MAXIMIZE_WAIT, move |_| id.request_paint());
+            }
+            if !layout_ready {
+                return;
+            }
+            if waiting_to_maximize
+                && self
+                    .maximize_requested
+                    .is_some_and(|requested| requested.elapsed() < MAXIMIZE_WAIT)
+            {
+                cx.paint_view(self.splash_mark);
+                return;
+            }
+        } else {
+            cx.fill(&size.to_rect(), background, 0.0);
+        }
+
+        cx.paint_view(self.child);
+        if let Some(splash) = self.splash.take() {
+            // Let Floem finish presenting the frame before closing the splash.
+            exec_after(Duration::ZERO, move |_| floem::close_window(splash));
+        }
+    }
+}
+
+fn layout_covers_surface(
+    layout: floem::kurbo::Size,
+    surface: floem::kurbo::Size,
+) -> bool {
+    surface.width > 0.0
+        && surface.height > 0.0
+        && (layout.width - surface.width).abs() <= 1.0
+        && (layout.height - surface.height).abs() <= 1.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::layout_covers_surface;
+    use floem::kurbo::Size;
+
+    #[test]
+    fn startup_rejects_partial_and_unconfigured_workbench_frames() {
+        let maximized = Size::new(1920.0, 1048.0);
+        assert!(!layout_covers_surface(Size::new(700.0, 300.0), maximized));
+        assert!(!layout_covers_surface(Size::ZERO, Size::ZERO));
+        assert!(layout_covers_surface(maximized, maximized));
+        assert!(layout_covers_surface(
+            Size::new(1279.5, 698.5),
+            Size::new(1280.0, 699.0)
+        ));
+    }
 }

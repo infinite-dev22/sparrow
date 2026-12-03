@@ -355,17 +355,16 @@ impl AppData {
         };
         let app_data = self.clone();
         let theme = self.config.read_only();
+        let ui_scale = self.window_scale.read_only();
+        let maximize = info.maximised;
         floem::Application::new().window(
             move |splash| startup::view(theme, inherit_shell, move || {
                 floem::new_window(
                     move |id| {
                         let view = app_data.app_view(id, info, files);
-                        floem::action::exec_after(std::time::Duration::from_millis(90), move |_| {
-                            floem::close_window(splash);
-                        });
-                        view
+                        startup::first_workbench_frame(view, theme, ui_scale, maximize, splash)
                     },
-                    Some(config),
+                    Some(config.with_transparent(true)),
                 );
             }),
             Some(sparrow_window_config().title("Sparrow").show_titlebar(false)
@@ -380,7 +379,6 @@ impl AppData {
         info: WindowInfo,
         files: Vec<PathObject>,
     ) -> impl View + use<> {
-        let restore_maximized = info.maximised;
         let app_view_id = create_rw_signal(floem::ViewId::new());
         let window_data = WindowData::new(
             window_id,
@@ -433,7 +431,6 @@ impl AppData {
                 }
             },
         );
-        let maximize_on_focus = create_rw_signal(restore_maximized);
         let window_size = window_data.common.size;
         let position = window_data.position;
         let window_scale = window_data.window_scale;
@@ -672,10 +669,6 @@ impl AppData {
                 }
             })
             .on_event_stop(EventListener::WindowGotFocus, move |_| {
-                if maximize_on_focus.get_untracked() {
-                    maximize_on_focus.set(false);
-                    floem::action::set_window_maximized(true);
-                }
                 crate::ui_test_guard::focus(true);
                 app_command.send(AppCommand::WindowGotFocus(window_id));
             })
