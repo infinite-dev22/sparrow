@@ -1,6 +1,6 @@
 # Questions for human review
 
-- Isolated Wayland verified that Right and Off persist and that the long Color Theme menu reopens at the selected row. Settings scope switching with drafts and the remaining screen-level dropdown scenarios are still open.
+- Isolated Wayland verified that Right and Off persist, that the long Color Theme menu reopens at the selected row, and that IDE and project dropdown drafts survive scope switching and save or discard correctly. The remaining screen-level dropdown scenarios are still open.
 
 - The animated startup handoff passed captured-frame checks on private Mutter in both themes at 100% and 200%. In the separate five-pair 200% dark repeat starting with the baseline, the initial updated launch was 103 ms faster than its paired baseline and the median improved by 53 ms. Both Reduce Motion settings suppressed the intro independently on Wayland. Frame capture with the OS preference enabled, panel-resize p95 frame time, typing, scrolling, and idle CPU remain open.
 
