@@ -40,7 +40,7 @@ pub(super) fn view(config: ReadSignal<Arc<SparrowConfig>>) -> impl View {
     let authorization = Rc::new(RefCell::new(None::<Authorization>));
     let cancellation = Rc::new(RefCell::new(None::<Arc<AtomicBool>>));
     let cloud = move || Provider::configured(&config.get().ai_commit).ok();
-    let openrouter_selected = move || cloud() == Some(Provider::OpenRouter);
+    let openrouter_selected = move || cloud().is_some_and(|provider| provider.uses_openrouter());
     let button = move |caption: &'static str| {
         M3Button::new(move || caption)
             .kind(ButtonKind::Outlined)
@@ -49,7 +49,7 @@ pub(super) fn view(config: ReadSignal<Arc<SparrowConfig>>) -> impl View {
     };
 
     let browser_cancel = cancellation.clone();
-    let sign_in = button("Sign in with browser")
+    let sign_in = button("Sign in to OpenRouter")
         .disabled(move || busy.get() || waiting_for_code.get())
         .on_click_stop(move |_| {
             if !openrouter_selected() || busy.get_untracked() {
@@ -198,12 +198,18 @@ pub(super) fn view(config: ReadSignal<Arc<SparrowConfig>>) -> impl View {
     let test = button("Test connection")
         .disabled(move || busy.get() || waiting_for_code.get())
         .on_click_stop(move |_| {
-            let Some(endpoint) =
-                cloud().and_then(|provider| provider.cloud_endpoint())
-            else {
+            let settings = config.get_untracked();
+            let Ok(provider) = Provider::configured(&settings.ai_commit) else {
                 return;
             };
-            let model = config.get_untracked().ai_commit.cloud_model.clone();
+            let Some(endpoint) = provider.cloud_endpoint() else {
+                return;
+            };
+            let model = settings.ai_commit.cloud_model.clone();
+            if !provider.accepts_model(&model) {
+                status.set("Choose a model for the selected family. Use Refresh models in Commit to find matching IDs.".into());
+                return;
+            }
             busy.set(true);
             status.set("Sending a connection check without project content…".into());
             let done = create_ext_action(scope, move |result| {
@@ -243,6 +249,8 @@ pub(super) fn view(config: ReadSignal<Arc<SparrowConfig>>) -> impl View {
             .style(|s| s.text_ellipsis().width_full()),
         label(|| "Cloud generation sends the reviewed diff only after you approve it in Commit. A connection check sends a short test prompt and can use provider credits.")
             .style(|s| s.width_full()),
+        label(|| "Sign in to your OpenRouter account to use these models. One key works across all five families.")
+            .style(move |s| s.width_full().apply_if(!openrouter_selected(), |s| s.hide())),
         stack((sign_in, use_code, terms)).style(move |s| {
             s.gap(8.0).flex_wrap(floem::taffy::FlexWrap::Wrap)
                 .apply_if(!openrouter_selected(), |s| s.hide())

@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use url::Url;
 use zeroize::Zeroizing;
 
-use super::providers::Provider;
+use super::providers::CloudEndpoint;
 
 const AUTH_URL: &str = "https://openrouter.ai/auth";
 const EXCHANGE_URL: &str = "https://openrouter.ai/api/v1/auth/keys";
@@ -114,10 +114,7 @@ impl Authorization {
                 .key,
         );
         check_pending(self.started, cancelled)?;
-        Provider::OpenRouter
-            .cloud_endpoint()
-            .expect("OpenRouter endpoint")
-            .save_key(&key)
+        CloudEndpoint::openrouter().save_key(&key)
     }
 }
 

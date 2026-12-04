@@ -959,9 +959,9 @@ impl SparrowConfig {
         let (active, items): (&str, im::Vector<String>) = match (kind, key) {
             ("ai-commit", "provider") => (
                 &self.ai_commit.provider,
-                ["ollama", "openrouter", "compatible"]
+                ai_commit::AiCommitConfig::PROVIDERS
                     .into_iter()
-                    .map(str::to_owned)
+                    .map(|(id, _, _)| id.to_owned())
                     .collect(),
             ),
             ("core", "color-theme") => (

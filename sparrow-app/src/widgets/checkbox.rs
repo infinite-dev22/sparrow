@@ -180,6 +180,7 @@ pub struct M3Checkbox {
     colors: Rc<dyn Fn() -> M3Colors>,
     config: Option<ReadSignal<Arc<SparrowConfig>>>,
     label: Option<AnyView>,
+    compact: bool,
     error: Option<Rc<dyn Fn() -> bool>>,
     disabled: Option<Rc<dyn Fn() -> bool>>,
     on_change: Option<Rc<dyn Fn(bool)>>,
@@ -210,6 +211,7 @@ impl M3Checkbox {
             colors: Rc::new(move || fallback),
             config: None,
             label: None,
+            compact: false,
             error: None,
             disabled: None,
             on_change: None,
@@ -233,6 +235,12 @@ impl M3Checkbox {
         text: impl Fn() -> T + 'static,
     ) -> Self {
         self.label = Some(label(text).style(|s| s.selectable(false)).into_any());
+        self
+    }
+
+    /// Use the compact hit target for dense tree and list rows.
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
         self
     }
 
@@ -264,6 +272,7 @@ impl M3Checkbox {
             colors,
             config,
             label,
+            compact,
             error,
             disabled,
             on_change,
@@ -335,7 +344,7 @@ impl M3Checkbox {
         let box_stack = stack((core, check_mark, dash))
             .style(|s| s.size(BOX, BOX).flex_shrink(0.0_f32));
 
-        // --- 40dp state layer ----------------------------------------------
+        let state_layer = if compact { 22.0 } else { STATE_LAYER };
 
         let halo = container(box_stack).style({
             let resolve = resolve.clone();
@@ -343,11 +352,11 @@ impl M3Checkbox {
             move |s| {
                 let l = resolve();
                 let s = s
-                    .size(STATE_LAYER, STATE_LAYER)
+                    .size(state_layer, state_layer)
                     .flex_shrink(0.0_f32)
                     .items_center()
                     .justify_center()
-                    .border_radius(STATE_LAYER / 2.0)
+                    .border_radius(state_layer / 2.0)
                     .transition_background(anim());
                 if is_disabled() {
                     s

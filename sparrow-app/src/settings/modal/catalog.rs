@@ -117,7 +117,7 @@ impl Page {
             Menus => "menus and toolbars quick actions",
             Keymap => "keymap keyboard shortcuts key bindings",
             VersionControl => "version control git accounts credentials tokens",
-            AiCommit => "ai commit messages ollama openrouter compatible cloud API key commit subject",
+            AiCommit => "ai commit messages ollama openrouter gemini claude chatgpt qwen deepseek compatible cloud browser sign-in API key commit subject",
             Git => "git commit history repository",
             RunConfigurations => "run debug launch configurations",
             Devices => "android devices device manager running devices",

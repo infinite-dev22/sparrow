@@ -3,7 +3,9 @@ use std::{rc::Rc, sync::Arc};
 use floem::{
     IntoView, View,
     event::{Event, EventListener},
-    reactive::{SignalGet, SignalUpdate, SignalWith, create_effect, create_memo, create_rw_signal},
+    reactive::{ReadSignal, SignalGet, SignalUpdate, SignalWith, create_effect, create_memo, create_rw_signal},
+    style::{Style, TextOverflow},
+    taffy::FlexWrap,
     views::{Decorators, container, dyn_container, label, stack},
 };
 use parking_lot::Mutex;
@@ -12,16 +14,40 @@ use sparrow_core::buffer::rope_text::RopeText;
 use super::{kind::PanelKind, position::PanelPosition};
 use crate::{
     ai_commit::providers::Provider,
-    config::{color::SparrowColor, icon::SparrowIcons},
+    config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     editor::view::editor_view,
-    widgets::{CheckboxState, M3Checkbox},
+    widgets::{CheckboxState, M3Checkbox, M3Colors, m3_from_config},
     window_tab::{Focus, WindowTabData},
 };
 
 mod file_list;
 
-use crate::widgets::{sparrow_scroll, tooltip::TooltipExt};
+use crate::widgets::sparrow_scroll;
 use file_list::file_diffs_view;
+
+fn commit_colors(config: ReadSignal<Arc<SparrowConfig>>) -> M3Colors {
+    let mut colors = m3_from_config(config);
+    let config = config.get();
+    colors.primary = config.color(SparrowColor::SPARROW_BUTTON_PRIMARY_BACKGROUND);
+    colors.on_primary = config.color(SparrowColor::SPARROW_BUTTON_PRIMARY_FOREGROUND);
+    colors
+}
+
+fn action_row(s: Style) -> Style {
+    s.width_full()
+        .min_width(0.0)
+        .flex_shrink(0.0_f32)
+        .flex_wrap(FlexWrap::Wrap)
+        .items_center()
+        .gap(6.0)
+}
+
+fn compact_action(s: Style) -> Style {
+    s.height(26.0)
+        .padding_horiz(9.0)
+        .border_radius(4.0)
+        .flex_shrink(0.0_f32)
+}
 
 pub fn source_control_panel(
     window: Rc<WindowTabData>,
@@ -53,6 +79,9 @@ pub fn source_control_panel(
     let status = source.status;
     let untracked = source.untracked;
     let files = source.file_diffs;
+    let selected_file_count = create_memo(move |_| {
+        files.with(|files| files.values().filter(|(_, checked)| *checked).count())
+    });
     let tracked_open = create_rw_signal(true);
     let new_open = create_rw_signal(true);
     let refresh_source = source.clone();
@@ -97,14 +126,37 @@ pub fn source_control_panel(
         move || ai_models.get(),
         move |models| {
             if models.is_empty() {
-                label(|| "No models loaded. Refresh models or enter an ID in Settings.")
-                    .into_any()
+                label(move || {
+                    let settings = config.get();
+                    let model = if use_cloud() {
+                        &settings.ai_commit.cloud_model
+                    } else {
+                        &settings.ai_commit.model
+                    };
+                    if model.trim().is_empty() {
+                        "No model selected".into()
+                    } else {
+                        format!("Model  {model}")
+                    }
+                })
+                .style(move |s| {
+                    s.text_ellipsis().width_full().min_width(0.0).color(
+                        config.get().color(SparrowColor::PANEL_FOREGROUND_DIM),
+                    )
+                })
+                .into_any()
             } else {
                 let selected_model = ai_model;
                 let update_window = ai_update_window.clone();
                 let picker_status = ai_status;
                 crate::widgets::dropdown::controlled_dropdown_with_label(
-                    move || selected_model.get(),
+                    move || {
+                        if use_cloud() {
+                            config.get().ai_commit.cloud_model.clone()
+                        } else {
+                            selected_model.get()
+                        }
+                    },
                     models,
                     config,
                     |model| model.clone(),
@@ -119,9 +171,8 @@ pub fn source_control_panel(
                             selected_model.set(model);
                             update_window.reload_config();
                         } else {
-                            picker_status.set(
-                                "Unable to save the selected model.".into(),
-                            );
+                            picker_status
+                                .set("Unable to save the selected model.".into());
                         }
                     },
                 )
@@ -131,10 +182,12 @@ pub fn source_control_panel(
                         || ai_loading.get()
                         || ai_generating.get()
                 })
+                .style(|s| s.width_full().min_width(0.0))
                 .into_any()
             }
         },
-    );
+    )
+    .style(|s| s.width_full().min_width(0.0));
     let refresh_models_window = ai_window.clone();
     let refresh_models = crate::widgets::M3Button::new(|| "Refresh models")
         .kind(crate::widgets::ButtonKind::Outlined)
@@ -142,8 +195,8 @@ pub fn source_control_panel(
         .into_view()
         .on_click_stop(move |_| {
             let settings = config.get_untracked();
-            let endpoint = match Provider::configured(&settings.ai_commit) {
-                Ok(provider) => provider.cloud_endpoint(),
+            let provider = match Provider::configured(&settings.ai_commit) {
+                Ok(provider) => provider,
                 Err(error) => {
                     ai_status.set(error);
                     return;
@@ -168,19 +221,23 @@ pub fn source_control_panel(
                     }
                 },
             );
-            std::thread::spawn(move || send(match endpoint {
-                Some(endpoint) => endpoint.list_models(),
-                None => crate::ai_commit::list_models(&local_url),
-            }));
+            std::thread::spawn(move || send(provider.discover_models(&local_url)));
         })
         .disabled(move || {
             !ai_repository_enabled.get()
                 || ai_repository_setting.get()
                 || ai_loading.get()
                 || ai_generating.get()
-        });
+        })
+        .style(compact_action);
     let open_ai_settings_window = ai_window.clone();
-    let open_ai_settings = crate::widgets::M3Button::new(|| "Settings")
+    let open_ai_settings = crate::widgets::M3Button::new(move || {
+        if Provider::configured(&config.get().ai_commit).is_ok_and(|p| p.uses_openrouter()) {
+            "OpenRouter setup"
+        } else {
+            "Settings"
+        }
+    })
         .kind(crate::widgets::ButtonKind::Plain)
         .colors(move || crate::widgets::m3_from_config(config))
         .into_view()
@@ -189,32 +246,51 @@ pub fn source_control_panel(
             .settings_search_query
             .set("ai-commit".into());
         open_ai_settings_window.settings_modal_visible.set(true);
-    });
+    })
+    .style(compact_action);
     let preview_settings = config;
-    let ai_preview = sparrow_scroll(label(move || {
-        let Some(context) = ai_context.get() else {
-            return if ai_loading.get() {
-                "Building a preview from selected files…".into()
-            } else {
-                String::new()
+    let ai_preview = sparrow_scroll(
+        label(move || {
+            let Some(context) = ai_context.get() else {
+                return if ai_loading.get() {
+                    "Building a preview from selected files…".into()
+                } else {
+                    String::new()
+                };
             };
-        };
-        let ai_config = preview_settings.get().ai_commit.clone();
-        let [system, user] = crate::ai_commit::prompt_messages(
-            &context,
-            &ai_config.style,
-            &ai_config.language,
-        );
-        format!("SYSTEM PROMPT\n{system}\n\nUSER PROMPT\n{user}")
-    }))
-    .style(|s| s.flex_grow(1.0_f32).min_height(80.0).width_full());
+            let ai_config = preview_settings.get().ai_commit.clone();
+            let [system, user] = crate::ai_commit::prompt_messages(
+                &context,
+                &ai_config.style,
+                &ai_config.language,
+            );
+            format!("System prompt\n{system}\n\nUser prompt\n{user}")
+        })
+        .style(move |s| {
+            s.width_full()
+                .min_width(0.0)
+                .padding(8.0)
+                .font_size(11.0)
+                .text_overflow(TextOverflow::Wrap)
+        }),
+    )
+    .style(move |s| {
+        let config = config.get();
+        s.height(98.0)
+            .min_height(60.0)
+            .width_full()
+            .min_width(0.0)
+            .background(config.color(SparrowColor::EDITOR_BACKGROUND))
+            .border(1.0)
+            .border_radius(4.0)
+            .border_color(config.color(SparrowColor::SPARROW_BORDER))
+    });
     let start_ai_source = source.clone();
     let start_ai_window = ai_window.clone();
-    let ai_button = crate::widgets::M3Button::new(|| "AI ✦")
-        .kind(crate::widgets::ButtonKind::Outlined)
-        .colors(move || crate::widgets::m3_from_config(config))
-        .into_view()
-    .on_click_stop(move |_| {
+    let provider_chooser_open = create_rw_signal(false);
+    let provider_saving = create_rw_signal(false);
+    let provider_status = create_rw_signal(String::new());
+    let start_preview = Rc::new(move || {
         if ai_loading.get_untracked()
             || ai_generating.get_untracked()
             || busy.get_untracked()
@@ -246,6 +322,12 @@ pub fn source_control_panel(
             ai_status.set("Select files to include before building the preview.".into());
             return;
         }
+        if ai_config.needs_provider_choice() {
+            provider_status.set(String::new());
+            provider_chooser_open.set(true);
+            return;
+        }
+        provider_chooser_open.set(false);
         ai_open.set(true);
         ai_model.set(if use_cloud() { ai_config.cloud_model.clone() } else { ai_config.model.clone() });
         ai_reviewed_files.set(selected.clone());
@@ -307,14 +389,86 @@ pub fn source_control_panel(
             });
             send(result);
         });
-    })
-    .disabled(move || {
-        busy.get()
-            || ai_loading.get()
-            || ai_generating.get()
-            || !config.get().ai_commit.enabled
-    })
-    .style(|s| s.padding_horiz(10.0).height(26.0));
+    });
+    let start_from_button = start_preview.clone();
+    let ai_button = crate::widgets::M3Button::new(|| "AI ✦")
+        .kind(crate::widgets::ButtonKind::Outlined)
+        .colors(move || m3_from_config(config))
+        .into_view()
+        .on_click_stop(move |_| start_from_button())
+        .disabled(move || {
+            busy.get()
+                || ai_loading.get()
+                || ai_generating.get()
+                || provider_saving.get()
+                || !config.get().ai_commit.enabled
+        })
+        .style(compact_action);
+
+    let provider_buttons = crate::config::ai_commit::AiCommitConfig::PROVIDERS.map(
+        |(id, name, _)| {
+            let window = ai_window.clone();
+            let start_preview = start_preview.clone();
+            crate::widgets::M3Button::new(move || name)
+                .kind(crate::widgets::ButtonKind::Outlined)
+                .colors(move || m3_from_config(config))
+                .disabled(move || provider_saving.get())
+                .into_view()
+                .on_click_stop(move |_| {
+                    if provider_saving.get_untracked() {
+                        return;
+                    }
+                    provider_saving.set(true);
+                    provider_status.set("Saving provider…".into());
+                    let window = window.clone();
+                    let start_preview = start_preview.clone();
+                    let done = floem::ext_event::create_ext_action(window.scope, move |result| {
+                        provider_saving.set(false);
+                        match result {
+                            Ok(()) => {
+                                window.reload_config();
+                                provider_chooser_open.set(false);
+                                start_preview();
+                            }
+                            Err(_) => {
+                                provider_status.set("Could not save the provider in IDE settings.".into());
+                            }
+                        }
+                    });
+                    std::thread::spawn(move || {
+                        done(crate::config::SparrowConfig::scoped_settings_file(None, false)
+                            .and_then(|path| crate::config::SparrowConfig::update_scoped_settings(vec![
+                                (path, vec![
+                                    ("ai-commit".into(), "provider".into(), Some(id.into())),
+                                    ("ai-commit".into(), "provider-chosen".into(), Some(true.into())),
+                                ]),
+                            ])));
+                    });
+                })
+                .style(compact_action)
+        },
+    );
+    let provider_chooser = sparrow_scroll(stack((
+        label(|| "Choose a commit message provider"),
+        label(|| "Local Ollama keeps the prompt on this device. Cloud providers require setup and your approval before sending source diffs.")
+            .style(|s| s.width_full().min_width(0.0).text_overflow(TextOverflow::Wrap)),
+        floem::views::stack_from_iter(provider_buttons)
+            .style(action_row),
+        crate::widgets::M3Button::new(|| "Cancel")
+            .kind(crate::widgets::ButtonKind::Plain)
+            .colors(move || m3_from_config(config))
+            .disabled(move || provider_saving.get())
+            .into_view()
+            .on_click_stop(move |_| provider_chooser_open.set(false))
+            .style(|s| s.align_self(floem::taffy::AlignSelf::Start)),
+        label(move || provider_status.get())
+            .style(move |s| s.apply_if(provider_status.with(String::is_empty), |s| s.hide())),
+    ))
+    .style(|s| s.width_full().min_width(0.0).flex_col().gap(8.0).padding(8.0)))
+    .style(move |s| {
+        s.width_full().min_width(0.0).min_height(0.0).max_height_pct(45.0)
+            .apply_if(!provider_chooser_open.get(), |s| s.hide())
+    });
 
     let generate_window = ai_window.clone();
     let generate_cancellation = ai_cancellation.clone();
@@ -322,16 +476,37 @@ pub fn source_control_panel(
         let config = config.get();
         match Provider::configured(&config.ai_commit) {
             Ok(provider) => provider.cloud_endpoint().map_or_else(String::new, |endpoint| {
+                if !provider.accepts_model(&config.ai_commit.cloud_model) {
+                    return "Choose a model for this family using Refresh models.".into();
+                }
                 format!("Destination {} · Model {}", endpoint.label(), config.ai_commit.cloud_model)
             }),
             Err(error) => error,
         }
     };
+    let generation_disabled = move || {
+        ai_generating.get()
+            || ai_loading.get()
+            || ai_repository_setting.get()
+            || ai_context.get().is_none()
+            || !ai_repository_enabled.get()
+            || !config.get().ai_commit.enabled
+            || if use_cloud() {
+                let settings = config.get();
+                !cloud_consent.get()
+                    || settings.ai_commit.cloud_model.trim().is_empty()
+                    || Provider::configured(&settings.ai_commit)
+                        .is_ok_and(|provider| !provider.accepts_model(&settings.ai_commit.cloud_model))
+            } else {
+                ai_model.get().trim().is_empty()
+            }
+    };
     let generate_button = crate::widgets::M3Button::new(move || {
         if use_cloud() { "Send reviewed prompt" } else { "Generate on local Ollama" }
     })
         .kind(crate::widgets::ButtonKind::Primary)
-        .colors(move || crate::widgets::m3_from_config(config))
+        .colors(move || commit_colors(config))
+        .disabled(generation_disabled)
         .into_view()
     .on_click_stop(move |_| {
         if ai_generating.get_untracked() || ai_loading.get_untracked() {
@@ -385,6 +560,10 @@ pub fn source_control_panel(
         };
         if model.trim().is_empty() {
             ai_status.set("Choose a model in Settings before generating.".into());
+            return;
+        }
+        if !provider.accepts_model(&model) {
+            ai_status.set("Choose a model for this family using Refresh models.".into());
             return;
         }
         if endpoint.is_some() && approval.is_none() {
@@ -442,19 +621,7 @@ pub fn source_control_panel(
             send(result);
         });
     })
-    .disabled(move || {
-        ai_generating.get()
-            || ai_loading.get()
-            || ai_repository_setting.get()
-            || ai_context.get().is_none()
-            || !ai_repository_enabled.get()
-            || !config.get().ai_commit.enabled
-            || if use_cloud() {
-                !cloud_consent.get() || config.get().ai_commit.cloud_model.trim().is_empty()
-            } else {
-                ai_model.get().trim().is_empty()
-            }
-    })
+    .style(compact_action)
     .style(move |s| s.apply_if(ai_generating.get(), |s| s.hide()));
 
     let cancel_request = ai_cancellation.clone();
@@ -468,6 +635,7 @@ pub fn source_control_panel(
             ai_status.set("Cancelling generation…".into());
         }
     })
+    .style(compact_action)
     .style(move |s| s.apply_if(!ai_generating.get(), |s| s.hide()));
 
     let replace_source = source.clone();
@@ -523,9 +691,9 @@ pub fn source_control_panel(
     let repository_setting_cancellation = ai_cancellation.clone();
     let repository_setting_button = crate::widgets::M3Button::new(move || {
             if ai_repository_enabled.get() {
-                "Disable AI for this repository"
+                "Disable AI for this repo"
             } else {
-                "Enable AI for this repository"
+                "Enable AI for this repo"
             }
         }).kind(crate::widgets::ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
     .on_click_stop(move |_| {
@@ -579,46 +747,41 @@ pub fn source_control_panel(
     let close_cancellation = ai_cancellation.clone();
     let ai_panel = stack((
         stack((
-            label(|| "AI commit message · redacted prompt preview")
-                .style(|s| s.flex_grow(1.0_f32).min_width(0.0).text_ellipsis()),
-            refresh_models,
-            model_picker,
-            open_ai_settings,
-            generate_button,
-            cancel_button,
-            crate::widgets::M3Button::new(|| "Close")
-                .kind(crate::widgets::ButtonKind::Plain)
-                .colors(move || crate::widgets::m3_from_config(config))
-                .into_view()
-            .on_click_stop(move |_| {
-                ai_open.set(false);
-                cloud_consent.set(false);
-                if ai_generating.get_untracked() {
+            label(|| "AI Commit")
+                .style(|s| s.font_bold().flex_grow(1.0_f32).min_width(0.0).text_ellipsis()),
+            crate::widgets::clickable_icon(
+                || SparrowIcons::CLOSE,
+                move || {
+                    ai_open.set(false);
+                    cloud_consent.set(false);
+                    approved_cloud.set(None);
                     if let Some(cancel) = close_cancellation.lock().take() {
                         let _ = cancel.send(());
                     }
-                    ai_status.set("Cancelling generation…".into());
-                }
-            }),
+                },
+                || false,
+                || false,
+                || "Close AI Commit",
+                config,
+            ),
         ))
-        .style(|s| s.width_full().items_center().gap(6.0)),
-        stack((
-            repository_setting_button,
-            label(|| "Stored in this repository's .git/config; no project file is changed.")
-                .style(move |s| {
-                    s.font_size(10.0)
-                        .color(config.get().color(SparrowColor::PANEL_FOREGROUND_DIM))
-                }),
-        ))
-        .style(|s| s.width_full().items_center().gap(8.0)),
-        ai_preview,
-        stack((
-            label(cloud_destination_label)
-                .style(|s| s.width_full().text_ellipsis())
-                .tooltip(move || label(cloud_destination_label)),
+        .style(|s| s.width_full().min_width(0.0).items_center().gap(6.0)),
+        sparrow_scroll(
+            stack((
+                stack((refresh_models, open_ai_settings))
+                    .style(action_row),
+                model_picker,
+                ai_preview,
+                stack((
+                    label(cloud_destination_label)
+                        .style(|s| s.width_full().min_width(0.0).text_overflow(TextOverflow::Wrap)),
+                    label(|| "The provider receives the reviewed diff. Its retention and usage charges apply.")
+                        .style(move |s| s.width_full().min_width(0.0).font_size(11.0)
+                            .text_overflow(TextOverflow::Wrap)
+                            .color(config.get().color(SparrowColor::PANEL_FOREGROUND_DIM))),
             crate::widgets::toggle_row(
-                "Approve sending this prompt off this device",
-                Some("The destination receives source-code diffs. Retention and charges depend on its terms and account settings."),
+                "Approve sending the diff",
+                None,
                 cloud_consent,
                 move |approved| {
                     let settings = config.get_untracked();
@@ -633,32 +796,42 @@ pub fn source_control_panel(
                 },
                 config,
             ).disabled(move || ai_context.get().is_none() || ai_generating.get()),
-        ))
-        .style(move |s| s.flex_col().width_full().apply_if(!use_cloud(), |s| s.hide())),
-        label(|| "Cancel generation or close this preview to stop the request.")
-            .style(move |s| s.font_size(10.0).color(config.get().color(SparrowColor::PANEL_FOREGROUND_DIM))),
-        crate::widgets::TextField::new(ai_suggestion)
-            .colors(move || crate::widgets::m3_from_config(config))
-            .placeholder("Generated subject — edit before applying")
-            .into_view()
-            .style(move |s| {
-                s.apply_if(ai_suggestion.get().trim().is_empty(), |s| s.hide())
-            }),
-        stack((apply_replace, apply_append)).style(|s| s.gap(6.0)),
-        label(move || ai_status.get()).style(move |s| {
-            s.width_full()
-                .max_height(42.0)
-                .font_size(11.0)
-                .color(config.get().color(SparrowColor::PANEL_FOREGROUND_DIM))
-        }),
+                ))
+                .style(move |s| s.flex_col().width_full().min_width(0.0)
+                    .apply_if(!use_cloud(), |s| s.hide())),
+                stack((generate_button, cancel_button, repository_setting_button.style(compact_action)))
+                    .style(action_row),
+                crate::widgets::TextField::new(ai_suggestion)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .placeholder("Generated subject")
+                    .into_view()
+                    .style(move |s| s.width_full().min_width(0.0)
+                        .apply_if(ai_suggestion.get().trim().is_empty(), |s| s.hide())),
+                stack((apply_replace.style(compact_action), apply_append.style(compact_action)))
+                    .style(action_row),
+                label(move || ai_status.get()).style(move |s| {
+                    s.width_full().min_width(0.0).font_size(11.0)
+                        .text_overflow(TextOverflow::Wrap)
+                        .color(config.get().color(SparrowColor::PANEL_FOREGROUND_DIM))
+                        .apply_if(ai_status.with(String::is_empty), |s| s.hide())
+                }),
+            ))
+            .style(|s| s.flex_col().width_full().min_width(0.0).gap(7.0).padding_right(10.0)),
+        )
+        .style(|s| s.width_full().min_width(0.0).min_height(0.0).flex_basis(0.0).flex_grow(1.0_f32)),
     ))
     .style(move |s| {
         s.flex_col()
-            .width_full()
-            .max_height(300.0)
-            .gap(6.0)
+            .min_width(0.0)
+            .min_height(0.0)
+            .height_pct(46.0)
+            .max_height(420.0)
+            .margin_top(5.0)
+            .margin_horiz(7.0)
+            .gap(4.0)
             .padding(8.0)
             .border(1.0)
+            .border_radius(6.0)
             .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
             .apply_if(!ai_open.get(), |s| s.hide())
     });
@@ -688,88 +861,102 @@ pub fn source_control_panel(
                         CheckboxState::from_selection(total, selected)
                     })
                 })
-                    .config(config)
-                    .colors(move || crate::widgets::m3_from_config(config))
-                    .on_change(move |selected| {
-                        untracked.with_untracked(|untracked| {
-                            files.update(|items| {
-                                for (diff, checked) in items.values_mut() {
-                                    if untracked.contains(diff.path()) == unversioned
-                                    {
-                                        *checked = selected;
-                                    }
+                .compact()
+                .config(config)
+                .colors(move || commit_colors(config))
+                .on_change(move |selected| {
+                    untracked.with_untracked(|untracked| {
+                        files.update(|items| {
+                            for (diff, checked) in items.values_mut() {
+                                if untracked.contains(diff.path()) == unversioned {
+                                    *checked = selected;
                                 }
-                            });
+                            }
                         });
-                    })
-                    .into_view(),
-                label(move || {
-                    format!(
-                        "{}  {} files",
-                        if unversioned {
-                            "Unversioned Files"
-                        } else {
-                            "Changes"
-                        },
-                        count()
-                    )
+                    });
                 })
-                .style(|s| s.margin_left(6.0)),
+                .into_view(),
+                label(move || {
+                    if unversioned {
+                        "Unversioned Files"
+                    } else {
+                        "Changes"
+                    }
+                })
+                .on_click_stop(move |_| {
+                    open.update(|expanded| *expanded = !*expanded)
+                })
+                .style(|s| s.font_bold().text_ellipsis().min_width(0.0)),
+                label(move || {
+                    let total = count();
+                    let noun = if total == 1 { "file" } else { "files" };
+                    format!("{total} {noun}")
+                })
+                .style(move |s| {
+                    s.flex_shrink(0.0_f32).font_size(11.0).color(
+                        config.get().color(SparrowColor::PANEL_FOREGROUND_DIM),
+                    )
+                }),
             ))
             .style(move |s| {
                 s.height(24.0)
+                    .flex_shrink(0.0_f32)
                     .width_full()
+                    .min_width(0.0)
                     .items_center()
-                    .padding_horiz(6.0)
+                    .gap(5.0)
+                    .padding_horiz(5.0)
+                    .border_radius(4.0)
                     .background(
-                        config
-                            .get()
-                            .color(SparrowColor::PANEL_HOVERED_BACKGROUND)
-                            .with_alpha(0.3),
+                        config.get().color(SparrowColor::PANEL_HOVERED_BACKGROUND),
                     )
             }),
-            file_diffs_view(source.clone(), unversioned).style(move |s| {
-                s.min_height(0.0)
-                    .height((count() * 24) as f32)
-                    .apply_if(!open.get(), |s| s.hide())
-            }),
+            file_diffs_view(source.clone(), unversioned)
+                .style(move |s| s.apply_if(!open.get(), |s| s.hide())),
         ))
         .style(move |s| {
             s.width_full()
                 .flex_col()
+                .flex_shrink(0.0_f32)
                 .apply_if(count() == 0, |s| s.hide())
         })
     };
     let commit_button = crate::widgets::M3Button::new(move || {
-            if busy.get() {
-                "Committing…"
-            } else if amend.get() {
-                "Amend Commit"
-            } else {
-                "Commit"
-            }
-        }).kind(crate::widgets::ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
+        if busy.get() {
+            "Committing…"
+        } else if amend.get() {
+            "Amend Commit"
+        } else {
+            "Commit"
+        }
+    })
+    .kind(crate::widgets::ButtonKind::Primary)
+    .colors(move || commit_colors(config))
+    .into_view()
     .on_click_stop(move |_| commit.commit())
     .disabled(move || busy.get())
-    .style(|s| s.padding_horiz(12.0).height(26.0));
+    .style(compact_action);
     let commit_button_id = commit_button.id();
     commit_action.set(Some(commit_button_id));
     let push_button = crate::widgets::M3Button::new(|| "Commit and Push…")
         .kind(crate::widgets::ButtonKind::Outlined)
         .colors(move || crate::widgets::m3_from_config(config))
         .into_view()
-    .on_click_stop(move |_| push.commit_with_options(true))
-    .disabled(move || busy.get())
-    .style(|s| s.padding_horiz(12.0).height(26.0));
+        .on_click_stop(move |_| push.commit_with_options(true))
+        .disabled(move || busy.get())
+        .style(compact_action);
     let pending_window = window.clone();
     let pending_push_button = crate::widgets::M3Button::new(move || {
-            lease.with(|pending| {
-                pending
-                    .as_ref()
-                    .map(|pending| format!("{}…", pending.label()))
-                    .unwrap_or_default()
-            })
-        }).kind(crate::widgets::ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
+        lease.with(|pending| {
+            pending
+                .as_ref()
+                .map(|pending| format!("{}…", pending.label()))
+                .unwrap_or_default()
+        })
+    })
+    .kind(crate::widgets::ButtonKind::Outlined)
+    .colors(move || crate::widgets::m3_from_config(config))
+    .into_view()
     .on_click_stop(move |_| {
         let Some(pending) = lease.get_untracked() else {
             return;
@@ -790,13 +977,8 @@ pub fn source_control_panel(
         );
     })
     .disabled(move || busy.get())
-    .style(move |s| {
-        s.padding_horiz(12.0)
-            .height(26.0)
-            .margin_left(6.0)
-            .margin_bottom(4.0)
-            .apply_if(lease.with(Option::is_none), |s| s.hide())
-    });
+    .style(compact_action)
+    .style(move |s| s.apply_if(lease.with(Option::is_none), |s| s.hide()));
     let message_view = stack((
         editor_view(editor.get_untracked(), debug, active)
             .style(move |s| s.width(message_width.get().max(40.0) as f32)),
@@ -840,56 +1022,116 @@ pub fn source_control_panel(
         ),
         stack((
             crate::widgets::clickable_icon(
-                || SparrowIcons::IMAGE_LOADING,
-                {
-                    let source = refresh_source.clone();
-                    move || source.refresh()
-                },
+                || SparrowIcons::LOGCAT_REFRESH,
+                move || refresh_source.refresh(),
                 || false,
                 || false,
                 || "Refresh changes",
                 config,
             ),
-            crate::widgets::action_link(
-                || "Show Git Log",
+            crate::widgets::clickable_icon(
+                || SparrowIcons::SCM,
                 move || window.show_panel(PanelKind::GitHistory),
+                || false,
+                || false,
+                || "Show Git Log",
+                config,
+            ),
+            crate::widgets::clickable_icon(
+                || SparrowIcons::FOLD_DOWN,
+                move || {
+                    tracked_open.set(true);
+                    new_open.set(true);
+                },
+                || false,
+                || false,
+                || "Expand all change groups",
+                config,
+            ),
+            crate::widgets::clickable_icon(
+                || SparrowIcons::FOLD_UP,
+                move || {
+                    tracked_open.set(false);
+                    new_open.set(false);
+                },
+                || false,
+                || false,
+                || "Collapse all change groups",
                 config,
             ),
         ))
-        .style(|s| s.height(28.0).gap(8.0).items_center().padding_horiz(6.0)),
+        .style(|s| {
+            s.height(28.0)
+                .flex_shrink(0.0_f32)
+                .gap(2.0)
+                .items_center()
+                .padding_horiz(7.0)
+        }),
         sparrow_scroll(
-            stack((group(false, tracked_open), group(true, new_open)))
-                .style(|s| s.flex_col().width_full()),
-        )
-        .style(|s| s.flex_grow(1.0_f32).min_height(40.0).width_full()),
-        M3Checkbox::new(move || amend.get())
-            .label(|| "Amend last commit")
-            .config(config)
-            .colors(move || crate::widgets::m3_from_config(config))
-            .on_change(move |checked| amend_source.set_amend(checked))
-            .into_view()
-            .style(move |s| {
-                s.height(30.0)
-                    .padding_horiz(8.0)
-                    .items_center()
-                    .border_top(1.0)
-                    .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
+            stack((group(false, tracked_open), group(true, new_open))).style(|s| {
+                s.flex_col()
+                    .width_full()
+                    .min_width(0.0)
+                    .padding_horiz(7.0)
+                    .gap(3.0)
             }),
+        )
+        .style(|s| {
+            s.flex_grow(1.0_f32)
+                .flex_basis(0.0)
+                .min_height(48.0)
+                .width_full()
+                .min_width(0.0)
+        }),
+        stack((
+            M3Checkbox::new(move || amend.get())
+                .compact()
+                .label(|| "Amend last commit")
+                .config(config)
+                .colors(move || commit_colors(config))
+                .on_change(move |checked| amend_source.set_amend(checked))
+                .into_view(),
+            label(move || format!("{} selected", selected_file_count.get())).style(
+                move |s| {
+                    s.min_width(0.0).text_ellipsis().font_size(11.0).color(
+                        config.get().color(SparrowColor::PANEL_FOREGROUND_DIM),
+                    )
+                },
+            ),
+        ))
+        .style(move |s| {
+            s.min_height(28.0)
+                .flex_shrink(0.0_f32)
+                .width_full()
+                .gap(6.0)
+                .padding_horiz(7.0)
+                .items_center()
+                .justify_between()
+                .border_top(1.0)
+                .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
+        }),
         container(
             sparrow_scroll(message_view)
                 .on_move(move |point| origin.set(point + (8.0, 8.0)))
                 .on_scroll(move |rect| viewport.set(rect))
                 .style(|s| s.absolute().size_full()),
         )
-        .on_resize(move |rect| message_width.set((rect.width() - 16.0).max(40.0)))
+        .on_resize(move |rect| message_width.set((rect.width() - 18.0).max(40.0)))
         .style(move |s| {
-            s.height_pct(36.0)
-                .min_height(100.0)
-                .width_full()
-                .border(1.0)
-                .border_radius(2.0)
-                .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
+            let config = config.get();
+            s.height_pct(if ai_open.get() || provider_chooser_open.get() {
+                15.0
+            } else {
+                41.0
+            })
+            .min_height(64.0)
+            .flex_shrink(0.0_f32)
+            .margin_horiz(7.0)
+            .border(1.0)
+            .border_radius(4.0)
+            .border_color(config.color(SparrowColor::SPARROW_BORDER))
         }),
+        provider_chooser,
         ai_panel,
         label(move || status.get()).style(move |s| {
             s.width_full()
@@ -898,9 +1140,9 @@ pub fn source_control_panel(
                 .font_size(11.0)
                 .apply_if(status.with(|s| s.is_empty()), |s| s.hide())
         }),
-        pending_push_button,
-        stack((ai_button, commit_button, push_button))
-            .style(|s| s.height(36.0).gap(6.0).items_center().padding_horiz(6.0)),
+        stack((commit_button, push_button, ai_button, pending_push_button))
+            .style(action_row)
+            .style(|s| s.padding_horiz(7.0).padding_vert(6.0)),
     ))
     .style(|s| s.absolute().size_full().flex_col().font_size(13.0))
     .on_cleanup(move || {

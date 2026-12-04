@@ -16,7 +16,7 @@ const KEYRING_SERVICE: &str = "dev.sparrow.sparrow.ai-commit";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Provider {
     Ollama,
-    OpenRouter,
+    OpenRouter(Option<&'static str>),
     Compatible(CloudEndpoint),
 }
 
@@ -45,7 +45,7 @@ impl CloudEndpoint {
         Ok(Self(url))
     }
 
-    fn openrouter() -> Self {
+    pub(super) fn openrouter() -> Self {
         Self(Url::parse(OPENROUTER_BASE).expect("valid OpenRouter API base"))
     }
 
@@ -91,7 +91,7 @@ impl CloudEndpoint {
         })
     }
 
-    pub(crate) fn list_models(&self) -> Result<Vec<String>, String> {
+    fn list_models(&self) -> Result<Vec<String>, String> {
         const MAX_MODEL_LIST_BYTES: u64 = 8 * 1024 * 1024;
         let key = self.key()?;
         let url = self
@@ -181,18 +181,43 @@ impl Provider {
     pub(crate) fn configured(config: &AiCommitConfig) -> Result<Self, String> {
         match config.provider.as_str() {
             "ollama" => Ok(Self::Ollama),
-            "openrouter" => Ok(Self::OpenRouter),
+            "openrouter" => Ok(Self::OpenRouter(None)),
             "compatible" => {
                 CloudEndpoint::parse(&config.cloud_base_url).map(Self::Compatible)
             }
-            _ => Err("Choose a supported AI commit provider in Settings.".into()),
+            id => AiCommitConfig::openrouter_model_prefix(id)
+                .map(|prefix| Self::OpenRouter(Some(prefix)))
+                .ok_or_else(|| "Choose a supported AI commit provider in Settings.".into()),
         }
+    }
+
+    pub(crate) fn uses_openrouter(&self) -> bool {
+        matches!(self, Self::OpenRouter(_))
+    }
+
+    pub(crate) fn accepts_model(&self, model: &str) -> bool {
+        match self {
+            Self::OpenRouter(Some(prefix)) => model
+                .trim()
+                .strip_prefix(prefix)
+                .is_some_and(|name| !name.is_empty()),
+            _ => true,
+        }
+    }
+
+    pub(crate) fn discover_models(&self, local_url: &str) -> Result<Vec<String>, String> {
+        let Some(endpoint) = self.cloud_endpoint() else {
+            return super::list_models(local_url);
+        };
+        let mut models = endpoint.list_models()?;
+        models.retain(|model| self.accepts_model(model));
+        Ok(models)
     }
 
     pub(crate) fn cloud_endpoint(&self) -> Option<CloudEndpoint> {
         match self {
             Self::Ollama => None,
-            Self::OpenRouter => Some(CloudEndpoint::openrouter()),
+            Self::OpenRouter(_) => Some(CloudEndpoint::openrouter()),
             Self::Compatible(endpoint) => Some(endpoint.clone()),
         }
     }
@@ -260,6 +285,45 @@ mod tests {
             ["owner/alternate", "owner/model:free"]
         );
         assert!(parse_models(br#"{"models":[]}"#, "fixture-key").is_err());
+    }
+
+    #[test]
+    fn browser_providers_share_one_endpoint_and_accept_their_own_models() {
+        let catalog = [
+            ("gemini", "google/gemini-fixture"),
+            ("claude", "anthropic/claude-fixture"),
+            ("chatgpt", "openai/gpt-fixture"),
+            ("qwen", "qwen/qwen-fixture"),
+            ("deepseek", "deepseek/deepseek-fixture"),
+        ];
+        let mut config = AiCommitConfig {
+            cloud_base_url: "https://unused.example/v1".into(),
+            ..AiCommitConfig::default()
+        };
+        for (id, expected) in catalog {
+            config.provider = id.into();
+            let provider = Provider::configured(&config).unwrap();
+            assert!(provider.uses_openrouter());
+            assert_eq!(
+                provider.cloud_endpoint(),
+                Some(CloudEndpoint::openrouter())
+            );
+            let mut models = catalog.map(|(_, model)| model).to_vec();
+            models.extend(["google/gemma-fixture", "anthropic/", "qwen-other/model"]);
+            models.retain(|model| provider.accepts_model(model));
+            assert_eq!(models, [expected]);
+            assert!(!provider.accepts_model(""));
+            assert!(provider.accepts_model(&format!(" {expected}:free ")));
+        }
+
+        config.provider = "openrouter".into();
+        let provider = Provider::configured(&config).unwrap();
+        assert!(provider.uses_openrouter());
+        assert!(provider.accepts_model("other/example"));
+        config.provider = "compatible".into();
+        let provider = Provider::configured(&config).unwrap();
+        assert!(!provider.uses_openrouter());
+        assert!(provider.accepts_model("other/example"));
     }
 
     #[test]

@@ -724,3 +724,13 @@
 - Copied the installed Flutter SDK and cached packages into a disposable directory. Verified the `create` flags with that CLI, generated the Web template, resolved its dependencies offline, and built the template for Web.
 - Flutter Preview offers **Preview Web setup** when **Run app** encounters a missing Web platform. Generation is staged outside the project. Apply uses the same reviewed file transaction as Resource Manager, and Revert checks generated-file drift.
 - The preview and transaction tests cover isolated SDK invocation, no writes before review, detection of stale `pubspec.yaml`, Apply, and refusal to overwrite a hand-edited Web file on Revert. The sandbox blocked private D-Bus and loopback sockets. Native controls and the live preview server remain unverified.
+
+### AI commit provider onboarding
+
+- Source Control now asks unconfigured users to choose local Ollama, OpenRouter, or a custom HTTPS provider before building the diff preview. It saves the provider and the first-use marker together. Existing configured providers keep their direct path to preview, and cloud sends still require the existing prompt review and approval.
+- Configuration regressions cover fresh profiles, existing local and cloud setups, unknown providers, and restoration of a saved local choice. The private Wayland attempt stopped at the D-Bus socket bind. Native chooser interaction remains unverified.
+
+### AI commit browser providers
+
+- Added Gemini, Claude, ChatGPT models, Qwen, and DeepSeek to the first-use chooser and Settings. The five choices share the existing OpenRouter browser authorization and credential endpoint. Model discovery filters the live catalog by family, and generation and Test connection reject mismatched model IDs. Cloud prompt approval still applies.
+- Offline fixtures cover the five routes and the family boundaries, including Gemini versus Gemma. The private D-Bus session and the two existing loopback HTTP fixtures failed at socket bind. Native controls and live account authorization remain unverified.
