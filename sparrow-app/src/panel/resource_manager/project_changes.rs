@@ -9,21 +9,21 @@ use std::{
 };
 
 #[derive(Clone, Debug)]
-pub(super) struct ProjectFileChange {
-    pub(super) relative_path: PathBuf,
-    pub(super) before: Option<Vec<u8>>,
-    pub(super) after: Vec<u8>,
-    pub(super) delete: bool,
+pub(in crate::panel) struct ProjectFileChange {
+    pub(in crate::panel) relative_path: PathBuf,
+    pub(in crate::panel) before: Option<Vec<u8>>,
+    pub(in crate::panel) after: Vec<u8>,
+    pub(in crate::panel) delete: bool,
 }
 
 #[derive(Clone, Debug, Serialize, serde::Deserialize)]
-pub(super) struct BackupEntry {
-    pub(super) relative_path: String,
-    pub(super) backup_file: String,
-    pub(super) had_previous: bool,
-    pub(super) generated_sha256: String,
+pub(in crate::panel) struct BackupEntry {
+    pub(in crate::panel) relative_path: String,
+    pub(in crate::panel) backup_file: String,
+    pub(in crate::panel) had_previous: bool,
+    pub(in crate::panel) generated_sha256: String,
     #[serde(default)]
-    pub(super) deleted: bool,
+    pub(in crate::panel) deleted: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -108,7 +108,7 @@ pub(super) fn preview_generated_file_drift(
     Ok(drift)
 }
 
-pub(super) fn apply_project_changes<T, F>(
+pub(in crate::panel) fn apply_project_changes<T, F>(
     root: &Path,
     metadata_relative: &Path,
     backup_directory: &Path,
@@ -281,7 +281,7 @@ where
     Ok(())
 }
 
-pub(super) fn revert_project_changes(
+pub(in crate::panel) fn revert_project_changes(
     root: &Path,
     metadata_relative: &Path,
     backup_directory: &Path,
@@ -498,7 +498,7 @@ fn validate_relative_path(relative: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn safe_project_path(
+pub(in crate::panel) fn safe_project_path(
     root: &Path,
     relative: &Path,
 ) -> Result<PathBuf, String> {
@@ -536,7 +536,7 @@ pub(super) fn safe_project_path(
     Ok(target)
 }
 
-pub(super) fn read_regular_file_or_missing(
+pub(in crate::panel) fn read_regular_file_or_missing(
     path: &Path,
 ) -> Result<Option<Vec<u8>>, String> {
     match fs::symlink_metadata(path) {

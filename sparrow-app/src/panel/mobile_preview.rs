@@ -6,6 +6,7 @@ mod screen;
 mod server;
 mod session;
 mod view;
+mod web_setup;
 
 pub use view::panel;
 

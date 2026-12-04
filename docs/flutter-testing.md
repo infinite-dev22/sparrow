@@ -54,3 +54,10 @@ Run `cargo test -p sparrow-app --locked --offline --lib fake_flutter_preview` on
 1. In a disposable Flutter project with Web support and an `@Preview` widget, open Flutter Preview and select **Run app**. Once the preview is ready, **Hot reload** and **Hot restart** should be available.
 2. Open **Widget Previewer**. The app reload controls should disappear when the widget surface takes over. Return to the running app through the simulated device’s recent apps. The controls should return and send commands to that app.
 3. Click **Stop**. The preview should return home and display **Preview stopped**. Start the app again to confirm the controls return after the new server becomes ready.
+
+### Add Web support from Flutter Preview
+
+1. Open a disposable Flutter application with `lib/main.dart` and no `web` directory. Click **Run app**. Flutter Preview should explain that the app needs Web support.
+2. Click **Preview Web setup**. The selected SDK generates a temporary Web template with pub resolution disabled. Review the listed files and click **Cancel** to check that the workspace stays unchanged.
+3. Preview again and click **Apply Web setup**. Verify that the listed files appear in `web/` and existing app files stay intact. Click **Run app** to test the new platform.
+4. Click **Revert Web setup**. The preview should stop and the generated files should be removed. To check protection against drift, repeat setup, edit `web/index.html`, then revert. Sparrow should report the changed file and preserve the edit.

@@ -33,6 +33,7 @@ use super::{
     screen,
     server::Mode,
     session::{App, Screen, Session},
+    web_setup,
 };
 
 fn save_preview_preference(key: &str, value: bool) -> bool {
@@ -74,6 +75,11 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
         .path
         .clone()
         .filter(|_| window.workspace.kind.is_local());
+    let offer_web_setup = create_rw_signal(false);
+    let web_setup = root.clone().map_or_else(
+        || empty().into_any(),
+        |root| web_setup::view(root, offer_web_setup, session.clone(), config).into_any(),
+    );
     let auto_reload = auto_reload_on_save;
     let run = {
         let session = session.clone();
@@ -84,6 +90,12 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                     .set("Open a local Flutter project to start a preview.".into());
                 return;
             };
+            if mode == Mode::App && !web_setup::has_web(&root) {
+                session.status.set("This Flutter app needs Web support to run in Preview.".into());
+                offer_web_setup.set(true);
+                return;
+            }
+            offer_web_setup.set(false);
             let Some(flutter) = crate::dart::sdk::find_flutter_binary(Some(&root))
             else {
                 session
@@ -582,6 +594,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         )
                 }),
                 settings,
+                web_setup,
                 label(move || status.get()).style(move |s| {
                     s.width_full()
                         .min_width(0)

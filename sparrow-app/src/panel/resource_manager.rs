@@ -7,7 +7,7 @@ mod asset_group;
 mod asset_rename;
 mod image_edit;
 mod launcher_icons;
-mod project_changes;
+pub(super) mod project_changes;
 mod splash_preview;
 mod splash_screens;
 mod view;
