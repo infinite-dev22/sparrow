@@ -10,6 +10,8 @@ The token link opens the host's token settings page. Fine-grained tokens general
 
 The Pull Requests panel follows the repository's HTTPS or SSH remote and lists up to 2,000 requests. **Details** loads the description, file patches, conversation comments, and review comments; **Open** opens the request in a browser. **New PR** creates a pull request from the entered head and base branches. Listing, details, and creation use the selected account for that host. Details are capped at 500 files, 500 conversation comments, and 500 review comments; merge and close actions are not currently provided.
 
+After changing the selected account in Settings, refresh Pull Requests. The panel closes previously opened details when the refreshed repository or account changes, the request disappears from the list, or the refresh fails.
+
 ## Generic HTTPS Git and SSH
 
 Choose **Generic HTTPS Git host** for a server that accepts HTTPS Git credentials but is not using Sparrow's GitHub-compatible PR API. Enter the host, username, and secret; Sparrow cannot validate this credential until the host is used by a Git operation. Generic accounts are not used for PR API requests.

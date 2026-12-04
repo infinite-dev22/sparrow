@@ -175,10 +175,21 @@ struct CreatedPullRequest {
 struct Pulls {
     host: String,
     repository: String,
+    username: Option<String>,
     rows: Vec<Pull>,
     error: String,
     auth_required: bool,
     truncated: bool,
+}
+
+impl Pulls {
+    fn retains_selection_from(&self, previous: &Self, number: u64) -> bool {
+        self.error.is_empty()
+            && self.host == previous.host
+            && self.repository == previous.repository
+            && self.username == previous.username
+            && self.rows.iter().any(|pull| pull.number == number)
+    }
 }
 
 fn fetch_pull_pages(
@@ -478,6 +489,7 @@ fn load_pulls(root: &Path, state: &str) -> Pulls {
         Ok((rows, truncated)) => Pulls {
             host,
             repository,
+            username: credential.as_ref().map(|(account, _)| account.username.clone()),
             rows,
             error: String::new(),
             truncated,
@@ -552,6 +564,16 @@ pub fn pull_requests(window: Rc<WindowTabData>) -> impl View {
                     loading.set(false);
                     if !result.error.is_empty() {
                         record(notices, "Pull Requests", &result.error);
+                    }
+                    if let Some(selected) = selected_pull.get_untracked()
+                        && !data.with_untracked(|previous| {
+                            result.retains_selection_from(previous, selected.number)
+                        })
+                    {
+                        detail_generation.update(|generation| *generation += 1);
+                        selected_pull.set(None);
+                        pull_details.set(PullDetails::default());
+                        detail_loading.set(false);
                     }
                     data.set(result);
                 }
@@ -699,7 +721,12 @@ pub fn pull_requests(window: Rc<WindowTabData>) -> impl View {
                 .kind(ButtonKind::Outlined)
                 .colors(move || crate::widgets::m3_from_config(config))
                 .into_view()
-                .on_click_stop(move |_| selected_pull.set(None)),
+                .on_click_stop(move |_| {
+                    detail_generation.update(|generation| *generation += 1);
+                    selected_pull.set(None);
+                    pull_details.set(PullDetails::default());
+                    detail_loading.set(false);
+                }),
             label(move || {
                 selected_pull.with(|pull| {
                     pull.as_ref()
@@ -913,7 +940,14 @@ pub fn pull_requests(window: Rc<WindowTabData>) -> impl View {
         sparrow_scroll(
             dyn_stack(
                 move || filtered.get(),
-                |p| p.number,
+                move |p| data.with_untracked(|pulls| {
+                    (
+                        pulls.host.clone(),
+                        pulls.repository.clone(),
+                        pulls.username.clone(),
+                        p.number,
+                    )
+                }),
                 move |p| {
                     let url = p.html_url.clone();
                     let allowed_host = data.with(|pulls| pulls.host.clone());
@@ -1025,6 +1059,36 @@ pub fn pull_requests(window: Rc<WindowTabData>) -> impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refresh_clears_details_when_the_repository_or_credentials_change() {
+        let pull = Pull {
+            number: 7,
+            title: "Review".into(),
+            html_url: "https://github.com/example/project/pull/7".into(),
+            user: User { login: "author".into() },
+            labels: Vec::new(),
+            state: "open".into(),
+        };
+        let previous = Pulls {
+            host: "github.com".into(),
+            repository: "example/project".into(),
+            username: Some("first-account".into()),
+            rows: vec![pull],
+            ..Default::default()
+        };
+        assert!(previous.retains_selection_from(&previous, 7));
+
+        for updated in [
+            Pulls { repository: "example/other".into(), ..previous.clone() },
+            Pulls { host: "enterprise.example".into(), ..previous.clone() },
+            Pulls { username: Some("second-account".into()), ..previous.clone() },
+            Pulls { error: "Credentials rejected".into(), ..previous.clone() },
+            Pulls { rows: Vec::new(), ..previous.clone() },
+        ] {
+            assert!(!updated.retains_selection_from(&previous, 7));
+        }
+    }
     #[test]
     #[ignore = "requires a real GitHub workspace and network access"]
     fn reads_installed_flutter_repository_pull_requests() {
