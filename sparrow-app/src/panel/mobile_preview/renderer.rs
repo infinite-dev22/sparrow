@@ -10,6 +10,8 @@ use crossbeam_channel::{Receiver, Sender};
 use serde_json::{Value, json};
 use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
 
+use super::frame::Frame;
+
 pub(super) type Viewport = (u32, u32);
 
 pub(super) enum Input {
@@ -22,7 +24,7 @@ pub(super) enum Input {
 
 #[derive(Clone)]
 pub(super) enum Update {
-    Frame(floem::peniko::Image),
+    Frame(Arc<Frame>),
     Failed(String),
 }
 
@@ -199,13 +201,7 @@ fn render(
                 )
                 .map_err(|error| format!("Could not decode preview frame: {error}"))?
                 .into_rgba8();
-                let (width, height) = pixels.dimensions();
-                let frame = floem::peniko::Image::new(
-                    floem::peniko::Blob::new(Arc::new(pixels.into_raw())),
-                    floem::peniko::ImageFormat::Rgba8,
-                    width,
-                    height,
-                );
+                let frame = Arc::new(Frame::new(pixels));
                 match updates.try_send(Update::Frame(frame)) {
                     Ok(()) => previous = bytes,
                     Err(std::sync::mpsc::TrySendError::Full(_)) => {}

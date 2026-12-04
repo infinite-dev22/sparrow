@@ -7,8 +7,8 @@ use floem::{
     event::{Event, EventListener, EventPropagation},
     keyboard::{Key, Modifiers, NamedKey},
     peniko::kurbo::Point,
-    reactive::{SignalGet, SignalWith, create_effect},
-    views::{Decorators, img},
+    reactive::{SignalGet, SignalWith},
+    views::{Decorators, canvas},
 };
 
 use super::{renderer::Input, session::Session};
@@ -30,15 +30,16 @@ fn position(
 }
 
 pub(super) fn surface(session: Session) -> impl View {
-    let image = img(Vec::new);
-    let id = image.id();
     let frame = session.frame;
-    let pressed = std::rc::Rc::new(Cell::new(false));
-    create_effect(move |_| {
-        if let Some(image) = frame.get() {
-            id.update_state(image);
-        }
+    let image = canvas(move |cx, size| {
+        frame.with(|frame| {
+            if let Some(frame) = frame {
+                frame.paint(cx, size);
+            }
+        });
     });
+    let id = image.id();
+    let pressed = std::rc::Rc::new(Cell::new(false));
     let pointer = {
         let session = session.clone();
         move |kind, point, held| {
@@ -54,8 +55,8 @@ pub(super) fn surface(session: Session) -> impl View {
     let wheel = session.clone();
     image
         .style(move |s| {
-            s.absolute()
-                .size_full()
+            s.size_full()
+                .min_size(0.0, 0.0)
                 .apply_if(frame.with(Option::is_none), |s| s.hide())
         })
         .keyboard_navigable()

@@ -126,7 +126,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                     });
                     let frame = frame.clone();
                     std::thread::spawn(move || {
-                        ready(save_screenshot(&frame, &path))
+                        ready(save_screenshot(&frame.image, &path))
                     });
                 },
             );

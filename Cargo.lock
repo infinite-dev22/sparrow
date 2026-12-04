@@ -4992,6 +4992,7 @@ dependencies = [
  "dmg",
  "flate2",
  "floem",
+ "floem_renderer",
  "fs_extra",
  "futures-lite",
  "futures-util",
