@@ -25,7 +25,7 @@ use floem::{
     style::{CustomStylable, CustomStyle, Style, StyleClass, StyleClassRef, Width},
     style_class,
     unit::PxPctAuto,
-    views::{Decorators, empty, stack, svg, text},
+    views::{Decorators, container, empty, stack, svg, text},
 };
 
 use floem::views::{list, scroll::ScrollClass};
@@ -45,7 +45,7 @@ fn overlay_frame_size(window: Size) -> Size {
 
 type ChildFn<T> = dyn Fn(T) -> (AnyView, Scope);
 type PopupSelectionFn = Rc<dyn Fn() -> Option<usize>>;
-type ListViewFn<T> = Rc<dyn Fn(&dyn Fn(T) -> AnyView, PopupSelectionFn) -> AnyView>;
+type ListViewFn<T> = Rc<dyn Fn(&dyn Fn(T) -> AnyView, PopupSelectionFn) -> (AnyView, ViewId)>;
 type SelectedIndexFn<T> = Rc<dyn Fn(&T, &[T]) -> Option<usize>>;
 
 fn selected_option_index<T>(
@@ -478,7 +478,7 @@ impl<T: Clone> Dropdown<T> {
                     })
                 }));
                 let selection = inner_list.selection();
-                track_popup_selection(selection, selected_index.clone());
+                track_popup_selection(selection, selected_index);
                 let inner_list_id = inner_list.id();
                 let inner_list = inner_list
                 .on_accept(move |opt_idx| {
@@ -506,14 +506,10 @@ impl<T: Clone> Dropdown<T> {
                     dropdown_id.update_state(Message::ListFocusLost);
                 })
                 .on_event_stop(EventListener::PointerMove, |_| {});
-                sparrow_scroll(inner_list)
-                    .scroll_to_view(move || {
-                        selected_index().and_then(|index| rows.get(index).copied())
-                    })
-                    .on_event_stop(EventListener::FocusGained, move |_| {
-                        inner_list_id.request_focus();
-                    })
-                    .into_any()
+                let scroll = sparrow_scroll(inner_list).scroll_to_view(move || {
+                    selection.get().and_then(|index| rows.get(index).copied())
+                });
+                (scroll.into_any(), inner_list_id)
             },
         );
 
@@ -776,7 +772,8 @@ impl<T: Clone> Dropdown<T> {
         let size = root.get_size().unwrap_or_default();
         let frame_size = overlay_frame_size(size);
         self.overlay_id = Some(add_overlay(Point::ZERO, move |_| {
-            let menu = list(&*list_item_fn.clone(), active_index.clone())
+            let (menu, list_id) = list(&*list_item_fn.clone(), active_index.clone());
+            let menu = menu
                 .style(move |s| {
                     s.apply(list_style.clone())
                         .absolute()
@@ -785,7 +782,6 @@ impl<T: Clone> Dropdown<T> {
                         .z_index(401)
                 })
                 .on_event_stop(EventListener::PointerDown, |_| {});
-            let list_id = menu.id();
             list_id.request_focus();
             stack((
                 empty()
@@ -903,9 +899,10 @@ where
     let items: Vec<T> = items.into_iter().collect();
     let list_height = (items.len() as f64 * 28.0 + 2.0).clamp(2.0, 240.0);
     let main_display = display.clone();
-    let list_display = display;
+    let active_item = Rc::new(active_item);
+    let trigger_item = active_item.clone();
     Dropdown::custom(
-        active_item,
+        move || trigger_item(),
         move |item| {
             Dropdown::<String>::main_display(main_display(&item), move || {
                 config.get().ui_svg(SparrowIcons::PALETTE_MENU)
@@ -913,9 +910,31 @@ where
         },
         items,
         move |item| {
-            text(list_display(&item))
-                .style(|s| s.height(28.0).padding_horiz(6.0).items_center())
-                .into_any()
+            let label = display(&item);
+            let active_item = active_item.clone();
+            stack((
+                container(
+                    svg(move || config.get().ui_svg(SparrowIcons::CHECK))
+                        .style(move |s| {
+                            s.size(14.0, 14.0)
+                                .color(config.get().color(SparrowColor::SPARROW_ICON_ACTIVE))
+                                .apply_if(active_item() != item, |s| s.hide())
+                        }),
+                )
+                .style(|s| s.width(14.0).flex_shrink(0.0_f32)),
+                text(label).style(|s| s.min_width(0.0).flex_grow(1.0_f32).text_ellipsis()),
+            ))
+            .style(move |s| {
+                let config = config.get();
+                s.height(28.0)
+                    .width_full()
+                    .padding_horiz(6.0)
+                    .gap(6.0)
+                    .items_center()
+                    .hover(|s| s.background(config.color(SparrowColor::PANEL_HOVERED_BACKGROUND)))
+                    .selected(|s| s.background(config.color(SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND)))
+            })
+            .into_any()
         },
     )
     .selection_by(|option, active| option == active)

@@ -290,9 +290,10 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                     }
                 }).kind(ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view(),
             move || {
-                let mut choices = vec![ModalChoice::new("Root module", move || {
-                    module.set(PathBuf::new())
-                })];
+                let mut choices = vec![
+                    ModalChoice::new("Root module", move || module.set(PathBuf::new()))
+                        .selected(module.with_untracked(|path| path.as_os_str().is_empty())),
+                ];
                 if let Some(root) = &root {
                     for path in modules(root) {
                         let name = path.display().to_string();
