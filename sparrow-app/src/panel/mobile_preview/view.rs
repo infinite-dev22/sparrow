@@ -110,7 +110,10 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     let hot_restart = session.clone();
     let cleanup = session.clone();
     let details = session.clone();
-    let can_reload = session.can_reload;
+    let can_reload = {
+        let session = session.clone();
+        floem::reactive::create_memo(move |_| session.can_reload())
+    };
     let mut device_choices = Vec::new();
     for category in [
         DeviceCategory::Phone,

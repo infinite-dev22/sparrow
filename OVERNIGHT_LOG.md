@@ -713,3 +713,8 @@
 | Mobile Preview locale | `sparrow-app/src/panel/mobile_preview/view.rs` | `session.locale` | Shared dropdown keyed by the locale value | Shared widget coverage. Native scenario unverified. |
 | Asset image operation | `sparrow-app/src/panel/resource_manager/view/image_edit_form.rs` | Operation draft signal | Shared dropdown keyed by the edit variant | Shared widget coverage. Native scenario unverified. |
 | Run configuration launch options and add-template menu | `sparrow-app/src/dart/run_config_view.rs`, `sparrow-app/src/dart/run_config_view/sidebar.rs` | No persistent selected value | `ModalFocus` action menu with enabled choices | Retained as an action menu. Native scenario unverified. |
+
+### Flutter Preview lifecycle follow-up
+
+- Returned to Workstream B after reviewing the full master prompt. App reload readiness is now independent of Widget Previewer events. The controls and command dispatch use the active preview URL and device screen. Stop retains its user-facing status.
+- Added a channel-driven routing regression and extended the panel-dismissal fixture. The machine-protocol fixtures exercise the fake Flutter process. The installed SDK could not write its cache during CLI startup, and the private Wayland run stopped at the D-Bus socket bind. See the Flutter testing guide for the native scenario.

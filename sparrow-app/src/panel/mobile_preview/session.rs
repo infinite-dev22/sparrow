@@ -46,7 +46,7 @@ pub(super) struct Session {
     pub recents: RwSignal<Vec<App>>,
     pub frame: RwSignal<Option<Image>>,
     pub status: RwSignal<String>,
-    pub can_reload: RwSignal<bool>,
+    app_reload_ready: RwSignal<bool>,
     pub auto_reload_on_save: RwSignal<bool>,
     pub flutter_runtime_version: RwSignal<String>,
     pub logs: RwSignal<Vec<String>>,
@@ -81,7 +81,7 @@ impl Session {
             recents: create_rw_signal(Vec::new()),
             frame: create_rw_signal(None),
             status: create_rw_signal(String::new()),
-            can_reload: create_rw_signal(false),
+            app_reload_ready: create_rw_signal(false),
             auto_reload_on_save: create_rw_signal(auto_reload_on_save),
             flutter_runtime_version: create_rw_signal(
                 "Flutter version unavailable".into(),
@@ -300,8 +300,10 @@ impl Session {
         if let Some(previous) = server.borrow_mut().take() {
             let _ = previous.send(server::ServerCommand::Stop);
         }
-        self.can_reload.set(false);
-        self.auto_reload_on_save.set(auto_reload_on_save);
+        if mode == Mode::App {
+            self.app_reload_ready.set(false);
+            self.auto_reload_on_save.set(auto_reload_on_save);
+        }
         self.record_log(match mode {
             Mode::App => "Starting Flutter web server.",
             Mode::Widgets => "Starting Flutter Widget Previewer.",
@@ -331,9 +333,9 @@ impl Session {
             }
             match updates.get() {
                 Some(server::Event::Ready { url, app_id }) => {
-                    session
-                        .can_reload
-                        .set(mode == Mode::App && app_id.is_some());
+                    if mode == Mode::App {
+                        session.app_reload_ready.set(app_id.is_some());
+                    }
                     server_url.set(Some(url.clone()));
                     session.record_log(match mode {
                         Mode::App => "Flutter app preview is ready.",
@@ -352,14 +354,18 @@ impl Session {
                     });
                 }
                 Some(server::Event::AppStarted) => {
-                    session.can_reload.set(mode == Mode::App);
+                    if mode == Mode::App {
+                        session.app_reload_ready.set(true);
+                    }
                 }
                 Some(server::Event::Building) => {
                     session.status.set("Building Flutter preview…".into());
                 }
                 Some(server::Event::Failed(error)) => {
                     server.borrow_mut().take();
-                    session.can_reload.set(false);
+                    if mode == Mode::App {
+                        session.app_reload_ready.set(false);
+                    }
                     session.record_log(
                         "Flutter preview process failed; status has details.",
                     );
@@ -435,7 +441,21 @@ impl Session {
         });
     }
 
+    pub fn can_reload(&self) -> bool {
+        self.app_reload_ready.get()
+            && self.screen.get() == Screen::App
+            && self.active.get().is_some_and(|app| {
+                !app.widgets
+                    && self.server_urls[0].get().as_deref() == Some(app.url.as_str())
+            })
+    }
+
     fn send_server_command(&self, command: server::ServerCommand, status: &str) {
+        if !self.can_reload() {
+            self.status
+                .set("Open a running Flutter app preview to reload or restart it.".into());
+            return;
+        }
         let result = self.servers[0]
             .borrow()
             .as_ref()
@@ -513,7 +533,7 @@ impl Session {
 
     pub fn stop(&self) {
         self.close_app();
-        self.can_reload.set(false);
+        self.app_reload_ready.set(false);
         self.status.set("Preview stopped.".into());
         self.record_log("Preview stopped.");
         for (server, generation) in self.servers.iter().zip(self.server_generations)
@@ -531,7 +551,6 @@ impl Session {
             }
         }
         self.screen.set(Screen::Home);
-        self.status.set(String::new());
     }
 }
 
@@ -596,10 +615,48 @@ mod tests {
     }
 
     #[test]
+    fn reload_commands_target_only_the_displayed_flutter_app_server() {
+        let session = Session::new(true);
+        let (sender, commands) = crossbeam_channel::unbounded();
+        session.servers[0].replace(Some(sender));
+        let url = "http://127.0.0.1:4321";
+        session.server_urls[0].set(Some(url.into()));
+        session.screen.set(Screen::App);
+        session.active.set(Some(App { url: url.into(), widgets: false }));
+
+        assert!(!session.can_reload());
+        session.hot_reload();
+        assert!(commands.try_recv().is_err());
+
+        session.app_reload_ready.set(true);
+        assert!(session.can_reload());
+        session.hot_reload();
+        assert_eq!(commands.try_recv().unwrap(), server::ServerCommand::Reload);
+
+        for app in [
+            App { url: "http://127.0.0.1:4322".into(), widgets: true },
+            App { url: "https://example.test".into(), widgets: false },
+        ] {
+            session.active.set(Some(app));
+            assert!(!session.can_reload());
+            session.hot_restart();
+            assert!(commands.try_recv().is_err());
+        }
+
+        session.active.set(Some(App { url: url.into(), widgets: false }));
+        session.screen.set(Screen::Home);
+        assert!(!session.can_reload());
+        session.screen.set(Screen::App);
+        assert!(session.can_reload());
+        session.hot_restart();
+        assert_eq!(commands.try_recv().unwrap(), server::ServerCommand::Restart);
+    }
+
+    #[test]
     fn shutdown_does_not_update_reactive_view_state() {
         let session = Session::new(true);
-        session.can_reload.set(true);
-        let can_reload = session.can_reload;
+        session.app_reload_ready.set(true);
+        let can_reload = session.app_reload_ready;
         let updates = create_rw_signal(0);
         let observed_updates = updates;
         create_effect(move |_| {
@@ -627,7 +684,7 @@ mod tests {
             url: "http://localhost".into(),
             widgets: false,
         }));
-        session.can_reload.set(true);
+        session.app_reload_ready.set(true);
         session.panel_visible.set(false);
 
         for server in servers {
@@ -640,8 +697,9 @@ mod tests {
             Err(crossbeam_channel::TryRecvError::Disconnected)
         ));
         assert!(session.active.get_untracked().is_none());
-        assert!(!session.can_reload.get_untracked());
+        assert!(!session.app_reload_ready.get_untracked());
         assert_eq!(session.screen.get_untracked(), Screen::Home);
+        assert_eq!(session.status.get_untracked(), "Preview stopped.");
         assert_eq!(
             session
                 .server_generations

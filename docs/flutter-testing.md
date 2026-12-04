@@ -48,3 +48,9 @@ The regression fixture at `sparrow-app/src/dart/fixtures/flutter_test_events.jso
 ### Disposable machine-protocol fixture
 
 Run `cargo test -p sparrow-app --locked --offline --lib fake_flutter_preview` on Unix. The fixture uses a temporary project and an executable script. It checks build progress, launch URL before app ID, save-triggered reload, response ID matching, restart failure, and shutdown of the preview process. A separate case covers a startup compilation error. No browser or socket is used by these fixtures.
+
+### Check reload controls across preview modes
+
+1. In a disposable Flutter project with Web support and an `@Preview` widget, open Flutter Preview and select **Run app**. Once the preview is ready, **Hot reload** and **Hot restart** should be available.
+2. Open **Widget Previewer**. The app reload controls should disappear when the widget surface takes over. Return to the running app through the simulated device’s recent apps. The controls should return and send commands to that app.
+3. Click **Stop**. The preview should return home and display **Preview stopped**. Start the app again to confirm the controls return after the new server becomes ready.
