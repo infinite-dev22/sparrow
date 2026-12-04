@@ -217,7 +217,7 @@ pub(super) fn view(
 
     let account_list = dyn_stack(
         move || accounts.get(),
-        |account| (account.host.clone(), account.username.clone()),
+        |account| account.clone(),
         move |account| {
             let select_host = account.host.clone();
             let select_user = account.username.clone();

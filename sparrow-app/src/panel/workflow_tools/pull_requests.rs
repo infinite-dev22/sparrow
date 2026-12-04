@@ -57,7 +57,7 @@ fn safe_pull_url(value: &str, host: &str) -> bool {
         return false;
     };
     url.scheme() == "https"
-        && url.host_str() == Some(host)
+        && url.authority() == host
         && url.username().is_empty()
         && url.password().is_none()
         && url.fragment().is_none()
@@ -1174,6 +1174,14 @@ mod tests {
         assert!(safe_pull_url(
             "https://github.com/owner/repo/pull/12",
             "github.com"
+        ));
+        assert!(safe_pull_url(
+            "https://git.example.com:8443/owner/repo/pull/12",
+            "git.example.com:8443"
+        ));
+        assert!(!safe_pull_url(
+            "https://git.example.com:9443/owner/repo/pull/12",
+            "git.example.com:8443"
         ));
         assert!(!safe_pull_url(
             "https://github.com.evil.test/owner/repo/pull/12",

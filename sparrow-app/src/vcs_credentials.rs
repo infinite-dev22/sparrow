@@ -20,7 +20,7 @@ static SESSION_TOKENS: LazyLock<
     Mutex<HashMap<(String, String), Zeroizing<String>>>,
 > = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AccountStatus {
     Unknown,
@@ -34,7 +34,7 @@ impl Default for AccountStatus {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StorageKind {
     Keyring,
@@ -47,7 +47,7 @@ impl Default for StorageKind {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AccountProvider {
     GitHub,
@@ -60,7 +60,7 @@ impl Default for AccountProvider {
     }
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub struct Account {
     pub host: String,
     pub username: String,
@@ -238,9 +238,7 @@ pub fn remote_host(remote: &str) -> Result<RemoteHost, String> {
         );
     }
     match parsed.scheme() {
-        "https" => Ok(RemoteHost::Https(normalize_host(
-            parsed.host_str().unwrap_or_default(),
-        )?)),
+        "https" => Ok(RemoteHost::Https(normalize_host(parsed.authority())?)),
         "ssh" => Ok(RemoteHost::Ssh(normalize_host(
             parsed.host_str().unwrap_or_default(),
         )?)),
@@ -1010,6 +1008,10 @@ mod tests {
         assert_eq!(
             remote_host("git@github.com:owner/repo.git").unwrap(),
             RemoteHost::Ssh("github.com".into())
+        );
+        assert_eq!(
+            remote_host("https://git.example.com:8443/owner/repo.git").unwrap(),
+            RemoteHost::Https("git.example.com:8443".into())
         );
         assert!(
             remote_host("https://user:token@github.com/owner/repo.git").is_err()
