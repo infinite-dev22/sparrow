@@ -1,6 +1,5 @@
 //! Redacted context building and commit-message generation.
 
-pub(crate) mod openrouter;
 pub(crate) mod providers;
 
 use providers::{ChatProvider, CloudEndpoint, LocalChat};
@@ -848,7 +847,7 @@ mod tests {
     fn cloud_consent_is_bound_to_the_reviewed_endpoint() {
         use crate::config::ai_commit::AiCommitConfig;
         let mut config = AiCommitConfig::default();
-        config.provider = "openrouter".into();
+        config.provider = "gemini".into();
         let approved = providers::Provider::configured(&config)
             .unwrap()
             .cloud_endpoint()

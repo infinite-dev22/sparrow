@@ -14,7 +14,7 @@ pub struct AiCommitConfig {
     pub provider_chosen: bool,
     #[field_names(desc = "HTTPS API base URL for a custom OpenAI-compatible service, including any version path.")]
     pub cloud_base_url: String,
-    #[field_names(desc = "Model ID for OpenRouter or a custom OpenAI-compatible service.")]
+    #[field_names(desc = "Model ID for Gemini or a custom OpenAI-compatible service.")]
     pub cloud_model: String,
     #[field_names(
         desc = "Local Ollama server URL. Sparrow only accepts loopback HTTP endpoints."
@@ -55,37 +55,24 @@ impl Default for AiCommitConfig {
 }
 
 impl AiCommitConfig {
-    // Stored provider ID, display name, and optional OpenRouter model ID prefix.
-    pub(crate) const PROVIDERS: [(&str, &str, Option<&str>); 8] = [
-        ("ollama", "Local Ollama", None),
-        ("openrouter", "OpenRouter", None),
-        ("gemini", "Gemini via OpenRouter", Some("google/gemini-")),
-        ("claude", "Claude via OpenRouter", Some("anthropic/")),
-        ("chatgpt", "ChatGPT models via OpenRouter", Some("openai/")),
-        ("qwen", "Qwen via OpenRouter", Some("qwen/")),
-        ("deepseek", "DeepSeek via OpenRouter", Some("deepseek/")),
-        ("compatible", "Custom HTTPS provider", None),
+    pub(crate) const PROVIDERS: [(&str, &str); 3] = [
+        ("ollama", "Local Ollama"),
+        ("gemini", "Google Gemini"),
+        ("compatible", "Custom HTTPS provider"),
     ];
 
     pub(crate) fn provider_label(id: &str) -> String {
         Self::PROVIDERS
             .iter()
-            .find(|(provider, _, _)| *provider == id)
-            .map_or(id, |(_, label, _)| *label)
+            .find(|(provider, _)| *provider == id)
+            .map_or(id, |(_, label)| *label)
             .to_owned()
-    }
-
-    pub(crate) fn openrouter_model_prefix(id: &str) -> Option<&'static str> {
-        Self::PROVIDERS
-            .iter()
-            .find(|(provider, _, _)| *provider == id)
-            .and_then(|(_, _, namespace)| *namespace)
     }
 
     pub(crate) fn needs_provider_choice(&self) -> bool {
         match self.provider.as_str() {
             "ollama" => !self.provider_chosen && self.model.trim().is_empty(),
-            id => !Self::PROVIDERS.iter().any(|(provider, _, _)| *provider == id),
+            id => !Self::PROVIDERS.iter().any(|(provider, _)| *provider == id),
         }
     }
 }
@@ -103,7 +90,7 @@ mod tests {
         config.model.clear();
         config.provider_chosen = true;
         assert!(!config.needs_provider_choice());
-        for (provider, _, _) in &AiCommitConfig::PROVIDERS[1..] {
+        for (provider, _) in &AiCommitConfig::PROVIDERS[1..] {
             config.provider_chosen = false;
             config.provider = (*provider).into();
             assert!(!config.needs_provider_choice());

@@ -105,8 +105,10 @@ pub fn source_control_panel(
     let ai_reviewed_files = create_rw_signal(Vec::<sparrow_rpc::source_control::FileDiff>::new());
     let ai_files = source.file_diffs;
     let use_cloud = move || config.get().ai_commit.provider != "ollama";
+    let cloud_model = create_memo(move |_| config.get().ai_commit.cloud_model.clone());
     create_effect(move |_| {
         let _ = config.get();
+        let _ = cloud_model.get();
         ai_context.with(|_| ());
         ai_files.with(|_| ());
         cloud_consent.set(false);
@@ -129,9 +131,9 @@ pub fn source_control_panel(
                 label(move || {
                     let settings = config.get();
                     let model = if use_cloud() {
-                        &settings.ai_commit.cloud_model
+                        cloud_model.get()
                     } else {
-                        &settings.ai_commit.model
+                        settings.ai_commit.model.clone()
                     };
                     if model.trim().is_empty() {
                         "No model selected".into()
@@ -152,7 +154,7 @@ pub fn source_control_panel(
                 crate::widgets::dropdown::controlled_dropdown_with_label(
                     move || {
                         if use_cloud() {
-                            config.get().ai_commit.cloud_model.clone()
+                            cloud_model.get()
                         } else {
                             selected_model.get()
                         }
@@ -232,11 +234,7 @@ pub fn source_control_panel(
         .style(compact_action);
     let open_ai_settings_window = ai_window.clone();
     let open_ai_settings = crate::widgets::M3Button::new(move || {
-        if Provider::configured(&config.get().ai_commit).is_ok_and(|p| p.uses_openrouter()) {
-            "OpenRouter setup"
-        } else {
-            "Settings"
-        }
+        if use_cloud() { "Connection settings" } else { "AI settings" }
     })
         .kind(crate::widgets::ButtonKind::Plain)
         .colors(move || crate::widgets::m3_from_config(config))
@@ -406,7 +404,7 @@ pub fn source_control_panel(
         .style(compact_action);
 
     let provider_buttons = crate::config::ai_commit::AiCommitConfig::PROVIDERS.map(
-        |(id, name, _)| {
+        |(id, name)| {
             let window = ai_window.clone();
             let start_preview = start_preview.clone();
             crate::widgets::M3Button::new(move || name)
@@ -476,10 +474,11 @@ pub fn source_control_panel(
         let config = config.get();
         match Provider::configured(&config.ai_commit) {
             Ok(provider) => provider.cloud_endpoint().map_or_else(String::new, |endpoint| {
-                if !provider.accepts_model(&config.ai_commit.cloud_model) {
-                    return "Choose a model for this family using Refresh models.".into();
+                let model = cloud_model.get();
+                if model.trim().is_empty() || !provider.accepts_model(&model) {
+                    return "Choose a model using Refresh models.".into();
                 }
-                format!("Destination {} · Model {}", endpoint.label(), config.ai_commit.cloud_model)
+                format!("Destination {} · Model {model}", endpoint.label())
             }),
             Err(error) => error,
         }
@@ -493,10 +492,11 @@ pub fn source_control_panel(
             || !config.get().ai_commit.enabled
             || if use_cloud() {
                 let settings = config.get();
+                let model = cloud_model.get();
                 !cloud_consent.get()
-                    || settings.ai_commit.cloud_model.trim().is_empty()
+                    || model.trim().is_empty()
                     || Provider::configured(&settings.ai_commit)
-                        .is_ok_and(|provider| !provider.accepts_model(&settings.ai_commit.cloud_model))
+                        .is_ok_and(|provider| !provider.accepts_model(&model))
             } else {
                 ai_model.get().trim().is_empty()
             }
@@ -546,17 +546,17 @@ pub fn source_control_panel(
             }
         };
         let endpoint = provider.cloud_endpoint();
-        let approval = if cloud_consent.get_untracked() {
-            approved_cloud.get_untracked()
-                .filter(|(target, model)| Some(target) == endpoint.as_ref() && model == &ai_config.cloud_model)
-                .map(|(target, _)| target)
-        } else {
-            None
-        };
         let model = if endpoint.is_some() {
             ai_config.cloud_model.clone()
         } else {
             ai_model.get_untracked()
+        };
+        let approval = if cloud_consent.get_untracked() {
+            approved_cloud.get_untracked()
+                .filter(|(target, approved_model)| Some(target) == endpoint.as_ref() && approved_model == &model)
+                .map(|(target, _)| target)
+        } else {
+            None
         };
         if model.trim().is_empty() {
             ai_status.set("Choose a model in Settings before generating.".into());
@@ -768,9 +768,24 @@ pub fn source_control_panel(
         .style(|s| s.width_full().min_width(0.0).items_center().gap(6.0)),
         sparrow_scroll(
             stack((
-                stack((refresh_models, open_ai_settings))
-                    .style(action_row),
-                model_picker,
+                stack((
+                    label(move || {
+                        let settings = config.get();
+                        let provider = crate::config::ai_commit::AiCommitConfig::provider_label(&settings.ai_commit.provider);
+                        match Provider::configured(&settings.ai_commit) {
+                            Ok(Provider::Ollama) => provider,
+                            _ => format!("{provider} · API key"),
+                        }
+                    })
+                    .style(move |s| s.font_bold().width_full().min_width(0.0).text_overflow(TextOverflow::Wrap)
+                        .color(config.get().color(SparrowColor::PANEL_FOREGROUND))),
+                    stack((open_ai_settings, refresh_models)).style(action_row),
+                    model_picker,
+                ))
+                .style(move |s| s.flex_col().width_full().min_width(0.0).gap(5.0)
+                    .padding_bottom(7.0).border_bottom(1.0)
+                    .border_color(config.get().color(SparrowColor::SPARROW_BORDER))),
+                label(|| "Prompt preview").style(|s| s.font_bold().font_size(11.0)),
                 ai_preview,
                 stack((
                     label(cloud_destination_label)
@@ -788,7 +803,7 @@ pub fn source_control_panel(
                     let target = if approved {
                         Provider::configured(&settings.ai_commit).ok()
                             .and_then(|provider| provider.cloud_endpoint())
-                            .map(|target| (target, settings.ai_commit.cloud_model.clone()))
+                            .map(|target| (target, cloud_model.get_untracked()))
                     } else {
                         None
                     };
