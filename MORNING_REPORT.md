@@ -2,13 +2,13 @@
 
 **Branch `overnight/2026-12-01`.** Final workspace check, Clippy with existing warnings, the dev build, and the CLI version check passed. All 28 focused Settings and dropdown tests passed. The earlier Settings checkpoint had 678 passing app tests, 18 ignored, and eight excluded under `QA-ENV-001`. Git metadata in the coding sandbox is read-only.
 
-The dropdown follow-up fixed the saved Settings value for tab-close placement and made the AI model picker commit after a successful save. Shared dropdowns request scroll to the active row on reopening. The master prompt still has unfinished implementation and acceptance work.
+The dropdown follow-up fixed tab-close placement, kept the AI model picker on the saved value after a failed save, and fixed auto-scroll when a dropdown reopens. The master prompt still has unfinished implementation and acceptance work.
 
 ## Workstreams
 
 | Workstream | Status | Implemented and evidence | Remaining implementation or acceptance |
 |---|---|---|---|
-| A · Shared dropdowns | Partial | Settings carries saved values directly and reads scope from its draft transaction. The AI model picker keeps the prior model on save failure. The 28 focused tests passed. Private Wayland confirmed that Right and Off save, the reopened theme popup takes keyboard focus, and Escape preserves the saved choice. | Reopening the long theme popup leaves the selected row offscreen. Settings scope and draft behavior and the remaining screen-level scenarios are unverified. [UAT](docs/user-acceptance-testing.md#2-dropdowns-and-settings) |
+| A · Shared dropdowns | Partial | Settings carries saved values directly and reads scope from its draft transaction. The AI model picker keeps the prior model on save failure. The 28 focused tests passed. Private Wayland confirmed that Right and Off save, the long theme popup reopens with the selected row fully visible, keyboard input works immediately, and Escape preserves the saved choice. | Settings scope and draft behavior and the remaining screen-level scenarios are unverified. [UAT](docs/user-acceptance-testing.md#2-dropdowns-and-settings) |
 | B · Flutter preview | Partial | The live test verified preset selection, rotation and panel dismissal. Added Fit and manual zoom, and stopped the renderer and both Flutter preview servers on panel dismissal. Private Wayland verified horizontal panning at 150% and 200% zoom while the simulated 409 × 919 dp viewport stayed fixed. Fixtures cover aspect ratio, command delivery, renderer disconnection, stale result invalidation, and the fake Flutter lifecycle. Prior PNG export fixture remains. | Verify actual Flutter app and widget rendering, screenshot save and cancel, time-to-preview, and end-to-end child process exit on panel dismissal. Pinch and the missing-Web-platform setup action remain open. [Flutter testing](docs/flutter-testing.md) |
 | C · VCS credentials and PRs | Partial | The formerly blocked authenticated GET and POST fixtures passed against in-process servers in a loopback-only network namespace. Prior disposable Git fixtures cover push URL selection and askpass host scoping. | Validate OS secure stores, real private GitHub/GHES operations, and multi-account UX. GitLab and Bitbucket PR APIs remain open. [VCS accounts](docs/version-control-accounts.md) |
 | D · Resource Manager | Partial | Native private Wayland verified that a selected PNG updated from 115 to 2,433 bytes, a new 2× variant appeared, the last visible variant opened in Image Viewer with the expected green pixels, and removing the file removed its row. The same asset stayed selected throughout. A ten-version fixture also verified scrolling to the 9.5× row and opening the distinct cyan image. Existing fixtures cover grouped actions and Undo. | Verify picker/drop, font preview, and native packaging. Structured manifest declarations still require manual review. [Assets guide](docs/flutter-projects-and-assets.md) |
@@ -51,11 +51,11 @@ Private Mutter ran Sparrow in Islands Dark on a 1280 × 800 virtual monitor at 1
 | Scenario | Result | Evidence |
 |---|---|---|
 | Save Right and Off | Passed | Selected each with keyboard input and clicked Apply. The disposable `settings.toml` contained `Right` and then `Off`. Closing and reopening Settings still displayed `Off`. |
-| Reopen and take keyboard focus | Passed | With 30 additional theme options, End and Enter selected `sparrow Light` at the end. Reopened with one click, then Up and Enter selected the adjacent `sparrow Dark` without another pointer click. |
-| Reopen and show the selected row | Failed | With `sparrow Light` selected, the reopened menu still showed `Islands Dark` and the first fixture themes. The 50,740 pixels in the menu viewport matched the initial top-of-list frame after a four-second capture interval. See `A-007` in [BUGS.md](BUGS.md). |
-| Escape preserves the choice | Passed | Escape preserved each saved tab-close value. In the long menu, Escape closed the popup and preserved the current theme draft while the saved theme remained `Islands Dark`. |
+| Reopen and take keyboard focus | Passed | With 30 additional theme options, reopened the popup on the saved final row. Up and Enter immediately selected the preceding theme as a draft. |
+| Reopen and show the selected row | Passed after fix | Before the fix, reopening the menu with the last theme selected showed the same top rows. After the fix, saved `zz Fixture theme 29` with Apply. On the first reopening, row 29 was fully visible before any keyboard input. [Bug A-007](BUGS.md) |
+| Escape preserves the choice | Passed | The earlier run verified each saved tab-close value. On the fixed build, Home moved within the reopened theme popup and Escape closed it. The existing draft remained visible in Settings, and `settings.toml` still contained `zz Fixture theme 29`. |
 
-Workspace check and all 28 focused dropdown and Settings tests passed again. The retest used the existing dev build and made no application code changes.
+The shared popup list now sizes its height to its rows. Floem uses that height to calculate the scroll range, so the existing scroll-to-row request can move the viewport. The workspace check, dev build, and all 28 focused dropdown and Settings tests passed. Clippy completed with existing warnings.
 
 ## Native and isolated verification
 

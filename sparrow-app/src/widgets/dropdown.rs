@@ -489,7 +489,9 @@ impl<T: Clone> Dropdown<T> {
                         }
                     }
                 })
-                .style(|s| s.size_full())
+                // Let the list grow to fit its rows. Floem clamps scrolling
+                // against this child's layout height, even when rows overflow it.
+                .style(|s| s.width_full())
                 .keyboard_navigable()
                 .on_event(EventListener::KeyDown, move |event| {
                     if matches!(event, Event::KeyDown(key) if key.key.logical_key == Key::Named(NamedKey::Escape)) {

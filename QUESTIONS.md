@@ -1,6 +1,6 @@
 # Questions for human review
 
-- Native checks for Settings tab-close placement, switching Settings scopes with drafts, and reopening a dropdown with its current option far down the list remain open. The unattended Wayland launch stopped at the private D-Bus socket bind. Default verification uses the isolated regression fixtures and retains the existing UI scenario for later native testing.
+- Isolated Wayland verified that Right and Off persist and that the long Color Theme menu reopens at the selected row. Settings scope switching with drafts and the remaining screen-level dropdown scenarios are still open.
 
 - The animated startup handoff passed captured-frame checks on private Mutter in both themes at 100% and 200%. In the separate five-pair 200% dark repeat starting with the baseline, the initial updated launch was 103 ms faster than its paired baseline and the median improved by 53 ms. Both Reduce Motion settings suppressed the intro independently on Wayland. Frame capture with the OS preference enabled, panel-resize p95 frame time, typing, scrolling, and idle CPU remain open.
 
