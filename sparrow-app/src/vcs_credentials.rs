@@ -282,19 +282,29 @@ fn set_keyring_password(
         })
 }
 
+fn find_keyring_password(
+    host: &str,
+    username: &str,
+) -> Result<Option<Zeroizing<String>>, String> {
+    let _guard = KEYRING_LOCK.lock().map_err(|_| {
+        "Operating-system credential storage is unavailable.".to_string()
+    })?;
+    match keyring_entry(host, username)?.get_password() {
+        Ok(token) => Ok(Some(Zeroizing::new(token))),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(_) => Err(
+            "The saved token is unavailable in the operating-system credential store.".into(),
+        ),
+    }
+}
+
 fn get_keyring_password(
     host: &str,
     username: &str,
 ) -> Result<Zeroizing<String>, String> {
-    let _guard = KEYRING_LOCK.lock().map_err(|_| {
-        "Operating-system credential storage is unavailable.".to_string()
-    })?;
-    keyring_entry(host, username)?
-        .get_password()
-        .map(Zeroizing::new)
-        .map_err(|_| {
-            "The saved token is unavailable in the operating-system credential store.".into()
-        })
+    find_keyring_password(host, username)?.ok_or_else(|| {
+        "The saved token is missing from the operating-system credential store. Replace it in Settings.".into()
+    })
 }
 
 fn delete_keyring_password(host: &str, username: &str) -> Result<(), String> {
@@ -402,13 +412,11 @@ fn save_token(
         .iter()
         .find(|account| account.host == host && account.username == username)
         .cloned();
-    let previous_keyring_token = match existing_account
-        .as_ref()
-        .map(|account| &account.storage)
-    {
-        Some(StorageKind::Keyring) => Some(get_keyring_password(&host, &username)?),
-        _ => None,
-    };
+    let previous_keyring_token =
+        match existing_account.as_ref().map(|account| &account.storage) {
+            Some(StorageKind::Keyring) => find_keyring_password(&host, &username)?,
+            _ => None,
+        };
     let previous_session_token = SESSION_TOKENS
         .lock()
         .map_err(|_| "In-memory credential storage is unavailable.".to_string())?
@@ -1036,6 +1044,79 @@ mod tests {
         write_accounts_to(&path, std::slice::from_ref(&account)).unwrap();
         assert_eq!(read_accounts_from(&path).unwrap(), vec![account]);
         assert!(!fs::read_to_string(path).unwrap().contains("token"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "requires a private D-Bus Secret Service and Sparrow profile"]
+    fn private_secret_service_recovers_missing_credentials() {
+        let root = std::env::var_os("SPARROW_TEST_PRIVATE_KEYRING")
+            .map(PathBuf::from)
+            .expect(
+                "Set SPARROW_TEST_PRIVATE_KEYRING to the disposable profile root",
+            );
+        assert!(accounts_path().unwrap().starts_with(root.join("config")));
+        assert!(root.join("private-secret-service-fixture").is_file());
+        assert!(accounts().unwrap().is_empty());
+
+        let host = "sparrow-credentials.invalid";
+        let original = "fixture-credential-one";
+        let second = "fixture-credential-two";
+        let replacement = "fixture-credential-recreated";
+        let first_account = save_validated_token_with_fallback(
+            host,
+            "fixture-one",
+            Zeroizing::new(original.into()),
+            false,
+        )
+        .unwrap();
+        let second_account = save_validated_token_with_fallback(
+            host,
+            "fixture-two",
+            Zeroizing::new(second.into()),
+            false,
+        )
+        .unwrap();
+        assert_eq!(first_account.storage, StorageKind::Keyring);
+        assert_eq!(second_account.storage, StorageKind::Keyring);
+        assert!(active_github_token(host).unwrap().unwrap().1.as_str() == original);
+        set_active(host, &second_account.username).unwrap();
+        assert!(active_github_token(host).unwrap().unwrap().1.as_str() == second);
+
+        delete_keyring_password(host, &second_account.username).unwrap();
+        let error = active_github_token(host).err().unwrap();
+        assert!(error.contains("Replace it in Settings"));
+        let restored = save_validated_token_with_fallback(
+            host,
+            &second_account.username,
+            Zeroizing::new(replacement.into()),
+            false,
+        )
+        .unwrap();
+        assert_eq!(restored.storage, StorageKind::Keyring);
+        assert!(restored.active);
+        assert!(
+            active_github_token(host).unwrap().unwrap().1.as_str() == replacement
+        );
+
+        let metadata = fs::read_to_string(accounts_path().unwrap()).unwrap();
+        for secret in [original, second, replacement] {
+            assert!(!metadata.contains(secret));
+        }
+        remove(host, &second_account.username).unwrap();
+        assert!(
+            find_keyring_password(host, &second_account.username)
+                .unwrap()
+                .is_none()
+        );
+        assert!(active_github_token(host).unwrap().unwrap().1.as_str() == original);
+        remove(host, &first_account.username).unwrap();
+        assert!(
+            find_keyring_password(host, &first_account.username)
+                .unwrap()
+                .is_none()
+        );
+        assert!(accounts().unwrap().is_empty());
     }
 
     #[test]
