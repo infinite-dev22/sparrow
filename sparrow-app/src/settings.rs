@@ -192,11 +192,8 @@ impl SettingsData {
                     let (value, serde_value) = if let Some(dropdown) =
                         config.get_dropdown_info(&kind.to_lowercase(), &field)
                     {
-                        let index = dropdown.active_index;
-                        (
-                            SettingsValue::Dropdown(dropdown),
-                            Value::Number(index.into()),
-                        )
+                        let value = Value::String(dropdown.active_value.clone());
+                        (SettingsValue::Dropdown(dropdown), value)
                     } else {
                         let value = settings_map.remove(&field).unwrap();
                         (SettingsValue::from(value.clone()), value)

@@ -32,11 +32,10 @@
 
 ## 2. Dropdowns and Settings
 
-- In Settings, change a dropdown to a non-first option, close it, and reopen it. Confirm the label and highlighted row still match.
-- Change the value through another control or backing setting, then reopen the dropdown and check that it follows the new value. Exercise keyboard arrows, Enter, Escape, and pointer selection where available.
-- In Settings, edit a value and test Apply, OK, Cancel, and Escape. Confirm Cancel/Escape discard the draft and Apply/OK persist the intended value.
-- If available, repeat the selected-value check in Run/Debug Configurations, Dart web-run Browser, Git History date, Resource Manager module, Mobile Preview device, and Pull Request filters.
-- Expected: no stale highlight, wrong selection, or change lost when a popup closes. Record any screen where a dropdown behaves differently.
+1. In a disposable configuration, open Settings and search for **Tab Close Button**. Set it to **Off** and click **Apply**. Reopen the dropdown and confirm it shows and highlights **Off**. Repeat with **Right** and confirm editor tabs show the close button on the right.
+2. With a disposable project open, make a draft edit in IDE scope. Switch to project scope and make a different draft edit. Switch back and confirm that each scope restores its own draft. Test **Cancel** and **Escape** to discard drafts, and **Apply** and **OK** to persist them.
+3. Open the Mobile Preview device picker and select a preset near the end. Reopen the picker and check that the active row is visible without scrolling. Use an arrow key and **Escape**, then reopen and check that it still shows the committed preset. Repeat with **Enter** to commit a change.
+4. Select a non-first option and reopen the control in Git History’s date filter, the Resource Manager module picker, and a Dart web run configuration’s Browser picker. Confirm the label and highlighted option agree. If the corresponding fixtures are available, repeat with Run/Debug Configurations and Pull Request filters.
 
 ## 3. Autosave
 

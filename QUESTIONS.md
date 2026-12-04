@@ -1,6 +1,8 @@
 # Questions for human review
 
-- The animated startup handoff passed captured-frame checks on private Mutter in both themes at 100% and 200%. Repeat the matched capture-free timing at 200% and the desktop Reduce Motion scenario when private compositor access is available. Panel-resize p95 frame time, typing, scrolling, and idle CPU remain unmeasured.
+- Native checks for Settings tab-close placement, switching Settings scopes with drafts, and reopening a dropdown with its current option far down the list remain open. The unattended Wayland launch stopped at the private D-Bus socket bind. Default verification uses the isolated regression fixtures and retains the existing UI scenario for later native testing.
+
+- The animated startup handoff passed captured-frame checks on private Mutter in both themes at 100% and 200%. In the separate five-pair 200% dark repeat starting with the baseline, the initial updated launch was 103 ms faster than its paired baseline and the median improved by 53 ms. Both Reduce Motion settings suppressed the intro independently on Wayland. Frame capture with the OS preference enabled, panel-resize p95 frame time, typing, scrolling, and idle CPU remain open.
 
 - The scoped Wayland runs were available through the desktop portal and private Mutter. The light/dark scale matrix and Flutter Preview’s log expansion and screenshot save/cancel still need native coverage.
 - Build and cold-start an Android Flutter fixture with a version-qualified `LaunchTheme` containing an existing icon override. The file transaction is verified. OS composition on Android 12+ and earlier devices remains unverified.

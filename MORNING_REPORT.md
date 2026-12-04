@@ -1,20 +1,20 @@
-# Sparrow master prompt progress · 2026-12-03
+# Sparrow master prompt progress · 2026-12-04
 
-**Branch `overnight/2026-12-01`.** Workspace check, Clippy, the dev build, and the CLI version check passed. Clippy reports existing warnings. The previous full app suite passed 683 tests with 18 ignored and zero failures in an isolated loopback-only network namespace. All 12 motion tests passed. The animated-preloader checkpoint passed 13 focused fixtures with one unrelated live Dart test ignored. Earlier work remains in the working tree. Git metadata in the coding sandbox is read-only.
+**Branch `overnight/2026-12-01`.** Final workspace check, Clippy with existing warnings, the dev build, and the CLI version check passed. All 28 focused Settings and dropdown tests passed. The earlier Settings checkpoint had 678 passing app tests, 18 ignored, and eight excluded under `QA-ENV-001`. Git metadata in the coding sandbox is read-only.
 
-The animated preloader now assembles Sparrow’s logo facets, sweeps the finished mark once, and hands off to the fully laid-out workbench. The earlier workstreams remain in the working tree. The master prompt still has unfinished implementation and acceptance work.
+The dropdown follow-up fixed the saved Settings value for tab-close placement and made the AI model picker commit after a successful save. Shared dropdowns request scroll to the active row on reopening. The master prompt still has unfinished implementation and acceptance work.
 
 ## Workstreams
 
 | Workstream | Status | Implemented and evidence | Remaining implementation or acceptance |
 |---|---|---|---|
-| A · Shared dropdowns | Partial | A live GNOME Wayland portal run verified pointer open, Down/Enter selection, and Escape dismissal without changing the committed Flutter device. Prior fixtures cover the controlled label, stable IDs, and popup width after resize. | Complete the per-control audit and remaining keyboard and pointer scenarios, including Settings. [UAT](docs/user-acceptance-testing.md#2-dropdowns-and-settings) |
+| A · Shared dropdowns | Partial | Settings carries saved values directly and reads scope from its draft transaction. The AI model picker keeps the prior model on save failure. The 28 focused tests passed. Private Wayland confirmed that Right and Off save, the reopened theme popup takes keyboard focus, and Escape preserves the saved choice. | Reopening the long theme popup leaves the selected row offscreen. Settings scope and draft behavior and the remaining screen-level scenarios are unverified. [UAT](docs/user-acceptance-testing.md#2-dropdowns-and-settings) |
 | B · Flutter preview | Partial | The live test verified preset selection, rotation and panel dismissal. Added Fit and manual zoom, and stopped the renderer and both Flutter preview servers on panel dismissal. Private Wayland verified horizontal panning at 150% and 200% zoom while the simulated 409 × 919 dp viewport stayed fixed. Fixtures cover aspect ratio, command delivery, renderer disconnection, stale result invalidation, and the fake Flutter lifecycle. Prior PNG export fixture remains. | Verify actual Flutter app and widget rendering, screenshot save and cancel, time-to-preview, and end-to-end child process exit on panel dismissal. Pinch and the missing-Web-platform setup action remain open. [Flutter testing](docs/flutter-testing.md) |
 | C · VCS credentials and PRs | Partial | The formerly blocked authenticated GET and POST fixtures passed against in-process servers in a loopback-only network namespace. Prior disposable Git fixtures cover push URL selection and askpass host scoping. | Validate OS secure stores, real private GitHub/GHES operations, and multi-account UX. GitLab and Bitbucket PR APIs remain open. [VCS accounts](docs/version-control-accounts.md) |
 | D · Resource Manager | Partial | Native private Wayland verified that a selected PNG updated from 115 to 2,433 bytes, a new 2× variant appeared, the last visible variant opened in Image Viewer with the expected green pixels, and removing the file removed its row. The same asset stayed selected throughout. A ten-version fixture also verified scrolling to the 9.5× row and opening the distinct cyan image. Existing fixtures cover grouped actions and Undo. | Verify picker/drop, font preview, and native packaging. Structured manifest declarations still require manual review. [Assets guide](docs/flutter-projects-and-assets.md) |
 | E · Launcher icons | Partial | Standard Flutter outputs include Android, Web, Windows ICO, Apple catalogs, and Linux hicolor exports. The target checklist selects present platforms by default. A Web-only fixture verifies Apply and Revert while leaving the Android files alone. A pixel fixture verifies adaptive mask samples. | Live previews, home-screen and themed variants, custom adaptive layers, iOS dark/tinted appearances, missing-platform setup, platform configuration edits, and native acceptance remain open. Linux installation is manual. [Launcher icon guide](docs/android-launcher-icons.md) |
 | F · AI commit messages | Partial | The formerly blocked local model discovery/completion and active HTTP cancellation fixtures passed in the loopback-only namespace. OpenRouter PKCE and custom HTTPS provider rules remain covered by fixtures. | Live browser callback, exchange and inference, OS keyring integration, and native AI UI acceptance remain unverified. Streaming, first-use chooser, and additional presets remain open. [AI commit message guide](docs/ai-commit-messages.md) |
-| G · Startup preloader | Animation and visual matrix verified | Build-derived facet animation and original settled SVG. The previous 140 ms wait is now a 34 ms presentation allowance. The guard keeps the workbench on the theme backdrop through resize and avoids the duplicate logo. All eight private Wayland handoffs passed at 100% and 200% in both themes. | Matched timing and native Reduce Motion remain unverified at the remaining conditions below. The standalone review controls and simulated failure flow remain open. The checked-in logo is the source because the separately named attachment was unavailable. [Startup UAT](docs/user-acceptance-testing.md#1-startup-and-workspace-handoff) |
+| G · Startup preloader | Animation and visual matrix verified | Build-derived facet animation and original settled SVG. The previous 140 ms wait is now a 34 ms presentation allowance. The guard keeps the workbench on the theme backdrop through resize and avoids the duplicate logo. All eight private Wayland handoffs passed at 100% and 200% in both themes. Both app and OS Reduce Motion settings independently suppressed the intro on private Wayland. | Matched timing is recorded at both scales, including a baseline-first repeat at 200% dark. Compositor frame capture with OS Reduce Motion enabled, standalone review controls, and simulated failure flow remain open. The checked-in logo is the source because the separately named attachment was unavailable. [Startup UAT](docs/user-acceptance-testing.md#1-startup-and-workspace-handoff) |
 | H · Flutter splash generator | Partial | Existing Android 12+ themes receive a reviewed system-background patch with their icon overrides, comments, and unrelated settings preserved. Fixtures verify day/night plans, byte-exact Apply/Revert, and ambiguous-input rejection. Prior guarded iOS/Web artwork and preview coverage remains. | Native builds and cold starts, Android mask/artwork generation, platform setup, flavors, iOS dark appearance, and layout controls remain open. [Splash guide](docs/android-splash-backgrounds.md) |
 | I · Motion | Partial | The spring engine passed 12 tests. The startup splash samples the OS preference at launch and uses the saved app setting. | Other transitions, live desktop preference changes, the motion lab, settled-state render parity, and latency/frame/CPU measurements remain open. [Motion guide](docs/ui-motion.md) |
 
@@ -29,19 +29,37 @@ Private Mutter ran two updated launches per condition against the same disposabl
 | Islands Dark | 200% | 2 / 2 | 0 / 186 |
 | Sparrow Light | 200% | 2 / 2 | 0 / 183 |
 
-Startup timings measure process entry to Sparrow’s first full workbench paint. The matched 100% runs alternated the saved baseline and updated binaries on the same private compositor with capture disabled. The 200% figures compare separate earlier baseline and final capture runs. They can show the observed differences, with less confidence about a regression.
+Startup timings measure process entry to Sparrow’s first full workbench paint. The matched runs alternated the saved baseline and updated binaries on the same private compositor with capture disabled.
 
 | Theme | Scale | Runs per build | Baseline median / worst | Updated median / worst | Comparison |
 |---|---:|---:|---:|---:|---|
 | Islands Dark | 100% | 10 | 4,276.5 / 4,943.6 ms | 4,197.1 / 4,787.0 ms | Matched |
 | Sparrow Light | 100% | 3 | 4,394.0 / 4,431.7 ms | 4,182.3 / 4,389.4 ms | Matched |
-| Islands Dark | 200% | 2 | 4,210.0 / 4,238.6 ms | 4,233.2 / 4,271.9 ms | Unpaired |
-| Sparrow Light | 200% | 2 | 4,479.9 / 4,532.9 ms | 4,281.0 / 4,313.7 ms | Unpaired |
+| Islands Dark | 200% | 3 | 4,428.8 / 4,705.6 ms | 4,373.7 / 4,936.2 ms | Matched |
+| Sparrow Light | 200% | 3 | 4,415.2 / 4,458.3 ms | 4,308.1 / 4,426.5 ms | Matched |
 
-The focused startup suite passed. Native Reduce Motion still needs a rerun because the capture harness did not receive an idle frame. The automatic permission review timed out twice on the private-compositor retry for matched 200% timing and Reduce Motion. The default sandbox also denied the private D-Bus socket bind. Exact per-frame presentation timing remains unverified outside the capture sample.
+The updated median was lower in all four conditions. At 200% dark, the first updated run took 230.6 ms longer than its paired baseline and produced the higher worst time in that row. A separate five-pair repeat at 200% dark started with the baseline and alternated launch order. Median workbench paint improved from 4,536.3 to 4,483.5 ms and the worst time improved from 4,692.1 to 4,529.1 ms. The first updated launch finished 103.2 ms faster than its paired baseline. Two of the five updated launches were slower than their paired baseline, by 91.6 and 31.2 ms.
+
+A native launch at 100% dark with Sparrow’s Reduce Motion setting enabled showed the static logo, skipped the animation marker, and opened a full workbench with no flash in 96 compositor samples. The private portal reported that the OS permitted motion, so this verifies Sparrow’s setting.
+
+Two further 100% dark launches used a private GNOME configuration with OS Reduce Motion enabled and Sparrow’s setting explicitly off. The Settings portal reported `1` (`Reduce`), and both logs showed the splash and complete workbench paint without the animation marker. This run used startup log markers. Compositor frame capture for the OS setting remains **UNVERIFIED** after automatic approval review timed out twice on the capture command and the default sandbox denied the private D-Bus socket bind. The focused startup and logo selection passed 13 tests with one unrelated live Dart test ignored. [XDG Settings portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html)
+
+## Settings dropdown verification in isolated Wayland
+
+Private Mutter ran Sparrow in Islands Dark on a 1280 × 800 virtual monitor at 100%, with an isolated project and XDG directories. The normal desktop was outside the test. The scoped compositor launch succeeded after the default sandbox denied the private D-Bus socket.
+
+| Scenario | Result | Evidence |
+|---|---|---|
+| Save Right and Off | Passed | Selected each with keyboard input and clicked Apply. The disposable `settings.toml` contained `Right` and then `Off`. Closing and reopening Settings still displayed `Off`. |
+| Reopen and take keyboard focus | Passed | With 30 additional theme options, End and Enter selected `sparrow Light` at the end. Reopened with one click, then Up and Enter selected the adjacent `sparrow Dark` without another pointer click. |
+| Reopen and show the selected row | Failed | With `sparrow Light` selected, the reopened menu still showed `Islands Dark` and the first fixture themes. The 50,740 pixels in the menu viewport matched the initial top-of-list frame after a four-second capture interval. See `A-007` in [BUGS.md](BUGS.md). |
+| Escape preserves the choice | Passed | Escape preserved each saved tab-close value. In the long menu, Escape closed the popup and preserved the current theme draft while the saved theme remained `Islands Dark`. |
+
+Workspace check and all 28 focused dropdown and Settings tests passed again. The retest used the existing dev build and made no application code changes.
 
 ## Native and isolated verification
 
+- The Settings tab-close regression reproduced saved `Off` displaying as `Right` before the fix. The fixture verifies all three values. The themed dropdown fixture exercises a rejected model followed by a successfully committed choice. Xvfb and xdotool are absent, and the pinned Floem checkout has no windowless application-test workspace member. [Bug ledger](BUGS.md#qa-env-001--private-socket-binding-denied)
 - In the normal GNOME Wayland session the user shared one disposable Sparrow window through the Remote Desktop and ScreenCast portals. Keyboard and pointer input verified Flutter Preview open, preset selection, rotation, dismissal, reopening, and Escape. The app used private XDG configuration, data, cache, and state, and the portal session was closed afterward. [XDG Remote Desktop portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html)
 - The baseline used ten fresh process launches restoring a maximized workbench against the same disposable project, software rendering, a 1,280 × 800 private Mutter monitor, and private D-Bus and PipeWire. The first-visibility proxy was the first sampled frame that differed from the idle monitor after the splash layout event. The workbench number comes from the app's paint callback. The sampling method and shared filesystem cache are part of these results.
 - All eight previously blocked socket fixtures passed in a separate network namespace with only loopback enabled, private XDG settings, and the display and session bus unset. The default sandbox still denies those socket operations. [Environment ledger](BUGS.md#qa-env-001--private-socket-binding-denied)
@@ -52,6 +70,7 @@ The focused startup suite passed. Native Reduce Motion still needs a rerun becau
 ```sh
 CCACHE_DISABLE=1 cargo check --workspace --locked --offline
 CCACHE_DISABLE=1 cargo clippy --workspace --locked --offline
+CCACHE_DISABLE=1 cargo test -p sparrow-app --locked --offline --lib -- dropdown settings::modal
 CCACHE_DISABLE=1 cargo test -p sparrow-app --locked --offline --lib --no-run
 # Use the reported test executable inside a private user and network namespace.
 # Enable only lo, unset the display and session bus, and set private XDG paths.

@@ -127,20 +127,13 @@ pub(super) fn settings_item_view(
                     })
                     .into_any()
             } else if let SettingsValue::Dropdown(dropdown) = &item.value {
-                let current_value = dropdown
-                    .items
-                    .get(dropdown.active_index)
-                    .or_else(|| dropdown.items.last())
-                    .map(|s| s.to_string())
-                    .unwrap_or_default();
-                let current_value = create_rw_signal(current_value);
+                let current_value = create_rw_signal(dropdown.active_value.clone());
 
                 {
                     let kind = item.kind.clone();
                     let field = item.field.clone();
                     crate::widgets::dropdown(current_value, dropdown.items.clone(), config)
                         .on_accept(move |selected| {
-                            current_value.set(selected.clone());
                             if let Ok(value) = serde::Serialize::serialize(
                                 &selected,
                                 toml_edit::ser::ValueSerializer::new(),

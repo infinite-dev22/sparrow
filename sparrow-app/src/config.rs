@@ -92,8 +92,8 @@ static DEFAULT_ICON_THEME_ICON_CONFIG: Lazy<IconThemeConfig> = Lazy::new(|| {
 /// Used for creating a `DropdownData` for a setting
 #[derive(Debug, Clone)]
 pub struct DropdownInfo {
-    /// The currently selected item.
-    pub active_index: usize,
+    /// The currently selected option value.
+    pub active_value: String,
     pub items: im::Vector<String>,
 }
 
@@ -956,76 +956,57 @@ impl SparrowConfig {
     /// This should aim to efficiently return the data, because it is used to determine whether to
     /// update the dropdown items.
     pub fn get_dropdown_info(&self, kind: &str, key: &str) -> Option<DropdownInfo> {
-        match (kind, key) {
-            ("ai-commit", "provider") => {
-                let options = ["ollama", "openrouter", "compatible"];
-                Some(DropdownInfo {
-                    active_index: options.iter().position(|option| *option == self.ai_commit.provider).unwrap_or(0),
-                    items: options.into_iter().map(str::to_owned).collect(),
-                })
-            }
-            ("core", "color-theme") => Some(DropdownInfo {
-                active_index: self
-                    .color_theme_list
-                    .iter()
-                    .position(|s| s == &self.color_theme.name)
-                    .unwrap_or(0),
-                items: self.color_theme_list.clone(),
-            }),
-            ("core", "icon-theme") => Some(DropdownInfo {
-                active_index: self
-                    .icon_theme_list
-                    .iter()
-                    .position(|s| s == &self.icon_theme.name)
-                    .unwrap_or(0),
-                items: self.icon_theme_list.clone(),
-            }),
-            ("editor", "wrap-style") => Some(DropdownInfo {
-                // TODO: it would be better to have the text not be the default kebab-case when
-                // displayed in settings, but we would need to map back from the dropdown's value
-                // or index.
-                active_index: self
-                    .wrap_style_list
-                    .iter()
-                    .flat_map(|w| WrapStyle::try_from_str(w))
-                    .position(|w| w == self.editor.wrap_style)
-                    .unwrap_or(0),
-                items: self.wrap_style_list.clone(),
-            }),
-            ("ui", "tab-close-button") => Some(DropdownInfo {
-                active_index: self.ui.tab_close_button as usize,
-                items: ui::TabCloseButton::VARIANTS
-                    .iter()
-                    .map(|s| s.to_string())
-                    .sorted()
+        let (active, items): (&str, im::Vector<String>) = match (kind, key) {
+            ("ai-commit", "provider") => (
+                &self.ai_commit.provider,
+                ["ollama", "openrouter", "compatible"]
+                    .into_iter()
+                    .map(str::to_owned)
                     .collect(),
-            }),
-            ("ui", "tab-separator-height") => Some(DropdownInfo {
-                active_index: self.ui.tab_separator_height as usize,
-                items: ui::TabSeparatorHeight::VARIANTS
+            ),
+            ("core", "color-theme") => (
+                &self.color_theme.name,
+                self.color_theme_list.clone(),
+            ),
+            ("core", "icon-theme") => (
+                &self.icon_theme.name,
+                self.icon_theme_list.clone(),
+            ),
+            ("editor", "wrap-style") => (
+                self.editor.wrap_style.as_str(),
+                self.wrap_style_list.clone(),
+            ),
+            ("ui", "tab-close-button") => (
+                self.ui.tab_close_button.into(),
+                ui::TabCloseButton::VARIANTS
                     .iter()
-                    .map(|s| s.to_string())
                     .sorted()
+                    .map(|name| (*name).to_owned())
                     .collect(),
-            }),
-            ("terminal", "default-profile") => Some(DropdownInfo {
-                active_index: self
-                    .terminal
-                    .profiles
+            ),
+            ("ui", "tab-separator-height") => (
+                self.ui.tab_separator_height.into(),
+                ui::TabSeparatorHeight::VARIANTS
                     .iter()
-                    .position(|(profile_name, _)| {
-                        profile_name
-                            == self
-                                .terminal
-                                .default_profile
-                                .get(std::env::consts::OS)
-                                .unwrap_or(&String::from("default"))
-                    })
-                    .unwrap_or(0),
-                items: self.terminal.profiles.clone().into_keys().collect(),
-            }),
-            _ => None,
-        }
+                    .sorted()
+                    .map(|name| (*name).to_owned())
+                    .collect(),
+            ),
+            ("terminal", "default-profile") => (
+                self.terminal
+                    .default_profile
+                    .get(std::env::consts::OS)
+                    .map_or("default", String::as_str),
+                self.terminal.profiles.keys().cloned().collect(),
+            ),
+            _ => return None,
+        };
+        let active_value = if items.iter().any(|option| option == active) {
+            active.to_owned()
+        } else {
+            items.front().cloned().unwrap_or_default()
+        };
+        Some(DropdownInfo { active_value, items })
     }
 
     fn get_file_table() -> Option<toml_edit::Document> {
@@ -1219,6 +1200,22 @@ fn settings_transaction(
         table.insert(&key, toml_edit::Item::Value(value));
     }
     Ok(document.to_string())
+}
+
+#[cfg(test)]
+mod dropdown_tests {
+    use super::*;
+
+    #[test]
+    fn tab_close_button_selection_matches_the_saved_value() {
+        for name in ["Left", "Off", "Right"] {
+            let mut config = DEFAULT_SPARROW_CONFIG.clone();
+            config.ui.tab_close_button = serde_json::from_value(name.into()).unwrap();
+            let options = config.get_dropdown_info("ui", "tab-close-button").unwrap();
+            assert_eq!(options.active_value, name);
+            assert!(options.items.iter().any(|option| option == name));
+        }
+    }
 }
 
 #[cfg(test)]

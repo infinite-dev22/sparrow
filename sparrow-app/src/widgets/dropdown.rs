@@ -466,16 +466,19 @@ impl<T: Clone> Dropdown<T> {
             move |list_item_fn: &dyn Fn(T) -> AnyView, selected_index: PopupSelectionFn| {
                 let iterator = iterator.clone();
                 let iter_clone = iterator.clone();
+                let mut rows = Vec::new();
                 let inner_list = list(iterator.into_iter().map(|value| {
                     let selected = value.clone();
-                    list_item_fn(value).on_click_stop(move |_| {
+                    let row = list_item_fn(value);
+                    rows.push(row.id());
+                    row.on_click_stop(move |_| {
                         dropdown_id.update_state(Message::ListSelect(Box::new(
                             selected.clone(),
                         )));
                     })
                 }));
                 let selection = inner_list.selection();
-                track_popup_selection(selection, selected_index);
+                track_popup_selection(selection, selected_index.clone());
                 let inner_list_id = inner_list.id();
                 let inner_list = inner_list
                 .on_accept(move |opt_idx| {
@@ -502,6 +505,9 @@ impl<T: Clone> Dropdown<T> {
                 })
                 .on_event_stop(EventListener::PointerMove, |_| {});
                 sparrow_scroll(inner_list)
+                    .scroll_to_view(move || {
+                        selected_index().and_then(|index| rows.get(index).copied())
+                    })
                     .on_event_stop(EventListener::FocusGained, move |_| {
                         inner_list_id.request_focus();
                     })
@@ -869,12 +875,35 @@ pub fn dropdown_with_label<T>(
 where
     T: Clone + PartialEq + 'static,
 {
+    controlled_dropdown_with_label(
+        move || value.get(),
+        items,
+        config,
+        display,
+        move |selected| {
+            value.set(selected.clone());
+            on_accept(selected);
+        },
+    )
+}
+
+/// Shared dropdown for a value that the caller commits through its own transaction.
+pub(crate) fn controlled_dropdown_with_label<T>(
+    active_item: impl Fn() -> T + 'static,
+    items: impl IntoIterator<Item = T> + Clone + 'static,
+    config: ReadSignal<Arc<SparrowConfig>>,
+    display: impl Fn(&T) -> String + Clone + 'static,
+    on_accept: impl Fn(T) + 'static,
+) -> Dropdown<T>
+where
+    T: Clone + PartialEq + 'static,
+{
     let items: Vec<T> = items.into_iter().collect();
     let list_height = (items.len() as f64 * 28.0 + 2.0).clamp(2.0, 240.0);
     let main_display = display.clone();
     let list_display = display;
     Dropdown::custom(
-        move || value.get(),
+        active_item,
         move |item| {
             Dropdown::<String>::main_display(main_display(&item), move || {
                 config.get().ui_svg(SparrowIcons::PALETTE_MENU)
@@ -888,10 +917,7 @@ where
         },
     )
     .selection_by(|option, active| option == active)
-    .on_accept(move |selected| {
-        value.set(selected.clone());
-        on_accept(selected);
-    })
+    .on_accept(on_accept)
     .style(move |s| {
         let config = config.get();
         let border = config.color(SparrowColor::SPARROW_BORDER);
@@ -928,6 +954,44 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn themed_dropdown_matches_the_last_persisted_value() {
+        let config = Arc::new(SparrowConfig::load(
+            &crate::workspace::SparrowWorkspace::default(),
+            &[],
+            &[],
+        ));
+        let config = floem::reactive::create_rw_signal(config).read_only();
+        let saved = floem::reactive::create_rw_signal("A");
+        let mut dropdown = controlled_dropdown_with_label(
+            move || saved.get(),
+            ["A", "B", "C"],
+            config,
+            |name| (*name).to_owned(),
+            move |name| {
+                if name != "B" {
+                    saved.set(name);
+                }
+            },
+        );
+
+        dropdown.accept_selection("B");
+        assert_eq!(saved.get_untracked(), "A");
+        assert_eq!(dropdown.current_value, "A");
+        let selected_index = dropdown.selected_index.clone().unwrap();
+        assert_eq!(
+            selected_index(&(dropdown.active_item)(), &dropdown.options),
+            Some(0),
+        );
+
+        dropdown.accept_selection("C");
+        assert_eq!(saved.get_untracked(), "C");
+        assert_eq!(
+            selected_index(&(dropdown.active_item)(), &dropdown.options),
+            Some(2),
+        );
+    }
 
     #[test]
     fn rejected_selection_keeps_the_controlled_value() {

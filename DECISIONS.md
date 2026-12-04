@@ -1,5 +1,11 @@
 # Decisions
 
+## Master prompt dropdown follow-up
+
+- Settings carries the configured option value through row construction and draft initialization. Unavailable options retain the existing first-available fallback. Settings scope reads the scope signal directly and commits through the existing draft transaction. The AI model picker uses the same controlled constructor and changes its selection after the configuration write succeeds.
+- Shared dropdowns request deferred scroll to the active row through Floem’s `Scroll::scroll_to_view`. Floem’s list continues to handle scrolling for keyboard navigation within the popup.
+- Continue with isolated fixtures and retain the current overnight branch. The Git metadata is read-only, and the private Wayland socket bind is blocked in the unattended sandbox.
+
 ## 2026-11-25
 
 - Work on the new branch `overnight/2026-11-25`, created from the current checkout as requested. Do not change the original `sparrow` branch.

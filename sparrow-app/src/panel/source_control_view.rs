@@ -103,8 +103,8 @@ pub fn source_control_panel(
                 let selected_model = ai_model;
                 let update_window = ai_update_window.clone();
                 let picker_status = ai_status;
-                crate::widgets::dropdown_with_label(
-                    selected_model,
+                crate::widgets::dropdown::controlled_dropdown_with_label(
+                    move || selected_model.get(),
                     models,
                     config,
                     |model| model.clone(),

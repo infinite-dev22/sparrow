@@ -122,14 +122,7 @@ fn initial(value: &SettingsValue) -> Option<(String, Type)> {
         SettingsValue::Bool(b) => Some((b.to_string(), Type::Bool)),
         SettingsValue::Integer(n) => Some((n.to_string(), Type::Integer)),
         SettingsValue::Float(n) => Some((n.to_string(), Type::Float)),
-        SettingsValue::Dropdown(d) => Some((
-            d.items
-                .get(d.active_index)
-                .or_else(|| d.items.last())
-                .cloned()
-                .unwrap_or_default(),
-            Type::String,
-        )),
+        SettingsValue::Dropdown(d) => Some((d.active_value.clone(), Type::String)),
         _ => None,
     }
 }
@@ -481,29 +474,24 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             || scope_drafts
                 .with(|drafts| !drafts[usize::from(!project_scope.get())].is_empty())
     });
-    let scope_label = cx.create_rw_signal(String::new());
-    cx.create_effect(move |_| {
-        scope_label.set(
-            if project_scope.get() {
-                "Settings for: This project"
-            } else {
-                "Settings for: IDE"
-            }
-            .into(),
-        );
-    });
     let scopes = if can_project {
-        vec![
-            "Settings for: IDE".into(),
-            "Settings for: This project".into(),
-        ]
+        vec![false, true]
     } else {
-        vec!["Settings for: IDE".into()]
+        vec![false]
     };
     let scope_picker = keyboard.control(
-        crate::widgets::dropdown(scope_label, scopes, config).on_accept(
-            move |selected| {
-                let project = selected == "Settings for: This project";
+        crate::widgets::dropdown::controlled_dropdown_with_label(
+            move || project_scope.get(),
+            scopes,
+            config,
+            |project| {
+                if *project {
+                    "Settings for: This project".into()
+                } else {
+                    "Settings for: IDE".into()
+                }
+            },
+            move |project| {
                 if project == project_scope.get_untracked() {
                     return;
                 }
@@ -1104,6 +1092,27 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropdown_drafts_round_trip_saved_values_independently_of_option_order() {
+        let items: im::Vector<_> = ["Left", "Off", "Right"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        for name in ["Right", "Off", "Left"] {
+            let value = SettingsValue::Dropdown(crate::config::DropdownInfo {
+                active_value: name.into(),
+                items: items.clone(),
+            });
+            let (raw, kind) = initial(&value).unwrap();
+            let stored =
+                validated_draft_value("ui", "tab-close-button", &Edit { raw, kind })
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(stored.as_str(), Some(name));
+        }
+    }
+
     #[test]
     fn category_navigation_skips_collapsed_children_and_retains_search_results() {
         let collapsed = visible_pages(&BTreeSet::new(), None);
