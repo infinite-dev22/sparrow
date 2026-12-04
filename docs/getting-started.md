@@ -22,4 +22,4 @@ Open the DMG and drag **Sparrow** into Applications on macOS. On Windows, run th
 
 Install the [Dart SDK](https://dart.dev/get-dart) or [Flutter SDK](https://docs.flutter.dev/install). Open the folder that contains `pubspec.yaml`, then use **Settings → Languages & Frameworks** to configure SDK paths if needed. Open **Project → External Libraries** and select **Run Pub Get** if dependencies are unresolved.
 
-For Flutter, select a run configuration and a device in the toolbar. See [run and debug configurations](run-debug-configurations.md) or [Flutter testing](flutter-testing.md) to set up the rest of your workflow. Mobile Preview uses Flutter’s web build. Use a simulator or a physical device to check native behavior.
+For Flutter, select a run configuration and a device in the toolbar. See [run and debug configurations](run-debug-configurations.md) or [Flutter testing](flutter-testing.md) to set up the rest of your workflow. Use **Flutter Preview** for annotated widgets and the Run toolbar to launch the full app.

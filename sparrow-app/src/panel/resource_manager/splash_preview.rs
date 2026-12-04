@@ -13,6 +13,8 @@ use super::{
 use image::{ImageFormat, Rgba, RgbaImage, imageops};
 
 const PREVIEW_HEIGHT: u32 = 144;
+const ANDROID_REFERENCE_VIEWPORT: (u32, u32) = (360, 800);
+const IOS_REFERENCE_VIEWPORT: (u32, u32) = (390, 844);
 
 #[derive(Clone, Debug)]
 pub(super) struct SplashPreview {
@@ -29,8 +31,6 @@ pub(super) fn render_previews(
     ios: bool,
     web: bool,
 ) -> Result<Vec<SplashPreview>, String> {
-    let android_viewport =
-        crate::panel::mobile_preview::generic_phone_viewport(false);
     let web_art = if web {
         planned_image(files, Path::new(WEB_SPLASH_IMAGE))?
     } else {
@@ -45,7 +45,8 @@ pub(super) fn render_previews(
             } else {
                 "Android dark background"
             };
-            previews.push(encode(label, surface(android_viewport, color))?);
+            previews
+                .push(encode(label, surface(ANDROID_REFERENCE_VIEWPORT, color))?);
         }
         if web {
             let label = if theme == "light" {
@@ -58,19 +59,22 @@ pub(super) fn render_previews(
             } else {
                 Rgba([238, 238, 238, 255])
             };
-            let mut canvas = surface(android_viewport, color);
-            draw_web(&mut canvas, android_viewport, shape, web_art.as_ref());
+            let mut canvas = surface(ANDROID_REFERENCE_VIEWPORT, color);
+            draw_web(
+                &mut canvas,
+                ANDROID_REFERENCE_VIEWPORT,
+                shape,
+                web_art.as_ref(),
+            );
             previews.push(encode(label, canvas)?);
         }
     }
     if ios {
-        let ios_viewport =
-            crate::panel::mobile_preview::generic_phone_viewport(true);
-        let mut canvas = surface(ios_viewport, hex_color(light)?);
+        let mut canvas = surface(IOS_REFERENCE_VIEWPORT, hex_color(light)?);
         let (filename, width, height) = IOS_LAUNCH_IMAGES[0];
         let path = Path::new(IOS_LAUNCH_IMAGE_SET).join(filename);
         if let Some(art) = planned_image(files, &path)? {
-            let scale = scale(ios_viewport);
+            let scale = scale(IOS_REFERENCE_VIEWPORT);
             let art = resize(&art, (width as f64 * scale, height as f64 * scale));
             let top = canvas.height().saturating_sub(art.height()) / 2;
             draw_centered_x(&mut canvas, &art, top);

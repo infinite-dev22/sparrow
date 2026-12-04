@@ -34,9 +34,8 @@
 
 1. In a disposable configuration, open Settings and search for **Tab Close Button**. Set it to **Off** and click **Apply**. Reopen the dropdown and confirm it shows and highlights **Off**. Repeat with **Right** and confirm editor tabs show the close button on the right.
 2. With a disposable project open, make a draft edit in IDE scope. Switch to project scope and make a different draft edit. Switch back and confirm that each scope restores its own draft. Test **Cancel** and **Escape** to discard drafts, and **Apply** and **OK** to persist them.
-3. Open the Mobile Preview device picker and select a preset near the end. Reopen the picker and check that the active row is visible without scrolling. Use an arrow key and **Escape**, then reopen and check that it still shows the committed preset. Repeat with **Enter** to commit a change.
-4. In a disposable profile with enough local color themes to overflow the menu, use **End** then **Enter** in Settings’ **Color Theme** dropdown and click **Apply**. Reopen the menu and verify the saved final theme is fully visible before pressing a key. Press **Up** then **Enter** to verify immediate keyboard focus and selection of the preceding theme. Reopen again, press **Home** then **Escape**, and confirm the popup closes and `settings.toml` still contains the saved final theme.
-5. Select a non-first option and reopen the control in Git History’s date filter, the Resource Manager module picker, and a Dart web run configuration’s Browser picker. Confirm the label and highlighted option agree. If the corresponding fixtures are available, repeat with Run/Debug Configurations and Pull Request filters.
+3. In a disposable profile with enough local color themes to overflow the menu, use **End** then **Enter** in Settings’ **Color Theme** dropdown and click **Apply**. Reopen the menu and verify the saved final theme is fully visible before pressing a key. Press **Up** then **Enter** to verify immediate keyboard focus and selection of the preceding theme. Reopen again, press **Home** then **Escape**, and confirm the popup closes and `settings.toml` still contains the saved final theme.
+4. Select a non-first option and reopen the control in Git History’s date filter, the Resource Manager module picker, and a Dart web run configuration’s Browser picker. Confirm the label and highlighted option agree. If the corresponding fixtures are available, repeat with Run/Debug Configurations and Pull Request filters.
 
 ## 3. Autosave
 
@@ -44,13 +43,12 @@
 - Disable autosave in Settings, edit again, wait several seconds, and confirm the file is not written until an explicit save. Re-enable it afterward if desired.
 - Expected: autosave is quiet and reliable, does not repeatedly trigger while typing, and respects the explicit off setting. Note whether formatting-on-save/autosave matches your preference.
 
-## 4. Mobile Preview
+## 4. Flutter Preview
 
-- Open Mobile Preview for a Flutter project with a Web target and run the app. Select a non-default device profile, change orientation or viewport, switch locale and dark mode, and confirm the preview follows the controls.
-- Edit and save a Dart file. Verify the preview reloads after the debounce; then use Hot reload and Hot restart and confirm their status messages and resulting app state.
-- If the project has Flutter `@Preview` declarations, open Widget Previewer and confirm a real preview appears. If it has none, mark this item **NOT TESTED** rather than treating an empty catalog as a failure.
-- Check the approximation/limitations notice and diagnostic copy. Confirm diagnostics do not include project paths, preview URLs, source contents, or credentials.
-- Expected: Web-rendered preview updates and controls remain responsive. This is not an APK/IPA launch and does not emulate native plugins, device permissions, or all hardware behavior. The original project-specific startup failure remains unresolved unless you can reproduce it; capture the visible status/error and a sanitized project description.
+- Open a disposable Flutter project with an `@Preview` declaration and click **Start previews**. Resize the panel and verify that the canvas reflows and mouse, scroll, and keyboard input reach Flutter’s previewer.
+- Introduce a compilation error, inspect **Flutter output**, fix the widget, and verify Flutter rebuilds it.
+- Export a screenshot and verify the PNG contains the canvas. Cancel a second export and confirm no file appears. Try an existing filename and confirm its bytes are preserved.
+- Click **Stop** or hide the panel and verify that the previewer and renderer exit. Reopen the panel and start a fresh session.
 
 ## 5. Resource Manager
 

@@ -94,7 +94,7 @@ impl PanelKind {
             PanelKind::Notifications => "notifications",
             PanelKind::PullRequests => "pull_requests",
             PanelKind::RunningDevices => "running_devices",
-            PanelKind::MobilePreview => "mobile_preview",
+            PanelKind::MobilePreview => SparrowIcons::WIDGET_LAYOUT,
             PanelKind::Problems => SparrowIcons::ERROR,
             PanelKind::Logcat => "logcat",
             PanelKind::GitHistory => SparrowIcons::SCM,
