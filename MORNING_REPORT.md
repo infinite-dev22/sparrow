@@ -195,6 +195,12 @@ In a fresh isolated GNOME Wayland session with the loopback Gemini mock, **Ctrl+
 
 The mock received only the two approved generation requests. Git HEAD and both fixture files stayed unchanged.
 
+### Undo and Redo a typed edit after undoing a Gemini suggestion
+
+In a fresh isolated GNOME Wayland session with the loopback Gemini mock, **Ctrl+Z** restored the original two-line draft after **Replace message** and again after **Append message**. After each action was undone, typing a period at the end of the restored draft created a new edit. A second **Ctrl+Z** removed only that edit and restored the original draft byte for byte. **Ctrl+Shift+Z** restored the period and preserved both original lines. The earlier suggestion stayed absent from the visible composer and saved draft. No click back into the composer was needed.
+
+The mock received only the two approved generation requests. Git HEAD and both fixture files stayed unchanged.
+
 ## AI Commit verification on normal Wayland
 
 - Rebuilt Sparrow and shared only its disposable repository window through the Remote Desktop and ScreenCast portals. The workspace used a separate Sparrow profile. In Commit, all five model families appeared. Selecting Gemini opened a local preview containing 202 diff characters from the checked Markdown fixture. The generated workspace file was unchecked. [XDG Remote Desktop portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html)
