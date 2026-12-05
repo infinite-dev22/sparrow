@@ -183,6 +183,12 @@ Undo produced no additional Gemini traffic. Git HEAD and both fixture files stay
 
 After the focus fix, **Replace message** and **Append message** both return keyboard focus to the commit composer when the suggestion closes. The offline Sparrow and proxy builds passed. In a fresh isolated GNOME Wayland session with the loopback Gemini mock, a single **Ctrl+Z** after each action restored the original draft byte for byte without clicking back into the composer. The test compared the saved draft before applying, after applying, and after Undo. Undo sent no additional requests, and Git HEAD and the fixture files stayed unchanged.
 
+### Redo after undoing a Gemini commit-message suggestion
+
+In a fresh isolated GNOME Wayland session with the loopback Gemini mock, **Ctrl+Z** restored the original two-line draft after each action. A single **Ctrl+Shift+Z** then restored the exact saved text from immediately after applying the suggestion, with no clicks back into the composer. After **Replace message**, Redo restored only the suggested subject. After **Append message**, Redo restored the original lines, their indentation, the blank separator, and the suggested subject below them.
+
+The mock received two approved generation requests and no Undo or Redo traffic. Git HEAD and both fixture files stayed unchanged.
+
 ## AI Commit verification on normal Wayland
 
 - Rebuilt Sparrow and shared only its disposable repository window through the Remote Desktop and ScreenCast portals. The workspace used a separate Sparrow profile. In Commit, all five model families appeared. Selecting Gemini opened a local preview containing 202 diff characters from the checked Markdown fixture. The generated workspace file was unchecked. [XDG Remote Desktop portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html)
