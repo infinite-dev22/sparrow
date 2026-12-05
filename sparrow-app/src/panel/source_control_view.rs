@@ -143,18 +143,23 @@ pub fn source_control_panel(
     let ai_loading = create_rw_signal(false);
     let ai_generating = create_rw_signal(false);
     let ai_repository_enabled = source.repository_ai_enabled;
+    let ai_available =
+        create_memo(move |_| config.get().ai_commit.enabled && ai_repository_enabled.get());
     let ai_cancellation =
         Arc::new(Mutex::new(None::<tokio::sync::oneshot::Sender<()>>));
     let ai_result = create_rw_signal(String::new());
     let ai_status = create_rw_signal(String::new());
-    let repository_cancellation = ai_cancellation.clone();
+    let disable_cancellation = ai_cancellation.clone();
     create_effect(move |_| {
-        if !ai_repository_enabled.get() {
+        if !ai_available.get() {
             ai_reviewed_files.set(None);
             ai_context.set(None);
+            cloud_consent.set(false);
+            approved_cloud.set(None);
             ai_result.set(String::new());
+            ai_status.set(String::new());
             ai_open.set(false);
-            if let Some(cancel) = repository_cancellation.lock().take() {
+            if let Some(cancel) = disable_cancellation.lock().take() {
                 let _ = cancel.send(());
             }
         }
@@ -169,7 +174,9 @@ pub fn source_control_panel(
             settings_window.settings_search_query.set("ai commit messages".into());
         })
         .style(compact_action)
-        .style(move |s| s.apply_if(!ai_setup_required.get(), |s| s.hide()));
+        .style(move |s| {
+            s.apply_if(!ai_setup_required.get() && ai_repository_enabled.get(), |s| s.hide())
+        });
     let preview_settings = config;
     let ai_preview = sparrow_scroll(
         label(move || {
@@ -319,6 +326,11 @@ pub fn source_control_panel(
             move |result: Result<Option<String>, String>| {
                 ai_generating.set(false);
                 let request_active = completion_cancellation.lock().take().is_some();
+                if !ai_available.get_untracked()
+                    || (!request_active && ai_reviewed_files.with_untracked(Option::is_none))
+                {
+                    return;
+                }
                 match result {
                     Ok(Some(message)) if request_active && ai_reviewed_files.with_untracked(Option::is_some) => {
                         if task == ChangeTask::CommitMessage && can_fill_draft && message_doc.rev() == message_revision {
@@ -434,6 +446,9 @@ pub fn source_control_panel(
             start_ai_window.scope,
             move |result: Result<(bool, Option<crate::ai_commit::PromptContext>), String>| {
                 ai_loading.set(false);
+                if !config.get_untracked().ai_commit.enabled {
+                    return;
+                }
                 match result {
                     Ok((enabled, context)) => {
                         ai_repository_enabled.set(enabled);
@@ -448,10 +463,6 @@ pub fn source_control_panel(
                             if generate_now && ai_reviewed_files.with_untracked(Option::is_some) {
                                 generate();
                             }
-                        } else {
-                            ai_open.set(false);
-                            ai_setup_required.set(true);
-                            ai_status.set("AI is disabled for this repository.".into());
                         }
                     }
                     Err(error) => ai_status.set(error),
@@ -713,7 +724,9 @@ pub fn source_control_panel(
     });
 
     let ai_status_text = move || {
-        if ai_preview_stale() && ai_context.with(Option::is_some) && !ai_generating.get() {
+        if !ai_repository_enabled.get() {
+            "AI is disabled for this repository.".into()
+        } else if ai_preview_stale() && ai_context.with(Option::is_some) && !ai_generating.get() {
             if ai_checked_files_dirty.get() {
                 SAVE_CHECKED_FILES_MESSAGE.into()
             } else {

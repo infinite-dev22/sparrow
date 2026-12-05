@@ -125,6 +125,26 @@ The Sparrow and proxy builds and all 20 focused AI Commit tests passed. Both nat
 - With the Gemini HTTPS mock, the shortcut opened the redacted review with approval off and Send disabled. Pressing the shortcut again after approval cleared approval and generated no request. Reviewing again, approving, and explicitly clicking Send produced the only request. Its payload matched the reviewed redacted diff, and the returned suggestion left the existing draft intact.
 - Git HEAD and the fixture file contents stayed unchanged. The rebuilt binaries and all 20 focused AI Commit tests passed.
 
+### Re-enabling repository AI without restarting
+
+In isolated GNOME Wayland, a disposable repository started with AI disabled. **Review Selected Changes with AI** displayed the disabled notice and an **AI settings** link, with zero connections to the local Gemini mock. **Enable AI for this repository** saved the preference in local Git config. Returning to Commit cleared the notice and settings link before the review action was clicked again.
+
+In the same Sparrow session, the review action opened a fresh preview of checked `bravo.md` with approval off. Opening the preview and turning on approval produced zero requests. The explicit send produced one POST containing exactly the reviewed, redacted diff and displayed the mock's findings. The unchecked file, commit draft, and Git HEAD were unchanged. The Sparrow and proxy builds and all 21 focused AI Commit tests passed.
+
+### Disabling repository AI during an in-flight review
+
+In isolated GNOME Wayland, the loopback Gemini mock accepted an approved review of checked `bravo.md` and sent response headers while holding the findings body. Clicking **Disable AI for this repository** in Settings persisted the local Git preference, closed the review, and cancelled the connection. The mock observed the client disconnect before releasing the body.
+
+In the same Sparrow session, re-enabling AI cleared the disabled notice. The new review opened with approval off and Send disabled. The mock then tried to write the held findings to the cancelled connection and received a TLS EOF. The late findings never appeared, and clicking the disabled Send button produced no request. Fresh approval followed by an explicit Send produced the only second POST, which carried exactly the checked, redacted diff and returned the fresh findings. The commit draft, fixture files, and Git HEAD were unchanged.
+
+### Disabling global AI during an in-flight review
+
+The isolated GNOME Wayland baseline reproduced a separate bug in the IDE-wide **Enabled** checkbox. Applying the unchecked setting persisted it and left the repository's AI preference enabled, but the held Gemini connection stayed open and Sparrow displayed the late findings. The Commit panel now cancels pending generation when either the IDE-wide setting or the repository preference disables AI. It clears the preview and approval and discards a completion from the cancelled request.
+
+The offline builds of Sparrow and its proxy passed. In the rebuilt app, the loopback HTTPS Gemini mock accepted the approved review of checked `bravo.md` and held the response body. Turning off **Enabled** in IDE Settings and clicking **OK** persisted `enabled = false`, closed the review, and disconnected the client before the mock released the body. The repository preference stayed enabled.
+
+Re-enabling AI in the same Sparrow session opened a fresh review with approval off and Send disabled. The mock tried to release the old findings and hit a TLS EOF. The old findings never appeared. Clicking the disabled Send button and then granting fresh approval left the request count at one. The explicit Send produced the only second request. Its payload matched the reviewed, redacted diff for `bravo.md` exactly, and Sparrow showed the fresh findings. The commit draft, fixture files, and Git HEAD stayed unchanged.
+
 ## AI Commit verification on normal Wayland
 
 - Rebuilt Sparrow and shared only its disposable repository window through the Remote Desktop and ScreenCast portals. The workspace used a separate Sparrow profile. In Commit, all five model families appeared. Selecting Gemini opened a local preview containing 202 diff characters from the checked Markdown fixture. The generated workspace file was unchecked. [XDG Remote Desktop portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html)
