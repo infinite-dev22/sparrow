@@ -13,6 +13,7 @@
 use std::{fmt::Display, rc::Rc, time::Duration};
 
 use floem::{
+    AnyView, IntoView, View, ViewId,
     event::{Event, EventListener, EventPropagation},
     keyboard::{Key, NamedKey},
     peniko::Color,
@@ -20,8 +21,7 @@ use floem::{
     style::{CursorStyle, Transition},
     style_class,
     taffy::FlexWrap,
-    views::{container, empty, h_stack, label, stack_from_iter, Decorators, Stack},
-    AnyView, IntoView, View, ViewId,
+    views::{Decorators, Stack, container, empty, h_stack, label, stack_from_iter},
 };
 
 use crate::widgets::M3Colors;
@@ -83,7 +83,11 @@ fn look(c: M3Colors, selected: bool, error: bool, disabled: bool) -> Look {
         c.on_surface_variant
     };
     // state layer: accent when selected or in error, on-surface otherwise
-    let layer = if selected || error { accent } else { c.on_surface };
+    let layer = if selected || error {
+        accent
+    } else {
+        c.on_surface
+    };
     Look {
         selected,
         accent,
@@ -91,6 +95,43 @@ fn look(c: M3Colors, selected: bool, error: bool, disabled: bool) -> Look {
         pressed: layer.multiply_alpha(PRESSED),
         text: c.on_surface,
     }
+}
+
+fn next_radio_index(
+    index: usize,
+    len: usize,
+    key: &Key,
+    disabled: bool,
+) -> Option<usize> {
+    if disabled || len == 0 || index >= len {
+        return None;
+    }
+
+    match key {
+        Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowUp) => {
+            Some((index + len - 1) % len)
+        }
+        Key::Named(NamedKey::ArrowRight | NamedKey::ArrowDown) => {
+            Some((index + 1) % len)
+        }
+        _ => None,
+    }
+}
+
+fn commit_selection<T: Clone + Eq + 'static>(
+    selected: RwSignal<T>,
+    value: T,
+    on_change: Option<&dyn Fn(T)>,
+) -> bool {
+    if selected.get_untracked() == value {
+        return false;
+    }
+
+    selected.set(value.clone());
+    if let Some(on_change) = on_change {
+        on_change(value);
+    }
+    true
 }
 
 // ---------------------------------------------------------------------------
@@ -176,12 +217,7 @@ where
         let value = value.clone();
         let is_disabled = is_disabled.clone();
         Rc::new(move || {
-            look(
-                colors(),
-                selected.get() == value,
-                is_error(),
-                is_disabled(),
-            )
+            look(colors(), selected.get() == value, is_error(), is_disabled())
         })
     };
 
@@ -237,7 +273,11 @@ where
     let text = value.to_string();
     let text_view = label(move || text.clone()).style({
         let resolve = resolve.clone();
-        move |s| s.selectable(false).color(resolve().text).font_size(LABEL_SIZE)
+        move |s| {
+            s.selectable(false)
+                .color(resolve().text)
+                .font_size(LABEL_SIZE)
+        }
     });
 
     h_stack((halo, text_view))
@@ -245,12 +285,7 @@ where
         .on_click_stop({
             let value = value.clone();
             move |_| {
-                if selected.get_untracked() != value {
-                    selected.set(value.clone());
-                    if let Some(f) = &on_change {
-                        f(value.clone());
-                    }
-                }
+                commit_selection(selected, value.clone(), on_change.as_deref());
             }
         })
         .disabled({
@@ -327,34 +362,128 @@ where
                 let Event::KeyDown(key) = event else {
                     return EventPropagation::Continue;
                 };
-                if !key.modifiers.is_empty() || is_disabled() {
+                if !key.modifiers.is_empty() {
                     return EventPropagation::Continue;
                 }
                 let len = options.len();
-                let next = match key.key.logical_key {
-                    Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowUp) => {
-                        (index + len - 1) % len
-                    }
-                    Key::Named(NamedKey::ArrowRight | NamedKey::ArrowDown) => {
-                        (index + 1) % len
-                    }
-                    _ => return EventPropagation::Continue,
+                let Some(next) = next_radio_index(
+                    index,
+                    len,
+                    &key.key.logical_key,
+                    is_disabled(),
+                ) else {
+                    return EventPropagation::Continue;
                 };
-                selected.set(options[next].clone());
-                if let Some(f) = &on_change {
-                    f(options[next].clone());
-                }
+                commit_selection(
+                    selected,
+                    options[next].clone(),
+                    on_change.as_deref(),
+                );
                 ids[next].request_focus();
                 EventPropagation::Stop
             })
         }))
-            .style(move |s| {
-                if vertical {
-                    s.flex_col().items_start().gap(0.0)
-                } else {
-                    s.items_center().flex_wrap(FlexWrap::Wrap).gap(8.0)
-                }
-            })
-            .into_any()
+        .style(move |s| {
+            if vertical {
+                s.flex_col().items_start().gap(0.0)
+            } else {
+                s.items_center().flex_wrap(FlexWrap::Wrap).gap(8.0)
+            }
+        })
+        .into_any()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::RefCell, rc::Rc};
+
+    use super::{
+        DISABLED, Key, M3Colors, NamedKey, commit_selection, look, next_radio_index,
+    };
+    use floem::{
+        peniko::Color,
+        reactive::{SignalGet, create_rw_signal},
+    };
+
+    #[test]
+    fn arrow_navigation_wraps_and_rejects_disabled_or_invalid_lists() {
+        assert_eq!(
+            next_radio_index(0, 3, &Key::Named(NamedKey::ArrowLeft), false),
+            Some(2)
+        );
+        assert_eq!(
+            next_radio_index(2, 3, &Key::Named(NamedKey::ArrowRight), false),
+            Some(0)
+        );
+        assert_eq!(
+            next_radio_index(1, 3, &Key::Named(NamedKey::ArrowUp), false),
+            Some(0)
+        );
+        assert_eq!(
+            next_radio_index(1, 3, &Key::Named(NamedKey::ArrowDown), false),
+            Some(2)
+        );
+        assert_eq!(
+            next_radio_index(0, 3, &Key::Named(NamedKey::ArrowDown), true),
+            None
+        );
+        assert_eq!(
+            next_radio_index(0, 0, &Key::Named(NamedKey::ArrowDown), false),
+            None
+        );
+        assert_eq!(
+            next_radio_index(3, 3, &Key::Named(NamedKey::ArrowDown), false),
+            None
+        );
+        assert_eq!(
+            next_radio_index(0, 1, &Key::Named(NamedKey::Escape), false),
+            None
+        );
+    }
+
+    #[test]
+    fn selection_callback_runs_only_after_a_real_change() {
+        let selected = create_rw_signal("A".to_owned());
+        let changes = Rc::new(RefCell::new(Vec::new()));
+        let callback_changes = changes.clone();
+        let callback: Rc<dyn Fn(String)> = Rc::new(move |value| {
+            callback_changes.borrow_mut().push(value);
+        });
+
+        assert!(commit_selection(
+            selected,
+            "B".to_owned(),
+            Some(callback.as_ref())
+        ));
+        assert_eq!(selected.get_untracked(), "B");
+        assert_eq!(&*changes.borrow(), &["B"]);
+
+        assert!(!commit_selection(
+            selected,
+            "B".to_owned(),
+            Some(callback.as_ref())
+        ));
+        assert_eq!(&*changes.borrow(), &["B"]);
+    }
+
+    #[test]
+    fn error_and_disabled_states_resolve_their_material_colors() {
+        let colors = M3Colors::derive(
+            Color::from_rgb8(0x10, 0x20, 0x30),
+            Color::from_rgb8(0xE0, 0xD0, 0xC0),
+            Color::from_rgb8(0x80, 0x70, 0x60),
+            Color::from_rgb8(0x40, 0x50, 0x60),
+        );
+
+        let error = look(colors, false, true, false);
+        assert_eq!(error.accent, colors.error);
+
+        let disabled = look(colors, true, true, true);
+        assert!(disabled.selected);
+        assert_eq!(disabled.accent, colors.on_surface.multiply_alpha(DISABLED));
+        assert_eq!(disabled.hover, Color::TRANSPARENT);
+        assert_eq!(disabled.pressed, Color::TRANSPARENT);
+        assert_eq!(disabled.text, colors.on_surface.multiply_alpha(DISABLED));
     }
 }

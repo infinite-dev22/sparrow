@@ -27,7 +27,7 @@
 | Settings page dropdown row | `sparrow-app/src/settings/setting_row.rs` | Local `RwSignal<String>` initialized from the settings item; callback persists config | Shared controlled dropdown | Core source/highlight behavior covered by shared tests; config persistence not UI-tested |
 | Debug thread picker | `sparrow-app/src/panel/debug_inspector/frames.rs` | Local `RwSignal` initialized from the DAP thread id | Shared controlled dropdown with custom label | Core source/highlight behavior covered by shared tests; no screen-level test |
 | Gradle variant picker | `sparrow-app/src/panel/logcat/view/variant.rs` | Persisted `state.variant` is now the sole selected-value signal | Shared `dropdown_with_label` inside a `dyn_container` | Shared source/highlight tests pass; Gradle integration not UI-tested |
-| Project-type radio picker | `sparrow-app/src/dart/project_wizard/view.rs` and `sparrow-app/src/widgets/radio_group.rs` | `wizard.template` shared `RwSignal` | Shared themed `M3RadioGroup`; wrapping row | Migrated; no dedicated screen-level scenario test |
+| Project-type radio picker | `sparrow-app/src/dart/project_wizard/view.rs` and `sparrow-app/src/widgets/radio_group.rs` | `wizard.template` shared `RwSignal` | Shared themed `M3RadioGroup`; wrapping row | Migrated; three focused logic tests pass; no screen-level scenario test |
 | File-picker navigation actions | `sparrow-app/src/widgets/file_picker/navigation.rs` | Actions, not a persistent selected value | Low-level `Dropdown::custom` action list | Not migrated: action menu, no selected-value state |
 | Flutter device picker | `sparrow-app/src/panel/mobile_preview/view.rs`, `session.rs`, `device.rs` | `DeviceChoice::Preset(id)` / `Flexible`; `Device.id` is a stable key | Shared `dropdown_with_label`; flexible dimensions remain in the companion controls | Unique stable-ID/resolution test passes; no UI/device test |
 | Run/debug configuration picker | `sparrow-app/src/title/run_config_menu.rs` | `RunDebugConfig.dap_id`; app's active index is resolved to the stable ID | Custom grouped popup with live rows and inline Run/Debug/Edit actions; cursor stores `DapId` | Reorder identity test passes; retained bespoke UI because shared dropdown cannot represent its grouped action rows; no UI scenario |
@@ -61,6 +61,14 @@
 5. In Resource Manager, select a module, then change the module list and verify the selected module remains represented; also test All modules.
 6. In Mobile Preview, select a non-first device and Flexible device; verify the visible label, stable id, and dimension controls.
 7. In Pull Requests, change state, author, and label filters and verify each selected row and query update.
+
+### A radio-group migration follow-up — 2026-12-05
+
+- Migrated the project-type picker, font-style selector, and asset-import conflict selector to `M3RadioGroup`; no legacy `radio_group(...)` callsites remain.
+- Centralized selection commits for click and keyboard changes so `on_change` runs only when the value changes. Arrow navigation wraps; disabled groups and invalid/empty option indexes do not navigate.
+- Added `widgets::radio_group::tests` for arrow-key directions/wrapping and disabled/invalid cases, no-op callback behavior, and error/disabled color resolution.
+- Verification: focused radio-group tests — 3 passed; full offline app suite — 678 passed, 0 failed, 18 ignored; `cargo check -p sparrow-app --locked --offline`, targeted `rustfmt --check`, and `git diff --check` passed.
+- This adds component logic coverage, not screen-level visual or keyboard acceptance; Workstream A remains partially verified.
 
 ## Workstream B1 — Mobile Preview (not reproduced)
 
