@@ -4,7 +4,6 @@
 //! M3Checkbox::new(move || selected.get())
 //!     .label(|| "Match case")
 //!     .config(config)
-//!     .colors(move || m3_from_config(config))
 //!     .on_change(move |checked| selected.set(checked))
 //!
 //! // tri-state (select-all style)
@@ -15,18 +14,18 @@
 use std::{fmt::Display, rc::Rc, sync::Arc, time::Duration};
 
 use crate::{
-    config::{icon::SparrowIcons, SparrowConfig},
+    config::{SparrowConfig, icon::SparrowIcons},
     widgets::M3Colors,
 };
 use floem::{
+    AnyView, IntoView,
     peniko::Color,
     reactive::{ReadSignal, SignalGet},
     style::{CursorStyle, Style, Transition},
     views::{
-        container, empty, h_stack, label, stack, svg, Checkbox, CheckboxClass,
-        Decorators,
+        Checkbox, CheckboxClass, Decorators, container, empty, h_stack, label,
+        stack, svg,
     },
-    AnyView, IntoView,
 };
 // ---------------------------------------------------------------------------
 // State
@@ -178,6 +177,7 @@ fn box_class_style(s: Style, l: Look, disabled: bool) -> Style {
 pub struct M3Checkbox {
     state: Rc<dyn Fn() -> CheckboxState>,
     colors: Rc<dyn Fn() -> M3Colors>,
+    colors_explicit: bool,
     config: Option<ReadSignal<Arc<SparrowConfig>>>,
     label: Option<AnyView>,
     compact: bool,
@@ -209,6 +209,7 @@ impl M3Checkbox {
         Self {
             state: Rc::new(state),
             colors: Rc::new(move || fallback),
+            colors_explicit: false,
             config: None,
             label: None,
             compact: false,
@@ -220,12 +221,16 @@ impl M3Checkbox {
 
     pub fn colors(mut self, colors: impl Fn() -> M3Colors + 'static) -> Self {
         self.colors = Rc::new(colors);
+        self.colors_explicit = true;
         self
     }
 
-    /// Resolves checkbox marks using the active icon theme.
+    /// Resolves checkbox marks and default colors using the active app theme.
     pub fn config(mut self, config: ReadSignal<Arc<SparrowConfig>>) -> Self {
         self.config = Some(config);
+        if !self.colors_explicit {
+            self.colors = Rc::new(move || crate::widgets::m3_from_config(config));
+        }
         self
     }
 
@@ -270,6 +275,7 @@ impl M3Checkbox {
         let M3Checkbox {
             state,
             colors,
+            colors_explicit: _,
             config,
             label,
             compact,
@@ -419,6 +425,11 @@ impl IntoView for M3Checkbox {
 #[cfg(test)]
 mod tests {
     use super::CheckboxState::{self, *};
+    use std::sync::Arc;
+
+    use floem::{peniko::Color, reactive::create_rw_signal};
+
+    use crate::config::{SparrowConfig, color::SparrowColor};
 
     #[test]
     fn group_checkbox_reports_empty_none_partial_and_full_selection() {
@@ -440,5 +451,41 @@ mod tests {
             super::icon_svg(None, super::SparrowIcons::REMOVE, super::MINUS_SVG)();
         assert!(check_svg.trim_start().starts_with("<svg"));
         assert!(minus_svg.trim_start().starts_with("<svg"));
+    }
+
+    #[test]
+    fn config_sets_the_checkbox_palette_from_the_app_theme() {
+        let mut app_config = SparrowConfig::default();
+        app_config.color.ui.insert(
+            SparrowColor::PANEL_BACKGROUND.to_owned(),
+            Color::from_rgb8(0x12, 0x34, 0x56),
+        );
+        app_config.color.ui.insert(
+            SparrowColor::PANEL_FOREGROUND.to_owned(),
+            Color::from_rgb8(0xAB, 0xCD, 0xEF),
+        );
+        app_config.color.ui.insert(
+            SparrowColor::SPARROW_BUTTON_PRIMARY_BACKGROUND.to_owned(),
+            Color::from_rgb8(0x23, 0x45, 0x67),
+        );
+        app_config.color.ui.insert(
+            SparrowColor::SPARROW_BUTTON_PRIMARY_FOREGROUND.to_owned(),
+            Color::from_rgb8(0xFE, 0xDC, 0xBA),
+        );
+        app_config.color.ui.insert(
+            SparrowColor::SPARROW_BORDER.to_owned(),
+            Color::from_rgb8(0x45, 0x67, 0x89),
+        );
+        app_config.color.ui.insert(
+            SparrowColor::SPARROW_ERROR.to_owned(),
+            Color::from_rgb8(0xCD, 0x34, 0x56),
+        );
+        let config = create_rw_signal(Arc::new(app_config)).read_only();
+
+        let checkbox = super::M3Checkbox::new(|| false).config(config);
+        let colors = (checkbox.colors)();
+
+        assert_eq!(colors.primary, Color::from_rgb8(0x23, 0x45, 0x67));
+        assert_eq!(colors.on_primary, Color::from_rgb8(0xFE, 0xDC, 0xBA));
     }
 }

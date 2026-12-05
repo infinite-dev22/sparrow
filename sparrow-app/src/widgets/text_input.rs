@@ -67,9 +67,8 @@ pub struct M3Colors {
 }
 
 impl M3Colors {
-    /// Derives a full scheme from the four colours an editor theme usually has.
-    /// Everything else is computed the way M3 does it: tonal blends of
-    /// on-surface over surface.
+    /// Derives the remaining scheme roles from the app surface, foreground,
+    /// primary and outline colors using Material 3 tonal blends.
     pub fn derive(surface: Color, on_surface: Color, primary: Color, outline: Color) -> Self {
         let dark = luminance(surface) < 0.5;
         Self {
@@ -620,8 +619,9 @@ impl TextField {
                         } else {
                             Color::TRANSPARENT
                         })
-                        .transition(InsetTop, anim())
-                        .transition(InsetLeft, anim())
+                        .apply_if(!crate::system_motion::workbench_reduces_motion(), |s| {
+                            s.transition(InsetTop, anim()).transition(InsetLeft, anim())
+                        })
                         .pointer_events_none()
                 })
                 .into_any()
@@ -798,10 +798,66 @@ impl TextField {
 
 pub fn m3_from_config(config: ReadSignal<Arc<SparrowConfig>>) -> M3Colors {
     let c = config.get();
-    M3Colors::derive(
-        c.color(SparrowColor::EDITOR_BACKGROUND),
-        c.color(SparrowColor::EDITOR_FOREGROUND),
-        c.color(SparrowColor::EDITOR_CARET),
+    let mut colors = M3Colors::derive(
+        c.color(SparrowColor::PANEL_BACKGROUND),
+        c.color(SparrowColor::PANEL_FOREGROUND),
+        c.color(SparrowColor::SPARROW_BUTTON_PRIMARY_BACKGROUND),
         c.color(SparrowColor::SPARROW_BORDER),
-    )
+    );
+    colors.on_primary = c.color(SparrowColor::SPARROW_BUTTON_PRIMARY_FOREGROUND);
+    colors.error = c.color(SparrowColor::SPARROW_ERROR);
+    colors
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use floem::{peniko::Color, reactive::create_rw_signal};
+
+    use super::m3_from_config;
+    use crate::config::{SparrowConfig, color::SparrowColor};
+
+    #[test]
+    fn material_colors_resolve_from_app_panel_and_button_theme_roles() {
+        let mut app_config = SparrowConfig::default();
+        for (role, color) in [
+            (
+                SparrowColor::PANEL_BACKGROUND,
+                Color::from_rgb8(0x12, 0x34, 0x56),
+            ),
+            (
+                SparrowColor::PANEL_FOREGROUND,
+                Color::from_rgb8(0xAB, 0xCD, 0xEF),
+            ),
+            (
+                SparrowColor::SPARROW_BUTTON_PRIMARY_BACKGROUND,
+                Color::from_rgb8(0x23, 0x45, 0x67),
+            ),
+            (
+                SparrowColor::SPARROW_BUTTON_PRIMARY_FOREGROUND,
+                Color::from_rgb8(0xFE, 0xDC, 0xBA),
+            ),
+            (
+                SparrowColor::SPARROW_BORDER,
+                Color::from_rgb8(0x45, 0x67, 0x89),
+            ),
+            (
+                SparrowColor::SPARROW_ERROR,
+                Color::from_rgb8(0xCD, 0x34, 0x56),
+            ),
+        ] {
+            app_config.color.ui.insert(role.to_owned(), color);
+        }
+
+        let config = create_rw_signal(Arc::new(app_config));
+        let colors = m3_from_config(config.read_only());
+
+        assert_eq!(colors.surface, Color::from_rgb8(0x12, 0x34, 0x56));
+        assert_eq!(colors.on_surface, Color::from_rgb8(0xAB, 0xCD, 0xEF));
+        assert_eq!(colors.primary, Color::from_rgb8(0x23, 0x45, 0x67));
+        assert_eq!(colors.on_primary, Color::from_rgb8(0xFE, 0xDC, 0xBA));
+        assert_eq!(colors.outline, Color::from_rgb8(0x45, 0x67, 0x89));
+        assert_eq!(colors.error, Color::from_rgb8(0xCD, 0x34, 0x56));
+    }
 }

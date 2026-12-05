@@ -163,10 +163,10 @@ fn palette(kind: ButtonKind, c: M3Colors, disabled: bool) -> Palette {
     match kind {
         ButtonKind::Primary => Palette {
             container: Some(c.primary),
-            content: contrasting_text(c.primary),
+            content: c.on_primary,
             border: None,
-            hover: blend(c.primary, contrasting_text(c.primary), HOVER as f64),
-            pressed: blend(c.primary, contrasting_text(c.primary), PRESSED as f64),
+            hover: blend(c.primary, c.on_primary, HOVER as f64),
+            pressed: blend(c.primary, c.on_primary, PRESSED as f64),
         },
         ButtonKind::Tonal => {
             let container = c.surface_container_highest;
@@ -206,27 +206,6 @@ fn blend(base: Color, over: Color, amount: f64) -> Color {
         mix(base.g, over.g),
         mix(base.b, over.b),
     )
-}
-
-fn contrasting_text(background: Color) -> Color {
-    let rgba = background.to_rgba8();
-    let linear = |component: u8| {
-        let value = component as f64 / 255.0;
-        if value <= 0.04045 {
-            value / 12.92
-        } else {
-            ((value + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    let luminance =
-        0.2126 * linear(rgba.r) + 0.7152 * linear(rgba.g) + 0.0722 * linear(rgba.b);
-    let black_contrast = (luminance + 0.05) / 0.05;
-    let white_contrast = 1.05 / (luminance + 0.05);
-    if black_contrast >= white_contrast {
-        Color::from_rgb8(0, 0, 0)
-    } else {
-        Color::from_rgb8(255, 255, 255)
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -373,4 +352,26 @@ fn forget_button(id: ViewId) {
 
 pub(crate) fn native_button_has_focus(window: ViewId) -> bool {
     FOCUSED_BUTTONS.with_borrow(|buttons| buttons.contains_key(&root_view(window)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ButtonKind, M3Colors, palette};
+    use floem::peniko::Color;
+
+    #[test]
+    fn filled_button_uses_the_configured_on_primary_color() {
+        let mut colors = M3Colors::derive(
+            Color::from_rgb8(0x10, 0x20, 0x30),
+            Color::from_rgb8(0xE0, 0xD0, 0xC0),
+            Color::from_rgb8(0x30, 0x70, 0xD0),
+            Color::from_rgb8(0x40, 0x50, 0x60),
+        );
+        colors.on_primary = Color::from_rgb8(0xFE, 0xDC, 0xBA);
+
+        assert_eq!(
+            palette(ButtonKind::Primary, colors, false).content,
+            colors.on_primary
+        );
+    }
 }
