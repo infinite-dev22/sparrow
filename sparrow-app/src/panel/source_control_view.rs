@@ -102,8 +102,20 @@ pub fn source_control_panel(
     let ai_context = create_rw_signal(None::<crate::ai_commit::PromptContext>);
     let cloud_consent = create_rw_signal(false);
     let approved_cloud = create_rw_signal(None::<(crate::ai_commit::providers::CloudEndpoint, String)>);
-    let ai_reviewed_files = create_rw_signal(Vec::<sparrow_rpc::source_control::FileDiff>::new());
     let ai_files = source.file_diffs;
+    let ai_checked_files = create_memo(move |_| {
+        ai_files.with(|items| {
+            items
+                .values()
+                .filter(|(_, checked)| *checked)
+                .map(|(diff, _)| diff.clone())
+                .collect::<Vec<_>>()
+        })
+    });
+    let ai_reviewed_files = create_rw_signal(None);
+    let ai_preview_stale = move || ai_reviewed_files.with(Option::is_none);
+    const STALE_PREVIEW_MESSAGE: &str =
+        "Checked files changed. Click AI ✦ to review the new diff.";
     let use_cloud = move || config.get().ai_commit.provider != "ollama";
     let cloud_model = create_memo(move |_| config.get().ai_commit.cloud_model.clone());
     create_effect(move |_| {
@@ -111,6 +123,13 @@ pub fn source_control_panel(
         let _ = cloud_model.get();
         ai_context.with(|_| ());
         ai_files.with(|_| ());
+        ai_checked_files.with(|checked| {
+            if ai_reviewed_files.with_untracked(|reviewed| {
+                reviewed.as_ref().is_some_and(|reviewed| reviewed != checked)
+            }) {
+                ai_reviewed_files.set(None);
+            }
+        });
         cloud_consent.set(false);
         approved_cloud.set(None);
     });
@@ -284,7 +303,6 @@ pub fn source_control_panel(
             .border_radius(4.0)
             .border_color(config.color(SparrowColor::SPARROW_BORDER))
     });
-    let start_ai_source = source.clone();
     let start_ai_window = ai_window.clone();
     let provider_chooser_open = create_rw_signal(false);
     let provider_saving = create_rw_signal(false);
@@ -310,13 +328,7 @@ pub fn source_control_panel(
             ai_status.set("AI commit messages require a local project.".into());
             return;
         };
-        let selected = start_ai_source.file_diffs.with_untracked(|items| {
-            items
-                .values()
-                .filter(|(_, checked)| *checked)
-                .map(|(diff, _)| diff.clone())
-                .collect::<Vec<_>>()
-        });
+        let selected = ai_checked_files.get_untracked();
         if selected.is_empty() {
             ai_status.set("Select files to include before building the preview.".into());
             return;
@@ -329,7 +341,7 @@ pub fn source_control_panel(
         provider_chooser_open.set(false);
         ai_open.set(true);
         ai_model.set(if use_cloud() { ai_config.cloud_model.clone() } else { ai_config.model.clone() });
-        ai_reviewed_files.set(selected.clone());
+        ai_reviewed_files.set(Some(selected.clone()));
         cloud_consent.set(false);
         ai_context.set(None);
         ai_suggestion.set(String::new());
@@ -490,6 +502,7 @@ pub fn source_control_panel(
             || ai_loading.get()
             || ai_repository_setting.get()
             || ai_context.get().is_none()
+            || ai_preview_stale()
             || !ai_repository_enabled.get()
             || !config.get().ai_commit.enabled
             || if use_cloud() {
@@ -532,12 +545,11 @@ pub fn source_control_panel(
             ai_status.set("AI commit messages are disabled in Settings.".into());
             return;
         }
-        let checked = ai_files.with_untracked(|items| {
-            items.values().filter(|(_, checked)| *checked)
-                .map(|(diff, _)| diff.clone()).collect::<Vec<_>>()
+        let matches_review = ai_checked_files.with_untracked(|checked| {
+            ai_reviewed_files.with_untracked(|reviewed| reviewed.as_ref() == Some(checked))
         });
-        if checked != ai_reviewed_files.get_untracked() {
-            ai_status.set("The checked files changed. Open AI again to rebuild the prompt.".into());
+        if !matches_review {
+            ai_status.set(STALE_PREVIEW_MESSAGE.into());
             return;
         }
         let provider = match Provider::configured(&ai_config) {
@@ -813,7 +825,7 @@ pub fn source_control_panel(
                     approved_cloud.set(target);
                 },
                 config,
-            ).disabled(move || ai_context.get().is_none() || ai_generating.get()),
+            ).disabled(move || ai_context.get().is_none() || ai_preview_stale() || ai_generating.get()),
                 ))
                 .style(move |s| s.flex_col().width_full().min_width(0.0)
                     .apply_if(!use_cloud(), |s| s.hide())),
@@ -865,11 +877,17 @@ pub fn source_control_panel(
                 ))
                 .style(move |s| s.flex_col().width_full().min_width(0.0).gap(5.0)
                     .apply_if(!ai_editing_suggestion.get() && ai_suggestion.get().trim().is_empty(), |s| s.hide())),
-                label(move || ai_status.get()).style(move |s| {
+                label(move || {
+                    if ai_preview_stale() && ai_context.with(Option::is_some) && !ai_generating.get() {
+                        STALE_PREVIEW_MESSAGE.into()
+                    } else {
+                        ai_status.get()
+                    }
+                }).style(move |s| {
                     s.width_full().min_width(0.0).font_size(11.0)
                         .text_overflow(TextOverflow::Wrap)
                         .color(config.get().color(SparrowColor::PANEL_FOREGROUND_DIM))
-                        .apply_if(ai_status.with(String::is_empty), |s| s.hide())
+                        .apply_if(ai_status.with(String::is_empty) && !ai_preview_stale(), |s| s.hide())
                 }),
             ))
             .style(|s| s.flex_col().width_full().min_width(0.0).gap(7.0).padding_right(10.0)),

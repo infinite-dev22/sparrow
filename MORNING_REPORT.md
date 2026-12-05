@@ -79,6 +79,34 @@ After the fix, the full 70-character subject **Update selected project notes and
 
 The Sparrow and proxy builds and all 20 focused AI Commit tests passed, including HTTP cancellation. The isolated GNOME Wayland retest used the local mock. Cloud consent and live inference remain outside this retest.
 
+## Gemini cloud approval in isolated Wayland
+
+On December 5, Sparrow ran in a private GNOME Wayland session with a disposable Git repository and a synthetic Gemini key in a private credential store. Test-only routing sent Sparrow's built-in Google Gemini HTTPS endpoint to a loopback mock using a temporary CA. Sparrow's external connections were blocked for the test.
+
+- With one tracked file checked and the other unchecked, the preview showed the checked change and `[REDACTED]` in place of the synthetic token. The mock logged zero TCP connections and zero HTTP requests through preview opening and a click on the disabled **Send reviewed prompt** button.
+- Turning on **Approve sending the diff** enabled **Send reviewed prompt**. The mock still recorded zero connections and requests until that button was clicked.
+- The explicit send produced one TLS connection and one POST to `/v1beta/openai/chat/completions`. The mock verified the configured Gemini model, the bearer header, and an exact match between the transmitted user prompt and the expected checked path and redacted Git diff. The unchecked filename and content, generated workspace file, raw synthetic token, and provider key were absent from the body.
+- Sparrow displayed the mock's suggested subject and reset approval. A second click without fresh approval produced no further request. Git HEAD and both tracked fixture files were unchanged.
+
+All 20 focused AI Commit tests passed. Live Gemini inference was outside the scope of this local test.
+
+### Changing the checked files after approval
+
+A second isolated GNOME Wayland run used the same loopback Gemini mock with two tracked edits, `alpha.md` and `bravo.md`, each containing a distinct synthetic token.
+
+- Reviewed and approved only `alpha.md`, then switched the checked selection to only `bravo.md` before sending. Sparrow cleared approval and disabled **Send reviewed prompt**. The mock recorded zero connections and requests.
+- The old preview remained visible. Manually approving it again enabled the button, but clicking it displayed “The checked files changed. Open AI again to rebuild the prompt.” The mock still recorded zero connections and requests.
+- Clicking **AI ✦** rebuilt the preview for `bravo.md` with its token replaced by `[REDACTED]` and approval off. Reviewing it and turning on fresh approval still produced zero network traffic.
+- Clicking **Send reviewed prompt** produced one TLS connection and one POST. The user prompt matched the expected `bravo.md` path and redacted diff exactly. The `alpha.md` path and change and both raw tokens were absent. Sparrow displayed the suggested subject and cleared approval. Git HEAD and both fixture files were unchanged.
+
+All 20 focused AI Commit tests passed again.
+
+### Approval controls after the checked files change
+
+Rebuilt Sparrow and repeated the selection change in isolated GNOME Wayland with the local Gemini HTTPS mock. After approving `alpha.md` and switching to `bravo.md`, Sparrow cleared approval, disabled both controls, and directed the user to **AI ✦** to review the new diff. Clicking the stale approval switch, its label, and **Send reviewed prompt** had no effect. Restoring the original `alpha.md` selection still required a new review.
+
+Rebuilding the preview displayed the redacted `bravo.md` diff and made approval available. **Send reviewed prompt** stayed disabled until fresh approval. The mock recorded zero connections and requests through those steps. The explicit send produced one POST containing exactly the redacted `bravo.md` diff, with the `alpha.md` path and change and both raw tokens absent. Sparrow displayed the suggested subject, and Git HEAD and both fixture files were unchanged. The Sparrow and proxy builds and all 20 focused AI Commit tests passed.
+
 ## AI Commit verification on normal Wayland
 
 - Rebuilt Sparrow and shared only its disposable repository window through the Remote Desktop and ScreenCast portals. The workspace used a separate Sparrow profile. In Commit, all five model families appeared. Selecting Gemini opened a local preview containing 202 diff characters from the checked Markdown fixture. The generated workspace file was unchecked. [XDG Remote Desktop portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html)
