@@ -2059,6 +2059,16 @@ impl WindowTabData {
             SourceControlCommit => {
                 self.source_control.commit();
             }
+            SuggestCommitMessage => {
+                if !self.panel.is_panel_visible(&PanelKind::SourceControl) {
+                    self.show_panel(PanelKind::SourceControl);
+                }
+                if let Some(suggest) =
+                    self.source_control.suggest_commit_message.get_untracked()
+                {
+                    suggest();
+                }
+            }
             SourceControlCopyActiveFileRemoteUrl => {}
             SourceControlDiscardActiveFileChanges => {}
             SourceControlDiscardTargetFileChanges => {

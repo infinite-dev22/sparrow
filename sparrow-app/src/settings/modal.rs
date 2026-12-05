@@ -657,14 +657,26 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         accounts::view(config, window.notifications).style(move |s| {
             s.apply_if(displayed_page.get() != Page::VersionControl, |s| s.hide())
         });
+    let ai_window = window.clone();
+    let ai_keyboard = keyboard.clone();
     let ai_cloud_settings = dyn_stack(
         move || if visible.get() && displayed_page.get() == Page::AiCommit && show_page_actions() {
-            vec![()]
+            vec![project_scope.get()]
         } else {
             Vec::new()
         },
-        |_| (),
-        move |_| ai_cloud::view(config),
+        |scope| *scope,
+        move |_| {
+            let scoped_config = settings_config.read_only();
+            let root = ai_window.workspace.path.clone().filter(|_| can_project);
+            let keyboard = ai_keyboard.clone();
+            stack((
+                ai_cloud::model_discovery(scoped_config, keyboard, pending, epoch),
+                ai_cloud::view(scoped_config),
+                ai_cloud::repository(scoped_config, root, ai_window.source_control.repository_ai_enabled),
+            ))
+            .style(|s| s.flex_col().width_full().gap(10.0))
+        },
     ).style(|s| s.flex_col().width_full());
     let tools_keyboard = keyboard.clone();
     let external_buttons = dyn_stack(

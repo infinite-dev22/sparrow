@@ -5,10 +5,10 @@ use structdesc::FieldNames;
 #[serde(default, rename_all = "kebab-case")]
 pub struct AiCommitConfig {
     #[field_names(
-        desc = "Enable AI commit-message generation in Source Control."
+        desc = "Enable AI commit messages and selected-change reviews in Source Control."
     )]
     pub enabled: bool,
-    #[field_names(desc = "AI provider for commit messages.")]
+    #[field_names(desc = "AI provider for commit messages and selected-change reviews.")]
     pub provider: String,
     #[field_names(skip)]
     pub provider_chosen: bool,

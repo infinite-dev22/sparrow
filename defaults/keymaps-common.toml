@@ -4,6 +4,11 @@
 key = "F1"
 command = "palette.command"
 
+[[keymaps]]
+key = "ctrl+\\"
+command = "suggest_commit_message"
+when = "source_control_focus"
+
 # [[keymaps]]
 # key = "ctrl+q"
 # command = "quit"

@@ -227,6 +227,7 @@ command = "split_close"
 [[keymaps]]
 key = "ctrl+\\"
 command = "split_vertical"
+when = "!source_control_focus"
 
 # --------------------------------- Rich Language Editing ----------------------------
 

@@ -27,6 +27,7 @@ pub(super) enum Page {
     Dart,
     Flutter,
     Tools,
+    Ai,
     ActionsOnSave,
     Devices,
     Logcat,
@@ -58,12 +59,6 @@ pub(super) const PAGES: &[(Page, &str, &str, Option<Page>)] = &[
     (Plugins, "themes", "Plugins and Themes", None),
     (VersionControl, "version-control", "Version Control", None),
     (Git, "git", "Git", Some(VersionControl)),
-    (
-        AiCommit,
-        "ai-commit",
-        "AI Commit Messages",
-        Some(VersionControl),
-    ),
     (Run, "run", "Build, Execution, Deployment", None),
     (
         RunConfigurations,
@@ -76,6 +71,8 @@ pub(super) const PAGES: &[(Page, &str, &str, Option<Page>)] = &[
     (Dart, "dart", "Dart", Some(Languages)),
     (Flutter, "flutter", "Flutter", Some(Languages)),
     (Tools, "tools", "Tools", None),
+    (Ai, "ai", "AI", Some(Tools)),
+    (AiCommit, "ai-commit", "AI Commit Messages", Some(Ai)),
     (
         ActionsOnSave,
         "actions-on-save",
@@ -117,7 +114,7 @@ impl Page {
             Menus => "menus and toolbars quick actions",
             Keymap => "keymap keyboard shortcuts key bindings",
             VersionControl => "version control git accounts credentials tokens",
-            AiCommit => "ai commit messages ollama gemini compatible cloud API key commit subject",
+            AiCommit => "ai commit messages ollama gemini compatible cloud API key commit subject model providers review selected changes",
             Git => "git commit history repository",
             RunConfigurations => "run debug launch configurations",
             Devices => "android devices device manager running devices",
@@ -141,7 +138,7 @@ impl Page {
                 "Manage remote accounts, configure the diff editor, and open repository tools.",
             ),
             AiCommit => {
-                Some("Configure local Ollama or a cloud provider for commit messages.")
+                Some("Configure local Ollama or a cloud provider for commit messages and change reviews.")
             }
             Run => Some("Set up launch configurations and debugger behavior."),
             Languages => {

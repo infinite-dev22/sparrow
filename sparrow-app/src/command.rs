@@ -643,6 +643,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(serialize = "source_control_commit")]
     SourceControlCommit,
 
+    #[strum(serialize = "suggest_commit_message")]
+    #[strum(message = "Suggest commit message")]
+    SuggestCommitMessage,
+
     #[strum(message = "Source Control: Copy Remote File Url")]
     #[strum(serialize = "source_control_copy_active_file_remote_url")]
     SourceControlCopyActiveFileRemoteUrl,
