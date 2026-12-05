@@ -283,9 +283,10 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
             })
             .on_click_stop(move |_| import.undo_last_import(refresh, scope))
             .style(move |s| {
-                s.apply_if(import.last_undo.with(|undo| undo.is_none()), |s| {
-                    s.hide()
-                })
+                s.flex_shrink(0.0_f32)
+                    .apply_if(import.last_undo.with(|undo| undo.is_none()), |s| {
+                        s.hide()
+                    })
             }),
             dyn_container(
                 move || {
@@ -317,15 +318,16 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                 .style(|s| {
                     s.width(floem::unit::PxPctAuto::Auto)
                         .flex_grow(1.0_f32)
-                        .min_width(30.0)
+                        .min_width(120.0)
                 }),
         ))
         .style(|s| {
             s.width_full()
                 .min_height(34.0)
                 .items_center()
+                .flex_wrap(floem::style::FlexWrap::Wrap)
                 .gap(6.0)
-                .padding_horiz(6.0)
+                .padding(6.0)
         }),
         resource_categories(kind, config),
         label(move || {

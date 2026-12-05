@@ -1,5 +1,12 @@
 # Questions for human review
 
+## Parallel follow-up
+
+- Flutter Widget Previewer still needs native pointer, wheel and keyboard input, error and retry, descendant-process shutdown, and first-frame timing checks. The earlier device simulation plans were superseded by the Flutter-only direction.
+- Startup still needs a standalone animation review control and a simulated slow and failing launch. The previous flash matrix did not measure compositor frame timing or keyboard focus at handoff.
+- A real Android device or emulator is needed to verify themed launcher tint and cold-start splash rendering. The isolated packaging and file-transaction checks remain the default evidence.
+
+
 - Isolated Wayland verified that Right and Off persist, that the long Color Theme menu reopens at the selected row, and that IDE and project dropdown drafts survive scope switching and save or discard correctly. The remaining screen-level dropdown scenarios are still open.
 
 - The animated startup handoff passed captured-frame checks on private Mutter in both themes at 100% and 200%. In the separate five-pair 200% dark repeat starting with the baseline, the initial updated launch was 103 ms faster than its paired baseline and the median improved by 53 ms. Both Reduce Motion settings suppressed the intro independently on Wayland. Frame capture with the OS preference enabled, panel-resize p95 frame time, typing, scrolling, and idle CPU remain open.

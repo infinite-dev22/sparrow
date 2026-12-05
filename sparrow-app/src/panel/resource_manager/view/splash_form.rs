@@ -3,13 +3,13 @@
 use crate::{
     config::color::SparrowColor,
     panel::resource_manager::splash_screens::{
-        SplashPlan, has_revertible_splash, load_splash_settings,
-        platform_folder_present, preview_splash_plan_with_options,
+        SplashPlan, SplashTarget, has_revertible_splash, load_splash_settings,
+        preview_splash_plan_for_targets,
         revert_last_splash,
     },
     widgets::file_picker::{FileDialogOptions, open_file},
     widgets::{
-        IconButtonStyle, TextField, horizontal_scroll, icon_button, m3_from_config, sparrow_scroll,
+        IconButtonStyle, M3Checkbox, TextField, horizontal_scroll, icon_button, m3_from_config, sparrow_scroll,
     },
     window_tab::WindowTabData,
 };
@@ -25,7 +25,7 @@ use floem::{
         dyn_container, img, label, stack, stack_from_iter,
     },
 };
-use std::{path::PathBuf, rc::Rc};
+use std::{path::{Path, PathBuf}, rc::Rc};
 
 const ANDROIDX_KEEP_ON_SCREEN_SNIPPET: &str = concat!(
     "// Inside Activity.onCreate; call installSplashScreen before super.onCreate\n",
@@ -46,12 +46,20 @@ fn dart_background_snippet(background: &str) -> Option<String> {
     ))
 }
 
+fn selected_targets(root: &Path, saved: Option<&[SplashTarget]>) -> Vec<SplashTarget> {
+    SplashTarget::ALL
+        .into_iter()
+        .filter(|target| target.present(root) && saved.is_none_or(|saved| saved.contains(target)))
+        .collect()
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct SplashForm {
     open: RwSignal<bool>,
     light_background: RwSignal<String>,
     dark_background: RwSignal<String>,
     use_launcher_icon: RwSignal<bool>,
+    targets: RwSignal<Vec<SplashTarget>>,
     ios_image: RwSignal<Option<PathBuf>>,
     ios_image_label: RwSignal<String>,
     plan: RwSignal<Option<SplashPlan>>,
@@ -67,6 +75,7 @@ impl SplashForm {
             light_background: create_rw_signal("#FFFFFF".into()),
             dark_background: create_rw_signal(String::new()),
             use_launcher_icon: create_rw_signal(false),
+            targets: create_rw_signal(Vec::new()),
             ios_image: create_rw_signal(None),
             ios_image_label: create_rw_signal(
                 "No custom splash image selected.".into(),
@@ -80,12 +89,14 @@ impl SplashForm {
 
     pub(super) fn show(self, root: Option<PathBuf>) {
         self.plan.set(None);
+        self.targets.set(Vec::new());
         self.ios_image.set(None);
         self.ios_image_label
             .set("No custom splash image selected.".into());
         let message = match root.as_deref() {
             Some(root) => match load_splash_settings(root) {
                 Ok(Some(settings)) => {
+                    self.targets.set(selected_targets(root, settings.targets.as_deref()));
                     let image_path = settings.ios_image_path.map(PathBuf::from);
                     self.ios_image_label.set(
                         image_path
@@ -102,6 +113,7 @@ impl SplashForm {
                     "Restored saved splash settings. Preview before applying.".into()
                 }
                 Ok(None) => {
+                    self.targets.set(selected_targets(root, None));
                     self.light_background.set("#FFFFFF".into());
                     self.dark_background.set(String::new());
                     self.use_launcher_icon.set(false);
@@ -134,6 +146,7 @@ impl SplashForm {
             light_background,
             dark_background,
             use_launcher_icon,
+            targets,
             ios_image,
             ios_image_label,
             plan,
@@ -148,21 +161,42 @@ impl SplashForm {
             light_background.get();
             dark_background.get();
             use_launcher_icon.get();
+            targets.with(|_| {});
             ios_image.get();
             watched_plan.set(None);
         });
 
         let preview_root = root.clone();
         let project_is_open = preview_root.is_some();
-        let has_android = root
-            .as_deref()
-            .is_some_and(|root| platform_folder_present(root, "android"));
-        let has_ios = root
-            .as_deref()
-            .is_some_and(|root| platform_folder_present(root, "ios"));
-        let has_web = root
-            .as_deref()
-            .is_some_and(|root| platform_folder_present(root, "web"));
+        let has_android = move || targets.with(|targets| targets.contains(&SplashTarget::Android));
+        let has_ios = move || targets.with(|targets| targets.contains(&SplashTarget::Ios));
+        let has_web = move || targets.with(|targets| targets.contains(&SplashTarget::Web));
+        let target_picker = stack_from_iter(SplashTarget::ALL.into_iter().map(|target| {
+            let present = root.as_deref().is_some_and(|root| target.present(root));
+            M3Checkbox::new(move || targets.with(|targets| targets.contains(&target)))
+                .config(config)
+                .colors(move || m3_from_config(config))
+                .label(move || if present {
+                    target.label().to_owned()
+                } else {
+                    format!("{} (missing)", target.label())
+                })
+                .on_change(move |enabled| {
+                    targets.update(|targets| {
+                        targets.retain(|candidate| *candidate != target);
+                        if enabled && present {
+                            targets.push(target);
+                        }
+                    });
+                    message.set(if targets.with_untracked(Vec::is_empty) {
+                        "Select at least one platform to preview splash files."
+                    } else {
+                        "Preview the selected platforms before applying."
+                    }.into());
+                })
+                .disabled(move || !present || busy.get())
+        }))
+        .style(|s| s.gap(8.0).flex_wrap(floem::taffy::FlexWrap::Wrap));
         let browse_splash_image = icon_button(
             || crate::config::icon::SparrowIcons::DIRECTORY,
             || "Browse splash PNG",
@@ -217,7 +251,7 @@ impl SplashForm {
                     "Preview changes"
                 }
             }).kind(crate::widgets::ButtonKind::Primary).colors(move || crate::widgets::m3_from_config(config)).into_view()
-        .disabled(move || busy.get() || !project_is_open)
+        .disabled(move || busy.get() || !project_is_open || targets.with(Vec::is_empty))
         .on_click_stop(move |_| {
             if busy.get_untracked() {
                 return;
@@ -254,12 +288,14 @@ impl SplashForm {
             let dark = dark_background.get_untracked();
             let launcher_icon = use_launcher_icon.get_untracked();
             let image = ios_image.get_untracked();
+            let selected = targets.get_untracked();
             busy.set(true);
             message.set("Preparing a read-only splash preview…".into());
             let requested_light = light.clone();
             let requested_dark = dark.clone();
             let requested_launcher_icon = launcher_icon;
             let requested_image = image.clone();
+            let requested_targets = selected.clone();
             let current_light = light_background;
             let current_dark = dark_background;
             let current_launcher_icon = use_launcher_icon;
@@ -273,6 +309,7 @@ impl SplashForm {
                         || current_launcher_icon.get_untracked()
                             != requested_launcher_icon
                         || current_image.get_untracked() != requested_image
+                        || targets.get_untracked() != requested_targets
                     {
                         message.set(
                             "Splash settings changed while preparing the preview; review them and preview again."
@@ -295,12 +332,13 @@ impl SplashForm {
                 },
             );
             std::thread::spawn(move || {
-                send(preview_splash_plan_with_options(
+                send(preview_splash_plan_for_targets(
                     &root,
                     &light,
                     &dark,
                     launcher_icon,
                     image.as_deref(),
+                    &selected,
                 ));
             });
         });
@@ -326,6 +364,10 @@ impl SplashForm {
                         plan.set(None);
                         match load_splash_settings(&settings_root) {
                             Ok(Some(settings)) => {
+                                targets.set(selected_targets(&settings_root, settings.targets.as_deref()));
+                                light_background.set(settings.light_background);
+                                dark_background.set(settings.dark_background);
+                                use_launcher_icon.set(settings.use_launcher_icon);
                                 let image_path =
                                     settings.ios_image_path.map(PathBuf::from);
                                 ios_image_label.set(
@@ -341,6 +383,10 @@ impl SplashForm {
                                 ios_image.set(image_path);
                             }
                             Ok(None) => {
+                                targets.set(selected_targets(&settings_root, None));
+                                light_background.set("#FFFFFF".into());
+                                dark_background.set(String::new());
+                                use_launcher_icon.set(false);
                                 ios_image.set(None);
                                 ios_image_label
                                     .set("No custom splash image selected.".into());
@@ -386,115 +432,120 @@ impl SplashForm {
             );
         });
 
-        stack((
-            label(|| "Flutter splash backgrounds")
-                .style(|style| style.font_bold()),
-            label(|| {
-                "Supports standard Android/iOS templates and the Flutter Web index. Add an optional centered PNG for iOS and Web."
-            })
-            .style(|style| style.text_ellipsis()),
-            label(|| {
-                "iOS: keep launch screens static, resemble the first screen, and avoid text; image slots are 1x/2x/3x and aspect-fit."
-            })
-            .style(move |style| style.text_ellipsis().apply_if(!has_ios, |s| s.hide())),
-            label(|| {
-                "Web: optional centered PNG is fit inside a CSS loading overlay and removed on the first Flutter frame."
-            })
-            .style(move |style| style.text_ellipsis().apply_if(!has_web, |s| s.hide())),
-            stack((
-                label(move || ios_image_label.get())
-                    .style(|style| style.flex_grow(1.0_f32).text_ellipsis()),
-                browse_splash_image,
-                clear_splash_image,
-            ))
-            .style(move |style| style.width_full().items_center().gap(8.0).apply_if(!has_ios && !has_web, |s| s.hide())),
-            label(|| "App hand-off examples (copy only; Sparrow does not edit app code)")
-                .style(|style| style.font_bold()),
-            stack((
-                label(move || {
-                    dart_background_snippet(&light_background.get()).unwrap_or_else(|| {
-                        "Enter a valid light color to preview the Dart property.".into()
-                    })
-                })
-                .style(|style| style.flex_grow(1.0_f32).text_ellipsis()),
-                copy_background,
-            ))
-            .style(|style| style.width_full().items_center().gap(8.0)),
+        let body = sparrow_scroll(
             stack((
                 label(|| {
-                    "AndroidX example: keep the splash only while real startup work remains."
+                    "Choose platforms to update. Windows, macOS, and Linux templates have no standard splash screen."
                 })
-                .style(|style| style.flex_grow(1.0_f32).text_ellipsis()),
-                copy_androidx,
-            ))
-            .style(move |style| style.width_full().items_center().gap(8.0).apply_if(!has_android, |s| s.hide())),
-            crate::widgets::toggle_row(
-                "Use project launcher icon",
-                Some("Center it on Android 11 and earlier; Android 12+ already uses the launcher icon."),
-                use_launcher_icon,
-                |_| {},
-                config,
-            )
-            .disabled(move || busy.get())
-            .style(move |s| s.apply_if(!has_android, |s| s.hide())),
-            stack((
-                label(|| "Light #RRGGBB")
-                    .style(|style| style.width(130.0).items_center()),
-                TextField::new(light_background)
-                    .colors(move || m3_from_config(config))
-                    .placeholder("#FFFFFF")
-                    .into_view()
-                    .style(|style| style.flex_grow(1.0_f32).min_width(0.0)),
-            ))
-            .style(|style| style.width_full().height(36.0).items_center().gap(8.0)),
-            stack((
-                label(|| "Dark #RRGGBB (Android/Web, optional)")
-                    .style(|style| style.width(130.0).items_center()),
-                TextField::new(dark_background)
-                    .colors(move || m3_from_config(config))
-                    .placeholder("Same as light")
-                    .into_view()
-                    .style(|style| style.flex_grow(1.0_f32).min_width(0.0)),
-            ))
-            .style(move |style| style.width_full().height(36.0).items_center().gap(8.0).apply_if(!has_android && !has_web, |s| s.hide())),
-            sparrow_scroll(
+                .style(|style| style.text_ellipsis()),
+                target_picker,
+                label(|| {
+                    "iOS: keep launch screens static, resemble the first screen, and avoid text; image slots are 1x/2x/3x and aspect-fit."
+                })
+                .style(move |style| style.text_ellipsis().apply_if(!has_ios(), |s| s.hide())),
+                label(|| {
+                    "Web: optional centered PNG is fit inside a CSS loading overlay and removed on the first Flutter frame."
+                })
+                .style(move |style| style.text_ellipsis().apply_if(!has_web(), |s| s.hide())),
                 stack((
-                    label(|| "Static splash preview. Android shows the background color."),
-                    dyn_container(
-                        move || {
-                            plan.with(|plan| {
-                                plan.as_ref().map(|plan| plan.previews.clone()).unwrap_or_default()
-                            })
-                        },
-                        move |previews| {
-                            let cards = previews.into_iter().map(|preview| {
-                                let size = preview.size;
-                                stack((
-                                    img(move || preview.png.to_vec()).style(move |s| {
-                                        s.size(f64::from(size.0), f64::from(size.1))
-                                            .border(1.0)
-                                            .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
-                                    }),
-                                    label(move || preview.label),
-                                ))
-                                .style(|s| s.flex_col().items_center().gap(4.0))
-                            });
-                            horizontal_scroll(stack_from_iter(cards).style(|s| s.gap(12.0)))
-                        },
-                    ),
-                    label(move || {
-                        plan.with(|plan| plan.as_ref().map(SplashPlan::details).unwrap_or_default())
-                    }),
+                    label(move || ios_image_label.get())
+                        .style(|style| style.flex_grow(1.0_f32).min_width(0.0).text_ellipsis()),
+                    browse_splash_image,
+                    clear_splash_image,
                 ))
-                .style(|s| s.width_full().flex_col().gap(8.0)),
-            )
-            .style(move |style| {
-                style
-                    .width_full()
-                    .max_height(190.0)
-                    .apply_if(plan.with(|plan| plan.is_none()), |style| style.hide())
-            }),
-            label(move || message.get()).style(|style| style.text_ellipsis()),
+                .style(move |style| style.width_full().items_center().gap(8.0).apply_if(!has_ios() && !has_web(), |s| s.hide())),
+                label(|| "App hand-off examples (copy only; Sparrow does not edit app code)")
+                    .style(|style| style.font_bold()),
+                stack((
+                    label(move || {
+                        dart_background_snippet(&light_background.get()).unwrap_or_else(|| {
+                            "Enter a valid light color to preview the Dart property.".into()
+                        })
+                    })
+                    .style(|style| style.flex_grow(1.0_f32).min_width(0.0).text_ellipsis()),
+                    copy_background,
+                ))
+                .style(|style| style.width_full().items_center().gap(8.0)),
+                stack((
+                    label(|| {
+                        "AndroidX example: keep the splash only while real startup work remains."
+                    })
+                    .style(|style| style.flex_grow(1.0_f32).min_width(0.0).text_ellipsis()),
+                    copy_androidx,
+                ))
+                .style(move |style| style.width_full().items_center().gap(8.0).apply_if(!has_android(), |s| s.hide())),
+                crate::widgets::toggle_row(
+                    "Use project launcher icon",
+                    Some("Center it on Android 11 and earlier; Android 12+ already uses the launcher icon."),
+                    use_launcher_icon,
+                    |_| {},
+                    config,
+                )
+                .disabled(move || busy.get())
+                .style(move |s| s.apply_if(!has_android(), |s| s.hide())),
+                stack((
+                    label(|| "Light #RRGGBB")
+                        .style(|style| style.width(130.0).items_center()),
+                    TextField::new(light_background)
+                        .colors(move || m3_from_config(config))
+                        .placeholder("#FFFFFF")
+                        .into_view()
+                        .style(|style| style.flex_grow(1.0_f32).min_width(0.0)),
+                ))
+                .style(|style| style.width_full().height(36.0).items_center().gap(8.0)),
+                stack((
+                    label(|| "Dark #RRGGBB")
+                        .style(|style| style.width(130.0).items_center()),
+                    TextField::new(dark_background)
+                        .colors(move || m3_from_config(config))
+                        .placeholder("Same as light")
+                        .into_view()
+                        .style(|style| style.flex_grow(1.0_f32).min_width(0.0)),
+                ))
+                .style(move |style| style.width_full().height(36.0).items_center().gap(8.0).apply_if(!has_android() && !has_web(), |s| s.hide())),
+                stack((
+                        label(|| "Static splash preview. Android shows the background color."),
+                        dyn_container(
+                            move || {
+                                plan.with(|plan| {
+                                    plan.as_ref().map(|plan| plan.previews.clone()).unwrap_or_default()
+                                })
+                            },
+                            move |previews| {
+                                let cards = previews.into_iter().map(|preview| {
+                                    let size = preview.size;
+                                    stack((
+                                        img(move || preview.png.to_vec()).style(move |s| {
+                                            s.size(f64::from(size.0), f64::from(size.1))
+                                                .border(1.0)
+                                                .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
+                                        }),
+                                        label(move || preview.label),
+                                    ))
+                                    .style(|s| s.flex_col().items_center().gap(4.0))
+                                });
+                                horizontal_scroll(stack_from_iter(cards).style(|s| s.gap(12.0)))
+                            },
+                        ),
+                        label(move || {
+                            plan.with(|plan| plan.as_ref().map(SplashPlan::details).unwrap_or_default())
+                        }),
+                ))
+                .style(move |s| {
+                    s.width_full().flex_col().gap(8.0)
+                        .apply_if(plan.with(Option::is_none), |s| s.hide())
+                }),
+            ))
+            .style(|s| s.width_full().min_width(0.0).flex_col().gap(12.0)),
+        )
+        .style(|s| s.width_full().flex_grow(1.0_f32).min_height(0.0));
+
+        stack((
+            label(|| "Flutter splash backgrounds")
+                .style(|s| s.font_bold().flex_shrink(0.0_f32)),
+            body,
+            label(move || message.get())
+                .style(|s| s.text_ellipsis().flex_shrink(0.0_f32)),
             crate::widgets::action_group((
                 crate::widgets::M3Button::new(|| "Close")
                     .kind(crate::widgets::ButtonKind::Outlined)
@@ -504,7 +555,8 @@ impl SplashForm {
                 .on_click_stop(move |_| open.set(false)),
                 preview,
                 revert,
-            )),
+            ))
+            .style(|s| s.flex_wrap(floem::taffy::FlexWrap::Wrap).flex_shrink(0.0_f32)),
         ))
         .style(move |style| {
             style
@@ -512,6 +564,7 @@ impl SplashForm {
                 .inset_left(12.0)
                 .inset_right(12.0)
                 .inset_top(100.0)
+                .inset_bottom(12.0)
                 .padding(16.0)
                 .gap(12.0)
                 .flex_col()

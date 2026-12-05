@@ -4,11 +4,14 @@ use crate::widgets::tooltip::TooltipExt;
 use crate::{
     config::color::SparrowColor,
     panel::resource_manager::launcher_icons::{
-        LauncherIconPlan, LauncherMaskPreview, LauncherTarget, has_revertible_launcher_icons,
-        preview_launcher_icon_plan_for_targets, revert_last_launcher_icons,
+        AndroidMonochrome, LauncherIconPlan, LauncherMaskPreview, LauncherTarget,
+        has_revertible_launcher_icons, preview_launcher_icon_plan_for_targets,
+        revert_last_launcher_icons,
     },
     widgets::file_picker::{FileDialogOptions, open_file},
-    widgets::{IconButtonStyle, M3Checkbox, horizontal_scroll, icon_button, sparrow_scroll},
+    widgets::{
+        IconButtonStyle, M3Checkbox, horizontal_scroll, icon_button, sparrow_scroll,
+    },
     window_tab::WindowTabData,
 };
 use floem::{
@@ -48,6 +51,8 @@ pub(super) struct AndroidIconForm {
     can_revert: RwSignal<bool>,
     message: RwSignal<String>,
     remove_ios_alpha: RwSignal<bool>,
+    themed_icon: RwSignal<bool>,
+    monochrome_source: RwSignal<Option<PathBuf>>,
     targets: RwSignal<Vec<LauncherTarget>>,
 }
 
@@ -62,6 +67,8 @@ impl AndroidIconForm {
             can_revert: create_rw_signal(false),
             message: create_rw_signal(String::new()),
             remove_ios_alpha: create_rw_signal(true),
+            themed_icon: create_rw_signal(false),
+            monochrome_source: create_rw_signal(None),
             targets: create_rw_signal(Vec::new()),
         }
     }
@@ -72,6 +79,8 @@ impl AndroidIconForm {
         self.plan.set(None);
         self.message.set(String::new());
         self.remove_ios_alpha.set(true);
+        self.themed_icon.set(false);
+        self.monochrome_source.set(None);
         self.targets.set(LauncherTarget::ALL.into_iter().filter(|target| {
             root.as_deref().is_some_and(|root| target.present(root))
         }).collect());
@@ -96,6 +105,8 @@ impl AndroidIconForm {
             can_revert,
             message,
             remove_ios_alpha,
+            themed_icon,
+            monochrome_source,
             targets,
         } = self;
         let config = window.common.config;
@@ -185,6 +196,9 @@ impl AndroidIconForm {
             let current_source = source;
             let requested_targets = targets.get_untracked();
             let plan_targets = requested_targets.clone();
+            let requested_themed = themed_icon.get_untracked();
+            let requested_monochrome = monochrome_source.get_untracked();
+            let plan_monochrome = requested_monochrome.clone();
             let send = floem::ext_event::create_ext_action(
                 scope,
                 move |result: Result<LauncherIconPlan, String>| {
@@ -192,6 +206,8 @@ impl AndroidIconForm {
                     if current_source.get_untracked().as_ref() != Some(&requested_icon)
                         || targets.get_untracked() != requested_targets
                         || ios_alpha_setting.get_untracked() != remove_ios_alpha
+                        || themed_icon.get_untracked() != requested_themed
+                        || monochrome_source.get_untracked() != requested_monochrome
                     {
                         return;
                     }
@@ -208,11 +224,17 @@ impl AndroidIconForm {
                 },
             );
             std::thread::spawn(move || {
+                let monochrome = match (requested_themed, plan_monochrome.as_deref()) {
+                    (true, Some(path)) => AndroidMonochrome::Custom(path),
+                    (true, None) => AndroidMonochrome::Derived,
+                    (false, _) => AndroidMonochrome::Off,
+                };
                 send(preview_launcher_icon_plan_for_targets(
                     &root,
                     &icon,
                     remove_ios_alpha,
                     &plan_targets,
+                    monochrome,
                 ));
             });
         });
@@ -243,6 +265,83 @@ impl AndroidIconForm {
                 }
             });
             std::thread::spawn(move || send(revert_last_launcher_icons(&root)));
+        });
+
+        let themed = crate::widgets::toggle_row(
+            "Generate Android themed icon",
+            Some("Use the source PNG’s transparency to derive a silhouette, or choose a separate PNG."),
+            themed_icon,
+            move |_| {
+                plan.set(None);
+                message.set("Preview the generated files before applying.".into());
+            },
+            config,
+        )
+        .disabled(move || busy.get());
+        let browse_monochrome = crate::widgets::M3Button::new(|| "Choose PNG…")
+            .kind(crate::widgets::ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
+            .disabled(move || busy.get())
+            .on_click_stop(move |_| {
+                open_file(
+                    FileDialogOptions::new()
+                        .title("Choose a monochrome PNG")
+                        .allowed_types(vec![floem::file::FileSpec {
+                            name: "PNG image",
+                            extensions: &["png"],
+                        }]),
+                    config,
+                    move |info| {
+                        if let Some(path) =
+                            info.and_then(|info| info.path().first().cloned())
+                        {
+                            monochrome_source.set(Some(path));
+                            plan.set(None);
+                            message.set(
+                                "Preview the generated files before applying."
+                                    .into(),
+                            );
+                        }
+                    },
+                );
+            });
+        let reset_monochrome = crate::widgets::M3Button::new(|| "Use source")
+            .kind(crate::widgets::ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
+            .disabled(move || busy.get() || monochrome_source.with(Option::is_none))
+            .on_click_stop(move |_| {
+                monochrome_source.set(None);
+                plan.set(None);
+                message.set("Preview the generated files before applying.".into());
+            });
+        let themed_icon_options = stack((
+            themed,
+            stack((
+                label(move || {
+                    monochrome_source.with(|path| {
+                        path.as_deref()
+                            .and_then(|path| path.file_name())
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "Derived from source".into())
+                    })
+                })
+                .style(|s| s.flex_grow(1.0_f32).min_width(0.0).text_ellipsis()),
+                browse_monochrome,
+                reset_monochrome,
+            ))
+            .style(move |s| {
+                s.gap(8.0)
+                    .items_center()
+                    .apply_if(!themed_icon.get(), |s| s.hide())
+            }),
+        ))
+        .style(move |s| {
+            s.flex_col().gap(6.0).apply_if(
+                !targets.with(|targets| targets.contains(&LauncherTarget::Android)),
+                |s| s.hide(),
+            )
         });
 
         let alpha_plan = plan;
@@ -280,36 +379,35 @@ impl AndroidIconForm {
         }))
         .style(|s| s.gap(8.0).flex_wrap(floem::taffy::FlexWrap::Wrap));
 
-        stack((
-            label(|| "Cross-platform launcher icons")
-                .style(|style| style.font_bold()),
-            label(|| {
-                "Linux icon output is export-only; hicolor installation and .desktop wiring are manual."
-            })
-            .style(|style| style.text_ellipsis())
-            .tooltip(|| {
-                label(|| {
-                    "Generates Android/Web icons, Windows ICOs, Apple AppIcon catalogs, and Linux hicolor (48/256 px) exports. Linux installation and desktop-entry integration are manual; custom targets are skipped. The selected platforms are previewed before files are written. iOS 18 variants, layer editing, and monochrome icons remain unsupported."
-                })
-                .style(|style| style.max_width(700.0))
-            }),
-            target_picker,
-            remove_ios_alpha,
+        let body = sparrow_scroll(
             stack((
-                label(move || {
-                    source_label.with(|path| {
-                        if path.is_empty() {
-                            "Choose a square PNG; 1024×1024 recommended".into()
-                        } else {
-                            path.clone()
-                        }
-                    })
+                label(|| {
+                    "Linux icon output is export-only; hicolor installation and .desktop wiring are manual."
                 })
-                .style(|style| style.flex_grow(1.0_f32).min_width(0.0).text_ellipsis()),
-                browse,
-            ))
-            .style(|style| style.width_full().height(32.0).items_center().gap(8.0)),
-            sparrow_scroll(
+                .style(|style| style.text_ellipsis())
+                .tooltip(|| {
+                    label(|| {
+                        "Generates Android/Web icons, Windows ICOs, Apple AppIcon catalogs, and Linux hicolor (48/256 px) exports. Linux installation and desktop-entry integration are manual; custom targets are skipped. The selected platforms are previewed before files are written. iOS 18 variants and separate adaptive foreground and background editing remain unsupported."
+                    })
+                    .style(|style| style.max_width(700.0))
+                }),
+                target_picker,
+                themed_icon_options,
+                remove_ios_alpha,
+                stack((
+                    label(move || {
+                        source_label.with(|path| {
+                            if path.is_empty() {
+                                "Choose a square PNG; 1024×1024 recommended".into()
+                            } else {
+                                path.clone()
+                            }
+                        })
+                    })
+                    .style(|style| style.flex_grow(1.0_f32).min_width(0.0).text_ellipsis()),
+                    browse,
+                ))
+                .style(|style| style.width_full().height(32.0).items_center().gap(8.0)),
                 stack((
                     dyn_container(
                         move || {
@@ -329,15 +427,21 @@ impl AndroidIconForm {
                         })
                     }),
                 ))
-                .style(|s| s.width_full().flex_col().gap(8.0)),
-            )
-            .style(move |style| {
-                style
-                    .width_full()
-                    .max_height(190.0)
-                    .apply_if(plan.with(|plan| plan.is_none()), |style| style.hide())
-            }),
-            label(move || message.get()).style(|style| style.text_ellipsis()),
+                .style(move |s| {
+                    s.width_full().flex_col().gap(8.0)
+                        .apply_if(plan.with(Option::is_none), |s| s.hide())
+                }),
+            ))
+            .style(|s| s.width_full().min_width(0.0).flex_col().gap(12.0)),
+        )
+        .style(|s| s.width_full().min_height(0.0).flex_grow(1.0_f32));
+
+        stack((
+            label(|| "Cross-platform launcher icons")
+                .style(|s| s.font_bold().flex_shrink(0.0_f32)),
+            body,
+            label(move || message.get())
+                .style(|s| s.text_ellipsis().flex_shrink(0.0_f32)),
             crate::widgets::action_group((
                 crate::widgets::M3Button::new(|| "Close")
                     .kind(crate::widgets::ButtonKind::Outlined)
@@ -347,7 +451,8 @@ impl AndroidIconForm {
                 .on_click_stop(move |_| open.set(false)),
                 preview,
                 revert,
-            )),
+            ))
+            .style(|s| s.flex_shrink(0.0_f32)),
         ))
         .style(move |style| {
             style
@@ -355,6 +460,7 @@ impl AndroidIconForm {
                 .inset_left(12.0)
                 .inset_right(12.0)
                 .inset_top(100.0)
+                .inset_bottom(12.0)
                 .padding(16.0)
                 .gap(12.0)
                 .flex_col()

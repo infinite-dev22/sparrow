@@ -1,4 +1,63 @@
-use sparrow_motion::SystemMotionPreference;
+use std::sync::Arc;
+
+use floem::reactive::{
+    Memo, ReadSignal, Scope, SignalGet, provide_context, use_context,
+};
+use sparrow_motion::{MotionSettings, SystemMotionPreference};
+
+use crate::config::SparrowConfig;
+
+#[derive(Clone, Copy)]
+struct WorkbenchMotion(Memo<bool>);
+
+/// Keep the OS preference off the input path and merge it with the live IDE setting.
+pub(crate) fn init_workbench_motion(
+    scope: Scope,
+    config: ReadSignal<Arc<SparrowConfig>>,
+) {
+    #[cfg(not(target_os = "macos"))]
+    let (preference, writer) = scope.create_signal(None);
+    #[cfg(target_os = "macos")]
+    let (preference, _) = scope.create_signal(Some(futures_lite::future::block_on(
+        read_system_motion_preference(),
+    )));
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        floem::ext_event::update_signal_from_channel(writer, rx);
+        std::thread::spawn(move || {
+            futures_lite::future::block_on(async {
+                #[cfg(target_os = "linux")]
+                if watch_system_motion_preference_changes(|value| {
+                    let _ = tx.send(value);
+                })
+                .await
+                .is_ok()
+                {
+                    return;
+                }
+                let _ = tx.send(read_system_motion_preference().await);
+            });
+        });
+    }
+
+    provide_context(WorkbenchMotion(scope.create_memo(move |_| {
+        // Avoid starting optional motion before the OS setting is known.
+        preference.get().is_none_or(|system_preference| {
+            MotionSettings {
+                system_preference,
+                app_reduce_motion: config.get().ui.reduce_motion,
+            }
+            .reduce_motion()
+        })
+    })));
+}
+
+/// Read the shared policy reactively from a style or view effect.
+pub(crate) fn workbench_reduces_motion() -> bool {
+    use_context::<WorkbenchMotion>().is_some_and(|motion| motion.0.get())
+}
 
 #[cfg(target_os = "linux")]
 pub async fn read_system_motion_preference() -> SystemMotionPreference {

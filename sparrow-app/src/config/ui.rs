@@ -72,9 +72,7 @@ pub struct UIConfig {
     )]
     pub rounded_corners: bool,
 
-    #[field_names(
-        desc = "Keep the Sparrow startup splash still"
-    )]
+    #[field_names(desc = "Reduce movement in the IDE and keep the startup splash still")]
     pub reduce_motion: bool,
 
     #[field_names(desc = "Tool window stripe width")]

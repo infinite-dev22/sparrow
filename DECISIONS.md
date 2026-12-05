@@ -1,5 +1,10 @@
 # Decisions
 
+## Parallel implementation follow-up
+
+- Run independent launcher, splash, and motion workstreams concurrently and combine their desktop verification against the same dev build. Use private Wayland and disposable projects for native checks.
+- Keep unchecked splash targets outside the change plan. The Android monochrome layer is opt-in and can use source alpha or a separate PNG. Native platform output remains subject to real-device verification.
+
 ## Master prompt dropdown follow-up
 
 - Settings carries the configured option value through row construction and draft initialization. Unavailable options retain the existing first-available fallback. Settings scope reads the scope signal directly and commits through the existing draft transaction. The AI model picker uses the same controlled constructor and changes its selection after the configuration write succeeds.

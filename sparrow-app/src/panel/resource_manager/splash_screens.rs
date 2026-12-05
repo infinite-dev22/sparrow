@@ -61,6 +61,35 @@ enum LauncherIconLayer {
     Drawable,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum SplashTarget {
+    Android,
+    Ios,
+    Web,
+}
+
+impl SplashTarget {
+    pub(super) const ALL: [Self; 3] = [Self::Android, Self::Ios, Self::Web];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Android => "Android",
+            Self::Ios => "iOS",
+            Self::Web => "Web",
+        }
+    }
+
+    pub(super) fn present(self, root: &Path) -> bool {
+        let folder = match self {
+            Self::Android => "android",
+            Self::Ios => "ios",
+            Self::Web => "web",
+        };
+        platform_folder_present(root, folder)
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct SplashSettings {
     version: u32,
@@ -72,6 +101,8 @@ pub(super) struct SplashSettings {
     pub(super) ios_image_path: Option<String>,
     #[serde(default)]
     ios_image_managed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) targets: Option<Vec<SplashTarget>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -114,6 +145,7 @@ fn preview_splash_plan(
         dark_color,
         false,
         IosImageSelection::Saved,
+        None,
     )
 }
 
@@ -130,10 +162,12 @@ pub(super) fn preview_splash_plan_with_launcher_icon(
         dark_color,
         use_launcher_icon,
         IosImageSelection::Saved,
+        None,
     )
 }
 
-pub(super) fn preview_splash_plan_with_options(
+#[cfg(test)]
+fn preview_splash_plan_with_options(
     root: &Path,
     light_color: &str,
     dark_color: &str,
@@ -146,6 +180,25 @@ pub(super) fn preview_splash_plan_with_options(
         dark_color,
         use_launcher_icon,
         IosImageSelection::Explicit(ios_image_path),
+        None,
+    )
+}
+
+pub(super) fn preview_splash_plan_for_targets(
+    root: &Path,
+    light_color: &str,
+    dark_color: &str,
+    use_launcher_icon: bool,
+    ios_image_path: Option<&Path>,
+    targets: &[SplashTarget],
+) -> Result<SplashPlan, String> {
+    preview_splash_plan_with_selection(
+        root,
+        light_color,
+        dark_color,
+        use_launcher_icon,
+        IosImageSelection::Explicit(ios_image_path),
+        Some(targets),
     )
 }
 
@@ -155,6 +208,7 @@ fn preview_splash_plan_with_selection(
     dark_color: &str,
     use_launcher_icon: bool,
     image_selection: IosImageSelection<'_>,
+    target_selection: Option<&[SplashTarget]>,
 ) -> Result<SplashPlan, String> {
     let light_color = validate_color(light_color)?;
     let root = root
@@ -163,21 +217,34 @@ fn preview_splash_plan_with_selection(
     if !root.join("pubspec.yaml").is_file() {
         return Err("Open a Flutter project with a pubspec.yaml file first.".into());
     }
-    let has_android = platform_folder_present(&root, "android");
-    let has_ios = platform_folder_present(&root, "ios");
-    let has_web = platform_folder_present(&root, "web");
-    if !has_android && !has_ios && !has_web {
+    let detected = SplashTarget::ALL
+        .into_iter()
+        .filter(|target| target.present(&root))
+        .collect::<Vec<_>>();
+    if detected.is_empty() {
         return Err(format!(
             "A supported Android, iOS, or Web platform folder is required. Sparrow does not add missing platforms. Detected platform folders: {}.",
             platform_folder_summary(&root)
         ));
     }
+    let selected = target_selection.unwrap_or(&detected);
+    if selected.is_empty() {
+        return Err("Select at least one platform to generate splash files.".into());
+    }
+    if let Some(target) = selected.iter().find(|target| !detected.contains(target)) {
+        return Err(format!(
+            "{} is missing from the project. Review the platform selection before previewing.",
+            target.label()
+        ));
+    }
+    let has_android = selected.contains(&SplashTarget::Android);
+    let has_ios = selected.contains(&SplashTarget::Ios);
+    let has_web = selected.contains(&SplashTarget::Web);
     let dark_color = if (has_android || has_web) && !dark_color.trim().is_empty() {
         Some(validate_color(dark_color)?)
     } else {
         None
     };
-    let use_launcher_icon = has_android && use_launcher_icon;
     let previous_settings = load_splash_settings(&root)?;
     let ios_image_path = match image_selection {
         #[cfg(test)]
@@ -187,14 +254,24 @@ fn preview_splash_plan_with_selection(
             .map(PathBuf::from),
         IosImageSelection::Explicit(path) => path.map(Path::to_path_buf),
     };
-    let clear_previous_ios_image = ios_image_path.is_none()
-        && previous_settings
-            .as_ref()
-            .is_some_and(|settings| settings.ios_image_path.is_some());
     let allow_managed_image_replacement =
         previous_settings.as_ref().is_some_and(|settings| {
             settings.ios_image_managed || settings.ios_image_path.is_some()
         });
+    let manages_ios_image = allow_managed_image_replacement
+        && has_ios
+        && splash_output_contains(
+            &root,
+            "ios/Runner/Base.lproj/LaunchScreen.storyboard",
+            |text| text.contains(IOS_IMAGE_MARKER),
+        )?;
+    let manages_web_image = allow_managed_image_replacement
+        && has_web
+        && splash_output_contains(&root, "web/index.html", |text| {
+            text.split_once(WEB_MANAGED_START)
+                .and_then(|(_, remainder)| remainder.split_once(WEB_MANAGED_END))
+                .is_some_and(|(managed, _)| managed.contains("src=\"sparrow_splash/splash.png\""))
+        })?;
     let (mut files, launcher_icon_manifest) = if has_android {
         android_splash_files(
             &root,
@@ -208,20 +285,18 @@ fn preview_splash_plan_with_selection(
 
     let image_mode = if ios_image_path.is_some() {
         Some(true)
-    } else if clear_previous_ios_image {
+    } else if manages_ios_image {
         Some(false)
     } else {
         None
     };
-    if image_mode == Some(true) && !has_ios && !has_web {
+    if image_mode == Some(true) && target_selection.is_none() && !has_ios && !has_web {
         return Err(
             "A centered splash image requires the standard Flutter iOS or Web platform folder; no files were changed.".into(),
         );
     }
-    if let Some(ios_background) =
-        ios_background_file(&root, &light_color, image_mode)?
-    {
-        files.push(ios_background);
+    if has_ios {
+        files.push(ios_background_file(&root, &light_color, image_mode)?);
     }
     let mut image_warnings = Vec::new();
     let mut ios_launch_image_catalog = None;
@@ -232,11 +307,11 @@ fn preview_splash_plan_with_selection(
             let (image_file, snapshot) = web_splash_image_file(
                 &root,
                 source_path,
-                allow_managed_image_replacement,
+                manages_web_image,
             )?;
             files.push(image_file);
             source_image_snapshot = Some(snapshot);
-        } else if clear_previous_ios_image && allow_managed_image_replacement {
+        } else if manages_web_image {
             if let Some(image_file) = web_splash_image_removal(&root)? {
                 files.push(image_file);
             }
@@ -254,6 +329,7 @@ fn preview_splash_plan_with_selection(
                 &root,
                 ios_image_path.as_deref(),
                 should_generate,
+                manages_ios_image,
                 allow_managed_image_replacement,
             )?;
             files.extend(image_files);
@@ -281,17 +357,31 @@ fn preview_splash_plan_with_selection(
         has_ios,
         has_web,
     )?;
+    let saved_dark_color = match dark_color {
+        Some(color) => color,
+        None if target_selection.is_some() && !has_android && !has_web => {
+            previous_settings.as_ref().map_or_else(String::new, |settings| {
+                settings.dark_background.clone()
+            })
+        }
+        None => String::new(),
+    };
     let settings = SplashSettings {
         version: 1,
         light_background: light_color,
-        dark_background: dark_color.unwrap_or_default(),
+        dark_background: saved_dark_color,
         use_launcher_icon,
         ios_image_path: source_image_snapshot
             .as_ref()
-            .map(|(path, _)| path.to_string_lossy().into_owned()),
-        ios_image_managed: allow_managed_image_replacement
-            || source_image_snapshot.is_some()
-            || clear_previous_ios_image,
+            .map(|(path, _)| path.to_string_lossy().into_owned())
+            .or_else(|| ios_image_path.as_deref().map(|path| path.to_string_lossy().into_owned())),
+        ios_image_managed: allow_managed_image_replacement || source_image_snapshot.is_some(),
+        targets: target_selection.map(|_| {
+            SplashTarget::ALL
+                .into_iter()
+                .filter(|target| selected.contains(target))
+                .collect()
+        }),
     };
     let settings_bytes = serde_json::to_vec_pretty(&settings)
         .map_err(|error| format!("Could not encode splash settings: {error}"))?;
@@ -313,6 +403,17 @@ fn preview_splash_plan_with_selection(
         warnings: image_warnings,
         previews,
     })
+}
+
+fn splash_output_contains(
+    root: &Path,
+    relative_path: &str,
+    contains: impl FnOnce(&str) -> bool,
+) -> Result<bool, String> {
+    Ok(read_regular_file_or_missing(&safe_project_path(root, Path::new(relative_path))?)?
+        .as_deref()
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .is_some_and(contains))
 }
 
 type AndroidSplashFiles = (Vec<ProjectFileChange>, Option<Vec<u8>>);
@@ -438,27 +539,13 @@ fn ios_background_file(
     root: &Path,
     light_color: &str,
     image_mode: Option<bool>,
-) -> Result<Option<ProjectFileChange>, String> {
-    let ios_root = safe_project_path(root, Path::new("ios"))?;
-    match fs::symlink_metadata(&ios_root) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(None);
-        }
-        Err(error) => {
-            return Err(format!("Could not inspect the iOS project: {error}"));
-        }
-        Ok(metadata) if !metadata.is_dir() => {
-            return Err("The project's ios path is not a directory.".into());
-        }
-        Ok(_) => {}
-    }
-
+) -> Result<ProjectFileChange, String> {
     let storyboard_path = Path::new("ios/Runner/Base.lproj/LaunchScreen.storyboard");
     let storyboard = required_ios_file(root, storyboard_path)?;
     let info_plist = required_ios_file(root, Path::new("ios/Runner/Info.plist"))?;
     validate_ios_launch_reference(&info_plist)?;
     let updated = update_ios_background(&storyboard, light_color, image_mode)?;
-    changed_file(root, storyboard_path.to_path_buf(), updated).map(Some)
+    changed_file(root, storyboard_path.to_path_buf(), updated)
 }
 
 fn web_splash_file(
@@ -678,6 +765,7 @@ fn ios_launch_image_files(
     source_path: Option<&Path>,
     generate: bool,
     allow_managed_replacement: bool,
+    allow_cleared_slots: bool,
 ) -> Result<
     (
         Vec<ProjectFileChange>,
@@ -720,7 +808,8 @@ fn ios_launch_image_files(
         let before = read_regular_file_or_missing(&target)?;
         if !allow_managed_replacement {
             if let Some(bytes) = before.as_deref() {
-                validate_empty_flutter_launch_placeholder(filename, bytes)?;
+                let cleared_dimensions = allow_cleared_slots.then_some((width, height));
+                validate_empty_flutter_launch_placeholder(filename, bytes, cleared_dimensions)?;
             }
         }
         let image = source
@@ -835,6 +924,7 @@ fn read_splash_source_bytes(path: &Path) -> Result<(PathBuf, Vec<u8>), String> {
 fn validate_empty_flutter_launch_placeholder(
     filename: &str,
     bytes: &[u8],
+    cleared_dimensions: Option<(u32, u32)>,
 ) -> Result<(), String> {
     let image = image::load_from_memory_with_format(bytes, ImageFormat::Png)
         .map_err(|_| {
@@ -843,7 +933,9 @@ fn validate_empty_flutter_launch_placeholder(
             )
         })?
         .into_rgba8();
-    if image.dimensions() != (1, 1) || image.get_pixel(0, 0).0[3] != 0 {
+    let allowed_size =
+        image.dimensions() == (1, 1) || cleared_dimensions == Some(image.dimensions());
+    if !allowed_size || image.pixels().any(|pixel| pixel.0[3] != 0) {
         return Err(format!(
             "The iOS {filename} slot already contains custom artwork; Sparrow left it untouched."
         ));
@@ -1958,6 +2050,73 @@ mod tests {
 
         revert_last_splash(root).unwrap();
         assert_eq!(fs::read(&index_path).unwrap(), original);
+    }
+
+    #[test]
+    fn selected_android_splash_ignores_unchecked_templates_and_round_trips_settings() {
+        let fixture = project();
+        let root = fixture.path();
+        let storyboard = root.join("ios/Runner/Base.lproj/LaunchScreen.storyboard");
+        let index = root.join("web/index.html");
+        fs::create_dir(root.join("web")).unwrap();
+        fs::write(&storyboard, b"custom iOS launch screen").unwrap();
+        fs::write(&index, b"custom Web start page").unwrap();
+
+        let plan = preview_splash_plan_for_targets(
+            root, "#112233", "#221133", false, None, &[SplashTarget::Android],
+        ).unwrap();
+        assert!(plan.files.iter().all(|file| {
+            file.relative_path.starts_with("android") || file.relative_path == Path::new(SETTINGS)
+        }));
+        assert_eq!(plan.previews.len(), 2);
+        assert!(load_splash_settings(root).unwrap().is_none());
+        plan.apply().unwrap();
+        assert_eq!(
+            load_splash_settings(root).unwrap().unwrap().targets,
+            Some(vec![SplashTarget::Android]),
+        );
+        revert_last_splash(root).unwrap();
+        assert!(load_splash_settings(root).unwrap().is_none());
+        assert_eq!(fs::read(&storyboard).unwrap(), b"custom iOS launch screen");
+        assert_eq!(fs::read(&index).unwrap(), b"custom Web start page");
+    }
+
+    #[test]
+    fn clearing_one_platform_keeps_other_managed_images_reversible() {
+        let fixture = project();
+        let root = fixture.path();
+        let web = web_project();
+        fs::create_dir(root.join("web")).unwrap();
+        fs::copy(web.path().join("web/index.html"), root.join("web/index.html")).unwrap();
+        add_ios_launch_image_set(root);
+        let source = write_launch_source(root);
+        let ios_image = root.join(IOS_LAUNCH_IMAGE_SET).join(IOS_LAUNCH_IMAGES[0].0);
+        let web_image = root.join(WEB_SPLASH_IMAGE);
+        let initial_ios_image = fs::read(&ios_image).unwrap();
+
+        preview_splash_plan_for_targets(
+            root, "#112233", "", false, Some(&source), &[SplashTarget::Ios, SplashTarget::Web],
+        ).unwrap().apply().unwrap();
+        let generated_ios_image = fs::read(&ios_image).unwrap();
+        let generated_web_image = fs::read(&web_image).unwrap();
+        assert_ne!(generated_ios_image, initial_ios_image);
+
+        preview_splash_plan_for_targets(
+            root, "#112233", "", false, None, &[SplashTarget::Web],
+        ).unwrap().apply().unwrap();
+        assert!(!web_image.exists());
+        assert_eq!(fs::read(&ios_image).unwrap(), generated_ios_image);
+
+        preview_splash_plan_for_targets(
+            root, "#112233", "", false, None, &[SplashTarget::Ios],
+        ).unwrap().apply().unwrap();
+        assert!(!web_image.exists());
+        let cleared = image::open(&ios_image).unwrap().to_rgba8();
+        assert!(cleared.pixels().all(|pixel| pixel.0[3] == 0));
+        revert_last_splash(root).unwrap();
+        assert!(!web_image.exists());
+        assert_eq!(fs::read(&ios_image).unwrap(), generated_ios_image);
+        assert_eq!(generated_web_image, fs::read(source).unwrap());
     }
 
     #[test]

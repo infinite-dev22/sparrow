@@ -1179,6 +1179,7 @@ pub fn launch() {
     });
 
     let app = app_data.create_windows(db.clone(), cli.paths, inherit_shell);
+    crate::system_motion::init_workbench_motion(scope, config.read_only());
 
     {
         let app_data = app_data.clone();

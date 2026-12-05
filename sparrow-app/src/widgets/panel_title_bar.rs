@@ -42,7 +42,9 @@ pub fn panel_title_bar(
             .flex_shrink(0.0_f32)
             // A zero scale makes Floem's renderer transform singular.
             .scale_y(Pct(if visible { 100.0 } else { 0.01 }))
-            .transition(ScaleY, Transition::ease_in_out(Duration::from_millis(140)))
+            .apply_if(!crate::system_motion::workbench_reduces_motion(), |s| {
+                s.transition(ScaleY, Transition::ease_in_out(Duration::from_millis(140)))
+            })
             .apply_if(!visible, |s| s.pointer_events_none())
     });
 

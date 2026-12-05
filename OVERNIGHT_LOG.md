@@ -1,5 +1,11 @@
 # Overnight run log
 
+## Parallel master-prompt follow-up
+
+- Delegated Android themed launcher icons, Flutter splash target transactions, and live Reduce Motion to separate workstreams. Integrated the changes with Find in Files scope checks and Resource Manager picker coverage.
+- Private Wayland verified the search module checkmark, filtered results, and Escape. Picker imports of TTF and JSON preserved unrelated manifest bytes, and Undo restored the original manifest. The font rendered in Sparrow. JSON import also reproduced and verified the narrow toolbar layout fix.
+- The isolated app suite passed 684 tests with 18 ignored. The Sparrow and proxy dev build passed. Private Wayland exposed clipped Apply/Revert controls in both generator forms at the default window size, prompting bounded form layouts and another native check.
+
 ## Baseline
 
 - 2026-11-25: Started from branch `sparrow`, which was 10 commits ahead of `origin/sparrow`; created `overnight/2026-11-25` without changing the existing branch.

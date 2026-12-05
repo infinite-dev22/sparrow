@@ -6,9 +6,9 @@ use crate::{
     window_tab::WindowTabData,
 };
 use floem::{
-    View,
+    IntoView, View,
     reactive::{SignalGet, SignalUpdate, SignalWith},
-    views::{Decorators, dyn_stack, label, stack},
+    views::{Decorators, dyn_container, dyn_stack, label, stack},
 };
 use std::collections::BTreeSet;
 
@@ -25,7 +25,7 @@ pub(super) fn test_tree(
     sparrow_scroll(
         dyn_stack(
             move || run.with(|r| rows(r, &collapsed.get())),
-            |r| (r.key.clone(), r.text.clone()),
+            |r| (r.key.clone(), r.text.clone(), r.status.map(TestStatus::symbol)),
             move |row| {
                 let key = row.key;
                 let chevron_key = key.clone();
@@ -33,17 +33,26 @@ pub(super) fn test_tree(
                 let status = row.status;
                 stack((
                     crate::widgets::tree_chevron(config, move || !collapsed.with(|rows| rows.contains(&chevron_key)), move || test.is_none()),
-                    label(move || {
-                        status.map(TestStatus::symbol).unwrap_or_default()
-                    })
-                    .animation(move |a| {
-                        a.duration(std::time::Duration::from_secs(u64::from(
-                            status == Some(TestStatus::Running),
-                        )))
-                        .keyframe(0, |f| f.style(|s| s.rotate(0.0)))
-                        .keyframe(100, |f| f.style(|s| s.rotate(360.0)))
-                        .repeat(status == Some(TestStatus::Running))
-                    }),
+                    dyn_container(
+                        move || status == Some(TestStatus::Running)
+                            && !crate::system_motion::workbench_reduces_motion(),
+                        move |spin| {
+                            let icon = label(move || {
+                                status.map(TestStatus::symbol).unwrap_or_default()
+                            });
+                            if spin {
+                                icon.animation(|a| {
+                                    a.duration(std::time::Duration::from_secs(1))
+                                        .keyframe(0, |f| f.style(|s| s.rotate(0.0)))
+                                        .keyframe(100, |f| f.style(|s| s.rotate(360.0)))
+                                        .repeat(true)
+                                })
+                                .into_any()
+                            } else {
+                                icon.into_any()
+                            }
+                        },
+                    ),
                     label(move || row.text.clone()),
                 ))
                 .on_click_stop(move |_| {
