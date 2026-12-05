@@ -122,6 +122,7 @@ pub fn source_control_panel(
     let ai_cancellation =
         Arc::new(Mutex::new(None::<tokio::sync::oneshot::Sender<()>>));
     let ai_suggestion = create_rw_signal(String::new());
+    let ai_editing_suggestion = create_rw_signal(false);
     let ai_status = create_rw_signal(String::new());
     let ai_update_window = window.clone();
     let model_picker = dyn_container(
@@ -332,6 +333,7 @@ pub fn source_control_panel(
         cloud_consent.set(false);
         ai_context.set(None);
         ai_suggestion.set(String::new());
+        ai_editing_suggestion.set(false);
         ai_loading.set(true);
         ai_status.set("Checking repository preference and building a local preview. Nothing has been sent.".into());
         let match_recent_style = ai_config
@@ -587,6 +589,7 @@ pub fn source_control_panel(
                 completion_cancellation.lock().take();
                 match result {
                     Ok(message) => {
+                        ai_editing_suggestion.set(false);
                         ai_suggestion.set(message);
                         ai_status.set("Review and edit the suggestion before applying it. No commit was made.".into());
                     }
@@ -816,14 +819,52 @@ pub fn source_control_panel(
                     .apply_if(!use_cloud(), |s| s.hide())),
                 stack((generate_button, cancel_button, repository_setting_button.style(compact_action)))
                     .style(action_row),
-                crate::widgets::TextField::new(ai_suggestion)
-                    .colors(move || crate::widgets::m3_from_config(config))
-                    .placeholder("Generated subject")
-                    .into_view()
-                    .style(move |s| s.width_full().min_width(0.0)
-                        .apply_if(ai_suggestion.get().trim().is_empty(), |s| s.hide())),
-                stack((apply_replace.style(compact_action), apply_append.style(compact_action)))
+                stack((
+                    label(|| "Suggested subject").style(|s| s.font_bold().font_size(11.0)),
+                    label(move || ai_suggestion.get()).style(move |s| {
+                        let config = config.get();
+                        s.width_full()
+                            .min_width(0.0)
+                            .padding(8.0)
+                            .border(1.0)
+                            .border_radius(4.0)
+                            .border_color(config.color(SparrowColor::SPARROW_BORDER))
+                            .background(config.color(SparrowColor::EDITOR_BACKGROUND))
+                            .color(config.color(SparrowColor::EDITOR_FOREGROUND))
+                            .text_overflow(TextOverflow::Wrap)
+                    }),
+                    dyn_container(
+                        move || ai_editing_suggestion.get(),
+                        move |editing| {
+                            if editing {
+                                crate::widgets::TextField::new(ai_suggestion)
+                                    .colors(move || crate::widgets::m3_from_config(config))
+                                    .placeholder("Edit subject")
+                                    .autofocus()
+                                    .on_submit(move |_| ai_editing_suggestion.set(false))
+                                    .into_any()
+                            } else {
+                                floem::views::empty().into_any()
+                            }
+                        },
+                    )
+                        .style(move |s| s.apply_if(!ai_editing_suggestion.get(), |s| s.hide())),
+                    stack((
+                        apply_replace.style(compact_action),
+                        apply_append.style(compact_action),
+                        crate::widgets::M3Button::new(move || {
+                            if ai_editing_suggestion.get() { "Done editing" } else { "Edit subject" }
+                        })
+                        .kind(crate::widgets::ButtonKind::Outlined)
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .into_view()
+                        .on_click_stop(move |_| ai_editing_suggestion.update(|editing| *editing = !*editing))
+                        .style(compact_action),
+                    ))
                     .style(action_row),
+                ))
+                .style(move |s| s.flex_col().width_full().min_width(0.0).gap(5.0)
+                    .apply_if(!ai_editing_suggestion.get() && ai_suggestion.get().trim().is_empty(), |s| s.hide())),
                 label(move || ai_status.get()).style(move |s| {
                     s.width_full().min_width(0.0).font_size(11.0)
                         .text_overflow(TextOverflow::Wrap)
