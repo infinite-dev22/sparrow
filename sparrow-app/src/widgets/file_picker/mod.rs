@@ -584,16 +584,20 @@ fn dialog(
     let name_options = options.clone();
     let name_finish = finish.clone();
     let save = options.save;
-    let name_field = TextField::new(filename)
+    let (name_field, filename_id) = TextField::new(filename)
         .colors(move || m3_from_config(config))
         .placeholder("Filename")
         .on_submit(move |_| add_name.submit(&name_options, &name_finish))
-        .into_view()
-        .style(move |s| {
-            s.width(floem::unit::PxPctAuto::Auto)
-                .margin_horiz(14)
-                .apply_if(!save, |s| s.hide())
-        });
+        .build_with_input_id();
+    let entry_focus = if save { filename_id } else { tree_id };
+    floem::action::exec_after(std::time::Duration::from_millis(35), move |_| {
+        entry_focus.request_focus();
+    });
+    let name_field = name_field.style(move |s| {
+        s.width(floem::unit::PxPctAuto::Auto)
+            .margin_horiz(14)
+            .apply_if(!save, |s| s.hide())
+    });
     if options.create_folder {
         let visible = browser.new_folder;
         floem::action::exec_after(std::time::Duration::from_millis(90), move |_| {
@@ -785,7 +789,7 @@ fn dialog(
     crate::widgets::dialog_frame::dialog_frame(content, matte)
         .on_event_cont(EventListener::WindowGotFocus, move |_| {
             if mode.get_untracked() == navigation::Mode::Location {
-                tree_id.request_focus();
+                entry_focus.request_focus();
             }
         })
         .on_event_cont(EventListener::WindowClosed, move |_| closed(None))

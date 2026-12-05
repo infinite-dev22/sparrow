@@ -407,10 +407,6 @@ pub(super) fn view(
                 .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
         });
     let id = view.id();
-    let focus = id;
-    floem::action::exec_after(std::time::Duration::from_millis(35), move |_| {
-        focus.request_focus()
-    });
     view.on_event_cont(EventListener::PointerDown, move |_| id.request_focus())
         .on_event(EventListener::KeyDown, move |e| {
             let Event::KeyDown(event) = e else {
