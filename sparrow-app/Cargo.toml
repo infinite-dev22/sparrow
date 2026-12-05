@@ -11,6 +11,7 @@ rust-version = { workspace = true }
 [dependencies]
 serde_yaml = "0.9.34"
 roxmltree = "0.20"
+resvg = { version = "0.45.1", default-features = false, features = ["text"] }
 alacritty_terminal = { workspace = true }
 anyhow             = { workspace = true }
 backtrace          = { workspace = true }
@@ -109,7 +110,6 @@ roxmltree = "0.20"
 
 [dev-dependencies]
 criterion = "0.5"
-resvg = { version = "0.45.1", default-features = false }
 
 [[bench]]
 name    = "visual_line"

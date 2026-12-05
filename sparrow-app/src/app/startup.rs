@@ -30,8 +30,18 @@ const FRAME_INTERVAL: Duration = Duration::from_millis(30);
 // Give the native surface a frame to present before constructing the workbench.
 const SPLASH_PRESENT_INTERVAL: Duration = Duration::from_millis(34);
 const SHELL_DEADLINE: Duration = Duration::from_secs(3);
-const TRACK_WIDTH: f64 = 160.0;
-const SEGMENT_WIDTH: f64 = 48.0;
+pub(super) const TRACK_WIDTH: f64 = 160.0;
+pub(super) const SEGMENT_WIDTH: f64 = 48.0;
+
+pub(super) fn halo_diameter(time: f64, base: f64, amplitude: f64) -> f64 {
+    base + (time * std::f64::consts::TAU / 3.6).sin() * amplitude
+}
+
+pub(super) fn progress_offset(time: f64) -> f64 {
+    (TRACK_WIDTH - SEGMENT_WIDTH)
+        * (1.0 - (time * std::f64::consts::TAU / 3.2).cos())
+        / 2.0
+}
 
 fn luminance(color: Color) -> f64 {
     let linear = |channel: u8| {
@@ -307,9 +317,9 @@ pub(super) fn view(
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct SplashPalette {
-    background: Color,
-    accent: Color,
-    text: [Color; 3],
+    pub(super) background: Color,
+    pub(super) accent: Color,
+    pub(super) text: [Color; 3],
 }
 
 impl SplashPalette {
@@ -332,11 +342,8 @@ pub(super) fn surface(
     let identity = stack((
         stack((
             empty().style(move |s| {
-                let breath = (elapsed.get().unwrap_or_default()
-                    * std::f64::consts::TAU
-                    / 3.6)
-                    .sin();
-                let diameter = 152.0 + breath * 6.0;
+                let diameter =
+                    halo_diameter(elapsed.get().unwrap_or_default(), 152.0, 6.0);
                 s.absolute()
                     .size(diameter, diameter)
                     .border_radius(diameter / 2.0)
@@ -345,22 +352,16 @@ pub(super) fn surface(
                     .background(palette().accent.multiply_alpha(0.025))
             }),
             empty().style(move |s| {
-                let breath = (elapsed.get().unwrap_or_default()
-                    * std::f64::consts::TAU
-                    / 3.6)
-                    .sin();
-                let diameter = 126.0 + breath * 4.0;
+                let diameter =
+                    halo_diameter(elapsed.get().unwrap_or_default(), 126.0, 4.0);
                 s.absolute()
                     .size(diameter, diameter)
                     .border_radius(diameter / 2.0)
                     .background(palette().accent.multiply_alpha(0.035))
             }),
             empty().style(move |s| {
-                let breath = (elapsed.get().unwrap_or_default()
-                    * std::f64::consts::TAU
-                    / 3.6)
-                    .sin();
-                let diameter = 102.0 + breath * 2.0;
+                let diameter =
+                    halo_diameter(elapsed.get().unwrap_or_default(), 102.0, 2.0);
                 s.absolute()
                     .size(diameter, diameter)
                     .border_radius(diameter / 2.0)
@@ -378,10 +379,8 @@ pub(super) fn surface(
             s.font_size(13.0).margin_top(8.0).color(palette().text[1])
         }),
         stack((empty().style(move |s| {
-            let t = elapsed.get().unwrap_or_default();
-            let travel = (1.0 - (t * std::f64::consts::TAU / 3.2).cos()) / 2.0;
             s.absolute()
-                .inset_left((TRACK_WIDTH - SEGMENT_WIDTH) * travel)
+                .inset_left(progress_offset(elapsed.get().unwrap_or_default()))
                 .inset_top(0.0)
                 .size(SEGMENT_WIDTH, 2.0)
                 .border_radius(1.0)

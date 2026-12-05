@@ -5,9 +5,9 @@ use std::{io::Cursor, path::Path, sync::Arc};
 use super::{
     project_changes::ProjectFileChange,
     splash_screens::{
-        IOS_LAUNCH_IMAGE_SET, IOS_LAUNCH_IMAGES, WEB_IMAGE_MAX_PX, WEB_IMAGE_VH,
-        WEB_IMAGE_VW, WEB_LOADER_BORDER, WEB_LOADER_DIAMETER, WEB_LOADER_GAP,
-        WEB_SPLASH_IMAGE,
+        IOS_LAUNCH_IMAGE_SET, IOS_LAUNCH_IMAGES, WEB_LOADER_BORDER,
+        WEB_LOADER_DIAMETER, WEB_LOADER_GAP, WEB_SPLASH_IMAGE, WebSplashLayout,
+        WebSplashPlacement,
     },
 };
 use image::{ImageFormat, Rgba, RgbaImage, imageops};
@@ -29,9 +29,9 @@ pub(super) fn render_previews(
     dark: &str,
     android: bool,
     ios: bool,
-    web: bool,
+    web: Option<WebSplashLayout>,
 ) -> Result<Vec<SplashPreview>, String> {
-    let web_art = if web {
+    let web_art = if web.is_some() {
         planned_image(files, Path::new(WEB_SPLASH_IMAGE))?
     } else {
         None
@@ -48,7 +48,7 @@ pub(super) fn render_previews(
             previews
                 .push(encode(label, surface(ANDROID_REFERENCE_VIEWPORT, color))?);
         }
-        if web {
+        if let Some(web_layout) = web {
             let label = if theme == "light" {
                 "Web light"
             } else {
@@ -65,6 +65,7 @@ pub(super) fn render_previews(
                 ANDROID_REFERENCE_VIEWPORT,
                 shape,
                 web_art.as_ref(),
+                web_layout,
             );
             previews.push(encode(label, canvas)?);
         }
@@ -89,20 +90,16 @@ fn draw_web(
     viewport: (u32, u32),
     loader_color: Rgba<u8>,
     source: Option<&RgbaImage>,
+    layout: WebSplashLayout,
 ) {
     let scale = scale(viewport);
     let art = source.map(|source| {
-        let max_width = (f64::from(viewport.0) * f64::from(WEB_IMAGE_VW) / 100.0)
-            .min(f64::from(WEB_IMAGE_MAX_PX));
-        let max_height = f64::from(viewport.1) * f64::from(WEB_IMAGE_VH) / 100.0;
-        let fit = (max_width / f64::from(source.width()))
-            .min(max_height / f64::from(source.height()))
-            .min(1.0);
+        let width = layout.image_limits(source.dimensions()).width_at(viewport);
         resize(
             source,
             (
-                f64::from(source.width()) * fit * scale,
-                f64::from(source.height()) * fit * scale,
+                width * scale,
+                width * f64::from(source.height()) / f64::from(source.width()) * scale,
             ),
         )
     });
@@ -130,7 +127,13 @@ fn draw_web(
     let image_and_gap = art.as_ref().map_or(0, |art| {
         art.height() + (f64::from(WEB_LOADER_GAP) * scale).round() as u32
     });
-    let top = canvas.height().saturating_sub(image_and_gap + extent) / 2;
+    let free_height = canvas.height().saturating_sub(image_and_gap + extent);
+    let padding = (layout.edge_padding(viewport.1) * scale).round() as u32;
+    let top = match (layout.placement, art.is_some()) {
+        (WebSplashPlacement::Top, true) => padding.min(free_height),
+        (WebSplashPlacement::Bottom, true) => free_height.saturating_sub(padding),
+        _ => free_height / 2,
+    };
     if let Some(art) = art {
         draw_centered_x(canvas, &art, top);
     }

@@ -3,13 +3,14 @@
 use crate::{
     config::color::SparrowColor,
     panel::resource_manager::splash_screens::{
-        SplashPlan, SplashTarget, has_revertible_splash, load_splash_settings,
-        preview_splash_plan_for_targets,
+        SplashPlan, SplashTarget, WebSplashLayout, WebSplashPlacement,
+        has_revertible_splash, load_splash_settings, preview_splash_plan_for_targets,
         revert_last_splash,
     },
     widgets::file_picker::{FileDialogOptions, open_file},
     widgets::{
-        IconButtonStyle, M3Checkbox, TextField, horizontal_scroll, icon_button, m3_from_config, sparrow_scroll,
+        IconButtonStyle, M3Checkbox, M3RadioGroup, TextField, dropdown_with_label,
+        horizontal_scroll, icon_button, m3_from_config, sparrow_scroll,
     },
     window_tab::WindowTabData,
 };
@@ -67,6 +68,8 @@ pub(super) struct SplashForm {
     targets: RwSignal<Vec<SplashTarget>>,
     ios_image: RwSignal<Option<PathBuf>>,
     ios_image_label: RwSignal<String>,
+    web_placement: RwSignal<WebSplashPlacement>,
+    web_scale: RwSignal<u8>,
     plan: RwSignal<Option<SplashPlan>>,
     busy: RwSignal<bool>,
     can_revert: RwSignal<bool>,
@@ -85,6 +88,8 @@ impl SplashForm {
             ios_image_label: create_rw_signal(
                 "No custom splash image selected.".into(),
             ),
+            web_placement: create_rw_signal(WebSplashLayout::default().placement),
+            web_scale: create_rw_signal(WebSplashLayout::default().scale_percent),
             plan: create_rw_signal(None),
             busy: create_rw_signal(false),
             can_revert: create_rw_signal(false),
@@ -98,6 +103,8 @@ impl SplashForm {
         self.ios_image.set(None);
         self.ios_image_label
             .set("No custom splash image selected.".into());
+        self.web_placement.set(WebSplashLayout::default().placement);
+        self.web_scale.set(WebSplashLayout::default().scale_percent);
         let message = match root.as_deref() {
             Some(root) => match load_splash_settings(root) {
                 Ok(Some(settings)) => {
@@ -115,6 +122,8 @@ impl SplashForm {
                     self.light_background.set(settings.light_background);
                     self.dark_background.set(settings.dark_background);
                     self.use_launcher_icon.set(settings.use_launcher_icon);
+                    self.web_placement.set(settings.web_layout.placement);
+                    self.web_scale.set(settings.web_layout.scale_percent);
                     "Restored saved splash settings. Preview before applying.".into()
                 }
                 Ok(None) => {
@@ -154,6 +163,8 @@ impl SplashForm {
             targets,
             ios_image,
             ios_image_label,
+            web_placement,
+            web_scale,
             plan,
             busy,
             can_revert,
@@ -168,6 +179,8 @@ impl SplashForm {
             use_launcher_icon.get();
             targets.with(|_| {});
             ios_image.get();
+            web_placement.get();
+            web_scale.get();
             watched_plan.set(None);
         });
 
@@ -297,6 +310,10 @@ impl SplashForm {
             let launcher_icon = use_launcher_icon.get_untracked();
             let image = ios_image.get_untracked();
             let selected = targets.get_untracked();
+            let web_layout = WebSplashLayout {
+                placement: web_placement.get_untracked(),
+                scale_percent: web_scale.get_untracked(),
+            };
             busy.set(true);
             message.set("Preparing a read-only splash preview…".into());
             let requested_light = light.clone();
@@ -318,6 +335,8 @@ impl SplashForm {
                             != requested_launcher_icon
                         || current_image.get_untracked() != requested_image
                         || targets.get_untracked() != requested_targets
+                        || web_placement.get_untracked() != web_layout.placement
+                        || web_scale.get_untracked() != web_layout.scale_percent
                     {
                         message.set(
                             "Splash settings changed while preparing the preview; review them and preview again."
@@ -347,6 +366,7 @@ impl SplashForm {
                     launcher_icon,
                     image.as_deref(),
                     &selected,
+                    web_layout,
                 ));
             });
         });
@@ -376,6 +396,8 @@ impl SplashForm {
                                 light_background.set(settings.light_background);
                                 dark_background.set(settings.dark_background);
                                 use_launcher_icon.set(settings.use_launcher_icon);
+                                web_placement.set(settings.web_layout.placement);
+                                web_scale.set(settings.web_layout.scale_percent);
                                 let image_path =
                                     settings.ios_image_path.map(PathBuf::from);
                                 ios_image_label.set(
@@ -395,6 +417,8 @@ impl SplashForm {
                                 light_background.set("#FFFFFF".into());
                                 dark_background.set(String::new());
                                 use_launcher_icon.set(false);
+                                web_placement.set(WebSplashLayout::default().placement);
+                                web_scale.set(WebSplashLayout::default().scale_percent);
                                 ios_image.set(None);
                                 ios_image_label
                                     .set("No custom splash image selected.".into());
@@ -452,7 +476,7 @@ impl SplashForm {
                 })
                 .style(move |style| help_text(style).apply_if(!has_ios(), |s| s.hide())),
                 label(|| {
-                    "Web: optional centered PNG is fit inside a CSS loading overlay and removed on the first Flutter frame."
+                    "Web: an optional PNG appears in the loading overlay and is removed on the first Flutter frame."
                 })
                 .style(move |style| help_text(style).apply_if(!has_web(), |s| s.hide())),
                 stack((
@@ -462,6 +486,32 @@ impl SplashForm {
                     clear_splash_image,
                 ))
                 .style(move |style| style.width_full().items_center().gap(8.0).apply_if(!has_ios() && !has_web(), |s| s.hide())),
+                stack((
+                    label(|| "Web artwork placement").style(help_text),
+                    M3RadioGroup::new(web_placement, WebSplashPlacement::ALL)
+                        .colors(move || m3_from_config(config))
+                        .disabled(move || busy.get())
+                        .into_view(),
+                    stack((
+                        label(|| "Web artwork scale"),
+                        dropdown_with_label(
+                            web_scale,
+                            WebSplashLayout::SCALES,
+                            config,
+                            |scale| format!("{scale}%"),
+                            |_| {},
+                        ).disabled(move || busy.get()),
+                    )).style(|s| s.items_center().gap(8.0)),
+                    label(|| {
+                        "The image and loader are placed together. Scaling keeps the image’s proportions and fits it inside the page."
+                    }).style(help_text),
+                ))
+                .style(move |s| {
+                    s.width_full().flex_col().gap(6.0).apply_if(
+                        !has_web() || ios_image.with(Option::is_none),
+                        |s| s.hide(),
+                    )
+                }),
                 label(|| "App hand-off examples (copy only; Sparrow does not edit app code)")
                     .style(|style| help_text(style).font_bold()),
                 stack((

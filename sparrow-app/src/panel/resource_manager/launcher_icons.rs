@@ -189,12 +189,27 @@ pub(super) struct LauncherIconPlan {
     macos_catalog: Option<AppleCatalogSnapshot>,
     web_background: Option<[u8; 3]>,
     pub(super) mask_previews: Vec<LauncherMaskPreview>,
+    pub(super) context_previews: Vec<LauncherContextPreview>,
 }
 
 #[derive(Clone, Debug)]
 pub(super) struct LauncherMaskPreview {
     pub(super) target: &'static str,
     pub(super) samples: Vec<(&'static str, Arc<[u8]>)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LauncherContext {
+    HomeScreen,
+    Desktop,
+    BrowserTab,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct LauncherContextPreview {
+    pub(super) title: &'static str,
+    pub(super) context: LauncherContext,
+    pub(super) artwork: Arc<[u8]>,
 }
 
 #[derive(Clone, Debug)]
@@ -458,6 +473,8 @@ pub(super) fn preview_launcher_icon_plan_for_targets(
     )?;
 
     let mask_previews = preview_masks(&files, &source)?;
+    let context_previews =
+        preview_contexts(&files, &mask_previews, linux_application_id.as_deref())?;
     Ok(LauncherIconPlan {
         root,
         backup_id: new_backup_id(),
@@ -473,6 +490,7 @@ pub(super) fn preview_launcher_icon_plan_for_targets(
         macos_catalog,
         web_background,
         mask_previews,
+        context_previews,
     })
 }
 
@@ -576,47 +594,145 @@ fn adaptive_mask_samples(
     mask_samples(label, &composite)
 }
 
+fn preview_contexts(
+    files: &[PlannedFile],
+    masks: &[LauncherMaskPreview],
+    linux_application_id: Option<&str>,
+) -> Result<Vec<LauncherContextPreview>, String> {
+    let mut previews = Vec::new();
+    for (title, target) in [
+        ("Android Home Screen", "Android adaptive"),
+        (
+            "Android Home Screen · Themed",
+            "Android themed (sample colors)",
+        ),
+        ("Web shortcut", "Web maskable"),
+    ] {
+        if let Some((_, artwork)) = masks
+            .iter()
+            .find(|preview| preview.target == target)
+            .and_then(|preview| {
+                preview.samples.iter().find(|(shape, _)| *shape == "Circle")
+            })
+        {
+            previews.push(LauncherContextPreview {
+                title,
+                context: LauncherContext::HomeScreen,
+                artwork: Arc::clone(artwork),
+            });
+        }
+    }
+    let mut append_output = |title, context, path: &Path| -> Result<(), String> {
+        if let Some(file) = files.iter().find(|file| file.relative_path == path) {
+            let pixels = image::load_from_memory(&file.after)
+                .map_err(|error| {
+                    format!("Could not read the {title} icon for preview: {error}")
+                })?
+                .into_rgba8();
+            let artwork = if context == LauncherContext::HomeScreen {
+                mask_sample(
+                    &imageops::resize(&pixels, 64, 64, FilterType::Lanczos3),
+                    rounded_mask,
+                )?
+            } else {
+                let pixels = if context == LauncherContext::BrowserTab {
+                    pixels
+                } else {
+                    imageops::resize(&pixels, 64, 64, FilterType::Lanczos3)
+                };
+                preview_png(pixels)?
+            };
+            previews.push(LauncherContextPreview {
+                title,
+                context,
+                artwork,
+            });
+        }
+        Ok(())
+    };
+    append_output(
+        "iOS Home Screen",
+        LauncherContext::HomeScreen,
+        &Path::new(IOS_APPICON_SET).join("Icon-App-1024x1024@1x.png"),
+    )?;
+    append_output(
+        "macOS launcher",
+        LauncherContext::Desktop,
+        &Path::new(MACOS_APPICON_SET).join("app_icon_128.png"),
+    )?;
+    append_output(
+        "Windows launcher",
+        LauncherContext::Desktop,
+        Path::new(WINDOWS_ICON_PATH),
+    )?;
+    if let Some(application_id) = linux_application_id {
+        append_output(
+            "Linux launcher",
+            LauncherContext::Desktop,
+            &Path::new("linux/icons/hicolor/48x48/apps")
+                .join(format!("{application_id}.png")),
+        )?;
+    }
+    append_output(
+        "Browser tab",
+        LauncherContext::BrowserTab,
+        Path::new("web/favicon.png"),
+    )?;
+    Ok(previews)
+}
+
+fn rounded_mask(x: f64, y: f64) -> bool {
+    (x - 0.6).max(0.0).hypot((y - 0.6).max(0.0)) <= 0.4
+}
+
 fn mask_samples(
     target: &'static str,
     source: &RgbaImage,
 ) -> Result<LauncherMaskPreview, String> {
-    const SIZE: u32 = 64;
-    let image = imageops::resize(source, SIZE, SIZE, FilterType::Lanczos3);
+    let image = imageops::resize(source, 64, 64, FilterType::Lanczos3);
     type Mask = fn(f64, f64) -> bool;
     let masks: [(&str, Mask); 4] = [
         ("Square", |_, _| true),
-        ("Rounded", |x, y| {
-            (x - 0.6).max(0.0).hypot((y - 0.6).max(0.0)) <= 0.4
-        }),
+        ("Rounded", rounded_mask),
         ("Squircle", |x, y| x.powi(4) + y.powi(4) <= 1.0),
         ("Circle", |x, y| x.hypot(y) <= 1.0),
     ];
     let samples = masks
         .into_iter()
-        .map(|(label, contains)| {
-            let pixels = RgbaImage::from_fn(SIZE, SIZE, |x, y| {
-                let mut pixel = *image.get_pixel(x, y);
-                let mut coverage = 0;
-                for dy in [0.25, 0.75] {
-                    for dx in [0.25, 0.75] {
-                        let x = (2.0 * (f64::from(x) + dx) / f64::from(SIZE) - 1.0)
-                            .abs();
-                        let y = (2.0 * (f64::from(y) + dy) / f64::from(SIZE) - 1.0)
-                            .abs();
-                        coverage += u16::from(contains(x, y));
-                    }
-                }
-                pixel[3] = (u16::from(pixel[3]) * coverage / 4) as u8;
-                pixel
-            });
-            let mut png = Cursor::new(Vec::new());
-            image::DynamicImage::ImageRgba8(pixels)
-                .write_to(&mut png, ImageFormat::Png)
-                .map_err(|err| err.to_string())?;
-            Ok((label, Arc::from(png.into_inner())))
-        })
+        .map(|(label, contains)| Ok((label, mask_sample(&image, contains)?)))
         .collect::<Result<Vec<_>, String>>()?;
     Ok(LauncherMaskPreview { target, samples })
+}
+
+fn mask_sample(
+    image: &RgbaImage,
+    contains: fn(f64, f64) -> bool,
+) -> Result<Arc<[u8]>, String> {
+    let size = image.width();
+    let pixels = RgbaImage::from_fn(size, size, |x, y| {
+        let mut pixel = *image.get_pixel(x, y);
+        let mut coverage = 0;
+        for dy in [0.25, 0.75] {
+            for dx in [0.25, 0.75] {
+                let x = (2.0 * (f64::from(x) + dx) / f64::from(size) - 1.0).abs();
+                let y = (2.0 * (f64::from(y) + dy) / f64::from(size) - 1.0).abs();
+                coverage += u16::from(contains(x, y));
+            }
+        }
+        pixel[3] = (u16::from(pixel[3]) * coverage / 4) as u8;
+        pixel
+    });
+    preview_png(pixels)
+}
+
+fn preview_png(pixels: RgbaImage) -> Result<Arc<[u8]>, String> {
+    let mut png = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(pixels)
+        .write_to(&mut png, ImageFormat::Png)
+        .map_err(|error| {
+            format!("Could not encode the launcher preview: {error}")
+        })?;
+    Ok(Arc::from(png.into_inner()))
 }
 
 impl LauncherIconPlan {
@@ -3078,6 +3194,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(plan.files.len(), WEB_OUTPUTS.len());
+        assert_eq!(
+            plan.context_previews
+                .iter()
+                .map(|preview| preview.title)
+                .collect::<Vec<_>>(),
+            ["Web shortcut", "Browser tab"],
+        );
         assert!(
             plan.files
                 .iter()
@@ -3090,6 +3213,104 @@ mod tests {
         revert_last_launcher_icons(root).unwrap();
         assert_eq!(std::fs::read(&web).ok(), old_web);
         assert_eq!(std::fs::read(&android).unwrap(), old_android);
+    }
+
+    #[test]
+    fn launcher_contexts_use_planned_artwork_for_each_supported_target() {
+        let project = project_with_web();
+        let root = project.path();
+        write_apple_catalog(root, "ios", &IOS_ICON_CATALOG);
+        write_apple_catalog(root, "macos", &MACOS_ICON_CATALOG);
+        fs::create_dir_all(root.join("windows/runner/resources")).unwrap();
+        fs::write(
+            root.join("windows/runner/Runner.rc"),
+            "IDI_APP_ICON ICON \"resources\\app_icon.ico\"\n",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join("linux")).unwrap();
+        fs::write(
+            root.join("linux/CMakeLists.txt"),
+            "set(APPLICATION_ID \"dev.sparrow.preview\")\n",
+        )
+        .unwrap();
+        let source = root.join("preview.png");
+        RgbaImage::from_pixel(64, 64, Rgba([40, 100, 180, 128]))
+            .save(&source)
+            .unwrap();
+
+        let plan = preview_launcher_icon_plan_for_targets(
+            root,
+            &source,
+            true,
+            &LauncherTarget::ALL,
+            AndroidAdaptiveOptions {
+                monochrome: AndroidMonochrome::Derived,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(plan.context_previews.len(), 8);
+        let context = |title| {
+            let preview = plan
+                .context_previews
+                .iter()
+                .find(|preview| preview.title == title)
+                .unwrap();
+            (
+                preview.context,
+                image::load_from_memory(&preview.artwork)
+                    .unwrap()
+                    .into_rgba8(),
+            )
+        };
+        for (title, mask_target) in [
+            ("Android Home Screen", "Android adaptive"),
+            (
+                "Android Home Screen · Themed",
+                "Android themed (sample colors)",
+            ),
+            ("Web shortcut", "Web maskable"),
+        ] {
+            let (surface, pixels) = context(title);
+            assert_eq!(surface, LauncherContext::HomeScreen);
+            let mask = plan
+                .mask_previews
+                .iter()
+                .find(|row| row.target == mask_target)
+                .unwrap()
+                .samples
+                .iter()
+                .find(|(shape, _)| *shape == "Circle")
+                .unwrap();
+            assert_eq!(
+                pixels,
+                image::load_from_memory(&mask.1).unwrap().into_rgba8()
+            );
+        }
+
+        let (surface, ios) = context("iOS Home Screen");
+        assert_eq!(surface, LauncherContext::HomeScreen);
+        assert_eq!(ios.get_pixel(0, 0)[3], 0);
+        assert_eq!(ios.get_pixel(32, 32)[3], 255);
+        for title in ["macOS launcher", "Windows launcher", "Linux launcher"] {
+            let (surface, pixels) = context(title);
+            assert_eq!(surface, LauncherContext::Desktop);
+            assert_eq!(pixels.dimensions(), (64, 64));
+            assert_eq!(*pixels.get_pixel(32, 32), Rgba([40, 100, 180, 128]));
+        }
+        let (surface, favicon) = context("Browser tab");
+        assert_eq!(surface, LauncherContext::BrowserTab);
+        assert_eq!(favicon.dimensions(), (16, 16));
+        let file = plan
+            .files
+            .iter()
+            .find(|file| file.relative_path == Path::new("web/favicon.png"))
+            .unwrap();
+        assert_eq!(
+            favicon,
+            image::load_from_memory(&file.after).unwrap().into_rgba8()
+        );
+        assert!(!root.join(ADAPTIVE_XML_PATH).exists());
     }
 
     #[test]

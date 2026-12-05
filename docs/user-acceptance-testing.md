@@ -64,6 +64,7 @@ Use only files in the disposable project.
 ### Import, conflict handling, and Undo
 
 - Import one or more files and inspect destination and manifest changes before Apply. Confirm Preview alone writes nothing.
+- In **Browse**, select a JSON file. Hold Ctrl while moving to a PNG with an arrow key, then press Space to add it. Confirm that the footer shows two files. Preview, Apply, and Undo the batch and compare the manifest with the original. Use Browse on Wayland, where the pinned backend does not deliver file drops.
 - Try Skip and Keep both for a filename collision. Try Replace only on a disposable file and confirm the old bytes are recoverable through Undo. Check that a manifest change offers package resolution only after explicit confirmation.
 - Apply one import and use **Undo last import**. Confirm project files and `pubspec.yaml` return to their prior contents. In a separate disposable copy, edit an imported output before Undo and verify Undo refuses to overwrite your edit.
 - Expected: conflict policy is clear, no unexpected file is overwritten, and Undo reports an understandable refusal when project contents have drifted.

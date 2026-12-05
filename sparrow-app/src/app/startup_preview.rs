@@ -8,8 +8,12 @@ use std::{
 use floem::{
     View,
     action::{TimerToken, exec_after},
-    reactive::{RwSignal, SignalGet, SignalUpdate, create_rw_signal},
-    views::{Decorators, stack},
+    ext_event::create_ext_action,
+    file::FileSpec,
+    reactive::{
+        ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, create_rw_signal,
+    },
+    views::{Decorators, label, stack},
 };
 
 use super::{
@@ -18,9 +22,17 @@ use super::{
 };
 use crate::{
     config::{SparrowConfig, color::SparrowColor},
-    widgets::{ButtonKind, M3Button, m3_from_config},
+    widgets::{
+        ButtonKind, M3Button,
+        file_picker::{FileDialogOptions, save_as},
+        m3_from_config,
+    },
     workspace::SparrowWorkspace,
 };
+
+mod contact_sheet;
+
+const REVIEW_THEMES: [&str; 2] = ["Islands Dark", "sparrow Light"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Scenario {
@@ -130,6 +142,68 @@ pub(crate) fn open(config: Arc<SparrowConfig>) {
     floem::new_window(move |_| view(config), Some(window_config()));
 }
 
+fn export_control(
+    config: ReadSignal<Arc<SparrowConfig>>,
+    [dark, light]: [SplashPalette; 2],
+) -> (impl View, impl View) {
+    let scope = Scope::current();
+    let exporting = create_rw_signal(false);
+    let message = create_rw_signal(String::new());
+    let button = M3Button::new(|| "Save contact sheet…")
+        .kind(ButtonKind::Outlined)
+        .colors(move || m3_from_config(config))
+        .disabled(move || exporting.get())
+        .into_view()
+        .on_click_stop(move |_| {
+            exporting.set(true);
+            message.set(String::new());
+            save_as(
+                FileDialogOptions::new()
+                    .title("Save Startup Contact Sheet")
+                    .default_name("startup-animation-contact-sheet.png")
+                    .allowed_types(vec![FileSpec {
+                        name: "PNG image",
+                        extensions: &["png"],
+                    }]),
+                config,
+                move |selected| {
+                    if exporting.try_get_untracked().is_none() {
+                        return;
+                    }
+                    let Some(path) = selected.and_then(|mut file| file.path.pop())
+                    else {
+                        exporting.set(false);
+                        return;
+                    };
+                    message.set("Saving contact sheet…".into());
+                    let complete = create_ext_action(
+                        scope,
+                        move |result: Result<(), String>| {
+                            exporting.set(false);
+                            message.set(match result {
+                                Ok(()) => "Contact sheet saved.".into(),
+                                Err(error) => {
+                                    format!("Could not save contact sheet. {error}")
+                                }
+                            });
+                        },
+                    );
+                    std::thread::spawn(move || {
+                        complete(contact_sheet::save(&path, dark, light))
+                    });
+                },
+            );
+        });
+    let status = label(move || message.get()).style(move |s| {
+        s.apply_if(message.get().is_empty(), |s| s.hide())
+            .padding(6.0)
+            .text_overflow(floem::style::TextOverflow::Wrap)
+            .color(config.get().color(SparrowColor::PANEL_FOREGROUND))
+            .background(config.get().color(SparrowColor::PANEL_BACKGROUND))
+    });
+    (button, status)
+}
+
 pub(super) fn view(config: Arc<SparrowConfig>) -> impl View {
     let theme = create_rw_signal(0usize);
     let speed = create_rw_signal(0usize);
@@ -157,6 +231,17 @@ pub(super) fn view(config: Arc<SparrowConfig>) -> impl View {
     let cycle_scenario = replay.clone();
     let toggle_motion = replay;
     let current_theme = config.get_untracked();
+    let reviewed_themes = REVIEW_THEMES.map(|name| {
+        let mut selected = (*current_theme).clone();
+        selected.set_color_theme(&SparrowWorkspace::default(), name);
+        Arc::new(selected)
+    });
+    let (save_sheet, export_status) = export_control(
+        config.read_only(),
+        reviewed_themes
+            .each_ref()
+            .map(|theme| SplashPalette::new(theme)),
+    );
     let toolbar = stack((
         M3Button::new(|| "Replay")
             .kind(ButtonKind::Primary)
@@ -174,12 +259,7 @@ pub(super) fn view(config: Arc<SparrowConfig>) -> impl View {
             if next == 0 {
                 config.set(current_theme.clone());
             } else {
-                let mut selected = (*current_theme).clone();
-                selected.set_color_theme(
-                    &SparrowWorkspace::default(),
-                    ["", "Islands Dark", "sparrow Light"][next],
-                );
-                config.set(Arc::new(selected));
+                config.set(reviewed_themes[next - 1].clone());
             }
             cycle_theme();
         }),
@@ -212,6 +292,7 @@ pub(super) fn view(config: Arc<SparrowConfig>) -> impl View {
             reduce_motion.update(|reduced| *reduced = !*reduced);
             toggle_motion();
         }),
+        save_sheet,
     ))
     .style(move |s| {
         s.width_full()
@@ -234,7 +315,7 @@ pub(super) fn view(config: Arc<SparrowConfig>) -> impl View {
             },
         );
 
-    stack((toolbar, splash))
+    stack((toolbar, export_status, splash))
         .style(|s| s.size_full().flex_col())
         .on_cleanup(move || {
             if let Some(token) = timer.take() {

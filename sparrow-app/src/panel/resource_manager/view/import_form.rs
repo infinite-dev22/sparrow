@@ -394,7 +394,23 @@ impl ImportForm {
                           .placeholder("Source or replacement file path / resource value")
                           .trailing_icon(browse)
                           .disabled(move || importing.get()),
-                      label(move || if replace_target.get().is_some() { "Drop one replacement file here, or use Browse…" } else { "Drop one or more files anywhere in this dialog, or use Browse…" })
+                      label(move || {
+                          import_open.get();
+                          let replacing = replace_target.get().is_some();
+                          #[cfg(target_os = "linux")]
+                          if crate::widgets::file_picker::wayland_activation::has_wayland_owner() {
+                              return if replacing {
+                                  "Use Browse to choose the replacement file."
+                              } else {
+                                  "Use Browse to choose one or more files."
+                              };
+                          }
+                          if replacing {
+                              "Drop one replacement file here, or use Browse…"
+                          } else {
+                              "Drop one or more files here, or use Browse…"
+                          }
+                      })
                           .style(move |s| s.apply_if(create_kind.get().is_some(), |s| s.hide())),
                       TextField::new(destination)
                           .colors(move || m3_from_config(config))

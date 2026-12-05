@@ -1,6 +1,6 @@
 //! Startup logo assembly. The original SVG is used for the static and settled logo.
 
-use std::sync::OnceLock;
+use std::{fmt::Write, sync::OnceLock};
 
 use floem::{
     IntoView, Renderer, View, ViewId,
@@ -17,7 +17,7 @@ include!(concat!(env!("OUT_DIR"), "/startup_logo_geometry.rs"));
 
 pub(super) const LOGO: &str =
     include_str!(concat!(env!("OUT_DIR"), "/startup_logo.svg"));
-const EDGE: f64 = 84.0;
+pub(super) const EDGE: f64 = 84.0;
 const ASSEMBLY_END: f64 = 0.72;
 pub(super) const RESOLVE_END: f64 = 0.96;
 const FACET_DURATION: f64 = 0.38;
@@ -96,6 +96,59 @@ fn sweep(facet: &Facet, time: f64) -> f32 {
     ((1.0 - 4.0 * distance).max(0.0) * 0.16) as f32
 }
 
+fn highlight_color(palette: &[Facet]) -> Color {
+    palette
+        .iter()
+        .map(|facet| facet.color)
+        .max_by_key(|color| {
+            let c = color.to_rgba8();
+            u16::from(c.r) + u16::from(c.g) + u16::from(c.b)
+        })
+        .unwrap_or(Color::TRANSPARENT)
+}
+
+fn facet_color(facet: &Facet, highlight: Color, time: f64) -> Color {
+    facet.color.lerp_rect(highlight, sweep(facet, time))
+}
+
+/// Emit the same facet poses, colours and stroke joins used by the live logo.
+pub(super) fn write_frame_svg(svg: &mut String, time: f64) -> std::fmt::Result {
+    if time >= RESOLVE_END {
+        svg.push_str(&LOGO.replacen(
+            "<svg ",
+            &format!(r#"<svg width="{EDGE}" height="{EDGE}" "#),
+            1,
+        ));
+        return Ok(());
+    }
+
+    let palette = facets();
+    let highlight = highlight_color(palette);
+    for facet in palette {
+        let pose = pose(facet, time);
+        if pose.opacity <= 0.0 {
+            continue;
+        }
+        let [a, b, c, d, e, f] = pose.transform.as_coeffs();
+        let color = facet_color(facet, highlight, time).to_rgba8();
+        writeln!(
+            svg,
+            r##"<path d="{}" transform="matrix({a} {b} {c} {d} {e} {f})" fill="#{:02x}{:02x}{:02x}" stroke="#{:02x}{:02x}{:02x}" fill-opacity="{}" stroke-opacity="{}" stroke-width="{}" stroke-linejoin="round"/>"##,
+            facet.path.to_svg(),
+            color.r,
+            color.g,
+            color.b,
+            color.r,
+            color.g,
+            color.b,
+            pose.opacity,
+            pose.opacity,
+            facet.stroke,
+        )?;
+    }
+    Ok(())
+}
+
 struct AnimatedLogo {
     id: ViewId,
     finished: ViewId,
@@ -147,14 +200,7 @@ impl View for AnimatedLogo {
             }
         }
         let palette = facets();
-        let highlight = palette
-            .iter()
-            .map(|facet| facet.color)
-            .max_by_key(|color| {
-                let c = color.to_rgba8();
-                u16::from(c.r) + u16::from(c.g) + u16::from(c.b)
-            })
-            .unwrap_or(Color::TRANSPARENT);
+        let highlight = highlight_color(palette);
         for facet in palette {
             let pose = pose(facet, time);
             if pose.opacity <= 0.0 {
@@ -168,7 +214,7 @@ impl View for AnimatedLogo {
                     .iter()
                     .map(|element| pose.transform * *element),
             );
-            let color = facet.color.lerp_rect(highlight, sweep(facet, time));
+            let color = facet_color(facet, highlight, time);
             let brush = color.multiply_alpha(pose.opacity);
             cx.fill(&self.scratch, brush, 0.0);
             let stroke =

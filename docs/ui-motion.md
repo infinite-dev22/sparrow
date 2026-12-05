@@ -37,7 +37,7 @@ The startup handoff has separate timing and visual results in `MORNING_REPORT.md
 
 Choose **Settings > Appearance & Behavior > Appearance > Preview startup animation**, or run `sparrow --preview-startup-animation` to open the standalone review window. **Replay** starts the selected scenario. Cycle the theme, playback speed, and scenario controls to inspect the same splash artwork at different speeds or simulated durations. **Reduce motion** shows the static splash while simulated messages continue to update. The failure scenario displays a simulated failure and can be replayed from the same window.
 
-The review window uses the production splash artwork and stage text, and keeps the theme and playback settings local to the preview. Fixed-time contact sheets, native handoff simulation, and full startup failure recovery remain open.
+**Save contact sheet…** exports a 1280 × 1016 PNG with eight fixed-time samples each for dark and light backgrounds. The samples show the production logo assembly, sweep, settled logo, and idle motion with the time stamped on each tile. The export draws the splash artwork directly for reproducible review across display scales. Native handoff simulation and full startup failure recovery remain open.
 
 ## System Reduce Motion reader audit
 

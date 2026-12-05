@@ -383,14 +383,18 @@ impl Browser {
         });
     }
 
+    fn move_cursor(&self, entry: &tree::Entry) {
+        self.preview.set(entry.path.clone());
+        self.cursor.set(Some(entry.path.clone()));
+    }
+
     fn choose(
         &self,
         entry: &tree::Entry,
         extend: bool,
         options: &FileDialogOptions,
     ) {
-        self.preview.set(entry.path.clone());
-        self.cursor.set(Some(entry.path.clone()));
+        self.move_cursor(entry);
         if options.save && !entry.directory {
             self.filename.set(
                 entry
@@ -569,6 +573,9 @@ fn dialog(
     );
     let filename = browser.filename;
     let overwrite = browser.overwrite;
+    let multiple = options.multiple;
+    let selection = browser.selection;
+    let selection_options = options.clone();
     create_effect(move |_| {
         filename.get();
         overwrite.set(None);
@@ -706,6 +713,18 @@ fn dialog(
                         1 => "1 match".into(),
                         _ => format!("{count} matches"),
                     }
+                } else if multiple {
+                    let count = selection.with(|paths| {
+                        paths
+                            .iter()
+                            .filter(|path| selection_options.accepts(path))
+                            .count()
+                    });
+                    match count {
+                        0 => "Ctrl-click or Ctrl+arrow and Space to select files".into(),
+                        1 => "1 file selected · Ctrl-click to select more".into(),
+                        _ => format!("{count} files selected"),
+                    }
                 } else {
                     String::new()
                 }
@@ -809,6 +828,38 @@ fn dialog(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn multi_file_cursor_movement_keeps_selected_files() {
+        let root = tempfile::tempdir().unwrap();
+        let make_entry = |name: &str| {
+            let path = root.path().join(name);
+            std::fs::write(&path, []).unwrap();
+            tree::Entry {
+                path,
+                name: name.into(),
+                directory: false,
+                expanded: false,
+                depth: 0,
+            }
+        };
+        let first = make_entry("image.png");
+        let second = make_entry("data.json");
+        let options = FileDialogOptions::new().multi_selection();
+        let browser = Browser::new(root.path().to_path_buf(), String::new());
+        browser.choose(&first, false, &options);
+        browser.move_cursor(&second);
+        assert_eq!(browser.selection.get_untracked(), [first.path.clone()]);
+        assert_eq!(browser.cursor.get_untracked(), Some(second.path.clone()));
+        assert_eq!(browser.preview.get_untracked(), second.path);
+        browser.choose(&second, true, &options);
+        assert_eq!(
+            browser.selection.get_untracked(),
+            [first.path.clone(), second.path.clone()]
+        );
+        browser.choose(&second, true, &options);
+        assert_eq!(browser.selection.get_untracked(), [first.path]);
+    }
 
     #[test]
     fn chooser_preserves_folder_file_filters_and_save_paths() {

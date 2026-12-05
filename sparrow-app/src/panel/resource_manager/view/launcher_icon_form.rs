@@ -2,15 +2,18 @@
 
 use crate::widgets::tooltip::TooltipExt;
 use crate::{
-    config::{SparrowConfig, color::SparrowColor},
+    config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     panel::resource_manager::launcher_icons::{
-        AndroidAdaptiveOptions, AndroidMonochrome, LauncherIconPlan, LauncherMaskPreview, LauncherTarget,
+        AndroidAdaptiveOptions, AndroidMonochrome, LauncherContext,
+        LauncherContextPreview, LauncherIconPlan, LauncherMaskPreview,
+        LauncherTarget,
         has_revertible_launcher_icons, preview_launcher_icon_plan_for_targets,
         revert_last_launcher_icons,
     },
     widgets::file_picker::{FileDialogOptions, open_file},
     widgets::{
-        IconButtonStyle, M3Checkbox, TextField, horizontal_scroll, icon_button, sparrow_scroll,
+        IconButtonStyle, M3Checkbox, TextField, horizontal_scroll, icon_button,
+        sparrow_scroll,
     },
     window_tab::WindowTabData,
 };
@@ -19,7 +22,7 @@ use floem::{
     reactive::{
         ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith, create_rw_signal,
     },
-    views::{Decorators, dyn_container, img, label, stack, stack_from_iter},
+    views::{Decorators, dyn_container, img, label, stack, stack_from_iter, svg},
 };
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
@@ -39,6 +42,102 @@ fn mask_previews(previews: Vec<LauncherMaskPreview>) -> impl View {
         .style(|s| s.flex_col().width_full().gap(6.0))
     });
     stack_from_iter(rows).style(|s| s.flex_col().width_full().gap(8.0))
+}
+
+fn context_previews(
+    previews: Vec<LauncherContextPreview>,
+    project_name: String,
+    config: ReadSignal<Arc<SparrowConfig>>,
+) -> impl View {
+    let cards = previews.into_iter().map(|preview| {
+        let project_name = project_name.clone();
+        let icon_size = match preview.context {
+            LauncherContext::HomeScreen => 40.0,
+            LauncherContext::Desktop => 32.0,
+            LauncherContext::BrowserTab => 16.0,
+        };
+        let icon = img(move || preview.artwork.to_vec())
+            .style(move |s| s.size(icon_size, icon_size).flex_shrink(0.0_f32));
+        let example = match preview.context {
+            LauncherContext::HomeScreen => stack((
+                context_reference("Files", SparrowIcons::DIRECTORY, config),
+                stack((
+                    icon,
+                    label(move || project_name.clone()).style(|s| {
+                        s.max_width(62.0).text_ellipsis().font_size(11.0)
+                    }),
+                ))
+                .style(|s| s.flex_col().items_center().gap(4.0)),
+                context_reference("Search", SparrowIcons::SEARCH, config),
+            ))
+            .style(|s| s.gap(10.0).items_center())
+            .into_any(),
+            LauncherContext::Desktop | LauncherContext::BrowserTab => stack((
+                icon,
+                label(move || project_name.clone())
+                    .style(|s| s.flex_grow(1.0_f32).min_width(0.0).text_ellipsis()),
+            ))
+            .style(move |s| {
+                s.width_full()
+                    .items_center()
+                    .gap(8.0)
+                    .padding(8.0)
+                    .border_radius(6.0)
+                    .background(
+                        config.get().color(SparrowColor::PANEL_HOVERED_BACKGROUND),
+                    )
+            })
+            .into_any(),
+        };
+        stack((
+            label(move || preview.title).style(|s| {
+                s.width_full().text_ellipsis().font_size(12.0).font_bold()
+            }),
+            example,
+        ))
+        .style(move |s| {
+            let config = config.get();
+            s.width(200.0)
+                .height(100.0)
+                .flex_shrink(0.0_f32)
+                .flex_col()
+                .gap(8.0)
+                .padding(8.0)
+                .border(1.0)
+                .border_radius(8.0)
+                .border_color(config.color(SparrowColor::SPARROW_BORDER))
+                .background(config.color(SparrowColor::PANEL_BACKGROUND))
+        })
+    });
+    stack((
+        label(|| "Launcher context previews"),
+        horizontal_scroll(stack_from_iter(cards).style(|s| s.gap(8.0))),
+    ))
+    .style(|s| s.flex_col().width_full().gap(6.0))
+}
+
+fn context_reference(
+    title: &'static str,
+    icon: &'static str,
+    config: ReadSignal<Arc<SparrowConfig>>,
+) -> impl View {
+    stack((
+        stack((svg(move || config.get().ui_svg(icon)).style(move |s| {
+            s.size(19.0, 19.0)
+                .color(config.get().color(SparrowColor::EDITOR_DIM))
+        }),))
+        .style(move |s| {
+            s.size(40.0, 40.0)
+                .items_center()
+                .justify_center()
+                .border_radius(10.0)
+                .background(
+                    config.get().color(SparrowColor::PANEL_HOVERED_BACKGROUND),
+                )
+        }),
+        label(move || title).style(|s| s.font_size(11.0)),
+    ))
+    .style(|s| s.flex_col().items_center().gap(4.0))
 }
 
 fn adaptive_png_picker(
@@ -179,6 +278,9 @@ impl AndroidIconForm {
             targets,
         } = self;
         let config = window.common.config;
+        let project_name = root.as_deref().and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "App".into());
         let browse = icon_button(
             || crate::config::icon::SparrowIcons::DIRECTORY,
             || "Browse PNG icon",
@@ -489,6 +591,16 @@ impl AndroidIconForm {
                 ))
                 .style(|style| style.width_full().height(32.0).items_center().gap(8.0)),
                 stack((
+                    dyn_container(
+                        move || {
+                            plan.with(|plan| {
+                                plan.as_ref()
+                                    .map(|plan| plan.context_previews.clone())
+                                    .unwrap_or_default()
+                            })
+                        },
+                        move |previews| context_previews(previews, project_name.clone(), config),
+                    ),
                     dyn_container(
                         move || {
                             plan.with(|plan| {

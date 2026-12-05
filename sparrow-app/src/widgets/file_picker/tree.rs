@@ -313,6 +313,7 @@ pub(super) fn view(
             let down = for_rows.clone();
             let open = for_rows.clone();
             let options = options_for_rows.clone();
+            let multiple = options.multiple;
             let open_options = options.clone();
             let finish = accept.clone();
             let path = entry.path.clone();
@@ -341,6 +342,7 @@ pub(super) fn view(
             .style(move |s| {
                 let config = config.get();
                 let selected = selected.with(|paths| paths.contains(&check));
+                let cursor_here = multiple && cursor.with(|path| path.as_ref() == Some(&check));
                 s.width_full()
                     .min_width(0)
                     .height(24)
@@ -358,6 +360,11 @@ pub(super) fn view(
                     .apply_if(selected, |s| {
                         s.background(
                             config.color(SparrowColor::PANEL_SELECTION_BACKGROUND),
+                        )
+                    })
+                    .apply_if(cursor_here && !selected, |s| {
+                        s.outline(1.0).outline_color(
+                            config.color(SparrowColor::EDITOR_CARET),
                         )
                     })
             })
@@ -415,6 +422,8 @@ pub(super) fn view(
                 .and_then(|path| rows.iter().position(|entry| entry.path == path));
             let current = index.and_then(|index| rows.get(index));
             let searching = browser.query.with(|value| !value.trim().is_empty());
+            let multi_modifier = options.multiple
+                && event.modifiers.intersects(Modifiers::CONTROL | Modifiers::META);
             match event.key.logical_key {
                 Key::Named(
                     NamedKey::ArrowDown
@@ -433,13 +442,22 @@ pub(super) fn view(
                         _ => 0,
                     };
                     if let Some(entry) = rows.get(next) {
-                        browser.choose(entry, false, &options);
+                        if multi_modifier {
+                            browser.move_cursor(entry);
+                        } else {
+                            browser.choose(entry, false, &options);
+                        }
                         scroll_target.set(floem::kurbo::Rect::new(
                             0.0,
                             next as f64 * 24.0,
                             0.0,
                             (next + 1) as f64 * 24.0,
                         ));
+                    }
+                }
+                Key::Named(NamedKey::Space) if options.multiple => {
+                    if let Some(entry) = current.filter(|entry| options.accepts(&entry.path)) {
+                        browser.choose(entry, true, &options);
                     }
                 }
                 Key::Named(NamedKey::ArrowRight) if !searching => {

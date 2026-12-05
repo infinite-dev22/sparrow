@@ -111,6 +111,10 @@ pub(crate) fn detach_owner(id: WindowId) {
     }
 }
 
+pub(crate) fn has_wayland_owner() -> bool {
+    OWNER.with_borrow(|owner| owner.is_some())
+}
+
 pub(crate) fn shutdown() {
     BROKER.take();
     OWNER.take();
