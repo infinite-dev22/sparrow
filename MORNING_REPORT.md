@@ -145,6 +145,44 @@ The offline builds of Sparrow and its proxy passed. In the rebuilt app, the loop
 
 Re-enabling AI in the same Sparrow session opened a fresh review with approval off and Send disabled. The mock tried to release the old findings and hit a TLS EOF. The old findings never appeared. Clicking the disabled Send button and then granting fresh approval left the request count at one. The explicit Send produced the only second request. Its payload matched the reviewed, redacted diff for `bravo.md` exactly, and Sparrow showed the fresh findings. The commit draft, fixture files, and Git HEAD stayed unchanged.
 
+### Disabling global AI during commit-message generation
+
+In a fresh isolated GNOME Wayland session, the Commit panel held a handwritten subject and body. **Suggest commit message** previewed the redacted diff for checked `bravo.md`. Approval alone opened no connection. After explicit Send, the loopback HTTPS Gemini mock verified the commit-subject prompt and held the response body.
+
+Turning off the IDE-wide **Enabled** checkbox and clicking **OK** cancelled the connection before the mock released its response. The preview closed and the persisted draft retained both lines exactly. The repository's AI preference stayed enabled. After re-enabling global AI in the same session, the mock tried to send the cancelled suggestion and received a TLS EOF. The late suggestion never appeared.
+
+The new preview opened with approval off and Send disabled. Clicking disabled Send produced no request. Fresh approval and explicit Send produced exactly one additional request matching the reviewed, redacted diff. Sparrow displayed the new subject with **Replace message** and **Append message** available. The original draft, fixture files, and Git HEAD stayed unchanged.
+
+### Global AI cancellation with an empty commit composer
+
+In isolated GNOME Wayland, the loopback HTTPS Gemini mock held the response to an approved commit-message request. Turning off the IDE-wide **Enabled** checkbox and clicking **OK** closed the preview and disconnected the client before the mock released its response. The repository preference stayed enabled.
+
+After re-enabling global AI in the same session, the mock's attempt to release the cancelled suggestion failed on the closed connection. The composer and saved commit message stayed empty. A new preview opened with approval off and Send disabled. Clicking disabled Send and then granting fresh approval produced no additional connection.
+
+Explicit Send produced exactly one new request containing the reviewed, redacted diff for checked `bravo.md`. The fresh subject, `Add the Bravo regression fixture`, automatically filled the empty composer and was saved as the draft. Git HEAD and both fixture files stayed unchanged.
+
+A second run from a fresh isolated GNOME Wayland session reproduced the result. The mock logged the disconnect before attempting its late write. The composer and saved draft stayed empty after re-enabling AI, clicking disabled Send, and granting fresh approval. The next explicit Send made one new request with the reviewed, redacted diff. Sparrow inserted and saved only the fresh subject in the same session, with Git HEAD and both fixture files unchanged.
+
+### Typing a draft during commit-message generation
+
+In a fresh isolated GNOME Wayland session, the commit composer was empty when **Send reviewed prompt** started Gemini generation. The loopback HTTPS mock verified the reviewed, redacted diff for checked `bravo.md` and held the response body. While Sparrow still showed **Cancel generation**, keyboard input entered a two-line draft, which Sparrow saved before the mock released the response.
+
+After release, the visible and saved draft matched the pre-response text exactly. Sparrow displayed `Add the Bravo regression fixture` separately under **Suggested commit message** with **Replace message** and **Append message** available. Both actions were left untouched to verify that the response alone made no changes to the draft. The mock logged one request. Git HEAD and both fixture files stayed unchanged.
+
+### Applying a Gemini commit-message suggestion
+
+In isolated GNOME Wayland, both actions were tested with the same two-line draft and the same subject from the loopback HTTPS Gemini mock. **Append message** kept both original lines and inserted the suggested subject below them, separated by one blank line. After restoring the original draft and requesting a fresh suggestion, **Replace message** replaced both lines with exactly the suggested subject. The visible composer and persisted draft matched the expected text after each click.
+
+The mock received two approved requests containing the reviewed, redacted diff. Applying either suggestion produced no additional request. Git HEAD and both fixture files stayed unchanged.
+
+### Undo after applying a Gemini commit-message suggestion
+
+In isolated GNOME Wayland with the loopback HTTPS Gemini mock, **Replace message** and **Append message** each changed the saved two-line draft as expected. Pressing **Ctrl+Z** immediately after either button click left the changed draft in place. After clicking inside the commit composer, a single **Ctrl+Z** restored the original draft byte for byte in both cases, including its indentation and line break. The restored text appeared in the composer and was saved to workspace state.
+
+Undo produced no additional Gemini traffic. Git HEAD and both fixture files stayed unchanged.
+
+After the focus fix, **Replace message** and **Append message** both return keyboard focus to the commit composer when the suggestion closes. The offline Sparrow and proxy builds passed. In a fresh isolated GNOME Wayland session with the loopback Gemini mock, a single **Ctrl+Z** after each action restored the original draft byte for byte without clicking back into the composer. The test compared the saved draft before applying, after applying, and after Undo. Undo sent no additional requests, and Git HEAD and the fixture files stayed unchanged.
+
 ## AI Commit verification on normal Wayland
 
 - Rebuilt Sparrow and shared only its disposable repository window through the Remote Desktop and ScreenCast portals. The workspace used a separate Sparrow profile. In Commit, all five model families appeared. Selecting Gemini opened a local preview containing 202 diff characters from the checked Markdown fixture. The generated workspace file was unchecked. [XDG Remote Desktop portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html)

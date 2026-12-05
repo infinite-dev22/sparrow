@@ -556,6 +556,50 @@ pub fn source_control_panel(
     .style(compact_action)
     .style(move |s| s.apply_if(!ai_generating.get(), |s| s.hide()));
 
+    let message_view = stack((
+        editor_view(editor.get_untracked(), debug, active)
+            .style(move |s| s.width(message_width.get().max(40.0) as f32)),
+        label(|| "Commit Message").style(move |s| {
+            s.absolute()
+                .color(config.get().color(SparrowColor::EDITOR_DIM))
+                .apply_if(!empty_message.get(), |s| s.hide())
+        }),
+    ))
+    .style(|s| s.absolute().min_size_pct(100.0, 100.0).padding(8.0));
+    let message_id = message_view.id();
+    let message_window = window.clone();
+    let message_view = message_view
+        .keyboard_navigable()
+        .on_event(EventListener::KeyDown, move |event| {
+            if let Event::KeyDown(key) = event
+                && message_window.key_down(key)
+            {
+                EventPropagation::Stop
+            } else {
+                EventPropagation::Continue
+            }
+        })
+        .on_event_cont(EventListener::FocusGained, move |_| {
+            focus.set(Focus::Panel(PanelKind::SourceControl));
+        })
+        .on_event_stop(EventListener::PointerDown, move |event| {
+            focus.set(Focus::Panel(PanelKind::SourceControl));
+            message_id.request_focus();
+            if let Event::PointerDown(pointer) = event.clone().offset((8.0, 8.0)) {
+                message_id.request_active();
+                editor.get_untracked().pointer_down(&pointer);
+            }
+        })
+        .on_event_stop(EventListener::PointerMove, move |event| {
+            if let Event::PointerMove(pointer) = event.clone().offset((8.0, 8.0)) {
+                editor.get_untracked().pointer_move(&pointer);
+            }
+        })
+        .on_event_stop(EventListener::PointerUp, move |event| {
+            if let Event::PointerUp(pointer) = event.clone().offset((8.0, 8.0)) {
+                editor.get_untracked().pointer_up(&pointer);
+            }
+        });
     let replace_source = source.clone();
     let apply_replace = crate::widgets::M3Button::new(|| "Replace message")
         .kind(crate::widgets::ButtonKind::Outlined)
@@ -573,6 +617,7 @@ pub fn source_control_panel(
         ai_status
             .set("Suggestion applied. Review the message before committing.".into());
         ai_open.set(false);
+        message_id.request_focus();
     })
     .style(move |s| s.apply_if(ai_result.get().trim().is_empty(), |s| s.hide()));
     let append_source = source.clone();
@@ -603,6 +648,7 @@ pub fn source_control_panel(
             "Suggestion appended. Review the message before committing.".into(),
         );
         ai_open.set(false);
+        message_id.request_focus();
     })
     .style(move |s| s.apply_if(ai_result.get().trim().is_empty(), |s| s.hide()));
     let close_cancellation = ai_cancellation.clone();
@@ -900,50 +946,6 @@ pub fn source_control_panel(
     .disabled(move || busy.get())
     .style(compact_action)
     .style(move |s| s.apply_if(lease.with(Option::is_none), |s| s.hide()));
-    let message_view = stack((
-        editor_view(editor.get_untracked(), debug, active)
-            .style(move |s| s.width(message_width.get().max(40.0) as f32)),
-        label(|| "Commit Message").style(move |s| {
-            s.absolute()
-                .color(config.get().color(SparrowColor::EDITOR_DIM))
-                .apply_if(!empty_message.get(), |s| s.hide())
-        }),
-    ))
-    .style(|s| s.absolute().min_size_pct(100.0, 100.0).padding(8.0));
-    let message_id = message_view.id();
-    let message_window = window.clone();
-    let message_view = message_view
-        .keyboard_navigable()
-        .on_event(EventListener::KeyDown, move |event| {
-            if let Event::KeyDown(key) = event
-                && message_window.key_down(key)
-            {
-                EventPropagation::Stop
-            } else {
-                EventPropagation::Continue
-            }
-        })
-        .on_event_cont(EventListener::FocusGained, move |_| {
-            focus.set(Focus::Panel(PanelKind::SourceControl));
-        })
-        .on_event_stop(EventListener::PointerDown, move |event| {
-            focus.set(Focus::Panel(PanelKind::SourceControl));
-            message_id.request_focus();
-            if let Event::PointerDown(pointer) = event.clone().offset((8.0, 8.0)) {
-                message_id.request_active();
-                editor.get_untracked().pointer_down(&pointer);
-            }
-        })
-        .on_event_stop(EventListener::PointerMove, move |event| {
-            if let Event::PointerMove(pointer) = event.clone().offset((8.0, 8.0)) {
-                editor.get_untracked().pointer_move(&pointer);
-            }
-        })
-        .on_event_stop(EventListener::PointerUp, move |event| {
-            if let Event::PointerUp(pointer) = event.clone().offset((8.0, 8.0)) {
-                editor.get_untracked().pointer_up(&pointer);
-            }
-        });
     stack((
         super::chrome::header(
             window.clone(),
