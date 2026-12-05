@@ -201,6 +201,12 @@ In a fresh isolated GNOME Wayland session with the loopback Gemini mock, **Ctrl+
 
 The mock received only the two approved generation requests. Git HEAD and both fixture files stayed unchanged.
 
+### Restarting with an edited commit draft
+
+Reopened the same disposable repository and Sparrow profile in a new isolated GNOME Wayland session after undoing the Gemini suggestion and redoing the typed edit. The composer showed the saved two-line draft byte for byte, including the final period. With the composer focused, **Ctrl+Shift+Z** left the draft intact and the discarded suggestion stayed absent. Typing a second period and undoing it confirmed that the reopened composer accepted keyboard input and could undo a fresh edit.
+
+The mock recorded zero connections in the restarted session. Git HEAD and both fixture files stayed unchanged.
+
 ## AI Commit verification on normal Wayland
 
 - Rebuilt Sparrow and shared only its disposable repository window through the Remote Desktop and ScreenCast portals. The workspace used a separate Sparrow profile. In Commit, all five model families appeared. Selecting Gemini opened a local preview containing 202 diff characters from the checked Markdown fixture. The generated workspace file was unchecked. [XDG Remote Desktop portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html)
