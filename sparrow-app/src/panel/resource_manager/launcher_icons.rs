@@ -40,6 +40,7 @@ const ADAPTIVE_OUTPUTS: [(&str, u32, u32); 5] = [
 ];
 const ADAPTIVE_XML_PATH: &str =
     "android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml";
+const ANDROID_BACKGROUND_FILENAME: &str = "ic_launcher_background.png";
 const MONOCHROME_FILENAME: &str = "ic_launcher_monochrome.png";
 const ADAPTIVE_DIRECTORY: &str = "android/app/src/main/res/mipmap-anydpi-v26";
 const WEB_MASKABLE_192_PATH: &str = "web/icons/Icon-maskable-192.png";
@@ -151,6 +152,27 @@ pub(super) enum AndroidMonochrome<'a> {
     Custom(&'a Path),
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct AndroidAdaptiveOptions<'a> {
+    pub(super) foreground: Option<&'a Path>,
+    pub(super) background: Option<&'a Path>,
+    pub(super) background_color: &'a str,
+    pub(super) monochrome: AndroidMonochrome<'a>,
+}
+
+struct AndroidIconLayers<'a> {
+    foreground: &'a RgbaImage,
+    background_image: Option<&'a RgbaImage>,
+    background_color: [u8; 3],
+    monochrome: Option<&'a RgbaImage>,
+}
+
+impl AndroidIconLayers<'_> {
+    fn needs_background_resource(&self) -> bool {
+        self.background_image.is_some() || self.background_color != [255; 3]
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct LauncherIconPlan {
     root: PathBuf,
@@ -160,6 +182,7 @@ pub(super) struct LauncherIconPlan {
     drift: Vec<GeneratedFileDrift>,
     android_outputs: bool,
     android_monochrome: bool,
+    android_background: bool,
     windows_outputs: bool,
     linux_application_id: Option<String>,
     ios_catalog: Option<AppleCatalogSnapshot>,
@@ -200,6 +223,8 @@ struct BackupMetadata {
     android_outputs: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     android_monochrome: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    android_background: bool,
     #[serde(default)]
     ios_outputs: bool,
     #[serde(default)]
@@ -231,7 +256,7 @@ fn preview_launcher_icon_plan(
         source,
         remove_ios_alpha,
         &LauncherTarget::ALL,
-        AndroidMonochrome::Off,
+        AndroidAdaptiveOptions::default(),
     )
 }
 
@@ -240,7 +265,7 @@ pub(super) fn preview_launcher_icon_plan_for_targets(
     source: &Path,
     remove_ios_alpha: bool,
     targets: &[LauncherTarget],
-    monochrome: AndroidMonochrome<'_>,
+    adaptive: AndroidAdaptiveOptions<'_>,
 ) -> Result<LauncherIconPlan, String> {
     if targets.is_empty() {
         return Err("Select at least one launcher icon target.".into());
@@ -269,11 +294,6 @@ pub(super) fn preview_launcher_icon_plan_for_targets(
 
     let android_outputs = targets.contains(&LauncherTarget::Android)
         && android_icon_target_available(&root, &mut warnings);
-    if android_outputs {
-        warnings.push(
-            "The adaptive icon uses this PNG as a derived 66dp-safe-zone foreground over white.".into(),
-        );
-    }
     let windows_output = targets
         .contains(&LauncherTarget::Windows)
         .then(|| windows_icon_target_available(&root, &mut warnings))
@@ -308,27 +328,58 @@ pub(super) fn preview_launcher_icon_plan_for_targets(
             "Web maskable icons use the manifest background #{red:02X}{green:02X}{blue:02X} and a conservative 56% square safe inset."
         ));
     }
-    let custom_monochrome =
-        if android_outputs && let AndroidMonochrome::Custom(path) = monochrome {
-            Some(decode_icon_png(path)?)
-        } else {
-            None
-        };
-    let monochrome_source = match (android_outputs, monochrome) {
-        (true, AndroidMonochrome::Derived) => Some(&source),
-        _ => custom_monochrome.as_ref(),
-    };
-    if let Some(image) = monochrome_source {
-        if image.pixels().all(|pixel| pixel[3] == 0) {
-            return Err("The monochrome image is fully transparent. Choose a visible silhouette.".into());
-        }
-        if image.pixels().all(|pixel| pixel[3] == 255) {
-            warnings.push("The monochrome source is opaque. The themed icon will have a solid silhouette; use a PNG with a transparent background to preserve the symbol.".into());
-        }
-    }
     let mut files = Vec::new();
+    let mut android_monochrome = false;
+    let mut android_background = false;
     if android_outputs {
-        files.extend(android_icon_files(&root, &source, monochrome_source)?);
+        let foreground = adaptive.foreground.map(decode_icon_png).transpose()?;
+        let foreground = foreground.as_ref().unwrap_or(&source);
+        if adaptive.foreground.is_some()
+            && foreground.pixels().all(|pixel| pixel[3] == 0)
+        {
+            return Err("The adaptive foreground is fully transparent. Choose visible artwork.".into());
+        }
+        let background_image =
+            adaptive.background.map(decode_icon_png).transpose()?;
+        let background_color = match adaptive.background_color.trim() {
+            "" => [255; 3],
+            color => parse_opaque_hex_color(color).ok_or_else(|| {
+                "Enter the Android background color as #RRGGBB, or clear it for white.".to_string()
+            })?,
+        };
+        let custom_monochrome = match adaptive.monochrome {
+            AndroidMonochrome::Custom(path) => Some(decode_icon_png(path)?),
+            _ => None,
+        };
+        let monochrome = match adaptive.monochrome {
+            AndroidMonochrome::Derived => Some(foreground),
+            _ => custom_monochrome.as_ref(),
+        };
+        if let Some(image) = monochrome {
+            if image.pixels().all(|pixel| pixel[3] == 0) {
+                return Err("The monochrome image is fully transparent. Choose a visible silhouette.".into());
+            }
+            if image.pixels().all(|pixel| pixel[3] == 255) {
+                warnings.push("The monochrome source is opaque. The themed icon will have a solid silhouette. Use a PNG with a transparent background to preserve the symbol.".into());
+            }
+        }
+        let layers = AndroidIconLayers {
+            foreground,
+            background_image: background_image.as_ref(),
+            background_color,
+            monochrome,
+        };
+        android_monochrome = layers.monochrome.is_some();
+        android_background = layers.needs_background_resource();
+        if adaptive.foreground.is_none() && !android_background {
+            warnings.push("The adaptive icon uses this PNG as a derived 66dp-safe-zone foreground over white.".into());
+        }
+        if let Some(background) = layers.background_image
+            && background.width() != background.height()
+        {
+            warnings.push("The adaptive background is not square. Sparrow centers the image over the chosen solid color without cropping.".into());
+        }
+        files.extend(android_icon_files(&root, &source, &layers)?);
     }
     if let Some(relative_path) = windows_output.as_ref() {
         let target = safe_project_path(&root, relative_path)?;
@@ -414,7 +465,8 @@ pub(super) fn preview_launcher_icon_plan_for_targets(
         warnings,
         drift,
         android_outputs,
-        android_monochrome: monochrome_source.is_some(),
+        android_monochrome,
+        android_background,
         windows_outputs: windows_output.is_some(),
         linux_application_id,
         ios_catalog,
@@ -455,6 +507,11 @@ fn preview_masks(
             "Android adaptive",
             foreground,
             Rgba([255; 4]),
+            files.iter().find(|file| {
+                file.relative_path.ends_with(
+                    Path::new("mipmap-xxxhdpi").join(ANDROID_BACKGROUND_FILENAME),
+                )
+            }),
             None,
         )?);
         if let Some(monochrome) = files.iter().find(|file| {
@@ -465,6 +522,7 @@ fn preview_masks(
                 "Android themed (sample colors)",
                 monochrome,
                 Rgba([218, 229, 255, 255]),
+                None,
                 Some([37, 62, 100]),
             )?);
         }
@@ -487,7 +545,8 @@ fn preview_masks(
 fn adaptive_mask_samples(
     label: &'static str,
     layer: &PlannedFile,
-    background: Rgba<u8>,
+    background_color: Rgba<u8>,
+    background: Option<&PlannedFile>,
     tint: Option<[u8; 3]>,
 ) -> Result<LauncherMaskPreview, String> {
     let layer = image::load_from_memory(&layer.after)
@@ -503,7 +562,16 @@ fn adaptive_mask_samples(
             *pixel = Rgba([red, green, blue, pixel[3]]);
         }
     }
-    let mut composite = RgbaImage::from_pixel(viewport, viewport, background);
+    let mut composite = match background {
+        Some(file) => {
+            let background = image::load_from_memory(&file.after)
+                .map_err(|error| error.to_string())?
+                .into_rgba8();
+            imageops::crop_imm(&background, margin, margin, viewport, viewport)
+                .to_image()
+        }
+        None => RgbaImage::from_pixel(viewport, viewport, background_color),
+    };
     imageops::overlay(&mut composite, &layer, 0, 0);
     mask_samples(label, &composite)
 }
@@ -649,13 +717,20 @@ impl LauncherIconPlan {
             "icon",
             |files, created_directories| {
                 let metadata = BackupMetadata {
-                    version: if self.android_monochrome { 7 } else { 6 },
+                    version: if self.android_background {
+                        8
+                    } else if self.android_monochrome {
+                        7
+                    } else {
+                        6
+                    },
                     backup_id: self.backup_id.clone(),
                     reverted: false,
                     files,
                     created_directories,
                     android_outputs: self.android_outputs,
                     android_monochrome: self.android_monochrome,
+                    android_background: self.android_background,
                     ios_outputs: self.ios_catalog.is_some(),
                     macos_outputs: self.macos_catalog.is_some(),
                     web_outputs: self
@@ -1103,64 +1178,58 @@ fn windows_icon_file(source: &RgbaImage) -> Result<Vec<u8>, String> {
 fn android_icon_files(
     root: &Path,
     source: &RgbaImage,
-    monochrome: Option<&RgbaImage>,
+    layers: &AndroidIconLayers<'_>,
 ) -> Result<Vec<PlannedFile>, String> {
-    let mut files = Vec::with_capacity(OUTPUTS.len() + ADAPTIVE_OUTPUTS.len() + 1);
+    let mut files = Vec::new();
     for (density, size) in OUTPUTS {
-        let relative_path = PathBuf::from("android/app/src/main/res")
-            .join(density)
-            .join("ic_launcher.png");
-        let target = safe_project_path(root, &relative_path)?;
-        let before = read_regular_file_or_missing(&target)?;
-        let pixels = render_square(source, size);
-        let mut bytes = Cursor::new(Vec::new());
-        image::DynamicImage::ImageRgba8(pixels)
-            .write_to(&mut bytes, ImageFormat::Png)
-            .map_err(|error| {
-                format!("Could not encode the {size}×{size} icon: {error}")
-            })?;
-        files.push(PlannedFile {
-            relative_path,
-            before,
-            after: bytes.into_inner(),
-            size: Some(size),
-        });
+        files.push(android_png(
+            root,
+            density,
+            "ic_launcher.png",
+            render_square(source, size),
+        )?);
     }
 
-    let adaptive_layers = [
-        ("ic_launcher_foreground.png", Some(source)),
-        (MONOCHROME_FILENAME, monochrome),
-    ];
-    for (filename, layer) in adaptive_layers {
-        let Some(layer) = layer else { continue };
+    for (density, size, safe_size) in ADAPTIVE_OUTPUTS {
+        files.push(android_png(
+            root,
+            density,
+            "ic_launcher_foreground.png",
+            render_contained(layers.foreground, size, safe_size),
+        )?);
+    }
+    if let Some(monochrome) = layers.monochrome {
         for (density, size, safe_size) in ADAPTIVE_OUTPUTS {
-            let relative_path = PathBuf::from("android/app/src/main/res")
-                .join(density)
-                .join(filename);
-            let target = safe_project_path(root, &relative_path)?;
-            let before = read_regular_file_or_missing(&target)?;
-            let mut pixels = render_contained(layer, size, safe_size);
-            if filename == MONOCHROME_FILENAME {
-                for pixel in pixels.pixels_mut() {
-                    *pixel = Rgba([255, 255, 255, pixel[3]]);
-                }
+            let mut pixels = render_contained(monochrome, size, safe_size);
+            for pixel in pixels.pixels_mut() {
+                *pixel = Rgba([255, 255, 255, pixel[3]]);
             }
-            let mut bytes = Cursor::new(Vec::new());
-            image::DynamicImage::ImageRgba8(pixels)
-                .write_to(&mut bytes, ImageFormat::Png)
-                .map_err(|error| {
-                    format!("Could not encode the {size}×{size} adaptive layer {filename}: {error}")
-                })?;
-            files.push(PlannedFile {
-                relative_path,
-                before,
-                after: bytes.into_inner(),
-                size: Some(size),
-            });
+            files.push(android_png(root, density, MONOCHROME_FILENAME, pixels)?);
         }
     }
+    let background_drawable = if layers.needs_background_resource() {
+        let [red, green, blue] = layers.background_color;
+        let fill = Rgba([red, green, blue, 255]);
+        for (density, size, _) in ADAPTIVE_OUTPUTS {
+            let pixels = match layers.background_image {
+                Some(image) => {
+                    render_contained_on_background(image, size, size, fill)
+                }
+                None => RgbaImage::from_pixel(size, size, fill),
+            };
+            files.push(android_png(
+                root,
+                density,
+                ANDROID_BACKGROUND_FILENAME,
+                pixels,
+            )?);
+        }
+        "@mipmap/ic_launcher_background"
+    } else {
+        "@android:color/white"
+    };
 
-    let monochrome_element = if monochrome.is_some() {
+    let monochrome_element = if layers.monochrome.is_some() {
         "    <monochrome android:drawable=\"@mipmap/ic_launcher_monochrome\" />\n"
     } else {
         ""
@@ -1172,12 +1241,40 @@ fn android_icon_files(
         relative_path,
         before,
         after: format!(
-            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<adaptive-icon xmlns:android=\"{ANDROID_NS}\">\n    <background android:drawable=\"@android:color/white\" />\n    <foreground android:drawable=\"@mipmap/ic_launcher_foreground\" />\n{monochrome_element}</adaptive-icon>\n"
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<adaptive-icon xmlns:android=\"{ANDROID_NS}\">\n    <background android:drawable=\"{background_drawable}\" />\n    <foreground android:drawable=\"@mipmap/ic_launcher_foreground\" />\n{monochrome_element}</adaptive-icon>\n"
         )
         .into_bytes(),
         size: None,
     });
     Ok(files)
+}
+
+fn android_png(
+    root: &Path,
+    density: &str,
+    filename: &str,
+    pixels: RgbaImage,
+) -> Result<PlannedFile, String> {
+    let relative_path = Path::new("android/app/src/main/res")
+        .join(density)
+        .join(filename);
+    let target = safe_project_path(root, &relative_path)?;
+    let before = read_regular_file_or_missing(&target)?;
+    let size = pixels.width();
+    let mut bytes = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(pixels)
+        .write_to(&mut bytes, ImageFormat::Png)
+        .map_err(|error| {
+            format!(
+                "Could not encode the {size}×{size} Android icon {filename}: {error}"
+            )
+        })?;
+    Ok(PlannedFile {
+        relative_path,
+        before,
+        after: bytes.into_inner(),
+        size: Some(size),
+    })
 }
 
 fn apple_icon_outputs(
@@ -1561,7 +1658,7 @@ fn web_icon_background(root: &Path, warnings: &mut Vec<String>) -> Option<[u8; 3
     manifest
         .get("background_color")
         .and_then(serde_json::Value::as_str)
-        .and_then(parse_web_background_color)
+        .and_then(parse_opaque_hex_color)
         .or_else(|| {
             warnings.push(
                 "Web icon generation skipped because web/manifest.json has no supported opaque hex background_color.".into(),
@@ -1597,9 +1694,9 @@ fn web_manifest_references_template_icons(manifest: &serde_json::Value) -> bool 
     })
 }
 
-fn parse_web_background_color(color: &str) -> Option<[u8; 3]> {
+fn parse_opaque_hex_color(color: &str) -> Option<[u8; 3]> {
     let hex = color.strip_prefix('#')?;
-    if hex.len() != 6 {
+    if hex.len() != 6 || !hex.is_ascii() {
         return None;
     }
     Some([
@@ -1729,7 +1826,9 @@ fn path_to_manifest(path: &Path) -> String {
 }
 
 fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
-    if !matches!(metadata.version, 1 | 2 | 3 | 4 | 5 | 6 | 7) || metadata.reverted {
+    if !matches!(metadata.version, 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8)
+        || metadata.reverted
+    {
         return Err("There is no unreverted launcher icon change to restore.".into());
     }
     if metadata.version < 4
@@ -1771,6 +1870,14 @@ fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
                 .into(),
         );
     }
+    if metadata.android_background
+        && (metadata.version < 8 || !metadata.android_outputs)
+    {
+        return Err(
+            "The launcher icon backup record has an unexpected adaptive background."
+                .into(),
+        );
+    }
     let has_android_outputs = metadata.version < 4 || metadata.android_outputs;
     let mut expected = Vec::new();
     if has_android_outputs {
@@ -1790,6 +1897,13 @@ fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
                     PathBuf::from("android/app/src/main/res")
                         .join(density)
                         .join(MONOCHROME_FILENAME)
+                }));
+            }
+            if metadata.android_background {
+                expected.extend(ADAPTIVE_OUTPUTS.iter().map(|(density, _, _)| {
+                    PathBuf::from("android/app/src/main/res")
+                        .join(density)
+                        .join(ANDROID_BACKGROUND_FILENAME)
                 }));
             }
             expected.push(PathBuf::from(ADAPTIVE_XML_PATH));
@@ -2944,7 +3058,7 @@ mod tests {
                 &source,
                 true,
                 &[],
-                AndroidMonochrome::Off
+                AndroidAdaptiveOptions::default()
             )
             .is_err()
         );
@@ -2960,7 +3074,7 @@ mod tests {
             &source,
             true,
             &[LauncherTarget::Web],
-            AndroidMonochrome::Off,
+            AndroidAdaptiveOptions::default(),
         )
         .unwrap();
         assert_eq!(plan.files.len(), WEB_OUTPUTS.len());
@@ -3029,7 +3143,10 @@ mod tests {
                 &source,
                 true,
                 &[LauncherTarget::Android],
-                mode,
+                AndroidAdaptiveOptions {
+                    monochrome: mode,
+                    ..Default::default()
+                },
             )
             .unwrap()
         };
@@ -3098,6 +3215,137 @@ mod tests {
         revert_last_launcher_icons(root).unwrap();
         assert_eq!(fs::read(&previous_layer).unwrap(), b"previous mdpi layer");
         assert!(!xml_path.exists());
+        for file in plan.files.iter().filter(|file| file.before.is_none()) {
+            assert!(!root.join(&file.relative_path).exists());
+        }
+    }
+
+    #[test]
+    fn custom_adaptive_layers_preserve_other_outputs_and_revert() {
+        let project = project();
+        let root = project.path();
+        let source = source_png(root, 64, 64);
+        let foreground = root.join("foreground.png");
+        RgbaImage::from_pixel(64, 64, Rgba([14, 110, 210, 128]))
+            .save(&foreground)
+            .unwrap();
+        let background = root.join("background.png");
+        RgbaImage::from_pixel(64, 32, Rgba([37, 100, 180, 255]))
+            .save(&background)
+            .unwrap();
+        let background_path = root
+            .join("android/app/src/main/res/mipmap-mdpi")
+            .join(ANDROID_BACKGROUND_FILENAME);
+        fs::write(&background_path, b"previous background bytes").unwrap();
+
+        let preview = |adaptive| {
+            preview_launcher_icon_plan_for_targets(
+                root,
+                &source,
+                true,
+                &[LauncherTarget::Android],
+                adaptive,
+            )
+        };
+        let plan = preview(AndroidAdaptiveOptions {
+            foreground: Some(&foreground),
+            background: Some(&background),
+            background_color: "#182fd3",
+            monochrome: AndroidMonochrome::Derived,
+        })
+        .unwrap();
+        let pixels = |density: &str, filename: &str| {
+            let path = Path::new("android/app/src/main/res")
+                .join(density)
+                .join(filename);
+            let file = plan
+                .files
+                .iter()
+                .find(|file| file.relative_path == path)
+                .unwrap();
+            image::load_from_memory(&file.after).unwrap().into_rgba8()
+        };
+        for (density, size, _) in ADAPTIVE_OUTPUTS {
+            let foreground = pixels(density, "ic_launcher_foreground.png");
+            let background = pixels(density, ANDROID_BACKGROUND_FILENAME);
+            let monochrome = pixels(density, MONOCHROME_FILENAME);
+            let center = size / 2;
+            assert_eq!(foreground.dimensions(), (size, size));
+            assert_eq!(background.dimensions(), (size, size));
+            assert_eq!(monochrome.dimensions(), (size, size));
+            assert_eq!(foreground.get_pixel(0, 0)[3], 0);
+            assert_eq!(
+                *foreground.get_pixel(center, center),
+                Rgba([14, 110, 210, 128])
+            );
+            assert_eq!(
+                *background.get_pixel(center, center),
+                Rgba([37, 100, 180, 255])
+            );
+            assert_eq!(*background.get_pixel(0, 0), Rgba([24, 47, 211, 255]));
+            assert_eq!(
+                *monochrome.get_pixel(center, center),
+                Rgba([255, 255, 255, 128])
+            );
+        }
+        let legacy = pixels("mipmap-mdpi", "ic_launcher.png");
+        assert_eq!(*legacy.get_pixel(24, 24), Rgba([40, 100, 180, 255]));
+        let sample = image::load_from_memory(&plan.mask_previews[0].samples[0].1)
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(*sample.get_pixel(0, 0), Rgba([24, 47, 211, 255]));
+        assert_ne!(sample.get_pixel(32, 32), sample.get_pixel(0, 0));
+
+        let color_only = preview(AndroidAdaptiveOptions {
+            background_color: "#182FD3",
+            ..Default::default()
+        })
+        .unwrap();
+        let solid = color_only
+            .files
+            .iter()
+            .find(|file| {
+                file.relative_path.ends_with(
+                    Path::new("mipmap-mdpi").join(ANDROID_BACKGROUND_FILENAME),
+                )
+            })
+            .unwrap();
+        let solid = image::load_from_memory(&solid.after).unwrap().into_rgba8();
+        assert!(
+            solid
+                .pixels()
+                .all(|pixel| *pixel == Rgba([24, 47, 211, 255]))
+        );
+        let invalid = preview(AndroidAdaptiveOptions {
+            background_color: "#aébcd",
+            ..Default::default()
+        })
+        .unwrap_err();
+        assert!(invalid.contains("#RRGGBB"));
+
+        let xml_path = root.join(ADAPTIVE_XML_PATH);
+        assert!(!xml_path.exists());
+        assert_eq!(
+            fs::read(&background_path).unwrap(),
+            b"previous background bytes"
+        );
+        plan.apply().unwrap();
+        let xml = fs::read_to_string(&xml_path).unwrap();
+        let doc = roxmltree::Document::parse(&xml).unwrap();
+        let background = doc
+            .root_element()
+            .children()
+            .find(|node| node.has_tag_name("background"))
+            .unwrap();
+        assert_eq!(
+            background.attribute((ANDROID_NS, "drawable")),
+            Some("@mipmap/ic_launcher_background")
+        );
+        revert_last_launcher_icons(root).unwrap();
+        assert_eq!(
+            fs::read(&background_path).unwrap(),
+            b"previous background bytes"
+        );
         for file in plan.files.iter().filter(|file| file.before.is_none()) {
             assert!(!root.join(&file.relative_path).exists());
         }
@@ -3360,6 +3608,7 @@ mod tests {
                 created_directories,
                 android_outputs: false,
                 android_monochrome: false,
+                android_background: false,
                 ios_outputs: false,
                 macos_outputs: false,
                 web_outputs,

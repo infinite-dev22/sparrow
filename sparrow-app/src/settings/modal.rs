@@ -652,6 +652,18 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         },
     )
     .style(|s| s.flex_col().width_full());
+    let startup_preview = form::link(
+        &keyboard,
+        "Preview startup animation",
+        move || crate::app::startup_preview::open(settings_config.get_untracked()),
+        config,
+    )
+    .style(move |s| {
+        s.apply_if(
+            displayed_page.get() != Page::Appearance || !show_page_actions(),
+            |s| s.hide(),
+        )
+    });
     let tools_window = window.clone();
     let account_settings =
         accounts::view(config, window.notifications).style(move |s| {
@@ -923,6 +935,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         sparrow_scroll(
             stack((
                 overview,
+                startup_preview,
                 external_buttons,
                 account_settings,
                 ai_cloud_settings,

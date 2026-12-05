@@ -269,100 +269,13 @@ pub(super) fn view(
         });
     });
 
-    let identity = stack((
-        stack((
-            empty().style(move |s| {
-                let breath = (elapsed.get().unwrap_or_default()
-                    * std::f64::consts::TAU
-                    / 3.6)
-                    .sin();
-                let diameter = 152.0 + breath * 6.0;
-                s.absolute()
-                    .size(diameter, diameter)
-                    .border_radius(diameter / 2.0)
-                    .box_shadow_blur(32.0)
-                    .box_shadow_color(
-                        config
-                            .get()
-                            .color(SparrowColor::EDITOR_LINK)
-                            .multiply_alpha(0.04),
-                    )
-                    .background(
-                        config
-                            .get()
-                            .color(SparrowColor::EDITOR_LINK)
-                            .multiply_alpha(0.025),
-                    )
-            }),
-            empty().style(move |s| {
-                let breath = (elapsed.get().unwrap_or_default()
-                    * std::f64::consts::TAU
-                    / 3.6)
-                    .sin();
-                let diameter = 126.0 + breath * 4.0;
-                s.absolute()
-                    .size(diameter, diameter)
-                    .border_radius(diameter / 2.0)
-                    .background(
-                        config
-                            .get()
-                            .color(SparrowColor::EDITOR_LINK)
-                            .multiply_alpha(0.035),
-                    )
-            }),
-            empty().style(move |s| {
-                let breath = (elapsed.get().unwrap_or_default()
-                    * std::f64::consts::TAU
-                    / 3.6)
-                    .sin();
-                let diameter = 102.0 + breath * 2.0;
-                s.absolute()
-                    .size(diameter, diameter)
-                    .border_radius(diameter / 2.0)
-                    .background(
-                        config
-                            .get()
-                            .color(SparrowColor::EDITOR_LINK)
-                            .multiply_alpha(0.045),
-                    )
-            }),
-            startup_logo::view(elapsed),
-        ))
-        .style(|s| s.size(168.0, 160.0).items_center().justify_center()),
-        label(|| "Sparrow").style(|s| {
-            s.font_size(40.0)
-                .font_weight(Weight::MEDIUM)
-                .margin_top(5.0)
-        }),
-        label(|| "Dart & Flutter IDE").style(move |s| {
-            s.font_size(13.0).margin_top(8.0).color(
-                text_palette(
-                    config.get().color(SparrowColor::SPARROW_WINDOW_BACKGROUND),
-                )[1],
-            )
-        }),
-        stack((empty().style(move |s| {
-            let t = elapsed.get().unwrap_or_default();
-            let travel = (1.0 - (t * std::f64::consts::TAU / 3.2).cos()) / 2.0;
-            s.absolute()
-                .inset_left((TRACK_WIDTH - SEGMENT_WIDTH) * travel)
-                .inset_top(0.0)
-                .size(SEGMENT_WIDTH, 2.0)
-                .border_radius(1.0)
-                .background(config.get().color(SparrowColor::EDITOR_LINK))
-        }),))
-        .style(move |s| {
-            s.size(TRACK_WIDTH, 2.0)
-                .margin_top(34.0)
-                .border_radius(1.0)
-                .background(
-                    config
-                        .get()
-                        .color(SparrowColor::EDITOR_LINK)
-                        .multiply_alpha(0.14),
-                )
-        }),
-        label(move || {
+    let palette = scope.create_memo(move |_| SplashPalette::new(&config.get()));
+    let cleanup_state = Rc::clone(&state);
+    let content = surface(
+        move || palette.get(),
+        elapsed,
+        true,
+        move || {
             if slow.get() {
                 "Startup is taking longer than usual…"
             } else if ready.get() {
@@ -372,41 +285,8 @@ pub(super) fn view(
             } else {
                 "Preparing workspace…"
             }
-        })
-        .style(move |s| {
-            s.font_size(11.0).margin_top(13.0).height(18.0).color(
-                text_palette(
-                    config.get().color(SparrowColor::SPARROW_WINDOW_BACKGROUND),
-                )[1],
-            )
-        }),
-    ))
-    .style(|s| {
-        s.flex_col()
-            .items_center()
-            .justify_center()
-            .margin_top(-56.0)
-    });
-
-    let cleanup_state = Rc::clone(&state);
-    let content = stack((
-        identity,
-        label(|| "Built with Rust").style(move |s| {
-            s.absolute().inset_bottom(22.0).font_size(11.0).color(
-                text_palette(
-                    config.get().color(SparrowColor::SPARROW_WINDOW_BACKGROUND),
-                )[2],
-            )
-        }),
-    ))
-    .style(move |s| {
-        let background = config.get().color(SparrowColor::SPARROW_WINDOW_BACKGROUND);
-        s.size_full()
-            .items_center()
-            .justify_center()
-            .background(background)
-            .color(text_palette(background)[0])
-    })
+        },
+    )
     .on_cleanup(move || dispose_startup(scope, &cleanup_state));
 
     dialog_frame(
@@ -422,6 +302,127 @@ pub(super) fn view(
     })
     .on_event_cont(floem::event::EventListener::WindowClosed, move |_| {
         dispose_startup(scope, &state);
+    })
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct SplashPalette {
+    background: Color,
+    accent: Color,
+    text: [Color; 3],
+}
+
+impl SplashPalette {
+    pub(super) fn new(config: &SparrowConfig) -> Self {
+        let background = config.color(SparrowColor::SPARROW_WINDOW_BACKGROUND);
+        Self {
+            background,
+            accent: config.color(SparrowColor::EDITOR_LINK),
+            text: text_palette(background),
+        }
+    }
+}
+
+pub(super) fn surface(
+    palette: impl Fn() -> SplashPalette + Copy + 'static,
+    elapsed: RwSignal<Option<f64>>,
+    record_startup_timing: bool,
+    status: impl Fn() -> &'static str + 'static,
+) -> impl View {
+    let identity = stack((
+        stack((
+            empty().style(move |s| {
+                let breath = (elapsed.get().unwrap_or_default()
+                    * std::f64::consts::TAU
+                    / 3.6)
+                    .sin();
+                let diameter = 152.0 + breath * 6.0;
+                s.absolute()
+                    .size(diameter, diameter)
+                    .border_radius(diameter / 2.0)
+                    .box_shadow_blur(32.0)
+                    .box_shadow_color(palette().accent.multiply_alpha(0.04))
+                    .background(palette().accent.multiply_alpha(0.025))
+            }),
+            empty().style(move |s| {
+                let breath = (elapsed.get().unwrap_or_default()
+                    * std::f64::consts::TAU
+                    / 3.6)
+                    .sin();
+                let diameter = 126.0 + breath * 4.0;
+                s.absolute()
+                    .size(diameter, diameter)
+                    .border_radius(diameter / 2.0)
+                    .background(palette().accent.multiply_alpha(0.035))
+            }),
+            empty().style(move |s| {
+                let breath = (elapsed.get().unwrap_or_default()
+                    * std::f64::consts::TAU
+                    / 3.6)
+                    .sin();
+                let diameter = 102.0 + breath * 2.0;
+                s.absolute()
+                    .size(diameter, diameter)
+                    .border_radius(diameter / 2.0)
+                    .background(palette().accent.multiply_alpha(0.045))
+            }),
+            startup_logo::view(elapsed, record_startup_timing),
+        ))
+        .style(|s| s.size(168.0, 160.0).items_center().justify_center()),
+        label(|| "Sparrow").style(|s| {
+            s.font_size(40.0)
+                .font_weight(Weight::MEDIUM)
+                .margin_top(5.0)
+        }),
+        label(|| "Dart & Flutter IDE").style(move |s| {
+            s.font_size(13.0).margin_top(8.0).color(palette().text[1])
+        }),
+        stack((empty().style(move |s| {
+            let t = elapsed.get().unwrap_or_default();
+            let travel = (1.0 - (t * std::f64::consts::TAU / 3.2).cos()) / 2.0;
+            s.absolute()
+                .inset_left((TRACK_WIDTH - SEGMENT_WIDTH) * travel)
+                .inset_top(0.0)
+                .size(SEGMENT_WIDTH, 2.0)
+                .border_radius(1.0)
+                .background(palette().accent)
+        }),))
+        .style(move |s| {
+            s.size(TRACK_WIDTH, 2.0)
+                .margin_top(34.0)
+                .border_radius(1.0)
+                .background(palette().accent.multiply_alpha(0.14))
+        }),
+        label(status).style(move |s| {
+            s.font_size(11.0)
+                .margin_top(13.0)
+                .height(18.0)
+                .color(palette().text[1])
+        }),
+    ))
+    .style(|s| {
+        s.flex_col()
+            .items_center()
+            .justify_center()
+            .margin_top(-56.0)
+    });
+
+    stack((
+        identity,
+        label(|| "Built with Rust").style(move |s| {
+            s.absolute()
+                .inset_bottom(22.0)
+                .font_size(11.0)
+                .color(palette().text[2])
+        }),
+    ))
+    .style(move |s| {
+        let colors = palette();
+        s.size_full()
+            .items_center()
+            .justify_center()
+            .background(colors.background)
+            .color(colors.text[0])
     })
 }
 

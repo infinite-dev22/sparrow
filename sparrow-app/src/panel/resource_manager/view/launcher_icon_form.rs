@@ -2,26 +2,26 @@
 
 use crate::widgets::tooltip::TooltipExt;
 use crate::{
-    config::color::SparrowColor,
+    config::{SparrowConfig, color::SparrowColor},
     panel::resource_manager::launcher_icons::{
-        AndroidMonochrome, LauncherIconPlan, LauncherMaskPreview, LauncherTarget,
+        AndroidAdaptiveOptions, AndroidMonochrome, LauncherIconPlan, LauncherMaskPreview, LauncherTarget,
         has_revertible_launcher_icons, preview_launcher_icon_plan_for_targets,
         revert_last_launcher_icons,
     },
     widgets::file_picker::{FileDialogOptions, open_file},
     widgets::{
-        IconButtonStyle, M3Checkbox, horizontal_scroll, icon_button, sparrow_scroll,
+        IconButtonStyle, M3Checkbox, TextField, horizontal_scroll, icon_button, sparrow_scroll,
     },
     window_tab::WindowTabData,
 };
 use floem::{
-    View,
+    IntoView, View,
     reactive::{
-        RwSignal, Scope, SignalGet, SignalUpdate, SignalWith, create_rw_signal,
+        ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith, create_rw_signal,
     },
     views::{Decorators, dyn_container, img, label, stack, stack_from_iter},
 };
-use std::{path::PathBuf, rc::Rc};
+use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 fn mask_previews(previews: Vec<LauncherMaskPreview>) -> impl View {
     let rows = previews.into_iter().map(|preview| {
@@ -41,6 +41,59 @@ fn mask_previews(previews: Vec<LauncherMaskPreview>) -> impl View {
     stack_from_iter(rows).style(|s| s.flex_col().width_full().gap(8.0))
 }
 
+fn adaptive_png_picker(
+    title: &'static str,
+    default: &'static str,
+    path: RwSignal<Option<PathBuf>>,
+    busy: RwSignal<bool>,
+    change: impl Fn() + Copy + 'static,
+    config: ReadSignal<Arc<SparrowConfig>>,
+) -> impl View {
+    let choose = crate::widgets::M3Button::new(|| "Choose PNG…")
+        .kind(crate::widgets::ButtonKind::Outlined)
+        .colors(move || crate::widgets::m3_from_config(config))
+        .into_view()
+        .disabled(move || busy.get())
+        .on_click_stop(move |_| {
+            open_file(
+                FileDialogOptions::new().title(title).allowed_types(vec![floem::file::FileSpec {
+                    name: "PNG image",
+                    extensions: &["png"],
+                }]),
+                config,
+                move |info| {
+                    if let Some(selected) = info.and_then(|info| info.path().first().cloned()) {
+                        path.set(Some(selected));
+                        change();
+                    }
+                },
+            );
+        });
+    let reset = crate::widgets::M3Button::new(|| "Reset")
+        .kind(crate::widgets::ButtonKind::Outlined)
+        .colors(move || crate::widgets::m3_from_config(config))
+        .into_view()
+        .disabled(move || busy.get() || path.with(Option::is_none))
+        .on_click_stop(move |_| {
+            path.set(None);
+            change();
+        });
+    stack((
+        label(move || {
+            path.with(|path| {
+                path.as_deref()
+                    .and_then(|path| path.file_name())
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| default.into())
+            })
+        })
+        .style(|s| s.flex_grow(1.0_f32).min_width(0.0).text_ellipsis()),
+        choose,
+        reset,
+    ))
+    .style(|s| s.gap(8.0).items_center())
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct AndroidIconForm {
     open: RwSignal<bool>,
@@ -53,6 +106,10 @@ pub(super) struct AndroidIconForm {
     remove_ios_alpha: RwSignal<bool>,
     themed_icon: RwSignal<bool>,
     monochrome_source: RwSignal<Option<PathBuf>>,
+    customize_adaptive: RwSignal<bool>,
+    adaptive_foreground: RwSignal<Option<PathBuf>>,
+    adaptive_background: RwSignal<Option<PathBuf>>,
+    adaptive_color: RwSignal<String>,
     targets: RwSignal<Vec<LauncherTarget>>,
 }
 
@@ -69,6 +126,10 @@ impl AndroidIconForm {
             remove_ios_alpha: create_rw_signal(true),
             themed_icon: create_rw_signal(false),
             monochrome_source: create_rw_signal(None),
+            customize_adaptive: create_rw_signal(false),
+            adaptive_foreground: create_rw_signal(None),
+            adaptive_background: create_rw_signal(None),
+            adaptive_color: create_rw_signal(String::new()),
             targets: create_rw_signal(Vec::new()),
         }
     }
@@ -81,6 +142,10 @@ impl AndroidIconForm {
         self.remove_ios_alpha.set(true);
         self.themed_icon.set(false);
         self.monochrome_source.set(None);
+        self.customize_adaptive.set(false);
+        self.adaptive_foreground.set(None);
+        self.adaptive_background.set(None);
+        self.adaptive_color.set(String::new());
         self.targets.set(LauncherTarget::ALL.into_iter().filter(|target| {
             root.as_deref().is_some_and(|root| target.present(root))
         }).collect());
@@ -107,6 +172,10 @@ impl AndroidIconForm {
             remove_ios_alpha,
             themed_icon,
             monochrome_source,
+            customize_adaptive,
+            adaptive_foreground,
+            adaptive_background,
+            adaptive_color,
             targets,
         } = self;
         let config = window.common.config;
@@ -141,6 +210,13 @@ impl AndroidIconForm {
         })
         .disabled(move || busy.get());
 
+        let current_adaptive = move || customize_adaptive.get_untracked().then(|| {
+            (
+                adaptive_foreground.get_untracked(),
+                adaptive_background.get_untracked(),
+                adaptive_color.get_untracked(),
+            )
+        });
         let preview_root = root.clone();
         let ios_alpha_setting = remove_ios_alpha;
         let preview = crate::widgets::M3Button::new(move || {
@@ -199,6 +275,8 @@ impl AndroidIconForm {
             let requested_themed = themed_icon.get_untracked();
             let requested_monochrome = monochrome_source.get_untracked();
             let plan_monochrome = requested_monochrome.clone();
+            let requested_adaptive = current_adaptive();
+            let plan_adaptive = requested_adaptive.clone();
             let send = floem::ext_event::create_ext_action(
                 scope,
                 move |result: Result<LauncherIconPlan, String>| {
@@ -208,6 +286,7 @@ impl AndroidIconForm {
                         || ios_alpha_setting.get_untracked() != remove_ios_alpha
                         || themed_icon.get_untracked() != requested_themed
                         || monochrome_source.get_untracked() != requested_monochrome
+                        || current_adaptive() != requested_adaptive
                     {
                         return;
                     }
@@ -229,12 +308,18 @@ impl AndroidIconForm {
                     (true, None) => AndroidMonochrome::Derived,
                     (false, _) => AndroidMonochrome::Off,
                 };
+                let mut adaptive = AndroidAdaptiveOptions { monochrome, ..Default::default() };
+                if let Some((foreground, background, color)) = plan_adaptive.as_ref() {
+                    adaptive.foreground = foreground.as_deref();
+                    adaptive.background = background.as_deref();
+                    adaptive.background_color = color;
+                }
                 send(preview_launcher_icon_plan_for_targets(
                     &root,
                     &icon,
                     remove_ios_alpha,
                     &plan_targets,
-                    monochrome,
+                    adaptive,
                 ));
             });
         });
@@ -267,75 +352,70 @@ impl AndroidIconForm {
             std::thread::spawn(move || send(revert_last_launcher_icons(&root)));
         });
 
+        let invalidate = move || {
+            plan.set(None);
+            message.set("Preview the generated files before applying.".into());
+        };
         let themed = crate::widgets::toggle_row(
             "Generate Android themed icon",
-            Some("Use the source PNG’s transparency to derive a silhouette, or choose a separate PNG."),
+            Some("Derive a silhouette from the adaptive foreground, or choose a separate PNG."),
             themed_icon,
-            move |_| {
-                plan.set(None);
-                message.set("Preview the generated files before applying.".into());
-            },
+            move |_| invalidate(),
             config,
         )
         .disabled(move || busy.get());
-        let browse_monochrome = crate::widgets::M3Button::new(|| "Choose PNG…")
-            .kind(crate::widgets::ButtonKind::Outlined)
-            .colors(move || crate::widgets::m3_from_config(config))
-            .into_view()
-            .disabled(move || busy.get())
-            .on_click_stop(move |_| {
-                open_file(
-                    FileDialogOptions::new()
-                        .title("Choose a monochrome PNG")
-                        .allowed_types(vec![floem::file::FileSpec {
-                            name: "PNG image",
-                            extensions: &["png"],
-                        }]),
-                    config,
-                    move |info| {
-                        if let Some(path) =
-                            info.and_then(|info| info.path().first().cloned())
-                        {
-                            monochrome_source.set(Some(path));
-                            plan.set(None);
-                            message.set(
-                                "Preview the generated files before applying."
-                                    .into(),
-                            );
-                        }
-                    },
-                );
-            });
-        let reset_monochrome = crate::widgets::M3Button::new(|| "Use source")
-            .kind(crate::widgets::ButtonKind::Outlined)
-            .colors(move || crate::widgets::m3_from_config(config))
-            .into_view()
-            .disabled(move || busy.get() || monochrome_source.with(Option::is_none))
-            .on_click_stop(move |_| {
-                monochrome_source.set(None);
-                plan.set(None);
-                message.set("Preview the generated files before applying.".into());
-            });
-        let themed_icon_options = stack((
+        let monochrome_picker = adaptive_png_picker(
+            "Choose a monochrome PNG",
+            "Derived from foreground",
+            monochrome_source,
+            busy,
+            invalidate,
+            config,
+        )
+        .style(move |s| s.apply_if(!themed_icon.get(), |s| s.hide()));
+        let customize = crate::widgets::toggle_row(
+            "Customize Android adaptive layers",
+            Some("Choose separate PNGs or a solid background color. Legacy icons use the primary PNG."),
+            customize_adaptive,
+            move |_| invalidate(),
+            config,
+        )
+        .disabled(move || busy.get());
+        let adaptive_pickers = stack((
+            label(|| "Adaptive foreground"),
+            adaptive_png_picker(
+                "Choose an adaptive foreground PNG",
+                "Use primary PNG",
+                adaptive_foreground,
+                busy,
+                invalidate,
+                config,
+            ),
+            label(|| "Adaptive background"),
+            adaptive_png_picker(
+                "Choose an adaptive background PNG",
+                "Use solid color",
+                adaptive_background,
+                busy,
+                invalidate,
+                config,
+            ),
+            TextField::new(adaptive_color)
+                .label("Background color")
+                .placeholder("#FFFFFF")
+                .colors(move || crate::widgets::m3_from_config(config))
+                .disabled(move || busy.get())
+                .on_change(move |_| invalidate())
+                .into_view(),
+        ))
+        .style(move |s| {
+            s.flex_col().gap(6.0).apply_if(!customize_adaptive.get(), |s| s.hide())
+        });
+        let adaptive_icon_options = stack((
             themed,
-            stack((
-                label(move || {
-                    monochrome_source.with(|path| {
-                        path.as_deref()
-                            .and_then(|path| path.file_name())
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| "Derived from source".into())
-                    })
-                })
-                .style(|s| s.flex_grow(1.0_f32).min_width(0.0).text_ellipsis()),
-                browse_monochrome,
-                reset_monochrome,
-            ))
-            .style(move |s| {
-                s.gap(8.0)
-                    .items_center()
-                    .apply_if(!themed_icon.get(), |s| s.hide())
-            }),
+            monochrome_picker,
+            customize,
+            adaptive_pickers,
         ))
         .style(move |s| {
             s.flex_col().gap(6.0).apply_if(
@@ -387,12 +467,12 @@ impl AndroidIconForm {
                 .style(|style| style.text_ellipsis())
                 .tooltip(|| {
                     label(|| {
-                        "Generates Android/Web icons, Windows ICOs, Apple AppIcon catalogs, and Linux hicolor (48/256 px) exports. Linux installation and desktop-entry integration are manual; custom targets are skipped. The selected platforms are previewed before files are written. iOS 18 variants and separate adaptive foreground and background editing remain unsupported."
+                        "Generates Android/Web icons, Windows ICOs, Apple AppIcon catalogs, and Linux hicolor (48/256 px) exports. Linux installation and desktop-entry integration are manual; custom targets are skipped. The selected platforms are previewed before files are written. iOS 18 variants remain unsupported."
                     })
                     .style(|style| style.max_width(700.0))
                 }),
                 target_picker,
-                themed_icon_options,
+                adaptive_icon_options,
                 remove_ios_alpha,
                 stack((
                     label(move || {

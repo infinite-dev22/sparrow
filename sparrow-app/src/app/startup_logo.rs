@@ -102,9 +102,13 @@ struct AnimatedLogo {
     time: RwSignal<Option<f64>>,
     scratch: BezPath,
     animated: bool,
+    record_startup_timing: bool,
 }
 
-pub(super) fn view(time: RwSignal<Option<f64>>) -> impl View {
+pub(super) fn view(
+    time: RwSignal<Option<f64>>,
+    record_startup_timing: bool,
+) -> impl View {
     let id = ViewId::new();
     let finished = svg(LOGO).style(|s| s.size(EDGE, EDGE));
     let finished_id = finished.id();
@@ -119,6 +123,7 @@ pub(super) fn view(time: RwSignal<Option<f64>>) -> impl View {
         time,
         scratch: BezPath::new(),
         animated: false,
+        record_startup_timing,
     }
     .style(|s| s.size(EDGE, EDGE))
 }
@@ -137,7 +142,9 @@ impl View for AnimatedLogo {
         };
         if !self.animated {
             self.animated = true;
-            startup_timing::mark(Stage::LogoAnimated);
+            if self.record_startup_timing {
+                startup_timing::mark(Stage::LogoAnimated);
+            }
         }
         let palette = facets();
         let highlight = palette

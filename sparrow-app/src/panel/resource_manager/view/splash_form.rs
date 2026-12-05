@@ -19,6 +19,7 @@ use floem::{
         RwSignal, Scope, SignalGet, SignalUpdate, SignalWith, create_effect,
         create_rw_signal,
     },
+    style::{Style, TextOverflow},
     views::{
         Decorators,
         editor::{core::register::Clipboard, text::SystemClipboard},
@@ -51,6 +52,10 @@ fn selected_targets(root: &Path, saved: Option<&[SplashTarget]>) -> Vec<SplashTa
         .into_iter()
         .filter(|target| target.present(root) && saved.is_none_or(|saved| saved.contains(target)))
         .collect()
+}
+
+fn help_text(style: Style) -> Style {
+    style.width_full().min_width(0.0).text_overflow(TextOverflow::Wrap)
 }
 
 #[derive(Clone, Copy)]
@@ -231,8 +236,8 @@ impl SplashForm {
         let clear_splash_image = crate::widgets::M3Button::new(|| "Clear splash image")
             .kind(crate::widgets::ButtonKind::Outlined)
             .colors(move || crate::widgets::m3_from_config(config))
+            .disabled(move || busy.get() || ios_image.with(|path| path.is_none()))
             .into_view()
-        .disabled(move || busy.get() || ios_image.with(|path| path.is_none()))
         .on_click_stop(move |_| {
             ios_image.set(None);
             ios_image_label.set("No custom splash image selected.".into());
@@ -250,8 +255,11 @@ impl SplashForm {
                 } else {
                     "Preview changes"
                 }
-            }).kind(crate::widgets::ButtonKind::Primary).colors(move || crate::widgets::m3_from_config(config)).into_view()
+            })
+        .kind(crate::widgets::ButtonKind::Primary)
+        .colors(move || crate::widgets::m3_from_config(config))
         .disabled(move || busy.get() || !project_is_open || targets.with(Vec::is_empty))
+        .into_view()
         .on_click_stop(move |_| {
             if busy.get_untracked() {
                 return;
@@ -347,8 +355,8 @@ impl SplashForm {
         let revert = crate::widgets::M3Button::new(|| "Revert last splash change")
             .kind(crate::widgets::ButtonKind::Outlined)
             .colors(move || crate::widgets::m3_from_config(config))
+            .disabled(move || busy.get() || !can_revert.get())
             .into_view()
-        .disabled(move || busy.get() || !can_revert.get())
         .on_click_stop(move |_| {
             let Some(root) = revert_root.clone() else {
                 return;
@@ -406,8 +414,8 @@ impl SplashForm {
         let copy_background = crate::widgets::M3Button::new(|| "Copy Dart color line")
             .kind(crate::widgets::ButtonKind::Outlined)
             .colors(move || crate::widgets::m3_from_config(config))
+            .disabled(move || dart_background_snippet(&light_background.get()).is_none())
             .into_view()
-        .disabled(move || dart_background_snippet(&light_background.get()).is_none())
         .on_click_stop(move |_| {
             if let Some(snippet) =
                 dart_background_snippet(&light_background.get_untracked())
@@ -437,16 +445,16 @@ impl SplashForm {
                 label(|| {
                     "Choose platforms to update. Windows, macOS, and Linux templates have no standard splash screen."
                 })
-                .style(|style| style.text_ellipsis()),
+                .style(help_text),
                 target_picker,
                 label(|| {
                     "iOS: keep launch screens static, resemble the first screen, and avoid text; image slots are 1x/2x/3x and aspect-fit."
                 })
-                .style(move |style| style.text_ellipsis().apply_if(!has_ios(), |s| s.hide())),
+                .style(move |style| help_text(style).apply_if(!has_ios(), |s| s.hide())),
                 label(|| {
                     "Web: optional centered PNG is fit inside a CSS loading overlay and removed on the first Flutter frame."
                 })
-                .style(move |style| style.text_ellipsis().apply_if(!has_web(), |s| s.hide())),
+                .style(move |style| help_text(style).apply_if(!has_web(), |s| s.hide())),
                 stack((
                     label(move || ios_image_label.get())
                         .style(|style| style.flex_grow(1.0_f32).min_width(0.0).text_ellipsis()),
@@ -455,25 +463,25 @@ impl SplashForm {
                 ))
                 .style(move |style| style.width_full().items_center().gap(8.0).apply_if(!has_ios() && !has_web(), |s| s.hide())),
                 label(|| "App hand-off examples (copy only; Sparrow does not edit app code)")
-                    .style(|style| style.font_bold()),
+                    .style(|style| help_text(style).font_bold()),
                 stack((
                     label(move || {
                         dart_background_snippet(&light_background.get()).unwrap_or_else(|| {
                             "Enter a valid light color to preview the Dart property.".into()
                         })
                     })
-                    .style(|style| style.flex_grow(1.0_f32).min_width(0.0).text_ellipsis()),
+                    .style(help_text),
                     copy_background,
                 ))
-                .style(|style| style.width_full().items_center().gap(8.0)),
+                .style(|s| s.width_full().flex_col().items_start().gap(6.0)),
                 stack((
                     label(|| {
                         "AndroidX example: keep the splash only while real startup work remains."
                     })
-                    .style(|style| style.flex_grow(1.0_f32).min_width(0.0).text_ellipsis()),
+                    .style(help_text),
                     copy_androidx,
                 ))
-                .style(move |style| style.width_full().items_center().gap(8.0).apply_if(!has_android(), |s| s.hide())),
+                .style(move |s| s.width_full().flex_col().items_start().gap(6.0).apply_if(!has_android(), |s| s.hide())),
                 crate::widgets::toggle_row(
                     "Use project launcher icon",
                     Some("Center it on Android 11 and earlier; Android 12+ already uses the launcher icon."),
@@ -504,7 +512,8 @@ impl SplashForm {
                 ))
                 .style(move |style| style.width_full().height(36.0).items_center().gap(8.0).apply_if(!has_android() && !has_web(), |s| s.hide())),
                 stack((
-                        label(|| "Static splash preview. Android shows the background color."),
+                        label(|| "Static splash preview. Android shows the background color.")
+                            .style(help_text),
                         dyn_container(
                             move || {
                                 plan.with(|plan| {
@@ -529,7 +538,7 @@ impl SplashForm {
                         ),
                         label(move || {
                             plan.with(|plan| plan.as_ref().map(SplashPlan::details).unwrap_or_default())
-                        }),
+                        }).style(help_text),
                 ))
                 .style(move |s| {
                     s.width_full().flex_col().gap(8.0)
@@ -550,8 +559,8 @@ impl SplashForm {
                 crate::widgets::M3Button::new(|| "Close")
                     .kind(crate::widgets::ButtonKind::Outlined)
                     .colors(move || crate::widgets::m3_from_config(config))
+                    .disabled(move || busy.get())
                     .into_view()
-                .disabled(move || busy.get())
                 .on_click_stop(move |_| open.set(false)),
                 preview,
                 revert,

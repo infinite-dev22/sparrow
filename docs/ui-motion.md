@@ -33,6 +33,12 @@ Other timed callbacks affect responsiveness but are not animation: the editor's 
 
 The startup handoff has separate timing and visual results in `MORNING_REPORT.md`. Panel resize frame time, typing and editor scroll latency, idle CPU, and the broader settled-state comparison still need measurements. Workbench verification uses an isolated compositor.
 
+## Preview the startup animation
+
+Choose **Settings > Appearance & Behavior > Appearance > Preview startup animation**, or run `sparrow --preview-startup-animation` to open the standalone review window. **Replay** starts the selected scenario. Cycle the theme, playback speed, and scenario controls to inspect the same splash artwork at different speeds or simulated durations. **Reduce motion** shows the static splash while simulated messages continue to update. The failure scenario displays a simulated failure and can be replayed from the same window.
+
+The review window uses the production splash artwork and stage text, and keeps the theme and playback settings local to the preview. Fixed-time contact sheets, native handoff simulation, and full startup failure recovery remain open.
+
 ## System Reduce Motion reader audit
 
 - **Linux:** the XDG Desktop Portal Settings interface documents `org.freedesktop.appearance/reduced-motion` as a `uint32`: `1` means reduced motion, while `0` means no preference. The Settings portal/backend is optional, so a missing service or key is unavailable—not a confirmed “animations enabled” value. On this GNOME host, a read-only `gdbus` request returned `(<<uint32 0>>,)`. GNOME's `org.gnome.desktop.interface/enable-animations` is a separate global animation switch; this host reports `true`, but it is not treated as an equivalent explicit accessibility preference.

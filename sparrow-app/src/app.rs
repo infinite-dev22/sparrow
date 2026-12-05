@@ -66,6 +66,7 @@ pub(crate) mod logging;
 mod log_viewer;
 mod startup;
 mod startup_logo;
+pub(crate) mod startup_preview;
 mod startup_timing;
 mod welcome;
 mod window_messages;
@@ -99,6 +100,9 @@ struct Cli {
     /// Don't return instantly when opened in a terminal
     #[clap(short, long, action)]
     wait: bool,
+    /// Review the startup animation without opening a workspace
+    #[clap(long, conflicts_with = "paths")]
+    preview_startup_animation: bool,
     /// Enable the debug-only local UI automation socket.
     #[cfg(all(feature = "ui-automation", debug_assertions, unix))]
     #[clap(long, hide = true, value_name = "SOCKET")]
@@ -999,6 +1003,21 @@ pub fn launch() {
             .load_font_source(Source::Binary(Arc::new(
                 FONT_DEJAVU_SANS_MONO_REGULAR,
             )));
+    }
+
+    if cli.preview_startup_animation {
+        let config = Arc::new(SparrowConfig::load(
+            &SparrowWorkspace::default(),
+            &[],
+            &cli.plugin_path,
+        ));
+        floem::Application::new()
+            .window(
+                move |_| startup_preview::view(config),
+                Some(startup_preview::window_config()),
+            )
+            .run();
+        return;
     }
 
     let inherit_shell = !std::io::stdin().is_terminal();
