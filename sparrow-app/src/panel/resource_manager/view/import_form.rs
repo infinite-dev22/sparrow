@@ -17,7 +17,7 @@ use crate::{
     window_tab::WindowTabData,
 };
 use floem::{
-    View,
+    IntoView, View,
     event::{Event, EventListener, EventPropagation},
     reactive::{
         RwSignal, Scope, SignalGet, SignalUpdate, SignalWith, create_effect,
@@ -433,11 +433,12 @@ impl ImportForm {
                           .style(move |s| s.apply_if(!register_font.get(), |s| s.hide())),
                       stack((
                           label(|| "Style:"),
-                          crate::widgets::radio_group(
+                          crate::widgets::M3RadioGroup::new(
                               font_style,
                               ["normal".to_string(), "italic".to_string()],
-                              config,
-                          ),
+                          )
+                              .colors(move || m3_from_config(config))
+                              .into_view(),
                       ))
                           .style(move |s| {
                               s.items_center()
@@ -450,15 +451,16 @@ impl ImportForm {
                           .style(move |s| s.apply_if(create_kind.get().is_some() || replace_target.get().is_some(), |s| s.hide())),
                       stack((
                           label(|| "If a name already exists:"),
-                          crate::widgets::radio_group(
+                          crate::widgets::M3RadioGroup::new(
                               conflict_policy,
                               [
                                   AssetImportConflictPolicy::Skip,
                                   AssetImportConflictPolicy::Replace,
                                   AssetImportConflictPolicy::KeepBoth,
                               ],
-                              config,
-                          ),
+                          )
+                              .colors(move || m3_from_config(config))
+                              .into_view(),
                           label(|| "Replace backs up the old file for Undo; Keep both adds _2, _3, and so on. Duplicate names in one selection are skipped."),
                       ))
                           .style(move |s| {

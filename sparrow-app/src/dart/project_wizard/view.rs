@@ -1,9 +1,7 @@
 //! New Dart and Flutter project form.
 
 use super::{PLATFORMS, TEMPLATES};
-use crate::widgets::{
-    M3Checkbox, TextField, m3_from_config, radio_group,
-};
+use crate::widgets::{M3Checkbox, M3RadioGroup, TextField, m3_from_config};
 use crate::{config::color::SparrowColor, window_tab::WindowTabData};
 use floem::{
     IntoView, View,
@@ -42,7 +40,9 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                 TextField::new(wizard.parent)
                     .colors(move || m3_from_config(config)),
                 label(|| "Project type"),
-                radio_group(template, TEMPLATES.map(str::to_owned), config),
+                M3RadioGroup::new(template, TEMPLATES.map(str::to_owned))
+                    .colors(move || m3_from_config(config))
+                    .into_view(),
                 M3Checkbox::new(move || empty.get())
                     .label(|| "Empty skeleton (apps); otherwise counter template")
                     .config(config)
