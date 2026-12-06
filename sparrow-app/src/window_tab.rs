@@ -2592,6 +2592,7 @@ impl WindowTabData {
                                 for (old, target) in paths {
                                     if let Some(doc) = docs.remove(&old) {
                                         dart_lsp.send_close(old);
+                                        doc.check_auto_save();
                                         docs.insert(target, doc);
                                     }
                                 }

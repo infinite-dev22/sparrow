@@ -37,6 +37,7 @@ impl SparrowIcons {
     pub const WARNING: &'static str = "warning";
     pub const TERMINAL: &'static str = "terminal";
     pub const SETTINGS: &'static str = "settings";
+    pub const PROJECT_SETTINGS: &'static str = "project.settings";
     pub const LIGHTBULB: &'static str = "lightbulb";
     pub const EXTENSIONS: &'static str = "extensions";
     pub const KEYBOARD: &'static str = "keyboard";

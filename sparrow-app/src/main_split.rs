@@ -2042,24 +2042,12 @@ impl MainSplitData {
                             EditorTabChild::Editor(id) => self
                                 .editors
                                 .editor_untracked(*id)
-                                .is_some_and(|editor| {
-                                    editor.doc().buffer.with_untracked(|buffer| {
-                                        buffer.is_pristine()
-                                    })
-                                }),
+                                .is_some_and(|editor| editor.doc().is_pristine()),
                             EditorTabChild::DiffEditor(id) => {
                                 self.diff_editors.with_untracked(|editors| {
                                     editors.get(id).is_some_and(|editor| {
-                                        editor
-                                            .left
-                                            .doc()
-                                            .buffer
-                                            .with_untracked(|b| b.is_pristine())
-                                            && editor
-                                                .right
-                                                .doc()
-                                                .buffer
-                                                .with_untracked(|b| b.is_pristine())
+                                        editor.left.doc().is_pristine()
+                                            && editor.right.doc().is_pristine()
                                     })
                                 })
                             }

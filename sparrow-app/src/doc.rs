@@ -18,7 +18,7 @@ use std::{
 
 use floem::{
     ViewId,
-    action::exec_after,
+    action::{TimerToken, exec_after},
     ext_event::create_ext_action,
     keyboard::Modifiers,
     peniko::Color,
@@ -274,6 +274,10 @@ pub struct Doc {
     pub(crate) editors: Editors,
     pub common: Rc<CommonData>,
 
+    autosave_timer: RwSignal<Option<TimerToken>>,
+    autosave_failed: RwSignal<bool>,
+    disk_revision_stale: RwSignal<bool>,
+
     get_highlights_status: RwSignal<DocumentHighlightsStatus>,
     pub highlights: RwSignal<Option<Vec<DocumentHighlight>>>,
 }
@@ -325,6 +329,9 @@ impl Doc {
             common,
             code_lens: cx.create_rw_signal(im::HashMap::new()),
             folding_ranges: cx.create_rw_signal(FoldingRanges::default()),
+            autosave_timer: cx.create_rw_signal(None),
+            autosave_failed: cx.create_rw_signal(false),
+            disk_revision_stale: cx.create_rw_signal(false),
             get_highlights_status: cx
                 .create_rw_signal(DocumentHighlightsStatus::Ready),
             highlights: cx.create_rw_signal(None),
@@ -379,6 +386,9 @@ impl Doc {
             common,
             code_lens: cx.create_rw_signal(im::HashMap::new()),
             folding_ranges: cx.create_rw_signal(FoldingRanges::default()),
+            autosave_timer: cx.create_rw_signal(None),
+            autosave_failed: cx.create_rw_signal(false),
+            disk_revision_stale: cx.create_rw_signal(false),
             get_highlights_status: cx
                 .create_rw_signal(DocumentHighlightsStatus::Ready),
             highlights: cx.create_rw_signal(None),
@@ -433,6 +443,9 @@ impl Doc {
             common,
             code_lens: cx.create_rw_signal(im::HashMap::new()),
             folding_ranges: cx.create_rw_signal(FoldingRanges::default()),
+            autosave_timer: cx.create_rw_signal(None),
+            autosave_failed: cx.create_rw_signal(false),
+            disk_revision_stale: cx.create_rw_signal(false),
             get_highlights_status: cx
                 .create_rw_signal(DocumentHighlightsStatus::Ready),
             highlights: cx.create_rw_signal(None),
@@ -565,7 +578,13 @@ impl Doc {
     }
 
     pub fn handle_file_changed(&self, content: Rope) {
-        if self.is_pristine() {
+        let changed = self.is_pristine() && self.buffer.with_untracked(|buffer| {
+            let current = buffer.text();
+            current.len() != content.len()
+                || current.iter_chunks(..).flat_map(str::bytes)
+                    .ne(content.iter_chunks(..).flat_map(str::bytes))
+        });
+        if changed {
             self.reload(content, true);
         }
     }
@@ -719,7 +738,20 @@ impl Doc {
     }
 
     pub fn is_pristine(&self) -> bool {
-        self.buffer.with_untracked(|b| b.is_pristine())
+        !self.disk_revision_stale.get_untracked()
+            && self.buffer.with_untracked(|b| b.is_pristine())
+    }
+
+    /// Keep the tab stable during autosave while retaining the indicator for
+    /// save failures and documents that require an explicit save.
+    pub(crate) fn show_unsaved_indicator(&self) -> bool {
+        let autosave_enabled = self.common.config.get().editor.autosave_interval > 0
+            && self.content.with(|content| {
+                matches!(content, DocContent::File { read_only: false, .. })
+            });
+        (!autosave_enabled || self.autosave_failed.get())
+            && (self.disk_revision_stale.get()
+                || self.buffer.with(|buffer| !buffer.is_pristine()))
     }
 
     /// Get the buffer's current revision. This is used to track whether the buffer has changed.
@@ -850,57 +882,72 @@ impl Doc {
         self.do_raw_edit(&edits, EditType::Completion);
     }
 
-    fn check_auto_save(&self) {
-        let config = self.common.config.get_untracked();
-        if config.editor.autosave_interval > 0 {
-            let Some(path) = self.content.with_untracked(|c| c.path().cloned())
-            else {
-                return;
-            };
-            let rev = self.rev();
-            let doc = self.clone();
-            let scope = self.scope;
-            let proxy = self.common.proxy.clone();
-            let format =
-                config.editor.format_on_save && config.editor.format_on_autosave;
-            exec_after(
-                Duration::from_millis(config.editor.autosave_interval),
-                move |_| {
-                    let current_rev = match doc
-                        .buffer
-                        .try_with_untracked(|b| b.as_ref().map(|b| b.rev()))
-                    {
-                        Some(rev) => rev,
-                        None => return,
-                    };
-
-                    if current_rev != rev || doc.is_pristine() {
-                        return;
-                    }
-
-                    if format {
-                        let send = create_ext_action(scope, move |result| {
-                            let current_rev = doc.rev();
-                            if current_rev != rev {
-                                return;
-                            }
-                            if let Ok(ProxyResponse::GetDocumentFormatting {
-                                edits,
-                            }) = result
-                            {
-                                doc.do_text_edit(&edits);
-                            }
-                            doc.save(|| {});
-                        });
-                        proxy.get_document_formatting(path, move |result| {
-                            send(result);
-                        });
-                    } else {
-                        doc.save(|| {});
-                    }
-                },
-            );
+    pub(crate) fn check_auto_save(&self) {
+        if let Some(timer) = self.autosave_timer.get_untracked() {
+            timer.cancel();
+            self.autosave_timer.set(None);
         }
+        let delay = self.common.config.get_untracked().editor.autosave_interval;
+        let DocContent::File { path, read_only: false } = self.content.get_untracked() else {
+            return;
+        };
+        if delay == 0 || !self.loaded() || self.is_pristine() {
+            return;
+        }
+        let revision = self.rev();
+        let doc = self.clone();
+        let timer = exec_after(Duration::from_millis(delay), move |timer| {
+            if doc.autosave_timer.try_get_untracked() != Some(Some(timer)) {
+                return;
+            }
+            doc.autosave_timer.set(None);
+            doc.auto_save(path, revision);
+        });
+        self.autosave_timer.set(Some(timer));
+    }
+
+    fn can_auto_save(&self, path: &Path, revision: u64) -> bool {
+        self.content.try_with_untracked(|content| {
+            matches!(content, Some(DocContent::File { path: current, read_only: false }) if current == path)
+        }) && self.buffer.try_with_untracked(|buffer| {
+            buffer.is_some_and(|buffer| buffer.rev() == revision)
+        }) && !self.is_pristine() && self.common.config.get_untracked().editor.autosave_interval != 0
+    }
+
+    fn auto_save(&self, path: PathBuf, revision: u64) {
+        if !self.can_auto_save(&path, revision) {
+            return;
+        }
+        let config = self.common.config.get_untracked();
+        if !config.editor.format_on_save || !config.editor.format_on_autosave {
+            self.save(|| {});
+            return;
+        }
+        let doc = self.clone();
+        let format_path = path.clone();
+        let send = create_ext_action(self.scope, move |result| {
+            if !doc.can_auto_save(&path, revision) {
+                return;
+            }
+            let config = doc.common.config.get_untracked();
+            if config.editor.format_on_save
+                && config.editor.format_on_autosave
+                && doc.preedit.preedit.with_untracked(Option::is_none)
+                && let Ok(Ok(ProxyResponse::GetDocumentFormatting { edits })) = result
+            {
+                doc.do_text_edit(&edits);
+            }
+            doc.save(|| {});
+        });
+        let proxy = self.common.proxy.clone();
+        // A slow or unavailable formatter must not prevent saving.
+        std::thread::spawn(move || {
+            let (tx, rx) = crossbeam_channel::bounded(1);
+            proxy.get_document_formatting(format_path, move |result| {
+                let _ = tx.send(result);
+            });
+            send(rx.recv_timeout(Duration::from_secs(1)));
+        });
     }
 
     /// Update the styles after an edit, so the highlights are at the correct positions.
@@ -1618,12 +1665,34 @@ impl Doc {
         };
         let rev = self.rev();
         let buffer = self.buffer;
+        let doc = self.clone();
+        let saved_path = path.clone();
         let display_path = path.display().to_string();
         let send = create_ext_action(self.scope, move |result| {
+            if !doc.content.try_with_untracked(|content| {
+                content.and_then(DocContent::path) == Some(&saved_path)
+            }) {
+                after_action(Err(format!("{display_path}: The document moved while saving.")));
+                return;
+            }
             let current_rev = buffer.with_untracked(|buffer| buffer.rev());
+            let written = matches!(&result, Ok(ProxyResponse::SaveResponse {}));
+            if current_rev == rev {
+                doc.autosave_failed.set(!written);
+            } else if written {
+                // An undo can return to the former pristine revision while
+                // the previous edit is being written. That text needs saving too.
+                doc.disk_revision_stale.set(true);
+                if doc.autosave_timer.get_untracked().is_none() {
+                    doc.check_auto_save();
+                }
+            }
             let result = saved_revision_result(rev, current_rev, result);
             if result.is_ok() {
-                buffer.update(|buffer| buffer.set_pristine());
+                batch(|| {
+                    buffer.update(|buffer| buffer.set_pristine());
+                    doc.disk_revision_stale.set(false);
+                });
             }
             after_action(result.map_err(|error| format!("{display_path}: {error}")));
         });

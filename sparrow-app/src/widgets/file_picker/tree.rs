@@ -342,7 +342,8 @@ pub(super) fn view(
             .style(move |s| {
                 let config = config.get();
                 let selected = selected.with(|paths| paths.contains(&check));
-                let cursor_here = multiple && cursor.with(|path| path.as_ref() == Some(&check));
+                let cursor_here =
+                    multiple && cursor.with(|path| path.as_ref() == Some(&check));
                 s.width_full()
                     .min_width(0)
                     .height(24)
@@ -363,9 +364,8 @@ pub(super) fn view(
                         )
                     })
                     .apply_if(cursor_here && !selected, |s| {
-                        s.outline(1.0).outline_color(
-                            config.color(SparrowColor::EDITOR_CARET),
-                        )
+                        s.outline(1.0)
+                            .outline_color(config.color(SparrowColor::EDITOR_CARET))
                     })
             })
             .on_click_stop(move |event| {
@@ -419,7 +419,9 @@ pub(super) fn view(
             let current = index.and_then(|index| rows.get(index));
             let searching = browser.query.with(|value| !value.trim().is_empty());
             let multi_modifier = options.multiple
-                && event.modifiers.intersects(Modifiers::CONTROL | Modifiers::META);
+                && event
+                    .modifiers
+                    .intersects(Modifiers::CONTROL | Modifiers::META);
             match event.key.logical_key {
                 Key::Named(
                     NamedKey::ArrowDown
@@ -452,7 +454,9 @@ pub(super) fn view(
                     }
                 }
                 Key::Named(NamedKey::Space) if options.multiple => {
-                    if let Some(entry) = current.filter(|entry| options.accepts(&entry.path)) {
+                    if let Some(entry) =
+                        current.filter(|entry| options.accepts(&entry.path))
+                    {
                         browser.choose(entry, true, &options);
                     }
                 }

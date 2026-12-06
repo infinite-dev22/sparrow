@@ -70,6 +70,7 @@ name = "sparrow Modern"
 "file_picker_hidden" = "eye.svg"
 "file_picker_list" = "list-tree.svg"
 "file_picker_up"  = "arrow-up.svg"               # Lucide: arrow-up
+"project.settings" = "foldertype-config.svg"
 "image_loading"   = "refresh-cw.svg"             # Lucide: refresh-cw
 "image_error"     = "circle-alert.svg"           # Lucide: circle-alert
 "check" = "check.svg"

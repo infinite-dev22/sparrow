@@ -1,7 +1,9 @@
 //! Reference-style modal settings with deferred, validated edits.
 use super::{SettingsData, SettingsItem, SettingsValue};
+use crate::widgets::motion::{
+    MotionToken, motion_progress, reveal_on_change, surface_border,
+};
 use crate::widgets::{TextField, m3_from_config, modal_focus::ModalFocus};
-use crate::widgets::motion::{MotionToken, motion_progress, reveal_on_change, surface_border};
 use crate::{
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     panel::kind::PanelKind,
@@ -35,22 +37,59 @@ use crate::widgets::sparrow_scroll;
 use navigation::navigation_tree;
 use setting_row::setting_row;
 
-use catalog::{PAGES, Page, owner};
+use catalog::{PAGES, Page, is_project_scoped, owner, project_override_pages};
 
-fn visible_pages(expanded: &BTreeSet<Page>, matching: Option<&[Page]>) -> Vec<Page> {
+fn visible_pages(
+    expanded: &BTreeSet<Page>,
+    matching: Option<&[Page]>,
+    can_project: bool,
+    project_pages: &BTreeSet<Page>,
+) -> Vec<Page> {
     PAGES
         .iter()
         .map(|&(page, ..)| page)
-        .filter(|&page| match matching {
-            Some(matching) => {
-                matching.contains(&page)
-                    || matching
-                        .iter()
-                        .any(|item| item.ancestors().any(|parent| parent == page))
-            }
-            None => page.ancestors().all(|parent| expanded.contains(&parent)),
+        .filter(|&page| {
+            (can_project || !is_project_scoped(page, project_pages))
+                && match matching {
+                    Some(matching) => {
+                        matching.contains(&page)
+                            || matching.iter().any(|item| {
+                                item.ancestors().any(|parent| parent == page)
+                            })
+                    }
+                    None => {
+                        page.ancestors().all(|parent| expanded.contains(&parent))
+                    }
+                }
         })
         .collect()
+}
+
+fn workspace_project_pages(
+    workspace: Option<&std::path::Path>,
+    can_project: bool,
+) -> BTreeSet<Page> {
+    if !can_project {
+        return BTreeSet::new();
+    }
+    workspace
+        .and_then(|workspace| {
+            std::fs::read_to_string(workspace.join(".sparrow/settings.toml")).ok()
+        })
+        .map(|contents| project_override_pages(&contents))
+        .unwrap_or_default()
+}
+
+fn available_initial_page(
+    preferred: Page,
+    can_project: bool,
+    project_pages: &BTreeSet<Page>,
+) -> Page {
+    if can_project || !is_project_scoped(preferred, project_pages) {
+        preferred
+    } else {
+        Page::Appearance
+    }
 }
 
 #[derive(Clone)]
@@ -152,6 +191,17 @@ fn belongs(item: &SettingsItem, page: Page) -> bool {
     owner(&item.kind, &item.field) == page
 }
 
+fn belongs_to_scope(
+    item: &SettingsItem,
+    project_scope: bool,
+    can_project: bool,
+    project_pages: &BTreeSet<Page>,
+) -> bool {
+    !can_project
+        || is_project_scoped(owner(&item.kind, &item.field), project_pages)
+            == project_scope
+}
+
 struct HighlightMatcher(regex::Regex);
 
 impl PartialEq for HighlightMatcher {
@@ -178,15 +228,21 @@ fn matches_setting(item: &SettingsItem, query: &str) -> bool {
     )
 }
 
-fn matching_pages(items: &[SettingsItem], query: &str) -> Vec<Page> {
+fn matching_pages(
+    items: &[SettingsItem],
+    query: &str,
+    can_project: bool,
+    project_pages: &BTreeSet<Page>,
+) -> Vec<Page> {
     PAGES
         .iter()
         .map(|&(page, ..)| page)
         .filter(|&page| {
-            matches_query(page.search_terms(), query)
-                || items
-                    .iter()
-                    .any(|item| belongs(item, page) && matches_setting(item, query))
+            (can_project || !is_project_scoped(page, project_pages))
+                && (matches_query(page.search_terms(), query)
+                    || items.iter().any(|item| {
+                        belongs(item, page) && matches_setting(item, query)
+                    }))
         })
         .collect()
 }
@@ -254,27 +310,15 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     let debugger_pending = cx.create_rw_signal(Pending::new());
     let no_reset = cx.create_rw_signal(false);
     let scope_drafts = cx.create_rw_signal([Pending::new(), Pending::new()]);
+    let project_pages = cx.create_rw_signal(workspace_project_pages(
+        window.workspace.path.as_deref(),
+        can_project,
+    ));
     let settings_config = cx.create_rw_signal(config.get_untracked());
     let mut settings_common = (*window.common).clone();
     settings_common.config = settings_config.read_only();
     let data =
         SettingsData::new(cx, window.plugin.installed, Rc::new(settings_common));
-    cx.create_effect({
-        let window = window.clone();
-        move |_| {
-            let _ = config.get();
-            let project = project_scope.get();
-            if !visible.get() {
-                return;
-            }
-            let mut workspace = (*window.workspace).clone();
-            if !project {
-                workspace.path = None;
-            }
-            settings_config
-                .set(std::sync::Arc::new(window.config_for_workspace(&workspace)));
-        }
-    });
     let items = data.items;
     let plugins = data.plugin_items;
     let pending = cx.create_rw_signal(Pending::new());
@@ -286,6 +330,11 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         .and_then(|id| PAGES.iter().find(|(page, ..)| page.id() == id))
         .map(|&(page, ..)| page)
         .unwrap_or(Page::Appearance);
+    let initial_page = available_initial_page(
+        initial_page,
+        can_project,
+        &project_pages.get_untracked(),
+    );
     let page = cx.create_rw_signal(initial_page);
     cx.create_effect(move |previous: Option<Page>| {
         let selected = page.get();
@@ -410,17 +459,64 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     });
     let matching = cx.create_memo(move |_| {
         search_query.with(|pattern| {
-            pattern
-                .as_ref()
-                .map(|pattern| all.with(|items| matching_pages(items, pattern)))
+            pattern.as_ref().map(|pattern| {
+                project_pages.with(|project_pages| {
+                    all.with(|items| {
+                        matching_pages(items, pattern, can_project, project_pages)
+                    })
+                })
+            })
         })
     });
     let displayed_page = cx.create_memo(move |_| {
         matching.with(|matches| search_page(page.get(), matches.as_deref()))
     });
+    cx.create_effect({
+        let window = window.clone();
+        move |_| {
+            let _ = config.get();
+            if !visible.get() {
+                return;
+            }
+            let project = can_project
+                && project_pages
+                    .with(|pages| is_project_scoped(displayed_page.get(), pages));
+            let previous_project = project_scope.get_untracked();
+            if project != previous_project {
+                batch(|| {
+                    scope_drafts.update(|drafts| {
+                        drafts[previous_project as usize] = pending.get_untracked();
+                    });
+                    pending.set(
+                        scope_drafts.with_untracked(|drafts| {
+                            drafts[project as usize].clone()
+                        }),
+                    );
+                    project_scope.set(project);
+                    error.set(String::new());
+                    epoch.update(|epoch| *epoch += 1);
+                });
+            }
+            let mut workspace = (*window.workspace).clone();
+            if !project {
+                workspace.path = None;
+            }
+            settings_config
+                .set(std::sync::Arc::new(window.config_for_workspace(&workspace)));
+        }
+    });
     let shown_pages = cx.create_memo(move |_| {
         matching.with(|matching| {
-            expanded.with(|expanded| visible_pages(expanded, matching.as_deref()))
+            project_pages.with(|project_pages| {
+                expanded.with(|expanded| {
+                    visible_pages(
+                        expanded,
+                        matching.as_deref(),
+                        can_project,
+                        project_pages,
+                    )
+                })
+            })
         })
     });
     let modifications = cx.create_memo(move |_| {
@@ -445,6 +541,8 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             return;
         }
         let selected = displayed_page.get();
+        let selected_project_scope = can_project
+            && project_pages.with(|pages| is_project_scoped(selected, pages));
         let items = search_query.with(|pattern| {
             let only_current = matching.with(|pages| {
                 pages
@@ -454,14 +552,30 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             all.with(|items| {
                 items
                     .iter()
-                    .filter(|item| match pattern {
-                        None => belongs(item, selected),
-                        Some(pattern) if only_current => {
-                            belongs(item, selected)
-                                && (matches_query(selected.search_terms(), pattern)
-                                    || matches_setting(item, pattern))
+                    .filter(|item| {
+                        if pattern.is_some()
+                            && !project_pages.with(|pages| {
+                                belongs_to_scope(
+                                    item,
+                                    selected_project_scope,
+                                    can_project,
+                                    pages,
+                                )
+                            })
+                        {
+                            return false;
                         }
-                        Some(pattern) => matches_setting(item, pattern),
+                        match pattern {
+                            None => belongs(item, selected),
+                            Some(pattern) if only_current => {
+                                belongs(item, selected)
+                                    && (matches_query(
+                                        selected.search_terms(),
+                                        pattern,
+                                    ) || matches_setting(item, pattern))
+                            }
+                            Some(pattern) => matches_setting(item, pattern),
+                        }
                     })
                     .cloned()
                     .collect()
@@ -475,42 +589,6 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             || scope_drafts
                 .with(|drafts| !drafts[usize::from(!project_scope.get())].is_empty())
     });
-    let scopes = if can_project {
-        vec![false, true]
-    } else {
-        vec![false]
-    };
-    let scope_picker = keyboard.control(
-        crate::widgets::dropdown::controlled_dropdown_with_label(
-            move || project_scope.get(),
-            scopes,
-            config,
-            |project| {
-                if *project {
-                    "Settings for: This project".into()
-                } else {
-                    "Settings for: IDE".into()
-                }
-            },
-            move |project| {
-                if project == project_scope.get_untracked() {
-                    return;
-                }
-                batch(|| {
-                    scope_drafts.update(|drafts| {
-                        drafts[usize::from(project_scope.get_untracked())] =
-                            pending.get_untracked();
-                    });
-                    pending.set(scope_drafts.with_untracked(|drafts| {
-                        drafts[usize::from(project)].clone()
-                    }));
-                    project_scope.set(project);
-                    error.set(String::new());
-                    epoch.update(|epoch| *epoch += 1);
-                });
-            },
-        ),
-    );
     let apply: Rc<dyn Fn() -> bool> = {
         let window = window.clone();
         Rc::new(move || {
@@ -579,6 +657,10 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                     pending.set(Pending::new());
                     scope_drafts.set([Pending::new(), Pending::new()]);
                     error.set(String::new());
+                    project_pages.set(workspace_project_pages(
+                        window.workspace.path.as_deref(),
+                        can_project,
+                    ));
                     window.reload_config();
                     epoch.update(|epoch| *epoch += 1);
                     true
@@ -636,7 +718,17 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             stack((
                 label(move || summary).style(|s| s.width_full()),
                 dyn_stack(
-                    move || form::children(selected),
+                    move || {
+                        form::children(selected)
+                            .into_iter()
+                            .filter(|child| {
+                                can_project
+                                    || !project_pages.with(|pages| {
+                                        is_project_scoped(*child, pages)
+                                    })
+                            })
+                            .collect::<Vec<_>>()
+                    },
                     |page| *page,
                     move |child| {
                         form::link(
@@ -685,10 +777,15 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     let ai_window = window.clone();
     let ai_keyboard = keyboard.clone();
     let ai_cloud_settings = dyn_stack(
-        move || if visible.get() && displayed_page.get() == Page::AiCommit && show_page_actions() {
-            vec![project_scope.get()]
-        } else {
-            Vec::new()
+        move || {
+            if visible.get()
+                && displayed_page.get() == Page::AiCommit
+                && show_page_actions()
+            {
+                vec![project_scope.get()]
+            } else {
+                Vec::new()
+            }
         },
         |scope| *scope,
         move |_| {
@@ -698,11 +795,16 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             stack((
                 ai_cloud::model_discovery(scoped_config, keyboard, pending, epoch),
                 ai_cloud::view(scoped_config),
-                ai_cloud::repository(scoped_config, root, ai_window.source_control.repository_ai_enabled),
+                ai_cloud::repository(
+                    scoped_config,
+                    root,
+                    ai_window.source_control.repository_ai_enabled,
+                ),
             ))
             .style(|s| s.flex_col().width_full().gap(10.0))
         },
-    ).style(|s| s.flex_col().width_full());
+    )
+    .style(|s| s.flex_col().width_full());
     let tools_keyboard = keyboard.clone();
     let external_buttons = dyn_stack(
         move || {
@@ -764,6 +866,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             matching,
             shown_pages,
             modifications,
+            project_pages,
         },
     );
     let search_clear = keyboard
@@ -929,15 +1032,6 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             .apply_if(!show_keymap(), |s| s.hide())
     });
     let page_body = stack((
-        scope_picker.style(move |s| {
-            s.apply_if(
-                !can_project
-                    || show_keymap()
-                    || (displayed_page.get() == Page::Debugger
-                        && show_page_actions()),
-                |s| s.hide(),
-            )
-        }),
         keymap,
         label(move || error.get()).style(move |s| {
             s.color(config.get().color(SparrowColor::SPARROW_ERROR))
@@ -1049,7 +1143,12 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             },
             move || config.get_untracked().color(SparrowColor::PANEL_BACKGROUND),
         )
-        .style(|s| s.width_full().flex_grow(1.0_f32).flex_basis(0).min_height(0)),
+        .style(|s| {
+            s.width_full()
+                .flex_grow(1.0_f32)
+                .flex_basis(0)
+                .min_height(0)
+        }),
     ))
     .style(|s| s.flex_col().padding_horiz(16.0).padding_top(8.0));
 
@@ -1120,7 +1219,8 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     ))
     .style(|s| s.width_full().flex_col().flex_shrink(0.0_f32));
 
-    let progress = motion_progress(MotionToken::Emphasized, move || visible.get(), false);
+    let progress =
+        motion_progress(MotionToken::Emphasized, move || visible.get(), false);
     let card = stack((
         title,
         layout::settings_split(sidebar, page_content, config),
@@ -1137,12 +1237,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     });
     let dialog = container(card)
         .on_event_stop(EventListener::PointerDown, |_| {})
-        .style(move |s| {
-            s.absolute()
-                .size_full()
-                .items_center()
-                .justify_center()
-        });
+        .style(move |s| s.absolute().size_full().items_center().justify_center());
     let backdrop = empty().style(move |s| {
         let alpha = (70.0 * progress.get()).round() as u8;
         s.absolute()
@@ -1151,14 +1246,13 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             .background(floem::peniko::Color::from_rgba8(0, 0, 0, alpha))
             .apply_if(alpha == 0, |s| s.hide())
     });
-    stack((backdrop, keyboard.bind_root(dialog, visible, config)))
-        .style(move |s| {
-            s.absolute()
-                .size_full()
-                .z_index(210)
-                .apply_if(!visible.get(), |s| s.pointer_events_none())
-                .apply_if(!visible.get() && progress.get() == 0.0, |s| s.hide())
-        })
+    stack((backdrop, keyboard.bind_root(dialog, visible, config))).style(move |s| {
+        s.absolute()
+            .size_full()
+            .z_index(210)
+            .apply_if(!visible.get(), |s| s.pointer_events_none())
+            .apply_if(!visible.get() && progress.get() == 0.0, |s| s.hide())
+    })
 }
 #[cfg(test)]
 mod tests {
@@ -1186,36 +1280,96 @@ mod tests {
 
     #[test]
     fn category_navigation_skips_collapsed_children_and_retains_search_results() {
-        let collapsed = visible_pages(&BTreeSet::new(), None);
+        let project_pages = BTreeSet::new();
+        let collapsed = visible_pages(&BTreeSet::new(), None, true, &project_pages);
         assert!(!collapsed.contains(&Page::Appearance));
         assert!(!collapsed.contains(&Page::Flutter));
-        let appearance = visible_pages(&BTreeSet::from([Page::Overview]), None);
+        let appearance = visible_pages(
+            &BTreeSet::from([Page::Overview]),
+            None,
+            true,
+            &project_pages,
+        );
         assert!(appearance.contains(&Page::Appearance));
         assert!(appearance.contains(&Page::System));
         assert!(!appearance.contains(&Page::Dart));
-        let languages = visible_pages(&BTreeSet::from([Page::Languages]), None);
+        let languages = visible_pages(
+            &BTreeSet::from([Page::Languages]),
+            None,
+            true,
+            &project_pages,
+        );
         assert!(languages.contains(&Page::Flutter));
         assert!(languages.contains(&Page::Dart));
         assert!(!languages.contains(&Page::Appearance));
         assert_eq!(
-            visible_pages(&BTreeSet::new(), Some(&[Page::Dart])),
+            visible_pages(
+                &BTreeSet::new(),
+                Some(&[Page::Dart]),
+                true,
+                &project_pages
+            ),
             vec![Page::Languages, Page::Dart]
         );
-        assert!(visible_pages(&BTreeSet::new(), Some(&[])).is_empty());
+        assert!(
+            visible_pages(&BTreeSet::new(), Some(&[]), true, &project_pages)
+                .is_empty()
+        );
+        let without_project = visible_pages(
+            &BTreeSet::from([
+                Page::Languages,
+                Page::Run,
+                Page::Overview,
+                Page::System,
+            ]),
+            None,
+            false,
+            &project_pages,
+        );
+        assert!(!without_project.contains(&Page::Dart));
+        assert!(without_project.contains(&Page::Run));
+        assert!(without_project.contains(&Page::Files));
+    }
+
+    #[test]
+    fn unavailable_project_page_falls_back_to_appearance() {
+        assert_eq!(
+            available_initial_page(Page::Debugger, false, &BTreeSet::new()),
+            Page::Appearance,
+        );
+        assert_eq!(
+            available_initial_page(Page::Debugger, true, &BTreeSet::new()),
+            Page::Debugger,
+        );
     }
     #[test]
     fn nested_settings_keep_all_ancestors_and_follow_expansion() {
         assert_eq!(
-            visible_pages(&BTreeSet::new(), Some(&[Page::Files])),
+            visible_pages(
+                &BTreeSet::new(),
+                Some(&[Page::Files]),
+                true,
+                &BTreeSet::new(),
+            ),
             [Page::Overview, Page::System, Page::Files],
         );
         assert!(
-            !visible_pages(&BTreeSet::from([Page::Overview]), None)
-                .contains(&Page::Files)
+            !visible_pages(
+                &BTreeSet::from([Page::Overview]),
+                None,
+                true,
+                &BTreeSet::new(),
+            )
+            .contains(&Page::Files)
         );
         assert!(
-            visible_pages(&BTreeSet::from([Page::Overview, Page::System]), None)
-                .contains(&Page::Files)
+            visible_pages(
+                &BTreeSet::from([Page::Overview, Page::System]),
+                None,
+                true,
+                &BTreeSet::new(),
+            )
+            .contains(&Page::Files)
         );
     }
 
@@ -1286,12 +1440,51 @@ mod tests {
             setting(cx, "flutter-sdk-path", "Local Flutter toolchain"),
             setting(cx, "dart-sdk-path", "Standalone Dart toolchain"),
         ];
-        assert_eq!(matching_pages(&items, "path flutter"), [Page::Flutter]);
-        assert_eq!(matching_pages(&items, "standalone toolchain"), [Page::Dart]);
-        assert_eq!(matching_pages(&items, "keymap"), [Page::Keymap]);
-        assert_eq!(matching_pages(&items, "keyboard shortcuts"), [Page::Keymap]);
-        assert_eq!(matching_pages(&items, "quick actions"), [Page::Menus]);
-        assert!(matching_pages(&items, "missing value").is_empty());
+        let project_pages = BTreeSet::new();
+        assert_eq!(
+            matching_pages(&items, "path flutter", true, &project_pages),
+            [Page::Flutter]
+        );
+        assert_eq!(
+            matching_pages(&items, "standalone toolchain", true, &project_pages),
+            [Page::Dart]
+        );
+        assert_eq!(
+            matching_pages(&items, "keymap", true, &project_pages),
+            [Page::Keymap]
+        );
+        assert_eq!(
+            matching_pages(&items, "keyboard shortcuts", true, &project_pages),
+            [Page::Keymap]
+        );
+        assert_eq!(
+            matching_pages(&items, "quick actions", true, &project_pages),
+            [Page::Menus]
+        );
+        assert!(
+            matching_pages(&items, "missing value", true, &project_pages).is_empty()
+        );
+        assert!(
+            matching_pages(&items, "path flutter", false, &project_pages).is_empty()
+        );
+        cx.dispose();
+    }
+
+    #[test]
+    fn search_settings_follow_the_selected_page_scope() {
+        let cx = Scope::new();
+        let dart = setting(cx, "dart-sdk-path", "Dart SDK");
+        let mut font = setting(cx, "font-size", "Editor font size");
+        font.kind = "editor".into();
+        let no_overrides = BTreeSet::new();
+        assert!(belongs_to_scope(&dart, true, true, &no_overrides));
+        assert!(!belongs_to_scope(&dart, false, true, &no_overrides));
+        assert!(belongs_to_scope(&font, false, true, &no_overrides));
+        assert!(!belongs_to_scope(&font, true, true, &no_overrides));
+
+        let overridden = project_override_pages("[editor]\nfont-size = 13\n");
+        assert!(belongs_to_scope(&font, true, true, &overridden));
+        assert!(belongs_to_scope(&font, false, false, &overridden));
         cx.dispose();
     }
 

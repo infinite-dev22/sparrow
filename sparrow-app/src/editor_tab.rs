@@ -207,7 +207,7 @@ impl EditorTabChild {
                     let doc = editor_data.doc_signal().get();
                     let (content, is_pristine, confirmed) = (
                         doc.content.get(),
-                        doc.buffer.with(|b| b.is_pristine()),
+                        !doc.show_unsaved_indicator(),
                         editor_data.confirmed,
                     );
                     match content {
@@ -267,7 +267,7 @@ impl EditorTabChild {
                                 data.doc_signal().with(|doc| {
                                     (
                                         doc.content.get(),
-                                        doc.buffer.with(|b| b.is_pristine()),
+                                        !doc.show_unsaved_indicator(),
                                     )
                                 });
                             match content {
