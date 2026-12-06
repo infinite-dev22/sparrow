@@ -282,6 +282,7 @@ pub(super) fn view(
     let palette = scope.create_memo(move |_| SplashPalette::new(&config.get()));
     let cleanup_state = Rc::clone(&state);
     let content = surface(
+        config,
         move || palette.get(),
         elapsed,
         true,
@@ -334,6 +335,7 @@ impl SplashPalette {
 }
 
 pub(super) fn surface(
+    config: ReadSignal<Arc<SparrowConfig>>,
     palette: impl Fn() -> SplashPalette + Copy + 'static,
     elapsed: RwSignal<Option<f64>>,
     record_startup_timing: bool,
@@ -367,7 +369,7 @@ pub(super) fn surface(
                     .border_radius(diameter / 2.0)
                     .background(palette().accent.multiply_alpha(0.045))
             }),
-            startup_logo::view(elapsed, record_startup_timing),
+            startup_logo::view(elapsed, record_startup_timing, config),
         ))
         .style(|s| s.size(168.0, 160.0).items_center().justify_center()),
         label(|| "Sparrow").style(|s| {
@@ -459,6 +461,18 @@ pub(super) fn first_workbench_frame(
         maximize_requested: None,
     }
     .style(|style| style.flex_col().size_full())
+    .on_event(floem::event::EventListener::KeyUp, move |event| {
+        // Floem sends unhandled keys to the native window's root view.
+        // The startup wrapper remains that root after the splash closes.
+        if let floem::event::Event::KeyUp(key) = event
+            && key.key.logical_key
+                == floem::keyboard::Key::Named(floem::keyboard::NamedKey::Escape)
+            && crate::editor::view::diff_markers::dismiss_hunk_popover(child)
+        {
+            return floem::event::EventPropagation::Stop;
+        }
+        floem::event::EventPropagation::Continue
+    })
 }
 
 impl View for FirstWorkbenchFrame {

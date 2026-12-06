@@ -1,17 +1,21 @@
 //! Startup logo assembly. The original SVG is used for the static and settled logo.
 
-use std::{fmt::Write, sync::OnceLock};
+use std::{
+    fmt::Write,
+    sync::{Arc, OnceLock},
+};
 
 use floem::{
     IntoView, Renderer, View, ViewId,
     context::PaintCx,
     kurbo::{Affine, BezPath, Join, Point, Shape, Stroke, Vec2},
     peniko::Color,
-    reactive::{RwSignal, SignalGet, create_effect},
+    reactive::{ReadSignal, RwSignal, SignalGet, create_effect},
     views::{Decorators, svg},
 };
 
 use super::startup_timing::{self, Stage};
+use crate::config::{SparrowConfig, icon::SparrowIcons};
 
 include!(concat!(env!("OUT_DIR"), "/startup_logo_geometry.rs"));
 
@@ -161,9 +165,11 @@ struct AnimatedLogo {
 pub(super) fn view(
     time: RwSignal<Option<f64>>,
     record_startup_timing: bool,
+    config: ReadSignal<Arc<SparrowConfig>>,
 ) -> impl View {
     let id = ViewId::new();
-    let finished = svg(LOGO).style(|s| s.size(EDGE, EDGE));
+    let finished =
+        svg(move || config.get().ui_svg(SparrowIcons::LOGO)).style(|s| s.size(EDGE, EDGE));
     let finished_id = finished.id();
     id.set_children([finished.into_any()]);
     create_effect(move |_| {

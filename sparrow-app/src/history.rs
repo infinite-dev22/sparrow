@@ -5,6 +5,7 @@ use sparrow_core::buffer::Buffer;
 #[derive(Clone)]
 pub struct DocumentHistory {
     pub buffer: Buffer,
+    pub commit_id: Option<String>,
     // path: PathBuf,
     // version: String,
     // styles: Arc<Spans<Style>>,
@@ -13,9 +14,15 @@ pub struct DocumentHistory {
 }
 
 impl DocumentHistory {
-    pub fn new(_path: PathBuf, _version: String, content: &str) -> Self {
+    pub fn new(
+        _path: PathBuf,
+        _version: String,
+        content: &str,
+        commit_id: Option<String>,
+    ) -> Self {
         Self {
             buffer: Buffer::new(content),
+            commit_id,
             // path,
             // version,
             // styles: Arc::new(Spans::default()),

@@ -467,9 +467,10 @@ impl ProxyHandler for Dispatcher {
             BufferHead { path } => {
                 let result = if let Some(workspace) = self.workspace.as_ref() {
                     let result = file_get_head(workspace, &path);
-                    if let Ok((_blob_id, content)) = result {
+                    if let Ok((commit_id, content)) = result {
                         Ok(ProxyResponse::BufferHeadResponse {
                             version: "head".to_string(),
+                            commit_id: Some(commit_id),
                             content,
                         })
                     } else {
@@ -1691,10 +1692,11 @@ fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
 fn file_get_head(workspace_path: &Path, path: &Path) -> Result<(String, String)> {
     let repo = Repository::discover(workspace_path)?;
     let head = repo.head()?;
-    let tree = head.peel_to_tree()?;
+    let commit = head.peel_to_commit()?;
+    let tree = commit.tree()?;
     let tree_entry = tree.get_path(path.strip_prefix(workspace_path)?)?;
     let blob = repo.find_blob(tree_entry.id())?;
-    let id = blob.id().to_string();
+    let id = commit.id().to_string();
     let content = std::str::from_utf8(blob.content())
         .with_context(|| "content bytes to string")?
         .to_string();
@@ -1833,7 +1835,7 @@ fn search_in_path(
 }
 
 mod hunk_commit;
-pub use hunk_commit::commit_hunk;
+pub use hunk_commit::{HunkCommitMode, commit_hunk};
 mod selected_commit;
 pub use selected_commit::{
     AmendLeaseError, AmendPushLease, SelectedCommitResult, commit_selected,

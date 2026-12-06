@@ -56,6 +56,12 @@ impl Drop for IndexLock {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum HunkCommitMode<'a> {
+    Commit,
+    Amend { expected_tip: &'a str },
+}
+
 /// Commit the new file content assembled from HEAD and one selected hunk.
 /// The working tree stays intact. The index entry for this file is advanced
 /// to the new HEAD while all other entries are preserved.
@@ -65,8 +71,10 @@ pub fn commit_hunk(
     expected_worktree: &str,
     content: &str,
     message: &str,
+    mode: HunkCommitMode<'_>,
 ) -> Result<String, String> {
-    if message.trim().is_empty() {
+    let message = message.trim();
+    if matches!(mode, HunkCommitMode::Commit) && message.is_empty() {
         return Err("Enter a commit message.".into());
     }
     let repo = git2::Repository::discover(
@@ -85,6 +93,13 @@ pub fn commit_hunk(
         .strip_prefix(root)
         .map_err(|_| "File is outside the Git working directory.")?;
     let parent = head(root)?;
+    if let HunkCommitMode::Amend { expected_tip } = mode
+        && parent != expected_tip
+    {
+        return Err(
+            "HEAD changed. Reopen the change preview before amending.".into()
+        );
+    }
     let commit = repo
         .revparse_single(&parent)
         .and_then(|object| object.peel_to_commit())
@@ -93,8 +108,8 @@ pub fn commit_hunk(
         .tree()
         .and_then(|tree| tree.get_path(relative))
         .map_err(|_| "The file must already be tracked in HEAD.")?;
-    let mode = entry.filemode();
-    if !matches!(mode, 0o100644 | 0o100755)
+    let file_mode = entry.filemode();
+    if !matches!(file_mode, 0o100644 | 0o100755)
         || !fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
     {
         return Err(
@@ -157,7 +172,7 @@ pub fn commit_hunk(
     let commit_index = scratch.path().join("commit-index");
     let real_index = scratch.path().join("updated-index");
     fs::copy(&index_path, &real_index).map_err(|error| error.to_string())?;
-    let mode = format!("{mode:o}");
+    let file_mode = format!("{file_mode:o}");
     run_index(
         root,
         &commit_index,
@@ -181,7 +196,7 @@ pub fn commit_hunk(
             &[
                 OsStr::new("update-index"),
                 OsStr::new("--cacheinfo"),
-                OsStr::new(&mode),
+                OsStr::new(&file_mode),
                 OsStr::new(&new_blob),
                 relative.as_os_str(),
             ],
@@ -189,19 +204,46 @@ pub fn commit_hunk(
         )?;
     }
     let tree = run_index(root, &commit_index, &[OsStr::new("write-tree")], None)?;
-    let next = run_index(
-        root,
-        &commit_index,
-        &[
-            OsStr::new("commit-tree"),
-            OsStr::new(&tree),
-            OsStr::new("-p"),
-            OsStr::new(&parent),
-            OsStr::new("-F"),
-            OsStr::new("-"),
-        ],
-        Some(message.trim().as_bytes()),
-    )?;
+    let (next, reflog_message) = match mode {
+        HunkCommitMode::Commit => (
+            run_index(
+                root,
+                &commit_index,
+                &[
+                    OsStr::new("commit-tree"),
+                    OsStr::new(&tree),
+                    OsStr::new("-p"),
+                    OsStr::new(&parent),
+                    OsStr::new("-F"),
+                    OsStr::new("-"),
+                ],
+                Some(message.as_bytes()),
+            )?,
+            "commit: Sparrow gutter change",
+        ),
+        HunkCommitMode::Amend { .. } => {
+            let next = (|| {
+                let tree = repo.find_tree(tree.parse()?)?;
+                let committer = repo.committer_from_env()?;
+                // Write the replacement object only. Publish it below with the
+                // same expected HEAD and index lock used for a regular commit.
+                commit.amend(
+                    None,
+                    None,
+                    Some(&committer),
+                    if message.is_empty() {
+                        None
+                    } else {
+                        Some("UTF-8")
+                    },
+                    (!message.is_empty()).then_some(message),
+                    Some(&tree),
+                )
+            })()
+            .map_err(|error: git2::Error| error.message().to_owned())?;
+            (next.to_string(), "commit (amend): Sparrow gutter change")
+        }
+    };
 
     // Prepare the index before updating HEAD, then publish it under the lock.
     let mut lock_file = lock_file;
@@ -212,14 +254,7 @@ pub fn commit_hunk(
     drop(lock_file);
     git(
         root,
-        &[
-            "update-ref",
-            "-m",
-            "commit: Sparrow gutter change",
-            "HEAD",
-            &next,
-            &parent,
-        ],
+        &["update-ref", "-m", reflog_message, "HEAD", &next, &parent],
     )?;
     if let Err(error) = fs::rename(&lock_path, &index_path) {
         let _ = git(
@@ -263,8 +298,15 @@ mod tests {
         git(root, &["add", "--", "other.txt"]).unwrap();
 
         let selected = "FIRST\nsecond\nthird\n";
-        let tip = commit_hunk(&file, base, working, selected, "Change first line")
-            .unwrap();
+        let tip = commit_hunk(
+            &file,
+            base,
+            working,
+            selected,
+            "Change first line",
+            HunkCommitMode::Commit,
+        )
+        .unwrap();
         assert_eq!(head(root).unwrap(), tip);
         assert_eq!(
             git(root, &["show", "HEAD:change.txt"]).unwrap(),
@@ -280,10 +322,118 @@ mod tests {
             "other.txt"
         );
         assert_eq!(git(root, &["diff", "--name-only"]).unwrap(), "change.txt");
-        assert!(commit_hunk(&file, base, working, selected, "Stale").is_err());
+        assert!(
+            commit_hunk(
+                &file,
+                base,
+                working,
+                selected,
+                "Stale",
+                HunkCommitMode::Commit
+            )
+            .is_err()
+        );
 
         git(root, &["add", "--", "change.txt"]).unwrap();
-        assert!(commit_hunk(&file, selected, working, working, "Staged").is_err());
+        assert!(
+            commit_hunk(
+                &file,
+                selected,
+                working,
+                working,
+                "Staged",
+                HunkCommitMode::Commit
+            )
+            .is_err()
+        );
         assert_eq!(head(root).unwrap(), tip);
+    }
+
+    #[test]
+    fn amends_only_the_selected_change_at_the_expected_tip() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-q"]).unwrap();
+        git(root, &["config", "user.name", "Committer"]).unwrap();
+        git(root, &["config", "user.email", "committer@example.invalid"]).unwrap();
+        let file = root.join("change.txt");
+        let base = "first\nsecond\nthird\n";
+        let selected = "FIRST\nsecond\nthird\n";
+        let working = "FIRST\nsecond\nTHIRD\n";
+        fs::write(&file, base).unwrap();
+        git(root, &["add", "change.txt"]).unwrap();
+        git(root, &["commit", "-qm", "Root"]).unwrap();
+        let parent = head(root).unwrap();
+        fs::write(root.join("committed.txt"), "previous commit\n").unwrap();
+        git(root, &["add", "committed.txt"]).unwrap();
+        git(
+            root,
+            &[
+                "commit",
+                "--author",
+                "Original <original@example.invalid>",
+                "-qm",
+                "Previous message",
+                "-m",
+                "Previous body",
+            ],
+        )
+        .unwrap();
+        let tip = head(root).unwrap();
+        let author = git(root, &["log", "-1", "--format=%an <%ae> %at"]).unwrap();
+        fs::write(&file, working).unwrap();
+        fs::write(root.join("staged.txt"), "index entry\n").unwrap();
+        git(root, &["add", "staged.txt"]).unwrap();
+        fs::write(root.join("staged.txt"), "later edit\n").unwrap();
+        let cached = git(root, &["diff", "--cached"]).unwrap();
+        let mode = HunkCommitMode::Amend { expected_tip: &tip };
+        let amended = commit_hunk(&file, base, working, selected, "", mode).unwrap();
+        assert_ne!(amended, tip);
+        assert_eq!(head(root).unwrap(), amended);
+        assert_eq!(git(root, &["rev-parse", "HEAD^"]).unwrap(), parent);
+        assert_eq!(
+            git(root, &["log", "-1", "--format=%B"]).unwrap(),
+            "Previous message\n\nPrevious body"
+        );
+        assert_eq!(
+            git(root, &["log", "-1", "--format=%an <%ae> %at"]).unwrap(),
+            author
+        );
+        assert_eq!(
+            git(root, &["diff", "--name-only", &tip, "HEAD"]).unwrap(),
+            "change.txt"
+        );
+        assert_eq!(
+            git(root, &["show", "HEAD:change.txt"]).unwrap(),
+            selected.trim()
+        );
+        assert_eq!(git(root, &["diff", "--cached"]).unwrap(), cached);
+        assert_eq!(fs::read_to_string(&file).unwrap(), working);
+        assert_eq!(
+            fs::read_to_string(root.join("staged.txt")).unwrap(),
+            "later edit\n"
+        );
+        let stale = commit_hunk(&file, selected, working, working, "Stale", mode)
+            .unwrap_err();
+        assert!(stale.contains("HEAD changed"));
+        assert_eq!(head(root).unwrap(), amended);
+        let next_mode = HunkCommitMode::Amend {
+            expected_tip: &amended,
+        };
+        commit_hunk(
+            &file,
+            selected,
+            working,
+            working,
+            "Replace the message",
+            next_mode,
+        )
+        .unwrap();
+        assert_eq!(git(root, &["rev-parse", "HEAD^"]).unwrap(), parent);
+        assert_eq!(
+            git(root, &["log", "-1", "--format=%s"]).unwrap(),
+            "Replace the message"
+        );
+        assert_eq!(git(root, &["diff", "--cached"]).unwrap(), cached);
     }
 }

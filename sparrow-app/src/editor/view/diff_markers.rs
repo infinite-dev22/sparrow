@@ -1,14 +1,17 @@
 //! Working-copy changes against HEAD, shared by the editor gutter and overview.
 
-use std::ops::Range;
+use std::{cell::RefCell, ops::Range};
 
 use floem::{
-    View, ViewId,
-    action::{add_overlay, remove_overlay},
+    IntoView, View, ViewId,
+    action::{add_overlay, remove_overlay, set_ime_allowed},
+    context::EventCx,
     event::{Event, EventListener, EventPropagation},
     keyboard::{Key, NamedKey},
     kurbo::{Point, Rect},
-    reactive::{SignalGet, SignalUpdate, SignalWith, create_memo, create_rw_signal},
+    reactive::{
+        RwSignal, SignalGet, SignalUpdate, SignalWith, create_memo, create_rw_signal,
+    },
     views::{
         Decorators,
         editor::{core::register::Clipboard, text::SystemClipboard},
@@ -20,14 +23,95 @@ use sparrow_core::{
     editor::EditType,
     selection::Selection,
 };
+use sparrow_proxy::dispatch::{HunkCommitMode, commit_hunk};
+
+struct HunkPopover {
+    window: ViewId,
+    overlay: ViewId,
+    focus: RwSignal<Focus>,
+    previous_focus: Focus,
+    ime_allowed: RwSignal<bool>,
+    previous_ime: bool,
+}
+
+thread_local! {
+    static HUNK_POPOVER: RefCell<Option<HunkPopover>> = const { RefCell::new(None) };
+}
+
+fn close_hunk_popover(
+    restore_keyboard: bool,
+    matches: impl FnOnce(&HunkPopover) -> bool,
+) -> bool {
+    let popup = HUNK_POPOVER.with(|active| {
+        let mut active = active.borrow_mut();
+        if active.as_ref().is_some_and(matches) {
+            active.take()
+        } else {
+            None
+        }
+    });
+    let Some(popup) = popup else { return false };
+    remove_overlay(popup.overlay);
+    if popup.focus.try_get_untracked() == Some(Focus::None) {
+        popup.ime_allowed.set(popup.previous_ime);
+        set_ime_allowed(popup.previous_ime);
+        popup.focus.set(popup.previous_focus);
+    }
+    if restore_keyboard {
+        popup.window.request_focus();
+    }
+    true
+}
+
+pub(crate) fn dismiss_hunk_popover(window: ViewId) -> bool {
+    close_hunk_popover(true, |popup| popup.window == window)
+}
+
+pub(crate) fn hunk_popover_is_open(window: ViewId) -> bool {
+    HUNK_POPOVER.with(|active| {
+        active
+            .borrow()
+            .as_ref()
+            .is_some_and(|popup| popup.window == window)
+    })
+}
+
+struct CommitFieldHitTarget {
+    id: ViewId,
+    input: ViewId,
+}
+
+impl View for CommitFieldHitTarget {
+    fn id(&self) -> ViewId {
+        self.id
+    }
+
+    fn event_before_children(
+        &mut self,
+        _: &mut EventCx,
+        event: &Event,
+    ) -> EventPropagation {
+        match event {
+            Event::PointerDown(pointer) | Event::PointerUp(pointer)
+                if pointer.button.is_primary() =>
+            {
+                self.input.request_focus();
+            }
+            _ => {}
+        }
+        EventPropagation::Continue
+    }
+}
 
 use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
     doc::Doc,
     editor::{EditorData, location::EditorPosition},
     widgets::{
-        IconButtonStyle, TextField, icon_button, m3_from_config, sparrow_scroll,
+        IconButtonStyle, M3Checkbox, TextField, icon_button, m3_from_config,
+        sparrow_scroll,
     },
+    window_tab::Focus,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -196,21 +280,34 @@ pub(super) fn show_hunk_popover(
         return;
     };
     let Some(head) = doc.head_text() else { return };
+    let head_commit = doc.head_commit_id();
     let revision = doc.rev();
     let editor = editor.clone();
     let config = editor.common.config;
     let window_size = editor.common.window_common.size;
     let restore = editor.common.window_common.app_view_id.get_untracked();
+    dismiss_hunk_popover(restore);
+    let focus = editor.common.focus;
+    let ime_allowed = editor.common.window_common.ime_allowed;
+    let previous_focus = focus.get_untracked();
+    let previous_ime = ime_allowed.get_untracked();
+    // Floem's single-line field receives printable keys through KeyDown.
+    // Pause the code editor's native IME while the overlay owns keyboard input.
+    focus.set(Focus::None);
+    ime_allowed.set(false);
+    set_ime_allowed(false);
 
-    add_overlay(Point::ZERO, move |overlay| {
+    let overlay = add_overlay(Point::ZERO, move |overlay| {
         let selected = create_rw_signal(index);
         let popup_focus = create_rw_signal(None::<ViewId>);
         let message = create_rw_signal(String::new());
         let status = create_rw_signal(String::new());
         let busy = create_rw_signal(false);
+        let amend = create_rw_signal(false);
+        let can_amend =
+            head_commit.is_some() && editor.common.workspace.kind.is_local();
         let close = move || {
-            remove_overlay(overlay);
-            restore.request_focus();
+            close_hunk_popover(true, |popup| popup.overlay == overlay);
         };
         let original = create_memo({
             let hunks = hunks.clone();
@@ -265,7 +362,8 @@ pub(super) fn show_hunk_popover(
             let path = path.clone();
             let common = editor.common.clone();
             move |message: String| {
-                if message.trim().is_empty() || busy.get_untracked() {
+                let amending = amend.get_untracked();
+                if (!amending && message.trim().is_empty()) || busy.get_untracked() {
                     return;
                 }
                 if !common.workspace.kind.is_local() {
@@ -297,8 +395,23 @@ pub(super) fn show_hunk_popover(
                 content.replace_range(range, &replacement);
                 let worktree = text.to_string();
                 let path = path.clone();
+                let amend_tip = if amending {
+                    let Some(tip) = head_commit.clone() else {
+                        return;
+                    };
+                    Some(tip)
+                } else {
+                    None
+                };
                 busy.set(true);
-                status.set("Committing…".into());
+                status.set(
+                    if amending {
+                        "Amending…"
+                    } else {
+                        "Committing…"
+                    }
+                    .into(),
+                );
                 let doc = doc.clone();
                 let proxy = common.proxy.clone();
                 let send = floem::ext_event::create_ext_action(
@@ -320,29 +433,26 @@ pub(super) fn show_hunk_popover(
                     },
                 );
                 std::thread::spawn(move || {
-                    send(sparrow_proxy::dispatch::commit_hunk(
-                        &path, &old, &worktree, &content, &message,
+                    let mode = match amend_tip.as_deref() {
+                        Some(expected_tip) => HunkCommitMode::Amend { expected_tip },
+                        None => HunkCommitMode::Commit,
+                    };
+                    send(commit_hunk(
+                        &path, &old, &worktree, &content, &message, mode,
                     ));
                 });
             }
         };
         let submit = commit.clone();
-        let (commit_field, commit_input) = TextField::new(message)
-            .placeholder("Commit this change")
+        let (commit_field, input) = TextField::new(message)
+            .placeholder("Commit message")
             .colors(move || m3_from_config(config))
             .disabled(move || busy.get())
             .on_submit(move |message| submit(message))
-            .on_input_event(EventListener::KeyDown, move |event| {
-                if let Event::KeyDown(key) = event
-                    && key.key.logical_key == Key::Named(NamedKey::Escape)
-                {
-                    crate::widgets::modal_focus::note_popup_escape();
-                    close();
-                    return EventPropagation::Stop;
-                }
-                EventPropagation::Continue
-            })
             .build_with_input_id();
+        let field = ViewId::new();
+        field.set_children([commit_field.into_view()]);
+        let commit_field = CommitFieldHitTarget { id: field, input };
         let revert = {
             let doc = doc.clone();
             move || {
@@ -391,10 +501,35 @@ pub(super) fn show_hunk_popover(
                     .disabled(move || original.with(String::is_empty)),
                 commit_field
                     .style(|s| s.flex_basis(0).flex_grow(1.0_f32).min_width(85.0)),
-                button(SparrowIcons::START, "Commit selected change")
+                M3Checkbox::new(move || amend.get())
+                    .compact()
+                    .label(|| "Amend")
+                    .config(config)
+                    .disabled(move || !can_amend || busy.get())
+                    .on_change(move |checked| {
+                        amend.set(checked);
+                        if let Some(view) = popup_focus.get_untracked() {
+                            view.request_focus();
+                        }
+                    })
+                    .into_view(),
+                icon_button(
+                    || SparrowIcons::START,
+                    move || if amend.get() {
+                        "Amend with selected change (blank message keeps the original)"
+                    } else {
+                        "Commit selected change"
+                    },
+                    config,
+                    || IconButtonStyle {
+                        size: Some(26.0),
+                        icon_size: Some(14.0),
+                        ..Default::default()
+                    },
+                )
                     .on_click_stop(move |_| commit(message.get_untracked()))
                     .disabled(move || {
-                        busy.get() || message.with(|text| text.trim().is_empty())
+                        busy.get() || (!amend.get() && message.with(|text| text.trim().is_empty()))
                     }),
                 button(SparrowIcons::CLOSE, "Close change preview")
                     .on_click_stop(move |_| close()),
@@ -459,8 +594,11 @@ pub(super) fn show_hunk_popover(
         let view = stack((panel,))
             .keyboard_navigable()
             .on_event_stop(EventListener::PointerDown, move |_| close())
-            .on_event_stop(EventListener::WindowLostFocus, move |_| {
-                remove_overlay(overlay)
+            .on_event_cont(EventListener::WindowLostFocus, move |_| {
+                close_hunk_popover(false, |popup| popup.overlay == overlay);
+            })
+            .on_event_cont(EventListener::WindowClosed, move |_| {
+                close_hunk_popover(false, |popup| popup.overlay == overlay);
             })
             .on_event(EventListener::KeyDown, move |event| {
                 if let Event::KeyDown(key) = event
@@ -468,16 +606,25 @@ pub(super) fn show_hunk_popover(
                 {
                     crate::widgets::modal_focus::note_popup_escape();
                     close();
-                    return EventPropagation::Stop;
                 }
-                EventPropagation::Continue
+                EventPropagation::Stop
             })
             .style(move |s| {
                 let bounds = window_size.get();
                 s.absolute().size(bounds.width, bounds.height).z_index(1000)
             });
         popup_focus.set(Some(view.id()));
-        commit_input.request_focus();
+        view.id().request_focus();
         view
+    });
+    HUNK_POPOVER.with(|active| {
+        *active.borrow_mut() = Some(HunkPopover {
+            window: restore,
+            overlay,
+            focus,
+            previous_focus,
+            ime_allowed,
+            previous_ime,
+        });
     });
 }

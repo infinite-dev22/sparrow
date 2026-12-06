@@ -571,6 +571,7 @@ impl AppData {
                     )
                     {
                         if crate::widgets::modal_focus::consume_popup_escape()
+                            || crate::editor::view::diff_markers::dismiss_hunk_popover(view_id)
                             || crate::widgets::popup_menu::dismiss_on_escape(view_id)
                             || crate::widgets::modal_focus::external_dialog_active()
                         {
@@ -627,6 +628,9 @@ impl AppData {
                 EventPropagation::Continue
             })
             .on_event(EventListener::KeyDown, move |event| {
+                if crate::editor::view::diff_markers::hunk_popover_is_open(view_id) {
+                    return EventPropagation::Stop;
+                }
                 if let Event::KeyDown(key) = event
                     && key.key.logical_key
                         == floem::keyboard::Key::Named(floem::keyboard::NamedKey::Escape)

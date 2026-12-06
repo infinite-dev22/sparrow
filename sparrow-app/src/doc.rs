@@ -1509,6 +1509,12 @@ impl Doc {
         })
     }
 
+    pub(crate) fn head_commit_id(&self) -> Option<String> {
+        self.histories.with_untracked(|histories| {
+            histories.get("head").and_then(|history| history.commit_id.clone())
+        })
+    }
+
     /// Retrieve the `head` version of the buffer
     pub fn retrieve_head(&self) {
         if let DocContent::File { path, .. } = self.content.get_untracked() {
@@ -1519,13 +1525,14 @@ impl Doc {
                 let doc = self.clone();
                 create_ext_action(self.scope, move |result| {
                     if let Ok(ProxyResponse::BufferHeadResponse {
-                        content, ..
+                        content, commit_id, ..
                     }) = result
                     {
                         let history = DocumentHistory::new(
                             path.clone(),
                             "head".to_string(),
                             &content,
+                            commit_id,
                         );
                         histories.update(|histories| {
                             histories.insert("head".to_string(), history);
