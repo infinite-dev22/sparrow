@@ -274,6 +274,18 @@ The selected-row color and popup scrollbar now use the popup's exit opacity. The
 
 The offline workspace test check and all 10 dropdown tests passed.
 
+### Full Sparrow popup retest
+
+Rebuilt Sparrow and its proxy offline from `956c2e3f`. The full app ran against a disposable workspace in separate Mutter Wayland sessions. DisplayConfig and Sparrow's startup log confirmed 100% and 200%. The captures below are compositor screenshots of the full app.
+
+| Popup | Exit at 100% and 200% | Focus and rapid reopening |
+|---|---|---|
+| Settings → Color Theme | The selected-row highlight faded at both scales. The sampled pixel moved from `(41, 53, 77)` through `(29, 32, 39)` at 100% and `(32, 37, 49)` at 200%, then settled at `(25, 26, 28)`. [100%](target/popup-exit-qa/full/100/settings-exit.png) · [200%](target/popup-exit-qa/full/200/settings-exit.png) | Outside click restored focus and Enter opened the dropdown again with **Islands Dark** still checked. The rapid attempts ended open, but the captures did not show a visible closing surface and subsequent reopening in the same replay. |
+| Main IDE menu | The root menu and File submenu faded at both scales. Mid-exit frames darkened to black over the workbench before clearing. Submenu chevrons remained visible late in the fade. [100%](target/popup-exit-qa/full/100/menu-exit.png) · [200%](target/popup-exit-qa/full/200/menu-exit.png) | Escape followed by Down reopened the menu without a mouse click at both scales. The rapid replay sent Down about 82 ms after Escape and captured the menu dimming, then returning to full visibility at both scales. [200% rapid replay](target/popup-exit-qa/full/200/menu-rapid.png) |
+| Find in Files → Scope | Outside-click captures showed the choices and selection fading at both scales while Find in Files stayed open. [100%](target/popup-exit-qa/full/100/find-exit.png) · [200%](target/popup-exit-qa/full/200/find-exit.png) | Down reopened from the focused scope button, and End then Enter selected **Open Files** at both scales. At 200%, a consecutive Escape and Down replay ended with the popover open, and Home then Enter selected **Project Files**. The capture did not establish reopening during the active fade at either scale. [100% keyboard reopen](target/popup-exit-qa/full/100/find-escape-key-reopen-crop.png) · [200% keyboard selection](target/popup-exit-qa/full/200/find-quick-choice-crop.png) |
+
+The full-app run verified focus using the next keyboard action. It did not instrument focus timestamps. Some synthetic Escape or Down events did not produce a distinct visible state change, so the Settings and Find in Files rapid-reopen results remain inconclusive. [100% input log](target/popup-exit-qa/full/100/input.log) · [200% input log](target/popup-exit-qa/full/200/input.log)
+
 ## Flutter Preview verification in isolated Wayland
 
 On the current checkout, a fresh app test build passed 20 focused startup, picker, and Flutter Preview tests in a
