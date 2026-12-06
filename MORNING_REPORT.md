@@ -290,7 +290,7 @@ The full-app run verified focus using the next keyboard action. It did not instr
 
 The IDE menu animated the blur radius of Floem's default opaque black shadow. As the menu became transparent, the shrinking blur exposed a black rectangle. The shadow now keeps its 12-pixel blur and fades the theme's dropdown shadow color using the same opacity as the menu.
 
-The rebuilt full app ran in fresh 100% and 200% Mutter Wayland sessions. At the sampled main-menu pixel, the old build reached RGB `(0, 0, 0)` at both scales. The fixed build moved through `(27, 30, 37)` at 100% and `(26, 29, 36)` at 200%, with the workbench color `(25, 26, 28)` as the lowest value in each series. The contact sheets also show the File submenu fading over the workbench. Submenu chevrons are still visible late in the fade. [100% menu frames](target/popup-exit-qa/shadow/100/menu-exit.png) · [200% menu frames](target/popup-exit-qa/shadow/200/menu-exit.png) · [Pixel comparison](target/popup-exit-qa/shadow/pixel-comparison.log)
+The rebuilt full app ran in fresh 100% and 200% Mutter Wayland sessions. At the sampled main-menu pixel, the old build reached RGB `(0, 0, 0)` at both scales. The fixed build moved through `(27, 30, 37)` at 100% and `(26, 29, 36)` at 200%, with the workbench color `(25, 26, 28)` as the lowest value in each series. The contact sheets also show the File submenu fading over the workbench. Submenu chevrons were still visible late in the fade in this build. [100% menu frames](target/popup-exit-qa/shadow/100/menu-exit.png) · [200% menu frames](target/popup-exit-qa/shadow/200/menu-exit.png) · [Pixel comparison](target/popup-exit-qa/shadow/pixel-comparison.log)
 
 Temporary logging in the full-app test build recorded the old popup's opacity when the replacement opened. All three popups reopened with the keyboard while their outgoing opacity was above zero. The Settings dropdown reopened on Enter with **Islands Dark** checked. Down reopened the IDE menu after Escape and reopened Find in Files Scope after an outside click, with the dialog still open. No pointer click on a trigger was needed after dismissal.
 
@@ -301,6 +301,26 @@ Temporary logging in the full-app test build recorded the old popup's opacity wh
 | Find in Files Scope | 128 ms · 14.3% | 142 ms · 10.3% |
 
 The delays run from logical dismissal to opening the replacement popup. After removing the temporary tracing, the offline workspace test check and Sparrow and proxy builds passed. [100% test log](target/popup-exit-qa/shadow/100/sparrow.log) · [200% test log](target/popup-exit-qa/shadow/200/sparrow.log)
+
+### IDE submenu chevron fade
+
+The IDE menu now renders its submenu chevron SVGs with the same opacity as the menu text and background. The release of focus and input still occurs when dismissal starts.
+
+The rebuilt full app ran in isolated Mutter Wayland sessions at 100% and 200%. The compositor captures showed the chevrons progressively blending into the background with the menu. In the sampled chevron region, the peak summed RGB difference from the adjacent background fell from 330 through 76 and 3 to zero at 100%, and from 537 through 109 and 3 to zero at 200%. [100% exit frames](target/popup-exit-qa/chevrons/100/chevron-exit.png) · [200% exit frames](target/popup-exit-qa/chevrons/200/chevron-exit.png)
+
+At both scales, Right opened the File submenu, Down moved the selection from **New** to **Open**, Left returned to the parent menu, and Enter on **Settings** opened the Settings dialog. The 200% Left check was confirmed in a separate replay using the compositor's keysym input. Escape followed by Down reopened the menu without a click at both scales. The input trace placed Down 107 ms after Escape, and the compositor captured the outgoing chevrons dimming before the reopened menu regained full visibility. [200% Left check](target/popup-exit-qa/chevrons/200/left-key-return.png) · [100% rapid reopen](target/popup-exit-qa/chevrons/100/chevron-reopen.png) · [200% rapid reopen](target/popup-exit-qa/chevrons/200/chevron-reopen.png)
+
+The offline Sparrow and proxy builds and the workspace test check passed.
+
+### IDE menu separator fade
+
+The IDE menu now applies the popup's opacity to the themed separator color. The existing Divider widget still supplies the separator spacing and layout.
+
+The rebuilt full app ran on independent 2560 × 1800 Mutter Wayland sessions at 100% and 200%. All three sampled File submenu separators moved from RGB `(49, 50, 54)` to the workbench color `(25, 26, 28)`. At 100%, captures show intermediate colors `(45, 47, 51)` and `(26, 27, 29)`. At 200%, the sampled intermediate color was `(28, 30, 32)`. [100% exit frames](target/popup-exit-qa/separators/100/separator-exit.png) · [200% exit frames](target/popup-exit-qa/separators/200/separator-exit.png)
+
+At both scales, Right opened File, arrow-key navigation crossed the separator between **Recent Projects** and **Close Project**, Left returned to the main menu, and Enter on **Settings** opened the dialog. At 100%, a separate capture shows **Recent Projects** and **Close Project** on successive Down presses. At both scales, Down was sent 107 ms after Escape. The compositor captured the outgoing menu fading and the replacement appearing without a pointer click. [100% separator skip](target/popup-exit-qa/separators/100/after-separator.png) · [100% rapid reopen](target/popup-exit-qa/separators/100/rapid-reopen.png) · [200% rapid reopen](target/popup-exit-qa/separators/200/rapid-reopen.png)
+
+The offline Sparrow and proxy builds and the workspace test check passed.
 
 ## Flutter Preview verification in isolated Wayland
 
