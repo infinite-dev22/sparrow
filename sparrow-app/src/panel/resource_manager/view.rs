@@ -38,6 +38,7 @@ mod launcher_icon_form;
 mod rename_form;
 mod splash_form;
 mod thumbnail;
+mod thumbnail_raster;
 
 use asset_rename_form::AssetRenameForm;
 use categories::resource_categories;
@@ -48,6 +49,7 @@ use launcher_icon_form::AndroidIconForm;
 use rename_form::RenameForm;
 use splash_form::SplashForm;
 use thumbnail::resource_thumbnail;
+use thumbnail_raster::ThumbnailCache;
 
 fn local_containing_folder(root: Option<&Path>, file: &Path) -> Option<PathBuf> {
     let root = root?;
@@ -112,6 +114,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     let grid = create_rw_signal(false);
     let size = create_rw_signal(48.0f32);
     let selected = create_rw_signal(None::<Resource>);
+    let thumbnails = ThumbnailCache::default();
     let rename_form = RenameForm::new();
     let asset_rename_form = AssetRenameForm::new();
     let import = ImportForm::new();
@@ -406,6 +409,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                             resource.variants.first().cloned(),
                             size,
                             config,
+                            thumbnails.clone(),
                         ),
                         stack((
                             label(move || info.name.clone())
@@ -689,9 +693,12 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                 },
             )
             .style(move |s| {
-                s.width_full()
-                    .flex_wrap(floem::taffy::FlexWrap::Wrap)
-                    .apply_if(!grid.get(), |s| s.flex_col())
+                let s = s.width_full();
+                if grid.get() {
+                    s.flex_wrap(floem::taffy::FlexWrap::Wrap)
+                } else {
+                    s.flex_col()
+                }
             }),
         )
         .style(|s| s.flex_grow(1.0_f32).min_height(0.0).width_full()),

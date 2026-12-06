@@ -774,14 +774,15 @@ fn dialog(
     ))
     .style(move |s| {
         let config = config.get();
-        s.size_full()
+        let s = s.size_full()
             .flex_col()
             .background(config.color(SparrowColor::PANEL_BACKGROUND))
             .color(config.color(SparrowColor::EDITOR_FOREGROUND))
-            .font_size(config.ui.font_size() as f32)
-            .class(floem::views::scroll::Handle, |s| {
-                s.background(config.color(SparrowColor::SPARROW_SCROLL_BAR))
-            })
+            .font_size(config.ui.font_size() as f32);
+        crate::widgets::sparrow_scroll::scrollbar_theme(
+            s,
+            config.color(SparrowColor::SPARROW_SCROLL_BAR),
+        )
     });
     let matte = config
         .get_untracked()

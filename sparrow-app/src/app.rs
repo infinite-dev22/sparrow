@@ -842,17 +842,18 @@ fn window_tab(
         })
         .style(move |s| {
             let config = config.get();
-            s.size_full()
+            let s = s.size_full()
                 .color(config.color(SparrowColor::EDITOR_FOREGROUND))
                 .background(config.color(SparrowColor::EDITOR_BACKGROUND))
                 .font_size(config.ui.font_size() as f32)
                 .line_height(1.4)
                 .apply_if(!config.ui.font_family.is_empty(), |s| {
                     s.font_family(config.ui.font_family.clone())
-                })
-                .class(floem::views::scroll::Handle, |s| {
-                    s.background(config.color(SparrowColor::SPARROW_SCROLL_BAR))
-                })
+                });
+            crate::widgets::sparrow_scroll::scrollbar_theme(
+                s,
+                config.color(SparrowColor::SPARROW_SCROLL_BAR),
+            )
         })
         .on_event_cont(EventListener::WindowLostFocus, {
             let view_id = window_tab_data.common.view_id;

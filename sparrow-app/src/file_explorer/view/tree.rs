@@ -23,7 +23,7 @@ use sparrow_rpc::{
 use crate::file_explorer::{
     data::FileExplorerData, node::FileNodeVirtualList, project,
 };
-use crate::widgets::sparrow_scroll;
+use crate::widgets::sparrow_scroll_with_callback;
 use crate::{
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     panel::kind::PanelKind,
@@ -236,7 +236,7 @@ pub(super) fn file_explorer_view(
         })
     });
     let content_id;
-    sparrow_scroll({
+    sparrow_scroll_with_callback({
         let content = stack((
             container(
                 virtual_stack(
@@ -425,6 +425,11 @@ pub(super) fn file_explorer_view(
         });
         content_id = content.id();
         content
+    }, move |rect| {
+        scroll_rect.set(rect);
+        if scroll_width.get_untracked() != rect.width() {
+            scroll_width.set(rect.width());
+        }
     })
         .style(|s| s.absolute().size_full().line_height(1.0))
         .on_secondary_click_stop(move |_| {
@@ -432,12 +437,6 @@ pub(super) fn file_explorer_view(
                 if let Some(path) = &secondary_click_data.common.workspace.path {
                     secondary_click_data.secondary_click(path);
                 }
-            }
-        })
-        .on_scroll(move |rect| {
-            scroll_rect.set(rect);
-            if scroll_width.get_untracked() != rect.width() {
-                scroll_width.set(rect.width());
             }
         })
         .on_event(EventListener::PointerWheel, move |event| {

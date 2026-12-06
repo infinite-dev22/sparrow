@@ -25,7 +25,7 @@ use super::EditorData;
 use crate::{
     doc::DocContent, window_tab::WindowTabData, workspace::SparrowWorkspace,
 };
-use crate::widgets::sparrow_scroll;
+use crate::widgets::sparrow_scroll_with_callback;
 use super::{
     breadcrumbs::editor_breadcrumbs,
     editor_view,
@@ -211,8 +211,24 @@ fn editor_content(
     }
 
     let current_scroll = create_rw_signal(Rect::ZERO);
+    // Scrollbar colors can restyle the editor without changing its caret margin.
+    // Only a change to the margin should bring the caret back into the viewport.
+    let cursor_surrounding_lines = create_memo(move |_| {
+        e_data.with(|editor| {
+            editor.editor.es.with(|style| style.cursor_surrounding_lines())
+        })
+    });
+    let on_scroll = move |rect: Rect| {
+        if rect.y0 != current_scroll.get_untracked().y0 {
+            // Only cancel completion if scrolled vertically.
+            let e_data = e_data.get_untracked();
+            e_data.cancel_completion();
+            e_data.cancel_inline_completion();
+        }
+        current_scroll.set(rect);
+    };
 
-    sparrow_scroll({
+    sparrow_scroll_with_callback({
         let editor_content_view =
             editor_view(e_data.get_untracked(), debug_breakline, is_active).style(
                 move |s| {
@@ -262,18 +278,9 @@ fn editor_content(
                     e_data.get_untracked().pointer_leave();
                 }
             })
-    })
+    }, on_scroll)
     .on_move(move |point| {
         window_origin.set(point);
-    })
-    .on_scroll(move |rect| {
-        if rect.y0 != current_scroll.get_untracked().y0 {
-            // only cancel completion if scrolled vertically
-            let e_data = e_data.get_untracked();
-            e_data.cancel_completion();
-            e_data.cancel_inline_completion();
-        }
-        current_scroll.set(rect);
     })
     .scroll_to(move || scroll_to.get().map(|s| s.to_point()))
     .scroll_delta(move || scroll_delta.get())
@@ -323,8 +330,7 @@ fn editor_content(
         if jump_to_middle {
             rect.inflate(0.0, viewport.height() / 2.0)
         } else {
-            let cursor_surrounding_lines =
-                e_data.editor.es.with(|s| s.cursor_surrounding_lines());
+            let cursor_surrounding_lines = cursor_surrounding_lines.get();
             let mut rect = rect;
             rect.y0 -= (cursor_surrounding_lines * line_height) as f64
                 + sticky_header_height.get_untracked();

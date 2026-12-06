@@ -15,7 +15,7 @@ use std::{
     rc::Rc,
 };
 use crate::widgets::sparrow_scroll;
-use crate::widgets::motion::{MotionToken, motion_progress, surface_border};
+use crate::widgets::motion::PopupLifetime;
 
 type Enabled = Rc<dyn Fn() -> bool>;
 type Submit = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
@@ -81,6 +81,7 @@ struct ModalPopup {
     anchor: ViewId,
     choices: Vec<ModalChoice>,
     selected: RwSignal<usize>,
+    lifetime: PopupLifetime,
 }
 #[derive(Clone)]
 pub struct ModalFocus {
@@ -204,12 +205,10 @@ impl ModalFocus {
             })
     }
     fn dismiss_popup(&self, focus_anchor: bool) {
-        let popup = self.popup.get_untracked();
-        self.popup.set(None);
-        if focus_anchor {
-            if let Some(popup) = popup {
-                popup.anchor.request_focus();
-            }
+        if let Some(popup) = self.popup.get_untracked()
+            && popup.lifetime.dismiss() && focus_anchor
+        {
+            popup.anchor.request_focus();
         }
     }
     fn popup_view(
@@ -224,6 +223,13 @@ impl ModalFocus {
             let navigation = self.clone();
             move |popup: Option<Rc<ModalPopup>>| {
                 let Some(popup) = popup else { return empty().into_any(); };
+                let popup_state = navigation.popup;
+                let dismissed_popup = popup.clone();
+                let appearance = popup.lifetime.mount(move || {
+                    if popup_state.with_untracked(|current| current.as_ref().is_some_and(|current| Rc::ptr_eq(current, &dismissed_popup))) {
+                        popup_state.set(None);
+                    }
+                });
                 let anchor = popup.anchor.layout_rect();
                 let bounds = navigation.root.get().map(|id| id.layout_rect()).unwrap_or(anchor);
                 let width = popup.choices.iter().map(|choice| choice.label.chars().count() as f64 * 8.0 + 40.0).fold(anchor.width().max(220.0), f64::max).min(420.0);
@@ -238,16 +244,15 @@ impl ModalFocus {
                         let action = choice.action.clone();
                         let navigation = navigation.clone();
                         stack((label(move || if choice.selected { "✓" } else { "" }).style(|s| s.width(18.0)), label(move || choice.label.clone())))
-                            .on_event_stop(EventListener::PointerEnter, move |_| { if enabled { selected.set(index); } })
-                            .on_click_stop(move |_| { if enabled { navigation.dismiss_popup(true); action(); } })
+                            .on_event_stop(EventListener::PointerEnter, move |_| { if enabled && appearance.open.get_untracked() { selected.set(index); } })
+                            .on_click_stop(move |_| { if enabled && appearance.open.get_untracked() { navigation.dismiss_popup(true); action(); } })
                             .style(move |s| s.width_full().height(26.0).padding_horiz(8.0).items_center()
-                                .color(config.get().color(if enabled { crate::config::color::SparrowColor::EDITOR_FOREGROUND } else { crate::config::color::SparrowColor::EDITOR_DIM }))
-                                .apply_if(enabled && selected.get() == index, |s| s.background(config.get().color(crate::config::color::SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND))))
+                                .color(appearance.color(config.get().color(if enabled { crate::config::color::SparrowColor::EDITOR_FOREGROUND } else { crate::config::color::SparrowColor::EDITOR_DIM })))
+                                .apply_if(enabled && selected.get() == index, |s| s.background(appearance.color(config.get().color(crate::config::color::SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND)))))
                     }
                 }).style(|s| s.flex_col().width_full());
                 let menu = sparrow_scroll(rows).ensure_visible(move || floem::kurbo::Rect::new(0.0, selected.get() as f64 * 26.0, 1.0, (selected.get() + 1) as f64 * 26.0))
                     .style(move |s| s.width(width).max_height(312.0));
-                let progress = motion_progress(MotionToken::Standard, || true, false);
                 let menu = stack((menu,)).keyboard_navigable()
                     .on_event_stop(EventListener::PointerDown, |_| {})
                     .style(move |s| {
@@ -255,13 +260,14 @@ impl ModalFocus {
                         let config = config.get();
                         s.absolute().inset_left(x).inset_top(y).width(width).max_height(320.0).padding_vert(4.0).flex_col().border(1.0).border_radius(5.0)
                             .font_family(config.ui.font_family.clone()).font_size(13.0)
-                            .border_color(surface_border(config.color(SparrowColor::SPARROW_BORDER), config.color(SparrowColor::EDITOR_CARET), progress.get()))
-                            .background(config.color(SparrowColor::PANEL_BACKGROUND))
+                            .border_color(appearance.border(config.color(SparrowColor::SPARROW_BORDER), config.color(SparrowColor::EDITOR_CARET)))
+                            .background(appearance.color(config.color(SparrowColor::PANEL_BACKGROUND)))
                     });
                 let id = menu.id();
                 let key_navigation = navigation.clone();
                 let key_popup = popup.clone();
                 let menu = menu.on_event(EventListener::KeyDown, move |event| {
+                    if !appearance.open.get_untracked() { return EventPropagation::Continue; }
                     let Event::KeyDown(key) = event else { return EventPropagation::Continue; };
                     match &key.key.logical_key {
                         Key::Named(NamedKey::Escape) => { POPUP_ESCAPE.with(|handled| handled.set(true)); key_navigation.dismiss_popup(true); }
@@ -282,11 +288,13 @@ impl ModalFocus {
                 });
                 let popup_state = navigation.popup;
                 floem::action::exec_after(std::time::Duration::from_millis(30), move |_| {
-                    if popup_state.with_untracked(|current| current.as_ref().is_some_and(|current| Rc::ptr_eq(current, &popup))) { id.request_focus(); }
+                    if popup.lifetime.is_open() && popup_state.with_untracked(|current| current.as_ref().is_some_and(|current| Rc::ptr_eq(current, &popup))) { id.request_focus(); }
                 });
                 let outside_navigation = navigation.clone();
                 stack((menu,)).on_event_stop(EventListener::PointerDown, move |_| outside_navigation.dismiss_popup(true))
-                    .style(|s| s.absolute().size_full().z_index(300)).into_any()
+                    .disabled(move || !appearance.open.get())
+                    .style(move |s| s.absolute().size_full().z_index(300)
+                        .apply_if(!appearance.open.get(), |s| s.pointer_events_none())).into_any()
             }
         }).style(move |s|s.absolute().size_full().apply_if(popup_state.with(|popup|popup.is_none()),|s|s.hide()))
     }
@@ -370,6 +378,7 @@ impl ModalFocus {
                     anchor: id,
                     choices,
                     selected: selection,
+                    lifetime: PopupLifetime::default(),
                 })));
             }
         });

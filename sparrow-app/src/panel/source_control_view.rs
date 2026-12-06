@@ -22,7 +22,7 @@ use crate::{
 
 mod file_list;
 
-use crate::widgets::sparrow_scroll;
+use crate::widgets::{sparrow_scroll, sparrow_scroll_with_callback};
 use crate::widgets::motion::{MotionToken, motion_progress, surface_border};
 use file_list::file_diffs_view;
 
@@ -1058,9 +1058,8 @@ pub fn source_control_panel(
                 .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
         }),
         container(
-            sparrow_scroll(message_view)
+            sparrow_scroll_with_callback(message_view, move |rect| viewport.set(rect))
                 .on_move(move |point| origin.set(point + (8.0, 8.0)))
-                .on_scroll(move |rect| viewport.set(rect))
                 .style(|s| s.absolute().size_full()),
         )
         .on_resize(move |rect| message_width.set((rect.width() - 18.0).max(40.0)))

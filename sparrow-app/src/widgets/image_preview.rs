@@ -11,6 +11,13 @@ use std::{path::Path, sync::Arc};
 const CHECKERBOARD: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\"><defs><pattern id=\"checker\" width=\"16\" height=\"16\" patternUnits=\"userSpaceOnUse\"><rect width=\"16\" height=\"16\" fill=\"#303234\"/><path d=\"M0 0h8v8H0zM8 8h8v8H8z\" fill=\"#3b3d3f\"/></pattern></defs><rect width=\"16\" height=\"16\" fill=\"url(#checker)\"/></svg>";
 
 pub(crate) fn decode_raster(path: &Path) -> Result<Image, String> {
+    decode_raster_at_most(path, 1800)
+}
+
+pub(crate) fn decode_raster_at_most(
+    path: &Path,
+    max_side: u32,
+) -> Result<Image, String> {
     let mut input = image::io::Reader::open(path)
         .and_then(|reader| reader.with_guessed_format())
         .map_err(|e| e.to_string())?;
@@ -20,8 +27,8 @@ pub(crate) fn decode_raster(path: &Path) -> Result<Image, String> {
     limits.max_alloc = Some(96 * 1024 * 1024);
     input.limits(limits);
     let pixels = input.decode().map_err(|e| e.to_string())?;
-    let pixels = if pixels.width() > 1800 || pixels.height() > 1800 {
-        pixels.thumbnail(1800, 1800)
+    let pixels = if pixels.width() > max_side || pixels.height() > max_side {
+        pixels.thumbnail(max_side, max_side)
     } else {
         pixels
     }

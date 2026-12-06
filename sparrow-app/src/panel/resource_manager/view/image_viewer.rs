@@ -193,10 +193,14 @@ fn open_viewer(
             ))
             .style(move |s| {
                 let config = config.get();
-                s.size_full()
+                let s = s.size_full()
                     .flex_col()
                     .background(config.color(SparrowColor::PANEL_BACKGROUND))
-                    .color(config.color(SparrowColor::EDITOR_FOREGROUND))
+                    .color(config.color(SparrowColor::EDITOR_FOREGROUND));
+                crate::widgets::sparrow_scroll::scrollbar_theme(
+                    s,
+                    config.color(SparrowColor::SPARROW_SCROLL_BAR),
+                )
             })
         },
         Some(

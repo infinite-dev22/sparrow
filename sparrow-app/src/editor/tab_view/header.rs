@@ -33,7 +33,7 @@ use floem::{
 use crate::widgets::clickable_icon;
 use crate::widgets::motion::{MotionToken, motion_progress};
 use crate::widgets::tooltip::tooltip_tip;
-use crate::widgets::{TabStrip, tab_strip};
+use crate::widgets::{TabStrip, tab_strip_with_callback};
 
 use super::context_menu::tab_secondary_click;
 
@@ -476,7 +476,7 @@ pub(super) fn editor_tab_header(
         })
         .style(|s| s.flex_shrink(0f32)),
         container(
-            tab_strip(|strip| {
+            tab_strip_with_callback(|strip| {
                 dyn_stack(items, key, move |item| view_fn(strip, item))
                     .on_resize(move |rect| {
                         let size = rect.size();
@@ -486,8 +486,7 @@ pub(super) fn editor_tab_header(
                     })
                     .debug_name("Horizontal Tab Stack")
                     .style(|s| s.height_full().items_center())
-            })
-            .on_scroll(move |rect| {
+            }, move |rect| {
                 scroll_offset.set(rect);
             })
             .style(|s| s.absolute().size_full()),

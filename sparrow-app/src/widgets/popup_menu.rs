@@ -1,6 +1,6 @@
 //! Themed, in-window menus shared by the editor, tool windows and toolbar.
 use crate::widgets::sparrow_scroll;
-use crate::widgets::motion::{MotionToken, motion_progress, surface_border};
+use crate::widgets::motion::PopupLifetime;
 use crate::{config::color::SparrowColor, window_tab::CommonData};
 use floem::{
     IntoView, View, ViewId,
@@ -112,7 +112,7 @@ impl MenuEntry {
 thread_local! {
     static HOST: RefCell<Weak<CommonData>> = RefCell::new(Weak::new());
     static POINTER: RefCell<Point> = const {RefCell::new(Point::ZERO)};
-    static OVERLAY: RefCell<Option<ViewId>> = const {RefCell::new(None)};
+    static OVERLAY: RefCell<Option<(ViewId, PopupLifetime)>> = const {RefCell::new(None)};
 }
 pub fn register(common: Rc<CommonData>) {
     HOST.with(|host| *host.borrow_mut() = Rc::downgrade(&common));
@@ -121,13 +121,10 @@ pub fn pointer(point: Point) {
     POINTER.with(|last| *last.borrow_mut() = point);
 }
 fn dismiss(id: ViewId, restore: Option<ViewId>) {
-    remove_overlay(id);
-    OVERLAY.with(|overlay| {
-        if *overlay.borrow() == Some(id) {
-            *overlay.borrow_mut() = None;
-        }
+    let lifetime = OVERLAY.with_borrow(|overlay| {
+        overlay.as_ref().filter(|(current, _)| *current == id).map(|(_, lifetime)| lifetime.clone())
     });
-    if let Some(restore) = restore {
+    if lifetime.is_some_and(|lifetime| lifetime.dismiss()) && let Some(restore) = restore {
         restore.request_focus();
     }
 }
@@ -157,6 +154,9 @@ fn enter(
     restore: Option<ViewId>,
     run: bool,
 ) {
+    if !OVERLAY.with_borrow(|overlay| overlay.as_ref().is_some_and(|(current, lifetime)| *current == id && lifetime.is_open())) {
+        return;
+    }
     let entry = levels.with_untracked(|menus| {
         menus
             .get(depth)
@@ -197,7 +197,7 @@ fn show(menu: Menu, position: Option<Point>, anchor: Option<ViewId>) {
         return;
     };
     OVERLAY.with(|current| {
-        if let Some(id) = current.borrow_mut().take() {
+        if let Some((id, _)) = current.borrow_mut().take() {
             remove_overlay(id);
         }
     });
@@ -209,7 +209,17 @@ fn show(menu: Menu, position: Option<Point>, anchor: Option<ViewId>) {
     let pos = position.unwrap_or_else(|| POINTER.with(|last| *last.borrow()));
     let config = common.config;
     let size = common.window_common.size;
+    let lifetime = PopupLifetime::default();
+    let view_lifetime = lifetime.clone();
     let id = add_overlay(Point::ZERO, move |overlay| {
+        let appearance = view_lifetime.mount(move || {
+            OVERLAY.with_borrow_mut(|current| {
+                if current.as_ref().is_some_and(|(id, _)| *id == overlay) {
+                    current.take();
+                }
+            });
+            remove_overlay(overlay);
+        });
         // The overlay can outlive the callback that requested it.
         let selections = create_rw_signal(vec![first_enabled(&menu)]);
         let levels = create_rw_signal(vec![menu]);
@@ -229,8 +239,8 @@ fn show(menu: Menu, position: Option<Point>, anchor: Option<ViewId>) {
                     .on_event_stop(EventListener::PointerEnter,move |_|{if enabled{enter(levels,selections,depth,index,overlay,restore,false);}})
                     .on_click_stop(move |_|enter(levels,selections,depth,index,overlay,restore,true))
                     .style(move |s|s.width_full().height(26.0).padding_horiz(10.0).items_center().border_radius(3.0)
-                        .color(config.get().color(if enabled {SparrowColor::EDITOR_FOREGROUND}else{SparrowColor::EDITOR_DIM}))
-                        .apply_if(enabled&&selections.with(|selected|selected.get(depth)==Some(&index)),|s|s.background(config.get().color(SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND))))
+                        .color(appearance.color(config.get().color(if enabled {SparrowColor::EDITOR_FOREGROUND}else{SparrowColor::EDITOR_DIM})))
+                        .apply_if(enabled&&selections.with(|selected|selected.get(depth)==Some(&index)),|s|s.background(appearance.color(config.get().color(SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND)))))
                     .into_any()
             }).style(|s|s.flex_col().width_full());
             let bounds=size.get_untracked();let height=(row_count as f64*26.0+8.0).min((bounds.height-24.0).max(80.0));
@@ -246,24 +256,27 @@ fn show(menu: Menu, position: Option<Point>, anchor: Option<ViewId>) {
                 }
                 (x.min((bounds.width-width).max(0.0)).max(0.0), y.min((bounds.height-height).max(0.0)).max(0.0))
             };
-            let progress=motion_progress(MotionToken::Standard, || true, false);
             sparrow_scroll(rows).ensure_visible(move ||{let selected=selections.with(|s|s.get(depth).copied().unwrap_or(0));floem::kurbo::Rect::new(0.0,selected as f64*26.0,1.0,(selected+1)as f64*26.0)})
                 .on_event_stop(EventListener::PointerDown,|_|{})
                 .style(move |s|{
                     let config=config.get();
                     let (x,y)=placement();
                     s.absolute().inset_left(x).inset_top(y).width(width).max_height(height).padding(4.0).border(1.0).border_radius(5.0)
-                        .border_color(surface_border(config.color(SparrowColor::SPARROW_BORDER), config.color(SparrowColor::EDITOR_CARET), progress.get()))
-                        .background(config.color(SparrowColor::PANEL_BACKGROUND)).box_shadow_blur(12.0)
+                        .border_color(appearance.border(config.color(SparrowColor::SPARROW_BORDER), config.color(SparrowColor::EDITOR_CARET)))
+                        .background(appearance.color(config.color(SparrowColor::PANEL_BACKGROUND))).box_shadow_blur(12.0 * appearance.progress.get())
                         .font_size(13.0).font_family(config.ui.font_family.clone())
                 })
         }).style(|s|s.absolute().size_full());
         let view = stack((columns,))
             .keyboard_navigable()
+            .disabled(move || !appearance.open.get())
             .on_event_stop(EventListener::PointerDown, move |_| {
                 dismiss(overlay, restore)
             })
             .on_event(EventListener::KeyDown, move |event| {
+                if !appearance.open.get_untracked() {
+                    return EventPropagation::Continue;
+                }
                 let Event::KeyDown(key) = event else {
                     return EventPropagation::Continue;
                 };
@@ -356,12 +369,15 @@ fn show(menu: Menu, position: Option<Point>, anchor: Option<ViewId>) {
                 // catches outside clicks, including after a window resize.
                 let bounds = size.get();
                 s.absolute().size(bounds.width, bounds.height).z_index(1000)
+                    .apply_if(!appearance.open.get(), |s| s.pointer_events_none())
             });
         let focus = view.id();
-        focus.request_focus();
+        if view_lifetime.is_open() {
+            focus.request_focus();
+        }
         view
     });
-    OVERLAY.with(|overlay| *overlay.borrow_mut() = Some(id));
+    OVERLAY.with_borrow_mut(|overlay| *overlay = Some((id, lifetime)));
 }
 pub trait PopupMenuExt: View + Sized + 'static {
     fn ide_popout_menu(self, menu: impl Fn() -> Menu + 'static) -> impl View {

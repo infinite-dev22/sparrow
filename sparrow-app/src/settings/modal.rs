@@ -1,7 +1,7 @@
 //! Reference-style modal settings with deferred, validated edits.
 use super::{SettingsData, SettingsItem, SettingsValue};
 use crate::widgets::{TextField, m3_from_config, modal_focus::ModalFocus};
-use crate::widgets::motion::{MotionToken, motion_progress, surface_border};
+use crate::widgets::motion::{MotionToken, motion_progress, reveal_on_change, surface_border};
 use crate::{
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     panel::kind::PanelKind,
@@ -881,25 +881,6 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                 .items_center()
         }),
         history_toolbar,
-        dyn_stack(
-            move || visible.get().then(|| page.get()),
-            |page| *page,
-            move |_| {
-                let progress = motion_progress(MotionToken::Standard, || true, false);
-                empty().style(move |s| {
-                    s.absolute()
-                        .inset_bottom(0)
-                        .width_full()
-                        .height(1)
-                        .pointer_events_none()
-                        .background(
-                            config.get().color(SparrowColor::EDITOR_LINK)
-                                .multiply_alpha((0.35 * (1.0 - progress.get())) as f32),
-                        )
-                })
-            },
-        )
-        .style(|s| s.absolute().size_full().pointer_events_none()),
     ))
     .style(|s| {
         s.width_full()
@@ -947,8 +928,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             .min_height(0)
             .apply_if(!show_keymap(), |s| s.hide())
     });
-    let page_content = stack((
-        header,
+    let page_body = stack((
         scope_picker.style(move |s| {
             s.apply_if(
                 !can_project
@@ -1057,6 +1037,19 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                 .width_full()
                 .apply_if(show_keymap(), |s| s.hide())
         }),
+    ))
+    .style(|s| s.flex_col().size_full().min_height(0));
+    let page_content = stack((
+        header,
+        reveal_on_change(
+            page_body,
+            move || {
+                (visible.get() && search_query.with(Option::is_none))
+                    .then(|| displayed_page.get())
+            },
+            move || config.get_untracked().color(SparrowColor::PANEL_BACKGROUND),
+        )
+        .style(|s| s.width_full().flex_grow(1.0_f32).flex_basis(0).min_height(0)),
     ))
     .style(|s| s.flex_col().padding_horiz(16.0).padding_top(8.0));
 

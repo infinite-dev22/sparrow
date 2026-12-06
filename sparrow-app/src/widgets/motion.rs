@@ -15,7 +15,10 @@ use floem::{
 };
 use sparrow_motion::{Clock, MotionPhase, MotionProfile, MotionSettings, Spring};
 
+pub(crate) use replay::reveal_on_change;
 pub(crate) use sparrow_motion::MotionToken;
+
+mod replay;
 
 const FRAME: Duration = Duration::from_millis(16);
 
@@ -253,10 +256,90 @@ pub(crate) fn surface_border(border: Color, accent: Color, progress: f64) -> Col
     }
 }
 
+/// The logical lifetime of a transient menu. It can stop receiving input before
+/// its visual subtree is removed, including when dismissal precedes mounting.
+#[derive(Clone, Default)]
+pub(crate) struct PopupLifetime(Rc<PopupLifetimeState>);
+
+#[derive(Default)]
+struct PopupLifetimeState {
+    dismissed: Cell<bool>,
+    active: Cell<Option<RwSignal<bool>>>,
+}
+
+impl PopupLifetime {
+    pub(crate) fn is_open(&self) -> bool {
+        !self.0.dismissed.get()
+    }
+
+    pub(crate) fn dismiss(&self) -> bool {
+        if self.0.dismissed.replace(true) {
+            return false;
+        }
+        if let Some(active) = self.0.active.get() {
+            active.try_update(|open| *open = false);
+        }
+        true
+    }
+
+    pub(crate) fn mount(&self, remove: impl Fn() + 'static) -> PopupAppearance {
+        let scope = Scope::current();
+        let open = scope.create_rw_signal(self.is_open());
+        self.0.active.set(Some(open));
+        let progress =
+            motion_progress(MotionToken::Standard, move || open.get(), false);
+        let removed = Cell::new(false);
+        scope.create_effect(move |_| {
+            if !open.get() && progress.get() == 0.0 && !removed.replace(true) {
+                remove();
+            }
+        });
+        PopupAppearance {
+            open: open.read_only(),
+            progress,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PopupAppearance {
+    pub(crate) open: ReadSignal<bool>,
+    pub(crate) progress: ReadSignal<f64>,
+}
+
+impl PopupAppearance {
+    pub(crate) fn color(self, color: Color) -> Color {
+        color.multiply_alpha(self.progress.get() as f32)
+    }
+
+    pub(crate) fn border(self, border: Color, accent: Color) -> Color {
+        self.color(surface_border(border, accent, self.progress.get()))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use sparrow_motion::ManualClock;
+
+    #[test]
+    fn an_overlay_can_be_dismissed_before_mounting_once() {
+        let popup = PopupLifetime::default();
+        assert!(popup.is_open());
+        assert!(popup.dismiss());
+        assert!(!popup.is_open());
+        assert!(!popup.dismiss());
+    }
+
+    #[test]
+    fn dismissal_is_safe_after_the_popup_scope_has_been_disposed() {
+        let popup = PopupLifetime::default();
+        let scope = Scope::current().create_child();
+        popup.0.active.set(Some(scope.create_rw_signal(true)));
+        scope.dispose();
+        assert!(popup.dismiss());
+        assert!(!popup.is_open());
+    }
 
     #[test]
     fn reversing_uses_the_exit_spring_without_resetting_velocity() {
