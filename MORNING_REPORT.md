@@ -338,6 +338,34 @@ The patched full app ran in independent 2560 × 1800 Mutter Wayland sessions at 
 
 Clicking **Find in Files** in the incoming Edit submenu 118–119 ms after the switch opened the dialog with its search field focused at both scales. The 100% pass used a corrected click position after the first replay landed above the row. The locked offline Sparrow and proxy build and workspace test compilation passed. [100% successful click](target/popup-exit-qa/submenu-mouse/100/final-new-action.png) · [200% successful click](target/popup-exit-qa/submenu-mouse/200/after-new-click.png)
 
+### Rapid File → Edit → View → File hover cycle
+
+The full app ran in independent 2560 × 1800 Mutter Wayland sessions at 100% and 200%. Pointer input moved from File to Edit, then to View about 56 ms later, and back to File about 111 ms after the first switch. Captures show the outgoing columns during the transition and only the reopened File column after settling. The settled menu crop matched the initial File crop exactly at 100%. At 200%, the largest pixel difference was one RGB channel level. [100% sequence](target/popup-exit-qa/submenu-chain/100/switch-sequence.png) · [200% sequence](target/popup-exit-qa/submenu-chain/200/switch-sequence.png)
+
+At both scales, clicking in the exposed area of the outgoing Edit column about 76 ms after returning to File was handled as an outside click. The menu dismissed without running an Edit action. [100% outside click](target/popup-exit-qa/submenu-chain/100/after-retired-click.png) · [200% outside click](target/popup-exit-qa/submenu-chain/200/after-retired-click.png)
+
+Clicking **Settings** in the active File column about 76–77 ms after returning to it opened the Settings dialog at both scales. A fresh 100% run captured the settled dialog after the first capture landed mid-transition. These checks used the existing build. [100% Settings](target/popup-exit-qa/submenu-chain/100/fresh-settings.png) · [200% Settings](target/popup-exit-qa/submenu-chain/200/after-active-click.png)
+
+### Rapid switching between File → New and File → Recent Projects
+
+The full app ran in separate 2560 × 1800 Mutter Wayland sessions at 100% and 200%. The replay changed nested submenus three times in about 131 ms. Both captures show the retiring **New** column fading while **Recent Projects** appears, then only the active nested column remains. [100% fade](target/popup-exit-qa/nested-menu/100/fade.png) · [200% fade](target/popup-exit-qa/nested-menu/200/fade.png)
+
+At both scales, a click on the exposed **Flutter Project** row 86–88 ms after switching away from **New** dismissed the menu as an outside click. The Flutter project wizard stayed closed. Clicking **Browse Recent Projects** in the overlap about 86 ms after the final switch opened the recent-project picker instead of triggering the outgoing **Scratch File** row. The reverse sequence also worked. Clicking **File…** in the reopened **New** submenu opened the New File dialog. [100% outside click](target/popup-exit-qa/nested-menu/100/outside-workbench.png) · [200% outside click](target/popup-exit-qa/nested-menu/200/outside-workbench.png) · [100% Browse](target/popup-exit-qa/nested-menu/100/browse-result.png) · [200% Browse](target/popup-exit-qa/nested-menu/200/browse-result.png) · [100% New File](target/popup-exit-qa/nested-menu/100/new-file-result.png) · [200% New File](target/popup-exit-qa/nested-menu/200/new-file-result.png)
+
+### Escape during a rapid nested submenu switch
+
+The full app ran in isolated Mutter Wayland sessions at 100% and 200%. In the successful replay, Escape was sent about 84 ms after the pointer returned to **Recent Projects**. The root menu, File column, and both nested submenu visuals cleared in the exit sequence. No menu columns remained after settling. [100% exit](target/popup-exit-qa/nested-escape/100/verified-exit-sequence.png) · [200% exit](target/popup-exit-qa/nested-escape/200/verified-exit-sequence.png)
+
+A single Down press about 107 ms after Escape reopened the root menu at both scales without a pointer click. **File → New** then opened normally, with the previous Recent Projects column absent. This verifies focus had returned before the exit finished. The initial replay did not consistently dismiss the menu at the shorter injected delay, so the report uses the confirmed captures. [100% input trace](target/popup-exit-qa/nested-escape/100/verified-input.log) · [200% input trace](target/popup-exit-qa/nested-escape/200/verified-input.log) · [100% reopened](target/popup-exit-qa/nested-escape/100/verified-new.png) · [200% reopened](target/popup-exit-qa/nested-escape/200/verified-new.png)
+
+### Short-delay Escape fix
+
+The workbench now handles Escape for an open IDE menu in its own window when Floem routes the event to the workbench. It uses the same dismissal and focus restoration as the menu handler and consumes the matching release before it can dismiss another dialog.
+
+The rebuilt full app was tested in isolated Mutter Wayland at 100% and 200% with the original short replay. Escape was sent about 54 ms after the last hover switch and held for 25 ms. Four captured dismissal trials at each scale showed the menu open before the switch and all columns gone after the fade. The first trial at each scale had no open menu in its starting frame and was excluded. [100% fade](target/popup-exit-qa/nested-escape-short/100/short-exit.png) · [200% fade](target/popup-exit-qa/nested-escape-short/200/short-exit.png)
+
+In a separate replay at each scale, a single Down press about 67 ms after Escape reopened the root menu without a click. **File → New** then opened cleanly. The locked offline Sparrow and proxy builds, workspace test compilation, and whitespace check passed. [100% reopened](target/popup-exit-qa/nested-escape-short/100/new.png) · [200% reopened](target/popup-exit-qa/nested-escape-short/200/new.png)
+
 ## Flutter Preview verification in isolated Wayland
 
 On the current checkout, a fresh app test build passed 20 focused startup, picker, and Flutter Preview tests in a

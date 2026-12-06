@@ -571,6 +571,7 @@ impl AppData {
                     )
                     {
                         if crate::widgets::modal_focus::consume_popup_escape()
+                            || crate::widgets::popup_menu::dismiss_on_escape(view_id)
                             || crate::widgets::modal_focus::external_dialog_active()
                         {
                             return EventPropagation::Stop;
@@ -626,6 +627,14 @@ impl AppData {
                 EventPropagation::Continue
             })
             .on_event(EventListener::KeyDown, move |event| {
+                if let Event::KeyDown(key) = event
+                    && key.key.logical_key
+                        == floem::keyboard::Key::Named(floem::keyboard::NamedKey::Escape)
+                    && crate::widgets::popup_menu::dismiss_on_escape(view_id)
+                {
+                    crate::widgets::modal_focus::note_popup_escape();
+                    return EventPropagation::Stop;
+                }
                 if let Event::KeyDown(key_event) = event
                     && let Some(tab) = key_down_window_data.active_window_tab()
                     && tab.key_down(key_event)

@@ -118,7 +118,30 @@ impl MenuEntry {
 thread_local! {
     static HOST: RefCell<Weak<CommonData>> = RefCell::new(Weak::new());
     static POINTER: RefCell<Point> = const {RefCell::new(Point::ZERO)};
-    static OVERLAY: RefCell<Option<(ViewId, PopupLifetime)>> = const {RefCell::new(None)};
+    static OVERLAY: RefCell<Option<MenuOverlay>> = const {RefCell::new(None)};
+}
+
+struct MenuOverlay {
+    id: ViewId,
+    window: ViewId,
+    restore: Option<ViewId>,
+    lifetime: PopupLifetime,
+}
+
+/// Handle Escape when Floem routes it to the workbench instead of the overlay.
+pub(crate) fn dismiss_on_escape(window: ViewId) -> bool {
+    let target = OVERLAY.with_borrow(|overlay| {
+        overlay
+            .as_ref()
+            .filter(|overlay| overlay.window == window && overlay.lifetime.is_open())
+            .map(|overlay| (overlay.id, overlay.restore))
+    });
+    if let Some((id, restore)) = target {
+        dismiss(id, restore);
+        true
+    } else {
+        false
+    }
 }
 pub fn register(common: Rc<CommonData>) {
     HOST.with(|host| *host.borrow_mut() = Rc::downgrade(&common));
@@ -130,8 +153,8 @@ fn dismiss(id: ViewId, restore: Option<ViewId>) {
     let lifetime = OVERLAY.with_borrow(|overlay| {
         overlay
             .as_ref()
-            .filter(|(current, _)| *current == id)
-            .map(|(_, lifetime)| lifetime.clone())
+            .filter(|overlay| overlay.id == id)
+            .map(|overlay| overlay.lifetime.clone())
     });
     if lifetime.is_some_and(|lifetime| lifetime.dismiss())
         && let Some(restore) = restore
@@ -227,7 +250,7 @@ impl MenuColumns {
         let overlay_open = OVERLAY.with_borrow(|current| {
             current
                 .as_ref()
-                .is_some_and(|(id, lifetime)| *id == overlay && lifetime.is_open())
+                .is_some_and(|menu| menu.id == overlay && menu.lifetime.is_open())
         });
         if !overlay_open || !column.lifetime.is_open() {
             return;
@@ -298,8 +321,8 @@ fn show(menu: Menu, position: Option<Point>, anchor: Option<ViewId>) {
         return;
     };
     OVERLAY.with(|current| {
-        if let Some((id, _)) = current.borrow_mut().take() {
-            remove_overlay(id);
+        if let Some(overlay) = current.borrow_mut().take() {
+            remove_overlay(overlay.id);
         }
     });
     let restore = common
@@ -309,13 +332,14 @@ fn show(menu: Menu, position: Option<Point>, anchor: Option<ViewId>) {
         .or(Some(common.view_id.get_untracked()));
     let pos = position.unwrap_or_else(|| POINTER.with(|last| *last.borrow()));
     let config = common.config;
+    let window = common.window_common.app_view_id.get_untracked();
     let size = common.window_common.size;
     let lifetime = PopupLifetime::default();
     let view_lifetime = lifetime.clone();
     let id = add_overlay(Point::ZERO, move |overlay| {
         let appearance = view_lifetime.mount(move || {
             OVERLAY.with_borrow_mut(|current| {
-                if current.as_ref().is_some_and(|(id, _)| *id == overlay) {
+                if current.as_ref().is_some_and(|menu| menu.id == overlay) {
                     current.take();
                 }
             });
@@ -527,7 +551,14 @@ fn show(menu: Menu, position: Option<Point>, anchor: Option<ViewId>) {
         }
         view
     });
-    OVERLAY.with_borrow_mut(|overlay| *overlay = Some((id, lifetime)));
+    OVERLAY.with_borrow_mut(|overlay| {
+        *overlay = Some(MenuOverlay {
+            id,
+            window,
+            restore,
+            lifetime,
+        });
+    });
 }
 pub trait PopupMenuExt: View + Sized + 'static {
     fn ide_popout_menu(self, menu: impl Fn() -> Menu + 'static) -> impl View {
