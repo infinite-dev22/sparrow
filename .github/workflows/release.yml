@@ -14,15 +14,18 @@ on:
         type: boolean
         default: false
   push:
+    branches: [main, release]
     tags: ['v[0-9]+.[0-9]+.[0-9]+*']
   pull_request:
     paths:
       - .github/workflows/release.yml
       - scripts/release-linux.sh
+      - scripts/release-linux-distro.sh
       - .cargo/config.toml
       - Cargo.lock
       - '**/Cargo.toml'
       - extra/macos/**
+      - extra/flatpak/**
       - extra/windows/wix/**
       - sparrow-app/src/update.rs
 
@@ -30,7 +33,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.publish && inputs.tag_name == 'nightly') && 'nightly' || github.ref }}
+  group: ${{ github.event_name == 'pull_request' && format('release-pr-{0}', github.ref) || format('release-run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -47,20 +50,37 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           REQUESTED_TAG: ${{ inputs.tag_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           case "$EVENT" in
-            push) tag="$GITHUB_REF_NAME" ;;
+            push)
+              case "$REF_TYPE:$REF_NAME" in
+                tag:*) tag="$REF_NAME" ;;
+                branch:main) tag=nightly ;;
+                branch:release)
+                  version="$(awk -F '"' '/^\[workspace\.package\]$/ { in_package=1; next } /^\[/ { in_package=0 } in_package && /^version[[:space:]]*=/ { print $2; exit }' Cargo.toml)"
+                  [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+                  tag="v${version}-release.${RUN_NUMBER}.${RUN_ATTEMPT}"
+                  ;;
+                *) echo "Unsupported push ref: $REF_TYPE/$REF_NAME" >&2; exit 1 ;;
+              esac
+              ;;
             workflow_dispatch) tag="${REQUESTED_TAG:-nightly}" ;;
             *) tag=nightly ;;
           esac
           if [[ "$tag" != nightly ]]; then
             [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]]
-            [[ "$(git rev-parse "refs/tags/$tag^{commit}")" == "$GITHUB_SHA" ]]
+            if [[ "$EVENT" == workflow_dispatch || "$REF_TYPE" == tag ]]; then
+              [[ "$(git rev-parse "refs/tags/$tag^{commit}")" == "$GITHUB_SHA" ]]
+            fi
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   build:
-    name: Build ${{ matrix.target }}
+    name: Build ${{ matrix.distro || matrix.platform }} / ${{ matrix.arch }}
     needs: metadata
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -73,51 +93,91 @@ jobs:
             cpu: apple-m1
             platform: darwin
             arch: aarch64
+            asset: Sparrow-macos-aarch64.pkg
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            cpu: x86-64-v2
+            platform: darwin
+            arch: x86_64
+            asset: Sparrow-macos-x86_64.pkg
           - runner: windows-11-arm
             target: aarch64-pc-windows-msvc
             cpu: generic
             platform: windows
             arch: aarch64
-            asset: Sparrow-windows-arm64-portable.zip
+            asset: Sparrow-windows-arm64.msi
           - runner: windows-2022
             target: x86_64-pc-windows-msvc
             cpu: x86-64-v2
             platform: windows
             arch: x86_64
-            asset: Sparrow-windows-portable.zip
+            asset: Sparrow-windows-x86_64.msi
           - runner: windows-2022
             target: i686-pc-windows-msvc
             cpu: pentium4
             platform: windows
             arch: x86
-            asset: Sparrow-windows-i686-portable.zip
+            asset: Sparrow-windows-i686.msi
           - runner: ubuntu-24.04
             target: i686-unknown-linux-gnu
             cpu: pentium4
             platform: linux
             arch: x86
             image: i386/debian:bookworm-slim
-            asset: Sparrow-linux-i686.tar.gz
+            asset: Sparrow-debian-i686.deb
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             cpu: generic
             platform: linux
             arch: aarch64
             image: debian:bookworm-slim
-            asset: Sparrow-linux-arm64.tar.gz
+            asset: Sparrow-debian-arm64.deb
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             cpu: x86-64-v2
             platform: linux
             arch: x86_64
             image: debian:bookworm-slim
-            asset: Sparrow-linux-amd64.tar.gz
+            asset: Sparrow-debian-amd64.deb
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            cpu: x86-64-v2
+            platform: linux-distro
+            arch: x86_64
+            distro: fedora
+            image: fedora:latest
+            asset: Sparrow-fedora-x86_64.rpm
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            cpu: generic
+            platform: linux-distro
+            arch: aarch64
+            distro: fedora
+            image: fedora:latest
+            asset: Sparrow-fedora-arm64.rpm
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            cpu: x86-64-v2
+            platform: linux-distro
+            arch: x86_64
+            distro: arch
+            image: archlinux:base-devel
+            asset: Sparrow-arch-x86_64.pkg.tar.zst
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            cpu: x86-64-v2
+            platform: linux-aerynos
+            arch: x86_64
+            image: debian:bookworm-slim
+            asset: Sparrow-aerynos-x86_64.flatpak
     env:
       RELEASE_TAG_NAME: ${{ needs.metadata.outputs.tag }}
       RELEASE_TARGET: ${{ matrix.target }}
       RELEASE_CPU: ${{ matrix.cpu }}
       RELEASE_ARCH: ${{ matrix.arch }}
       RELEASE_ASSET: ${{ matrix.asset }}
+      RELEASE_RUN_NUMBER: ${{ github.run_number }}
+      RELEASE_RUN_ATTEMPT: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
@@ -130,8 +190,22 @@ jobs:
         run: |
           docker run --rm --volume "$PWD:/src" --workdir /src \
             --env RELEASE_TAG_NAME --env RELEASE_TARGET --env RELEASE_CPU \
-            --env RELEASE_ARCH --env RELEASE_ASSET \
+            --env RELEASE_ARCH --env RELEASE_ASSET --env RELEASE_RUN_NUMBER \
+            --env RELEASE_RUN_ATTEMPT \
             "$RELEASE_IMAGE" bash scripts/release-linux.sh
+
+      - name: Build and package Linux distro asset
+        if: matrix.platform == 'linux-distro' || matrix.platform == 'linux-aerynos'
+        env:
+          RELEASE_IMAGE: ${{ matrix.image }}
+          RELEASE_DISTRO: ${{ matrix.distro || 'aerynos' }}
+        run: |
+          docker run --rm --volume "$PWD:/src" --workdir /src \
+            --env RELEASE_TAG_NAME --env RELEASE_TARGET --env RELEASE_CPU \
+            --env RELEASE_ARCH --env RELEASE_ASSET --env RELEASE_RUN_NUMBER \
+            --env RELEASE_RUN_ATTEMPT \
+            --env RELEASE_DISTRO \
+            "$RELEASE_IMAGE" bash scripts/release-linux-distro.sh
 
       - name: Build and package macOS
         if: matrix.platform == 'darwin'
@@ -144,16 +218,21 @@ jobs:
           bin="target/$RELEASE_TARGET/release-lto"
           "$bin/sparrow" --version
           "$bin/sparrow-proxy" --version
-          staging="$RUNNER_TEMP/sparrow-dmg"
-          mkdir -p "$staging" dist
-          ditto extra/macos/Sparrow.app "$staging/Sparrow.app"
-          mkdir -p "$staging/Sparrow.app/Contents/MacOS"
-          install -m755 "$bin/sparrow" "$staging/Sparrow.app/Contents/MacOS/sparrow"
-          codesign --force --sign - "$staging/Sparrow.app"
-          codesign --verify --strict "$staging/Sparrow.app"
-          ln -s /Applications "$staging/Applications"
-          hdiutil create -volname Sparrow -srcfolder "$staging" -format UDZO dist/Sparrow-macos.dmg
-          gzip -c "$bin/sparrow-proxy" > dist/sparrow-proxy-darwin-aarch64.gz
+          staging="$RUNNER_TEMP/sparrow-pkg-root"
+          mkdir -p "$staging/Applications" dist
+          ditto extra/macos/Sparrow.app "$staging/Applications/Sparrow.app"
+          install -m755 "$bin/sparrow" "$staging/Applications/Sparrow.app/Contents/MacOS/sparrow"
+          install -m755 "$bin/sparrow-proxy" "$staging/Applications/Sparrow.app/Contents/MacOS/sparrow-proxy"
+          codesign --force --sign - "$staging/Applications/Sparrow.app"
+          codesign --verify --strict "$staging/Applications/Sparrow.app"
+          package_version="$(awk -F '"' '/^\[workspace\.package\]$/ { in_package=1; next } /^\[/ { in_package=0 } in_package && /^version[[:space:]]*=/ { print $2; exit }' Cargo.toml)"
+          case "$RELEASE_TAG_NAME" in
+            nightly) package_version="$package_version.$RELEASE_RUN_NUMBER.$RELEASE_RUN_ATTEMPT" ;;
+            *-release.*) package_version="${RELEASE_TAG_NAME#v}"; package_version="${package_version%%-release.*}.$RELEASE_RUN_NUMBER.$RELEASE_RUN_ATTEMPT" ;;
+            v*) package_version="${RELEASE_TAG_NAME#v}"; package_version="${package_version%%-*}" ;;
+          esac
+          pkgbuild --root "$staging" --identifier dev.sparrow.sparrow \
+            --version "$package_version" --install-location / "dist/$RELEASE_ASSET"
 
       - name: Build and package Windows
         if: matrix.platform == 'windows'
@@ -167,30 +246,31 @@ jobs:
           if ($env:RELEASE_ARCH -eq 'aarch64') { $env:OPENSSL_RUST_USE_NASM = '0' }
           $bin = "target/$env:RELEASE_TARGET/release-lto"
           New-Item -ItemType Directory -Force dist | Out-Null
-          if ($env:RELEASE_ARCH -eq 'x86_64') {
-            cargo +stable build --locked --profile release-lto --target $env:RELEASE_TARGET --bins
-            $wix = Join-Path $env:RUNNER_TEMP wix
-            $zip = "$wix.zip"
-            Invoke-WebRequest https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip -OutFile $zip
-            Expand-Archive $zip $wix
-            & "$wix/candle.exe" -arch x64 "-dSparrowExe=$bin/sparrow.exe" -ext WixUIExtension -ext WixUtilExtension -out sparrow.wixobj extra/windows/wix/sparrow.wxs
-            & "$wix/light.exe" -ext WixUIExtension -ext WixUtilExtension -sice:ICE61 -sice:ICE91 -out dist/Sparrow-windows.msi sparrow.wixobj
-          }
-          cargo +stable build --locked --profile release-lto --target $env:RELEASE_TARGET --bins --features sparrow-app/portable
+          cargo +stable build --locked --profile release-lto --target $env:RELEASE_TARGET --bins
           $app = Start-Process "$bin/sparrow.exe" -ArgumentList '--version' -Wait -PassThru
           if ($app.ExitCode -ne 0) { throw "Sparrow smoke test exited $($app.ExitCode)" }
           & "$bin/sparrow-proxy.exe" --version
-          Compress-Archive "$bin/sparrow.exe" "dist/$env:RELEASE_ASSET"
-          $source = [IO.File]::OpenRead("$bin/sparrow-proxy.exe")
-          try {
-            $destination = [IO.File]::Create("dist/sparrow-proxy-windows-$env:RELEASE_ARCH.gz")
-            $gzip = [IO.Compression.GZipStream]::new($destination, [IO.Compression.CompressionMode]::Compress)
-            try { $source.CopyTo($gzip) } finally { $gzip.Dispose() }
-          } finally { $source.Dispose() }
+          $wix = Join-Path $env:RUNNER_TEMP wix
+          $zip = "$wix.zip"
+          Invoke-WebRequest https://github.com/wixtoolset/wix3/releases/download/wix3141rtm/wix314-binaries.zip -OutFile $zip
+          Expand-Archive $zip $wix
+          $wixArch = switch ($env:RELEASE_ARCH) {
+            'aarch64' { 'arm64' }
+            'x86_64' { 'x64' }
+            'x86' { 'x86' }
+            default { throw "Unsupported Windows architecture: $env:RELEASE_ARCH" }
+          }
+          $programFilesId = if ($wixArch -eq 'x86') { 'ProgramFilesFolder' } else { 'ProgramFiles64Folder' }
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([0-9.]+)"' -Context 0,0 | Select-Object -First 1).Matches.Groups[1].Value
+          & "$wix/candle.exe" -arch $wixArch "-dSparrowExe=$bin/sparrow.exe" `
+            "-dSparrowProxyExe=$bin/sparrow-proxy.exe" "-dProgramFilesDirectoryId=$programFilesId" `
+            "-dProductVersion=$version" -ext WixUIExtension -out sparrow.wixobj extra/windows/wix/sparrow.wxs
+          & "$wix/light.exe" -ext WixUIExtension -sice:ICE61 -sice:ICE91 `
+            -out "dist/$env:RELEASE_ASSET" sparrow.wixobj
 
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
-          name: release-${{ matrix.target }}
+          name: release-${{ matrix.target }}-${{ matrix.platform }}-${{ matrix.distro || matrix.arch }}
           path: dist/*
           if-no-files-found: error
 
@@ -198,11 +278,17 @@ jobs:
     if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.publish
     needs: [metadata, build]
     runs-on: ubuntu-24.04
+    concurrency:
+      group: release-publish-${{ needs.metadata.outputs.tag }}
+      cancel-in-progress: false
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.metadata.outputs.tag }}
+      EVENT: ${{ github.event_name }}
+      REF_TYPE: ${{ github.ref_type }}
+      REF_NAME: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
@@ -213,12 +299,32 @@ jobs:
       - name: Verify and publish release assets
         run: |
           cd dist
-          for asset in Sparrow-macos.dmg Sparrow-linux-{i686,arm64,amd64}.tar.gz \
-            Sparrow-windows{,-arm64,-i686}-portable.zip Sparrow-windows.msi \
-            sparrow-proxy-darwin-aarch64.gz sparrow-proxy-{linux,windows}-{x86,x86_64,aarch64}.gz; do
+          for asset in Sparrow-macos-{aarch64,x86_64}.pkg \
+            Sparrow-debian-{i686,arm64,amd64}.deb \
+            Sparrow-fedora-{arm64,x86_64}.rpm Sparrow-arch-x86_64.pkg.tar.zst \
+            Sparrow-aerynos-x86_64.flatpak \
+            Sparrow-windows-{arm64,x86_64,i686}.msi; do
             test -s "$asset"
           done
           sha256sum -- * > SHA256SUMS
+
+          if [[ "$EVENT:$REF_TYPE:$REF_NAME" == push:branch:main ]]; then
+            latest_main="$(git ls-remote origin refs/heads/main | cut -f1)"
+            if [[ "$latest_main" != "$GITHUB_SHA" ]]; then
+              echo "Main has advanced; this completed build remains available as a workflow artifact, and a newer run will update nightly."
+              exit 0
+            fi
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            while IFS= read -r old_asset; do
+              case "$old_asset" in
+                *.tar.gz|*.zip|*.gz|*.dmg)
+                  gh release delete-asset "$TAG" "$old_asset" --yes
+                  ;;
+              esac
+            done < <(gh release view "$TAG" --json assets --jq '.assets[].name')
+          fi
 
           if [[ "$TAG" == nightly ]]; then
             if ! gh release view "$TAG" >/dev/null 2>&1; then
@@ -228,6 +334,14 @@ jobs:
             git fetch origin refs/tags/nightly:refs/tags/nightly || true
             git push --force-with-lease origin "$GITHUB_SHA:refs/tags/nightly"
             gh release edit "$TAG" --draft=false --prerelease --target "$GITHUB_SHA"
+          elif [[ "$TAG" == v*-release.* && "$EVENT:$REF_TYPE:$REF_NAME" == push:branch:release ]]; then
+            git push origin "$GITHUB_SHA:refs/tags/$TAG"
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" --clobber ./*
+            else
+              gh release create "$TAG" --verify-tag --prerelease \
+                --title "Sparrow ${TAG#v}" --generate-notes ./*
+            fi
           elif gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" --clobber ./*
           else
