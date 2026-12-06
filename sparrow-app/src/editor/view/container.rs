@@ -13,7 +13,7 @@ use floem::{
     },
     style::CursorStyle,
     views::{
-        Decorators, container,
+        Decorators,
         editor::view::{LineRegion, cursor_caret},
         empty,
         scroll::PropagatePointerWheel,
@@ -30,9 +30,7 @@ use super::{
     breadcrumbs::editor_breadcrumbs,
     editor_view,
     find::find_view,
-    gutter::{
-        editor_gutter, editor_gutter_code_actions, editor_gutter_folding_range,
-    },
+    gutter::{editor_gutter, editor_gutter_folding_range},
     inspection::inspection_widget,
 };
 
@@ -71,6 +69,10 @@ pub fn editor_container_view(
         create_memo(move |_| crate::markdown_preview::mode(&editor.get()));
     let markdown_preview =
         crate::markdown_preview::preview(window_tab_data.clone(), editor);
+    let viewer = crate::file_viewer::view(editor);
+    let markdown = move || doc.get().content.with(|content| {
+        content.path().is_some_and(|path| crate::markdown_preview::is_markdown(path))
+    });
     stack((
         editor_breadcrumbs(workspace, editor.get_untracked(), config),
         find_view(
@@ -85,12 +87,6 @@ pub fn editor_container_view(
         stack((
             stack((
                 editor_gutter(window_tab_data.clone(), editor),
-                container(editor_gutter_code_actions(
-                    editor,
-                    create_memo(|_| 20.0),
-                    0.0,
-                ))
-                .style(|s| s.width(22.0).height_full()),
                 editor_gutter_folding_range(
                     window_tab_data.clone(),
                     doc,
@@ -98,7 +94,7 @@ pub fn editor_container_view(
                     viewport,
                 ),
                 editor_content(editor, debug_breakline, is_active, false)
-                    .style(move |s| s.apply_if(editor_view.get().is_normal(), |s| s.margin_right(10.0))),
+                    .style(move |s| s.apply_if(editor_view.get().is_normal(), |s| s.margin_right(14.0))),
                 empty().style(move |s| {
                     let config = config.get();
                     s.absolute()
@@ -127,8 +123,9 @@ pub fn editor_container_view(
                     .apply_if(markdown_mode.get() == "preview", |s| s.hide())
             }),
             markdown_preview.style(move |s| {
-                s.apply_if(markdown_mode.get() == "source", |s| s.hide())
+                s.apply_if(markdown_mode.get() == "source" || !markdown(), |s| s.hide())
             }),
+            viewer.style(move |s| s.apply_if(markdown_mode.get() == "source" || markdown(), |s| s.hide())),
         ))
         .style(|s| s.width_full().flex_basis(0).flex_grow(1.0_f32)),
     ))

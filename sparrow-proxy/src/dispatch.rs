@@ -1832,6 +1832,8 @@ fn search_in_path(
     Ok(ProxyResponse::GlobalSearchResponse { matches })
 }
 
+mod hunk_commit;
+pub use hunk_commit::commit_hunk;
 mod selected_commit;
 pub use selected_commit::{
     AmendLeaseError, AmendPushLease, SelectedCommitResult, commit_selected,

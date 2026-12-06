@@ -519,6 +519,9 @@ impl MainSplitData {
         match child {
             EditorTabChild::Editor(editor_id) => {
                 let editor = self.editors.editor_untracked(editor_id)?;
+                if crate::markdown_preview::mode(&editor) == "preview" {
+                    return None;
+                }
                 let handle = keypress.key_down(event, &editor);
                 editor.get_code_actions();
                 Some(handle)
@@ -643,6 +646,16 @@ impl MainSplitData {
             self.docs.update(|docs| {
                 docs.insert(path.clone(), doc.clone());
             });
+
+            if crate::file_viewer::kind(&path).is_some() {
+                doc.content.update(|content| {
+                    if let DocContent::File { read_only, .. } = content {
+                        *read_only = true;
+                    }
+                });
+                doc.loaded.set(true);
+                return (doc, true);
+            }
 
             {
                 let doc = doc.clone();

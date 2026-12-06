@@ -1,6 +1,6 @@
 //! Sparrow's local file and folder chooser.
 mod navigation;
-mod preview;
+pub(crate) mod preview;
 mod tree;
 #[cfg(target_os = "linux")]
 pub(crate) mod wayland_activation;
