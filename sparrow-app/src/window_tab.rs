@@ -4504,7 +4504,7 @@ impl WindowTabData {
         vec![
             ("core", "color-theme", "Islands Dark".into()),
             ("core", "icon-theme", "sparrow Modern".into()),
-            ("ui", "font-family", "Inter, Noto Sans, sans-serif".into()),
+            ("ui", "font-family", "Roboto, sans-serif".into()),
             ("ui", "font-size", 13.into()),
             ("ui", "icon-size", 16.into()),
             ("ui", "header-height", 32.into()),
@@ -4517,11 +4517,11 @@ impl WindowTabData {
             (
                 "editor",
                 "font-family",
-                "JetBrains Mono, Noto Sans Mono, monospace".into(),
+                "JetBrains Mono, monospace".into(),
             ),
             ("editor", "font-size", 14.into()),
             ("editor", "line-height", 1.5.into()),
-            ("terminal", "font-family", "JetBrains Mono, Noto Sans Mono, monospace".into()),
+            ("terminal", "font-family", "JetBrains Mono, monospace".into()),
             ("terminal", "font-size", 13.into()),
             ("terminal", "line-height", 1.4.into()),
         ]

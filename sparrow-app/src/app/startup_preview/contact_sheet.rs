@@ -94,7 +94,7 @@ fn sheet_svg(
     light: SplashPalette,
 ) -> Result<String, std::fmt::Error> {
     let mut svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" font-family="Inter">"#,
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{HEIGHT}" font-family="Roboto">"#,
     );
     for (index, (name, colors)) in
         [("Dark", dark), ("Light", light)].into_iter().enumerate()
@@ -131,11 +131,12 @@ fn sheet_svg(
 fn render(dark: SplashPalette, light: SplashPalette) -> Result<Pixmap, String> {
     let svg = sheet_svg(dark, light).map_err(|error| error.to_string())?;
     let mut options = Options {
-        font_family: "Inter".into(),
+        font_family: "Roboto".into(),
         ..Options::default()
     };
     options.fontdb_mut().load_font_data(
-        include_bytes!("../../../../extra/fonts/Inter/Inter-Regular.otf").to_vec(),
+        include_bytes!("../../../../extra/fonts/Roboto/Roboto[wdth,wght].ttf")
+            .to_vec(),
     );
     let tree = Tree::from_str(&svg, &options).map_err(|error| error.to_string())?;
     let mut output =

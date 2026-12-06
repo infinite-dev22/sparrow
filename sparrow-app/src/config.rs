@@ -1206,6 +1206,33 @@ mod theme_tests {
     use super::*;
 
     #[test]
+    fn bundled_text_font_defaults_match_across_settings_and_themes() {
+        assert_eq!(
+            DEFAULT_SPARROW_CONFIG.ui.font_family,
+            "Roboto, sans-serif"
+        );
+        assert_eq!(
+            DEFAULT_SPARROW_CONFIG.editor.font_family,
+            "JetBrains Mono, monospace"
+        );
+        assert_eq!(
+            DEFAULT_SPARROW_CONFIG.terminal.font_family,
+            "JetBrains Mono, monospace"
+        );
+
+        for source in [
+            DEFAULT_LIGHT_THEME,
+            DEFAULT_DARK_THEME,
+            DEFAULT_ISLANDS_DARK_THEME,
+        ] {
+            let (name, theme) =
+                SparrowConfig::load_color_theme_from_str(source).unwrap();
+            let font_family = theme.get::<String>("ui.font-family").unwrap();
+            assert_eq!(font_family, "Roboto, sans-serif", "{name}");
+        }
+    }
+
+    #[test]
     fn settings_theme_preference_matches_the_resolved_palette() {
         use ThemeColorPreference::*;
 

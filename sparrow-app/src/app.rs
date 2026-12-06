@@ -983,8 +983,8 @@ pub fn launch() {
                 "../../extra/fonts/MaterialIcons/MaterialIcons-Regular.otf"
             )
                 .as_slice(),
-            include_bytes!("../../extra/fonts/Inter/Inter-Regular.otf").as_slice(),
-            include_bytes!("../../extra/fonts/Inter/Inter-SemiBold.otf").as_slice(),
+            include_bytes!("../../extra/fonts/Roboto/Roboto[wdth,wght].ttf")
+                .as_slice(),
             include_bytes!(
                 "../../extra/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf"
             )
@@ -1007,26 +1007,6 @@ pub fn launch() {
                 .db_mut()
                 .load_font_source(Source::Binary(Arc::new(bytes)));
         }
-
-        const FONT_DEJAVU_SANS_REGULAR: &[u8] = include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../extra/fonts/DejaVu/DejaVuSans.ttf"
-        ));
-        const FONT_DEJAVU_SANS_MONO_REGULAR: &[u8] = include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../extra/fonts/DejaVu/DejaVuSansMono.ttf"
-        ));
-
-        FONT_SYSTEM
-            .lock()
-            .db_mut()
-            .load_font_source(Source::Binary(Arc::new(FONT_DEJAVU_SANS_REGULAR)));
-        FONT_SYSTEM
-            .lock()
-            .db_mut()
-            .load_font_source(Source::Binary(Arc::new(
-                FONT_DEJAVU_SANS_MONO_REGULAR,
-            )));
     }
 
     if cli.preview_startup_animation {

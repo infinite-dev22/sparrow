@@ -2,7 +2,7 @@
 name = "sparrow Light"
 
 [ui]
-font-family = "Inter, Noto Sans, sans-serif"
+font-family = "Roboto, sans-serif"
 font-size = 13
 header-height = 35
 status-height = 25
