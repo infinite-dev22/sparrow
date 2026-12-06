@@ -54,14 +54,11 @@ pub fn get_latest_release() -> Result<ReleaseInfo> {
 
 fn release_asset_name(os: &str, arch: &str, portable: bool) -> Option<&'static str> {
     Some(match (os, arch, portable) {
-        ("macos", "aarch64", _) => "Sparrow-macos.dmg",
-        ("linux", "aarch64", _) => "Sparrow-linux-arm64.tar.gz",
-        ("linux", "x86_64", _) => "Sparrow-linux-amd64.tar.gz",
-        ("linux", "x86", _) => "Sparrow-linux-i686.tar.gz",
-        ("windows", "aarch64", true) => "Sparrow-windows-arm64-portable.zip",
-        ("windows", "x86_64", true) => "Sparrow-windows-portable.zip",
-        ("windows", "x86", true) => "Sparrow-windows-i686-portable.zip",
-        ("windows", "x86_64", false) => "Sparrow-windows.msi",
+        ("macos", "aarch64", _) => "Sparrow-macos-aarch64.pkg",
+        ("macos", "x86_64", _) => "Sparrow-macos-x86_64.pkg",
+        ("windows", "aarch64", false) => "Sparrow-windows-arm64.msi",
+        ("windows", "x86_64", false) => "Sparrow-windows-x86_64.msi",
+        ("windows", "x86", false) => "Sparrow-windows-i686.msi",
         _ => return None,
     })
 }
@@ -74,7 +71,9 @@ pub fn download_release(release: &ReleaseInfo) -> Result<PathBuf> {
         std::env::consts::ARCH,
         cfg!(feature = "portable"),
     )
-    .ok_or_else(|| anyhow!("No release asset for this platform"))?;
+    .ok_or_else(|| {
+        anyhow!("No automatic installer is available; install the matching package from GitHub Releases")
+    })?;
     let file_path = dir.join(name);
 
     for asset in &release.assets {
@@ -95,6 +94,10 @@ pub fn download_release(release: &ReleaseInfo) -> Result<PathBuf> {
 
 #[cfg(target_os = "macos")]
 pub fn extract(src: &Path, process_path: &Path) -> Result<PathBuf> {
+    if src.extension().and_then(|ext| ext.to_str()) == Some("pkg") {
+        return Ok(src.to_path_buf());
+    }
+
     let info = dmg::Attach::new(src).with()?;
     let dest = process_path.parent().ok_or_else(|| anyhow!("no parent"))?;
     let dest = if dest.file_name().and_then(|s| s.to_str()) == Some("MacOS") {
@@ -154,21 +157,27 @@ pub fn extract(src: &Path, process_path: &Path) -> Result<PathBuf> {
 
 #[cfg(all(target_os = "windows", not(feature = "portable")))]
 pub fn extract(src: &Path, _process_path: &Path) -> Result<PathBuf> {
-    // We downloaded an uncompressed msi installer, nothing to extract.
-    // On the other hand, we need to run this msi so pass its path back out.
+    // MSI installers are passed through to the platform-specific launcher.
     Ok(src.to_path_buf())
 }
 
 #[cfg(target_os = "macos")]
 pub fn restart(path: &Path) -> Result<()> {
     use std::os::unix::process::CommandExt;
-    let _ = std::process::Command::new("open")
-        .arg("-n")
-        .arg(path)
-        .arg("--args")
-        .arg("-n")
-        .exec();
-    Ok(())
+    let error = if path.extension().and_then(|ext| ext.to_str()) == Some("pkg") {
+        std::process::Command::new("open").arg(path).exec()
+    } else {
+        std::process::Command::new("open")
+            .arg("-n")
+            .arg(path)
+            .arg("--args")
+            .arg("-n")
+            .exec()
+    };
+    Err(
+        anyhow!("failed to launch the Sparrow installer or application")
+            .context(error),
+    )
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
@@ -248,24 +257,17 @@ mod tests {
     #[test]
     fn updater_matches_release_assets_by_platform_and_architecture() {
         let cases = [
-            ("macos", "aarch64", false, "Sparrow-macos.dmg"),
-            ("linux", "aarch64", false, "Sparrow-linux-arm64.tar.gz"),
-            ("linux", "x86_64", false, "Sparrow-linux-amd64.tar.gz"),
-            ("linux", "x86", false, "Sparrow-linux-i686.tar.gz"),
-            (
-                "windows",
-                "aarch64",
-                true,
-                "Sparrow-windows-arm64-portable.zip",
-            ),
-            ("windows", "x86_64", true, "Sparrow-windows-portable.zip"),
-            ("windows", "x86", true, "Sparrow-windows-i686-portable.zip"),
-            ("windows", "x86_64", false, "Sparrow-windows.msi"),
+            ("macos", "aarch64", false, "Sparrow-macos-aarch64.pkg"),
+            ("macos", "x86_64", false, "Sparrow-macos-x86_64.pkg"),
+            ("windows", "aarch64", false, "Sparrow-windows-arm64.msi"),
+            ("windows", "x86_64", false, "Sparrow-windows-x86_64.msi"),
+            ("windows", "x86", false, "Sparrow-windows-i686.msi"),
         ];
         for (os, arch, portable, asset) in cases {
             assert_eq!(release_asset_name(os, arch, portable), Some(asset));
         }
-        assert_eq!(release_asset_name("macos", "x86_64", false), None);
-        assert_eq!(release_asset_name("windows", "aarch64", false), None);
+        assert_eq!(release_asset_name("linux", "x86_64", false), None);
+        assert_eq!(release_asset_name("windows", "x86_64", true), None);
+        assert_eq!(release_asset_name("windows", "armv7", false), None);
     }
 }

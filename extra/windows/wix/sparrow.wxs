@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="windows-1252"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi" xmlns:util="http://schemas.microsoft.com/wix/UtilExtension">
-    <Product Name="sparrow" Id="*" UpgradeCode="9c09a374-1135-4782-959f-2dec376a1dfa" Language="1033" Codepage="1252" Version="0.4.6" Manufacturer="sparrow">
+    <Product Name="Sparrow" Id="*" UpgradeCode="9c09a374-1135-4782-959f-2dec376a1dfa" Language="1033" Codepage="1252" Version="$(var.ProductVersion)" Manufacturer="Sparrow">
         <Package InstallerVersion="200" Compressed="yes" InstallScope="perMachine"/>
         <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of [ProductName] is already installed."/>
         <Icon Id="sparrow.exe" SourceFile=".\extra\windows\sparrow.ico"/>
@@ -11,6 +11,7 @@
 
         <Feature Id="ProductFeature" Title="ConsoleApp" Level="1">
             <ComponentRef Id="sparrowExe"/>
+            <ComponentRef Id="sparrowProxyExe"/>
             <ComponentRef Id="sparrowShortcut"/>
             <ComponentRef Id="ModifyPathEnv"/>
             <ComponentRef Id="ContextMenu"/>
@@ -18,7 +19,7 @@
 
         <!-- Create directories -->
         <Directory Id="TARGETDIR" Name="SourceDir">
-            <Directory Id="ProgramFiles64Folder">
+            <Directory Id="$(var.ProgramFilesDirectoryId)">
                 <Directory Id="sparrowProgramFiles" Name="sparrow"/>
             </Directory>
             <Directory Id="ProgramMenuFolder">
@@ -30,6 +31,9 @@
         <DirectoryRef Id="sparrowProgramFiles">
             <Component Id="sparrowExe" Guid="*">
                 <File Id="sparrowExeFile" Source="$(var.SparrowExe)" Name="sparrow.exe" KeyPath="yes"/>
+            </Component>
+            <Component Id="sparrowProxyExe" Guid="*">
+                <File Id="sparrowProxyExeFile" Source="$(var.SparrowProxyExe)" Name="sparrow-proxy.exe" KeyPath="yes"/>
             </Component>
         </DirectoryRef>
 

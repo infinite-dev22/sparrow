@@ -1,0 +1,55 @@
+{
+  "app-id": "dev.sparrow.sparrow",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "26.08",
+  "sdk": "org.freedesktop.Sdk",
+  "command": "sparrow",
+  "finish-args": [
+    "--share=ipc",
+    "--share=network",
+    "--socket=x11",
+    "--socket=wayland",
+    "--device=dri",
+    "--filesystem=host",
+    "--talk-name=org.freedesktop.secrets",
+    "--talk-name=org.freedesktop.portal.Desktop"
+  ],
+  "modules": [
+    {
+      "name": "sparrow",
+      "buildsystem": "simple",
+      "build-commands": [
+        "install -Dm755 sparrow /app/bin/sparrow",
+        "install -Dm755 sparrow-proxy /app/bin/sparrow-proxy",
+        "install -Dm644 dev.sparrow.sparrow.desktop /app/share/applications/dev.sparrow.sparrow.desktop",
+        "install -Dm644 dev.sparrow.sparrow.metainfo.xml /app/share/metainfo/dev.sparrow.sparrow.metainfo.xml",
+        "install -Dm644 logo.png /app/share/icons/hicolor/512x512/apps/dev.sparrow.sparrow.png"
+      ],
+      "sources": [
+        {
+          "type": "file",
+          "path": "../../target/x86_64-unknown-linux-gnu/release-lto/sparrow",
+          "dest-filename": "sparrow"
+        },
+        {
+          "type": "file",
+          "path": "../../target/x86_64-unknown-linux-gnu/release-lto/sparrow-proxy",
+          "dest-filename": "sparrow-proxy"
+        },
+        {
+          "type": "file",
+          "path": "../linux/dev.sparrow.sparrow.desktop"
+        },
+        {
+          "type": "file",
+          "path": "../linux/dev.sparrow.sparrow.metainfo.xml"
+        },
+        {
+          "type": "file",
+          "path": "../images/logo.png",
+          "dest-filename": "logo.png"
+        }
+      ]
+    }
+  ]
+}
