@@ -7,18 +7,74 @@ use crate::{
         position::PanelContainerPosition,
         view::{panel_container_view, tool_window_stripe},
     },
-    window_tab::WindowTabData,
+    window_tab::{Focus, WindowTabData},
 };
 use floem::{
-    View,
-    reactive::{SignalGet, SignalUpdate, SignalWith, create_memo},
+    IntoView, View, ViewId,
+    context::EventCx,
+    event::{Event, EventPropagation},
+    kurbo::Point,
+    reactive::{RwSignal, SignalGet, SignalUpdate, SignalWith, create_memo},
     views::{Decorators, stack},
 };
 
 use super::window_messages::window_message_view;
-use crate::main_split::view::main_split;
 
-pub(super) fn workbench(window_tab_data: Rc<WindowTabData>) -> impl View {
+/// Release editor keyboard routing before an outside click reaches its target.
+/// Panel controls can then establish their own focus during pointer dispatch.
+pub(super) struct WorkbenchPointerFocus {
+    id: ViewId,
+    editor: ViewId,
+    editor_origin: RwSignal<Point>,
+    focus: RwSignal<Focus>,
+}
+
+impl WorkbenchPointerFocus {
+    pub(super) fn new(
+        child: impl IntoView + 'static,
+        editor: ViewId,
+        editor_origin: RwSignal<Point>,
+        focus: RwSignal<Focus>,
+    ) -> Self {
+        let id = ViewId::new();
+        id.set_children([child.into_view()]);
+        Self {
+            id,
+            editor,
+            editor_origin,
+            focus,
+        }
+    }
+}
+
+impl View for WorkbenchPointerFocus {
+    fn id(&self) -> ViewId {
+        self.id
+    }
+
+    fn event_before_children(
+        &mut self,
+        _cx: &mut EventCx,
+        event: &Event,
+    ) -> EventPropagation {
+        if let Event::PointerDown(pointer) = event
+            && self.focus.get_untracked() == Focus::Workbench
+            && !self.editor.get_size().is_some_and(|size| {
+                size.to_rect()
+                    .with_origin(self.editor_origin.get_untracked())
+                    .contains(pointer.pos)
+            })
+        {
+            self.focus.set(Focus::None);
+        }
+        EventPropagation::Continue
+    }
+}
+
+pub(super) fn workbench(
+    window_tab_data: Rc<WindowTabData>,
+    editor: impl View + 'static,
+) -> impl View {
     let workbench_size = window_tab_data.common.workbench_size;
     let main_split_width = window_tab_data.main_split.width;
     let panel = window_tab_data.panel.clone();
@@ -29,18 +85,21 @@ pub(super) fn workbench(window_tab_data: Rc<WindowTabData>) -> impl View {
             let available = panel.available_size.get().width
                 - 2.0 * config.get().ui.tool_window_stripe_width() as f64
                 - 6.0;
-            let total = panel.size.with(|size| {
+            let shown_docks = panel.size.with(|size| {
                 [
                     (PanelContainerPosition::Left, size.left),
                     (PanelContainerPosition::Right, size.right),
                 ]
-                .into_iter()
-                .filter(|(position, _)| panel.is_container_shown(position, true))
-                .map(|(_, width)| width.max(0.0))
-                .sum::<f64>()
+                .map(|(position, width)| {
+                    if panel.is_container_shown(&position, true) {
+                        width.max(0.0)
+                    } else {
+                        0.0
+                    }
+                })
             });
             // Saved dimensions can exceed the current window after reopening or docking.
-            fit_side_docks(available, total)
+            fit_side_docks(available, shown_docks)
         })
     };
     stack((
@@ -52,7 +111,7 @@ pub(super) fn workbench(window_tab_data: Rc<WindowTabData>) -> impl View {
                     PanelContainerPosition::Left,
                     dock_width_scale,
                 ),
-                main_split(window_tab_data.clone()).on_resize(move |rect| {
+                editor.on_resize(move |rect| {
                     let width = rect.width();
                     if main_split_width.get_untracked() != width {
                         main_split_width.set(width);
@@ -66,7 +125,8 @@ pub(super) fn workbench(window_tab_data: Rc<WindowTabData>) -> impl View {
             ))
             .style(move |s| {
                 let bottom_maximized = panel.panel_bottom_maximized(true)
-                    && panel.is_container_shown(&PanelContainerPosition::Bottom, true);
+                    && panel
+                        .is_container_shown(&PanelContainerPosition::Bottom, true);
                 s.width_full()
                     .flex_grow(1.0_f32)
                     .flex_basis(0.0)
@@ -101,9 +161,13 @@ pub(super) fn workbench(window_tab_data: Rc<WindowTabData>) -> impl View {
     .debug_name("Workbench")
 }
 
-fn fit_side_docks(available: f64, total: f64) -> f64 {
-    let editor_width = (available / 3.0).clamp(0.0, 150.0);
-    ((available - editor_width).max(0.0) / total.max(1.0)).min(1.0)
+fn fit_side_docks(available: f64, [left, right]: [f64; 2]) -> f64 {
+    let editor_width = if left > 0.0 && right > 0.0 {
+        (available * 0.4).clamp(0.0, 360.0)
+    } else {
+        (available / 3.0).clamp(0.0, 150.0)
+    };
+    ((available - editor_width).max(0.0) / (left + right).max(1.0)).min(1.0)
 }
 
 #[cfg(test)]
@@ -112,10 +176,12 @@ mod tests {
 
     #[test]
     fn large_saved_docks_leave_room_for_the_editor() {
-        assert_eq!(fit_side_docks(725.0, 420.0), 1.0);
+        assert_eq!(fit_side_docks(725.0, [420.0, 0.0]), 1.0);
         let requested = 420.0 + 466.0;
-        let editor_width = 725.0 - requested * fit_side_docks(725.0, requested);
-        assert_eq!(editor_width, 150.0);
-        assert_eq!(fit_side_docks(0.0, requested), 0.0);
+        let docks = [420.0, 466.0];
+        let editor_width = 725.0 - requested * fit_side_docks(725.0, docks);
+        assert_eq!(editor_width, 290.0);
+        assert_eq!(fit_side_docks(1920.0, docks), 1.0);
+        assert_eq!(fit_side_docks(0.0, docks), 0.0);
     }
 }

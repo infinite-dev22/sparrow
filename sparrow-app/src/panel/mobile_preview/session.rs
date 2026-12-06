@@ -99,7 +99,7 @@ impl Session {
     }
 
     pub fn stop(&self) {
-        self.stop_with_status("Preview stopped.".into());
+        self.stop_with_status(String::new());
     }
 
     fn stop_with_status(&self, message: String) {

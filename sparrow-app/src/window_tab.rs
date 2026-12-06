@@ -112,6 +112,7 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Focus {
     Workbench,
+    None,
     Modal,
     Palette,
     CodeAction,
@@ -831,7 +832,7 @@ impl WindowTabData {
                         // Command palettes and other transient overlays close
                         // when they open a dialog; do not restore their stale focus.
                         previous_focus.set(match current {
-                            Focus::Workbench | Focus::Panel(_) => current,
+                            Focus::Workbench | Focus::None | Focus::Panel(_) => current,
                             _ => Focus::Workbench,
                         });
                     }

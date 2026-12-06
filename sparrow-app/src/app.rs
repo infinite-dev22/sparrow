@@ -779,8 +779,12 @@ fn window_tab(
     let project_color = window_tab_data.common.project_color;
     let background_tasks_open = window_tab_data.common.background_tasks.open;
     let about_open = window_tab_data.about_data.visible;
+    let editor_origin = create_rw_signal(Point::ZERO);
+    let editor = crate::main_split::view::main_split(window_tab_data.clone())
+        .on_move(move |origin| editor_origin.set(origin));
+    let editor_id = editor.id();
     let view = stack((
-        stack((
+        workbench::WorkbenchPointerFocus::new(stack((
             crate::project_appearance::glow_view(config, project_color),
             title(
                 window_tab_data.clone(),
@@ -790,7 +794,7 @@ fn window_tab(
                 device_chip_origin,
             ).style(move |s| s.apply_if(is_welcome(), |s| s.hide())),
             welcome::title(window_tab_data.clone()).style(move |s| s.apply_if(!is_welcome(), |s| s.hide())),
-            workbench(window_tab_data.clone()).style(move |s| s.apply_if(is_welcome(), |s| s.hide())),
+            workbench(window_tab_data.clone(), editor).style(move |s| s.apply_if(is_welcome(), |s| s.hide())),
             welcome,
             status(
                 window_tab_data.clone(),
@@ -811,7 +815,12 @@ fn window_tab(
                     config.get().color(SparrowColor::SPARROW_WINDOW_BACKGROUND),
                 )
             })
-            .disabled(modal_open)
+            .disabled(modal_open),
+            editor_id,
+            editor_origin,
+            window_tab_data.common.focus,
+        )
+            .style(|s| s.size_full())
             .debug_name("Base Layer"),
         completion(window_tab_data.clone()).disabled(modal_open),
         signature_help(window_tab_data.clone()).disabled(modal_open),

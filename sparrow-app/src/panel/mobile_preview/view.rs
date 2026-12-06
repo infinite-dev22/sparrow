@@ -11,11 +11,11 @@ use floem::{
         create_rw_signal,
     },
     style::{Style, TextOverflow},
-    views::{Decorators, empty, label, stack},
+    views::{Decorators, empty, label, stack, svg},
 };
 
 use crate::{
-    config::color::SparrowColor,
+    config::{color::SparrowColor, icon::SparrowIcons},
     panel::kind::PanelKind,
     widgets::{
         ButtonKind, M3Button,
@@ -42,6 +42,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     let output = session.output;
     let viewport = session.viewport;
     let ready = floem::reactive::create_memo(move |_| frame.with(Option::is_some));
+    let has_status = move || status.with(|message| !message.is_empty());
     let readiness =
         motion_progress(MotionToken::Standard, move || ready.get(), false);
     let panel = window.panel.clone();
@@ -60,30 +61,37 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
         .path
         .clone()
         .filter(|_| window.workspace.kind.is_local());
+    let check_root = root.clone();
+    let active_document = window.main_split.active_editor;
+    let can_start = floem::reactive::create_memo(move |_| {
+        active_document.track();
+        check_root
+            .as_deref()
+            .is_some_and(crate::dart::bootstrap::is_flutter_project)
+    });
     let preview = session.clone();
-    let start = M3Button::new(|| "Start previews")
-        .kind(ButtonKind::Primary)
-        .colors(move || m3_from_config(config))
-        .into_view()
-        .on_click_stop(move |_| {
-            let Some(root) = root
-                .as_ref()
-                .filter(|root| crate::dart::bootstrap::is_flutter_project(root))
-            else {
-                status.set(
-                    "Open a local Flutter project to preview its widgets.".into(),
-                );
-                return;
-            };
-            let Some(flutter) = crate::dart::sdk::find_flutter_binary(Some(root))
-            else {
-                status.set("Configure a Flutter SDK to start previews.".into());
-                return;
-            };
-            preview.start(flutter, root.clone());
-        })
-        .style(compact)
-        .style(move |s| s.apply_if(running.get(), |s| s.hide()));
+    let start = M3Button::new(move || {
+        if status.with(String::is_empty) {
+            "Start preview"
+        } else {
+            "Try again"
+        }
+    })
+    .kind(ButtonKind::Primary)
+    .colors(move || m3_from_config(config))
+    .into_view()
+    .on_click_stop(move |_| {
+        let Some(root) = root.as_ref() else {
+            return;
+        };
+        let Some(flutter) = crate::dart::sdk::find_flutter_binary(Some(root)) else {
+            status.set("Configure a Flutter SDK to start previews.".into());
+            return;
+        };
+        preview.start(flutter, root.clone());
+    })
+    .style(compact)
+    .style(move |s| s.apply_if(!can_start.get() || running.get(), |s| s.hide()));
 
     let stop = session.clone();
     let stop_button = M3Button::new(|| "Stop")
@@ -153,22 +161,47 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     .on_click_stop(move |_| output_open.update(|open| *open = !*open))
     .style(compact)
     .style(move |s| s.apply_if(output.with(Vec::is_empty), |s| s.hide()));
+    let toolbar_visible = move || running.get() || !output.with(Vec::is_empty);
 
     let canvas = stack((
         stack((
+            svg(move || config.get().ui_svg(SparrowIcons::WIDGET_LAYOUT)).style(
+                move |s| {
+                    let config = config.get();
+                    s.size(36, 36)
+                        .padding(8)
+                        .border_radius(10)
+                        .background(
+                            config.color(SparrowColor::PANEL_HOVERED_BACKGROUND),
+                        )
+                        .color(config.color(SparrowColor::SPARROW_ICON_ACTIVE))
+                },
+            ),
             label(move || {
                 if running.get() {
-                    "Preparing previews"
+                    "Preparing preview"
+                } else if !can_start.get() {
+                    "No Flutter project"
+                } else if has_status() {
+                    "Preview unavailable"
                 } else {
-                    "Preview Flutter widgets"
+                    "Widget preview"
                 }
             })
-            .style(|s| s.font_bold().text_align(floem::text::Align::Center)),
+            .style(|s| {
+                s.font_size(14)
+                    .font_bold()
+                    .text_align(floem::text::Align::Center)
+            }),
             label(move || {
-                if running.get() {
-                    "Flutter is building the widget previewer."
+                let message = status.get();
+                if !message.is_empty() {
+                    message
+                } else if !can_start.get() {
+                    "Open a local Flutter project to preview its widgets.".into()
                 } else {
-                    "Add @Preview to a widget and start previews to see it here."
+                    "Run the previewer to see widgets annotated with @Preview."
+                        .into()
                 }
             })
             .style(move |s| {
@@ -178,12 +211,14 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                     .text_align(floem::text::Align::Center)
                     .color(config.get().color(SparrowColor::PANEL_FOREGROUND_DIM))
             }),
+            start,
         ))
         .style(move |s| {
             s.flex_col()
                 .items_center()
                 .gap(8.0)
-                .padding(16.0)
+                .padding(18.0)
+                .width_full()
                 .max_width(340.0)
                 .min_width(0)
                 .apply_if(frame.with(Option::is_some), |s| s.hide())
@@ -221,33 +256,30 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
             .items_center()
             .justify_center()
             .border_radius(6.0)
-            .background(config.get().color(SparrowColor::EDITOR_BACKGROUND))
+            .background(config.get().color(if ready.get() {
+                SparrowColor::EDITOR_BACKGROUND
+            } else {
+                SparrowColor::PANEL_BACKGROUND
+            }))
     });
 
     stack((
         crate::panel::chrome::header(
             window,
             PanelKind::MobilePreview,
-            "Flutter Preview",
+            "Flutter Widget Preview",
             empty(),
         ),
         stack((
-            stack((start, stop_button, screenshot_button, show_output)).style(|s| {
+            stack((stop_button, screenshot_button, show_output)).style(move |s| {
                 s.width_full()
                     .items_center()
                     .gap(6.0)
                     .flex_wrap(floem::taffy::FlexWrap::Wrap)
+                    .apply_if(!toolbar_visible(), |s| s.hide())
             }),
             canvas,
-            label(move || {
-                let message = screenshot_status.get();
-                if message.is_empty() {
-                    status.get()
-                } else {
-                    message
-                }
-            })
-            .style(move |s| {
+            label(move || screenshot_status.get()).style(move |s| {
                 s.width_full()
                     .min_width(0)
                     .font_size(11.0)
@@ -255,8 +287,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                     .selectable(true)
                     .color(config.get().color(SparrowColor::PANEL_FOREGROUND_DIM))
                     .apply_if(
-                        status.with(String::is_empty)
-                            && screenshot_status.with(String::is_empty),
+                        !ready.get() || screenshot_status.with(String::is_empty),
                         |s| s.hide(),
                     )
             }),

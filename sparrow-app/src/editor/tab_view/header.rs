@@ -125,7 +125,9 @@ pub(super) fn editor_tab_header(
             let git_docs = main_split.clone();
             let tab_content = crate::widgets::tooltip::tooltip(
                 crate::widgets::file_decoration::error_underline(label(move || info.with(|info| info.name.clone())).style(move |s| {
-                    s.apply_if(
+                    s.min_width(0)
+                    .text_overflow(floem::style::TextOverflow::Ellipsis)
+                    .apply_if(
                         !info
                             .with(|info| info.confirmed)
                             .map(|confirmed| confirmed.get())
@@ -387,10 +389,10 @@ pub(super) fn editor_tab_header(
             let inactive = config.color(SparrowColor::SPARROW_TAB_INACTIVE_BACKGROUND);
             let selected_background = config.color(SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND);
 
-            // Islands look: the active tab is a rounded pill with a thin blue outline,
-            // inactive tabs are plain text.
+            let edge = config.color(SparrowColor::SPARROW_TAB_ACTIVE_UNDERLINE);
             s.height((config.ui.header_height() as f32 - 8.0).max(24.0))
-                .margin_horiz(2.0)
+                .margin_horiz(1.0)
+                .max_width(260.0)
                 .flex_col()
                 .items_center()
                 .justify_center()
@@ -398,8 +400,10 @@ pub(super) fn editor_tab_header(
                 .cursor(CursorStyle::Pointer)
                 .background(inactive.lerp_rect(selected_background, progress))
                 .apply_if(active, |s| {
-                    let focus_alpha = if is_focused() { 1.0 } else { 0.5 };
-                    s.border(1.0).border_color(border.multiply_alpha(progress * focus_alpha))
+                    let focus_alpha = if is_focused() { 1.0 } else { 0.55 };
+                    s.border(1.0).border_color(border.multiply_alpha(progress * 0.55))
+                        .border_bottom(2.0)
+                        .border_bottom_color(edge.multiply_alpha(progress * focus_alpha))
                 })
                 .hover(|s| {
                     s.background(
@@ -569,8 +573,8 @@ pub(super) fn editor_tab_header(
             .padding_horiz(4.0)
             .max_width_full()
             .border_bottom(1.0)
-            .border_color(config.color(SparrowColor::SPARROW_WINDOW_BACKGROUND))
-            .background(config.color(SparrowColor::EDITOR_BACKGROUND))
+            .border_color(config.color(SparrowColor::SPARROW_BORDER))
+            .background(config.color(SparrowColor::PANEL_BACKGROUND))
             .height(config.ui.header_height() as i32)
     })
     .debug_name("Editor Tab Header")
