@@ -322,6 +322,22 @@ At both scales, Right opened File, arrow-key navigation crossed the separator be
 
 The offline Sparrow and proxy builds and the workspace test check passed.
 
+### Independent IDE submenu exit
+
+Pressing Left returns keyboard navigation to the parent immediately while the child submenu fades in place. The fading submenu stops accepting pointer input at dismissal. Pressing Right again opens an interactive submenu at the same position.
+
+The full app ran in isolated Mutter Wayland at 100% and 200%. At both scales, the File submenu faded with the parent still visible, Right reopened it about 107 ms after Left, and Enter on **Settings** opened the dialog after reopening. [100% exit](target/popup-exit-qa/submenus/100/submenu-exit.png) · [200% exit](target/popup-exit-qa/submenus/200/submenu-exit.png) · [100% rapid reopen](target/popup-exit-qa/submenus/100/submenu-reopen.png) · [200% rapid reopen](target/popup-exit-qa/submenus/200/submenu-reopen.png)
+
+The final build added cleanup of each retired submenu's reactive state. A separate 200% run confirmed that Left closed the submenu and Right reopened it. The locked offline Sparrow and proxy build and workspace test compilation passed. [Final build smoke check](target/popup-exit-qa/submenus/200/final-smoke.png)
+
+### Rapid mouse switching between IDE submenus
+
+The baseline removed the File submenu immediately when the pointer moved to Edit. Sparrow now keeps retiring submenu columns behind the incoming column until their fade finishes. Dismissal disables input for the retiring columns immediately.
+
+The patched full app ran in independent 2560 × 1800 Mutter Wayland sessions at 100% and 200%. Frame captures show File fading while Edit appears. At both scales, clicking the exposed part of the outgoing File submenu about 118 ms after the switch dismissed the menu as an outside click. The old **New** row did not open its submenu. [100% fade](target/popup-exit-qa/submenu-mouse/100/hover-fade.png) · [200% fade](target/popup-exit-qa/submenu-mouse/200/hover-fade.png) · [100% outgoing click](target/popup-exit-qa/submenu-mouse/100/after-old-click.png) · [200% outgoing click](target/popup-exit-qa/submenu-mouse/200/after-old-click.png)
+
+Clicking **Find in Files** in the incoming Edit submenu 118–119 ms after the switch opened the dialog with its search field focused at both scales. The 100% pass used a corrected click position after the first replay landed above the row. The locked offline Sparrow and proxy build and workspace test compilation passed. [100% successful click](target/popup-exit-qa/submenu-mouse/100/final-new-action.png) · [200% successful click](target/popup-exit-qa/submenu-mouse/200/after-new-click.png)
+
 ## Flutter Preview verification in isolated Wayland
 
 On the current checkout, a fresh app test build passed 20 focused startup, picker, and Flutter Preview tests in a
