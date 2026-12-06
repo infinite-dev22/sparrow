@@ -8,11 +8,14 @@ use floem::{
     IntoView, View, ViewId,
     action::{TimerToken, exec_after},
     kurbo::{Point, Rect},
-    peniko::Color,
+    peniko::{Brush, Color},
+    reactive::SignalGet,
     style::{Background, CursorStyle, Style, StyleClass, Transition},
     style_class,
-    views::{Decorators, Scroll, scroll, scroll::Handle},
+    views::{Decorators, Scroll, scroll, scroll::{Handle, Track}},
 };
+
+use super::motion::PopupAppearance;
 
 const LINGER: Duration = Duration::from_millis(750);
 const FADE: Duration = Duration::from_millis(170);
@@ -43,6 +46,28 @@ pub(crate) fn scrollbar_theme(style: Style, color: Color) -> Style {
                     .transition(Background, Transition::ease_in_out(FADE))
             })
         })
+}
+
+/// Let the popup drive the handle and track opacity while its input is disabled.
+pub(crate) fn popup_scrollbar_style(style: Style, appearance: PopupAppearance) -> Style {
+    let color = match style.clone().apply_class(Handle).get(Background) {
+        Some(Brush::Solid(color)) => color,
+        _ if appearance.open.get() => return style,
+        _ => Color::from_rgba8(166, 166, 166, 140),
+    };
+    let track = Color::from_rgba8(166, 166, 166, 30);
+    let (color, track) = if appearance.open.get() {
+        (color, track)
+    } else {
+        (appearance.color(color), appearance.color(track))
+    };
+    style
+        .class(Handle, |s| {
+            s.background(color)
+                .hover(|s| s.background(color))
+                .active(|s| s.background(color))
+        })
+        .class(Track, |s| s.hover(|s| s.background(track)))
 }
 
 struct ScrollActivity {

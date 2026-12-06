@@ -261,7 +261,18 @@ Two isolated Mutter Wayland sessions used a 2560 × 1800 virtual display, with 1
 | 100% | An interior pixel changed from RGB `(44, 47, 51)` to `(27, 30, 35)` to `(23, 26, 31)`. | The trigger received focus 0.7–1.0 ms after Escape reached the widget. A separate Escape and Enter run reopened after 165 ms, with the last sampled outgoing opacity still at 0.18. End and Enter selected row 29. [Contact sheet](target/popup-exit-qa/100/exit-contact-sheet.png) · [Trace](target/popup-exit-qa/100/sparrow.log) |
 | 200% | The same interior pixel showed the same three RGB values. | The trigger received focus 0.6 ms after Escape reached the widget. A separate Escape and Enter run reopened after 156 ms, with the last sampled outgoing opacity still at 0.22. End and Enter selected row 29. [Contact sheet](target/popup-exit-qa/200/exit-contact-sheet.png) · [Trace](target/popup-exit-qa/200/sparrow.log) |
 
-The focus figures measure the interval between the widget's Escape handler and its trigger's `FocusGained` event. The contact sheets cover the shared dropdown. The background and row text visibly fade. The selected-row highlight and scroll thumb persist until the closing overlay is removed. The full-app modal and IDE menu interaction checks are recorded above.
+The focus figures measure the interval between the widget's Escape handler and its trigger's `FocusGained` event. The initial contact sheets showed the selected-row highlight and scrollbar thumb persisting after the background and text faded. The full-app modal and IDE menu interaction checks are recorded above.
+
+### Selected row and scrollbar exit retest
+
+The selected-row color and popup scrollbar now use the popup's exit opacity. The isolated Wayland retest ran the production dropdown and scrollbar code in the instrumented fixture. Each pixel sequence shows the open popup, a compositor-captured intermediate frame, and the settled background.
+
+| Scale | Selected-row pixel | Scrollbar thumb pixel | Focus and rapid reopen |
+|---|---|---|---|
+| 100% | `(53, 80, 136)` → `(32, 39, 53)` → `(23, 26, 31)` | `(110, 115, 123)` → `(44, 48, 53)` → `(23, 26, 31)` | Escape returned focus within 6 ms. Enter reopened after 270 ms, before the old fade settled. End and Enter selected row 29. [Contact sheet](target/popup-exit-qa/fixed/100/exit-contact-sheet.png) · [Trace](target/popup-exit-qa/fixed/100/sparrow.log) |
+| 200% | `(53, 80, 136)` → `(34, 43, 60)` → `(23, 26, 31)` | `(110, 115, 123)` → `(55, 62, 77)` → `(23, 26, 31)` | Escape returned focus within 6 ms. Enter reopened after 226 ms, before the old fade settled. Home and Enter selected row 00. A separate outside-click run supplied the exit frames. [Contact sheet](target/popup-exit-qa/fixed/200/exit-contact-sheet.png) · [Trace](target/popup-exit-qa/fixed/200/sparrow.log) |
+
+The offline workspace test check and all 10 dropdown tests passed.
 
 ## Flutter Preview verification in isolated Wayland
 

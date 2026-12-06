@@ -261,7 +261,13 @@ fn show(menu: Menu, position: Option<Point>, anchor: Option<ViewId>) {
                 .style(move |s|{
                     let config=config.get();
                     let (x,y)=placement();
-                    s.absolute().inset_left(x).inset_top(y).width(width).max_height(height).padding(4.0).border(1.0).border_radius(5.0)
+                    crate::widgets::sparrow_scroll::popup_scrollbar_style(
+                        s.class(floem::views::scroll::Handle, |s| {
+                            s.background(config.color(SparrowColor::SPARROW_SCROLL_BAR))
+                        }),
+                        appearance,
+                    )
+                        .absolute().inset_left(x).inset_top(y).width(width).max_height(height).padding(4.0).border(1.0).border_radius(5.0)
                         .border_color(appearance.border(config.color(SparrowColor::SPARROW_BORDER), config.color(SparrowColor::EDITOR_CARET)))
                         .background(appearance.color(config.color(SparrowColor::PANEL_BACKGROUND))).box_shadow_blur(12.0 * appearance.progress.get())
                         .font_size(13.0).font_family(config.ui.font_family.clone())

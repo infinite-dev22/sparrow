@@ -23,17 +23,20 @@ use floem::{
     event::{Event, EventListener, EventPropagation},
     prop, prop_extractor,
     peniko::Brush,
-    style::{BorderTopColor, CustomStylable, CustomStyle, Style, StyleClass, StyleClassRef, TextColor, Width},
+    style::{Background, BorderTopColor, CustomStylable, CustomStyle, Style, StyleClass, StyleClassRef, StyleSelector, TextColor, Width},
     style_class,
     unit::PxPctAuto,
     views::{Decorators, container, empty, stack, svg, text},
 };
 
-use floem::views::{list, scroll::ScrollClass};
+use floem::views::{
+    ListItemClass, list,
+    scroll::{Handle, ScrollClass},
+};
 
 use crate::config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons};
-use crate::widgets::motion::PopupLifetime;
-use crate::widgets::sparrow_scroll;
+use crate::widgets::motion::{PopupAppearance, PopupLifetime};
+use crate::widgets::sparrow_scroll::popup_scrollbar_style;
 
 // Floem's OverlayView moves overlays inside a five-pixel window margin at
 // paint time. Keep our frame inside that margin so paint and hit-testing
@@ -47,7 +50,10 @@ fn overlay_frame_size(window: Size) -> Size {
 
 type ChildFn<T> = dyn Fn(T) -> (AnyView, Scope);
 type PopupSelectionFn = Rc<dyn Fn() -> Option<usize>>;
-type ListViewFn<T> = Rc<dyn Fn(&dyn Fn(T) -> AnyView, PopupSelectionFn, ViewId, PopupLifetime) -> (AnyView, ViewId)>;
+type ListViewFn<T> = Rc<
+    dyn Fn(&dyn Fn(T) -> AnyView, PopupSelectionFn, ViewId, PopupLifetime, PopupAppearance, &Style)
+        -> (AnyView, ViewId),
+>;
 type SelectedIndexFn<T> = Rc<dyn Fn(&T, &[T]) -> Option<usize>>;
 
 fn selected_option_index<T>(
@@ -467,15 +473,35 @@ impl<T: Clone> Dropdown<T> {
         let options: Vec<T> = iterator.clone().into_iter().collect();
 
         let list_view = Rc::new(
-            move |list_item_fn: &dyn Fn(T) -> AnyView, selected_index: PopupSelectionFn, overlay: ViewId, lifetime: PopupLifetime| {
+            move |list_item_fn: &dyn Fn(T) -> AnyView, selected_index: PopupSelectionFn, overlay: ViewId, lifetime: PopupLifetime, appearance: PopupAppearance, popup_style: &Style| {
                 let iterator = iterator.clone();
                 let iter_clone = iterator.clone();
                 let mut rows = Vec::new();
+                let selection_background = popup_style.clone()
+                    .apply_class(ListItemClass)
+                    .apply_selectors(&[StyleSelector::Selected])
+                    .get(Background);
+                let selection_color = match selection_background {
+                    Some(Brush::Solid(color)) => Some(color),
+                    _ => None,
+                };
                 let inner_list = list(iterator.into_iter().map(|value| {
                     let selected = value.clone();
                     let row = list_item_fn(value);
                     rows.push(row.id());
-                    row.on_click_stop(move |_| {
+                    row.style(move |s| {
+                        let selected = match (selection_color, appearance.open.get()) {
+                            (Some(color), true) => color,
+                            (None, true) => return s,
+                            (color, false) => appearance.color(color.unwrap_or_else(|| {
+                                floem::peniko::Color::from_rgb8(212, 212, 212)
+                            })),
+                        };
+                        // Explicitly cover Floem's focused and hovered selection styles.
+                        s.selected(|s| {
+                            s.background(selected).hover(|s| s.background(selected))
+                        })
+                    }).on_click_stop(move |_| {
                         dropdown_id.update_state(Message::ListSelect(overlay, Box::new(
                             selected.clone(),
                         )));
@@ -510,7 +536,7 @@ impl<T: Clone> Dropdown<T> {
                     dropdown_id.update_state(Message::ListFocusLost(overlay));
                 })
                 .on_event_stop(EventListener::PointerMove, |_| {});
-                let scroll = sparrow_scroll(inner_list).scroll_to_view(move || {
+                let scroll = crate::widgets::sparrow_scroll(inner_list).scroll_to_view(move || {
                     selection.get().and_then(|index| rows.get(index).copied())
                 });
                 (scroll.into_any(), inner_list_id)
@@ -794,7 +820,9 @@ impl<T: Clone> Dropdown<T> {
                 }
                 remove_overlay(overlay);
             });
-            let (menu, list_id) = list(&*list_item_fn, active_index, overlay, view_lifetime.clone());
+            let (menu, list_id) = list(
+                &*list_item_fn, active_index, overlay, view_lifetime.clone(), appearance, &list_style,
+            );
             let menu = menu.style(move |s| {
                 let border = list_style.get(BorderTopColor);
                 let text = list_style.get(TextColor);
@@ -805,6 +833,7 @@ impl<T: Clone> Dropdown<T> {
                     .inset_left(point.x)
                     .inset_top(point.y)
                     .z_index(401);
+                s = popup_scrollbar_style(s, appearance);
                 if progress < 1.0 {
                     if let Some(text) = text {
                         s = s.color(appearance.color(text));
@@ -1012,6 +1041,12 @@ where
                     .border(1.0)
                     .border_color(border)
                     .border_radius(4.0)
+                    .class(ListItemClass, |s| s.selected(|s| {
+                        s.background(config.color(SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND))
+                    }))
+                    .class(Handle, |s| {
+                        s.background(config.color(SparrowColor::SPARROW_SCROLL_BAR))
+                    })
             })
     })
 }

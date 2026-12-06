@@ -252,7 +252,15 @@ impl ModalFocus {
                     }
                 }).style(|s| s.flex_col().width_full());
                 let menu = sparrow_scroll(rows).ensure_visible(move || floem::kurbo::Rect::new(0.0, selected.get() as f64 * 26.0, 1.0, (selected.get() + 1) as f64 * 26.0))
-                    .style(move |s| s.width(width).max_height(312.0));
+                    .style(move |s| {
+                        use crate::config::color::SparrowColor;
+                        let s = s.class(floem::views::scroll::Handle, |s| {
+                            s.background(config.get().color(SparrowColor::SPARROW_SCROLL_BAR))
+                        });
+                        crate::widgets::sparrow_scroll::popup_scrollbar_style(s, appearance)
+                            .width(width)
+                            .max_height(312.0)
+                    });
                 let menu = stack((menu,)).keyboard_navigable()
                     .on_event_stop(EventListener::PointerDown, |_| {})
                     .style(move |s| {
