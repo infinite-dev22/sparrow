@@ -1,6 +1,7 @@
 //! Reference-style modal settings with deferred, validated edits.
 use super::{SettingsData, SettingsItem, SettingsValue};
 use crate::widgets::{TextField, m3_from_config, modal_focus::ModalFocus};
+use crate::widgets::motion::{MotionToken, motion_progress, surface_border};
 use crate::{
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     panel::kind::PanelKind,
@@ -664,6 +665,18 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             |s| s.hide(),
         )
     });
+    let motion_lab = form::link(
+        &keyboard,
+        "Open Motion Lab",
+        move || crate::app::motion_lab::open(settings_config.get_untracked()),
+        config,
+    )
+    .style(move |s| {
+        s.apply_if(
+            displayed_page.get() != Page::Appearance || !show_page_actions(),
+            |s| s.hide(),
+        )
+    });
     let tools_window = window.clone();
     let account_settings =
         accounts::view(config, window.notifications).style(move |s| {
@@ -936,6 +949,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             stack((
                 overview,
                 startup_preview,
+                motion_lab,
                 external_buttons,
                 account_settings,
                 ai_cloud_settings,
@@ -1094,12 +1108,21 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     ))
     .style(|s| s.width_full().flex_col().flex_shrink(0.0_f32));
 
+    let progress = motion_progress(MotionToken::Emphasized, move || visible.get(), false);
     let card = stack((
         title,
         layout::settings_split(sidebar, page_content, config),
         footer,
     ))
-    .style(move |s| layout::dialog_card(s, &config.get()));
+    .style(move |s| {
+        let config = config.get();
+        let border = surface_border(
+            config.color(SparrowColor::SPARROW_BORDER),
+            config.color(SparrowColor::EDITOR_CARET),
+            progress.get(),
+        );
+        layout::dialog_card(s, &config).border_color(border)
+    });
     let dialog = container(card)
         .on_event_stop(EventListener::PointerDown, |_| {})
         .style(move |s| {
@@ -1107,7 +1130,9 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                 .size_full()
                 .items_center()
                 .justify_center()
-                .background(floem::peniko::Color::from_rgba8(0, 0, 0, 70))
+                .background(floem::peniko::Color::from_rgba8(
+                    0, 0, 0, (70.0 * progress.get()).round() as u8,
+                ))
                 .apply_if(!visible.get(), |s| s.hide())
         });
     keyboard

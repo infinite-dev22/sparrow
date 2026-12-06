@@ -52,11 +52,29 @@ Sources: [XDG Desktop Portal Settings](https://flatpak.github.io/xdg-desktop-por
 
 `sparrow-motion` is a standard-library-only workspace crate. It provides an analytic one-dimensional damped spring with the master prompt's mass-1 stiffness/damping equations, a caller-injected monotonic clock, a deterministic `ManualClock`, velocity-preserving retargeting, and settle detection. Its provisional entry tokens are `micro` (0.14 s, critical) for brief hover/press/focus feedback, `standard` (0.28 s, critical) for menus and popovers, and `emphasized` (0.36 s, damping ratio 0.9) for dialogs or panel changes, where the damping allows only a very small overshoot. The emphasized token's analytic first peak is covered by a deterministic regression and is about 0.15% above its target. This reserves spatial motion for purposeful, lower-frequency transitions while favoring a no-overshoot response for common feedback. Reduced-motion profiles resolve to a 100 ms opacity/color fade and contain no spatial spring.
 
-Token profiles now distinguish `Enter` and `Exit`. Entry keeps the original response values; exit uses 70% of the response (and a 70 ms reduced-motion fade instead of 100 ms) as a provisional faster-dismissal default. This is profile data only: no current UI animation consumes it, and the ratio has not been visually tuned or performance-validated.
+Token profiles distinguish `Enter` and `Exit`. Entry keeps the original response values. Exit uses 70% of the response and a 70 ms reduced-motion fade. The workbench adapter retains spring position and velocity on retarget, stops scheduling frames after settling, and cancels pending work when its reactive scope is disposed.
 
 The token values are initial engineering defaults. The engine's `SystemMotionPreference` distinguishes `Reduce`, `NoPreference`, and `Unavailable`. Either an explicit `Reduce` or the IDE setting enables the reduced policy. The `ui.reduce-motion` setting is persisted and defaults off under **Settings > Appearance > Workbench**. The startup splash uses the saved value and the OS preference sampled at launch.
 
-In reduced mode, panel title actions and floating text-field labels switch directly to their settled state. The Flutter test tree keeps the running status glyph visible without spinning. The status row is refreshed on result changes so a completed test stops its spinner. Existing progress feedback still conveys background-task activity. The Motion Lab, additional component transitions, contact sheets, and performance budgets remain open.
+## Production motion
+
+| Preset | Surfaces and feedback |
+|---|---|
+| Micro | Editor and shared tab selection use color transitions. Project tree and shared expander chevrons rotate while children appear immediately. Panel title actions retain their layout space during a paint-only approach and become unavailable to input on pointer leave. Tooltips use a short approach and color cue after their existing hover delay. |
+| Standard | Dropdowns, IDE menus, and modal-owned popovers use a border blend on the existing popup. Notifications approach from above. Flutter Preview accents the canvas border when its first frame arrives while keeping the canvas input coordinates fixed. |
+| Emphasized | The Settings backdrop and border and the dock reveal border ease into their settled colors. Panel geometry updates immediately. |
+
+Reduced motion keeps geometry fixed. Menu and popover borders, tab colors, and panel accents provide state feedback. Panel title actions appear or disappear immediately and their border retains a brief color cue. Floating text-field labels retain their existing behavior and the Flutter test tree keeps the running status glyph visible without spinning.
+
+Menus and dialogs dismiss immediately so focus transfer and outside clicks are synchronous. Tab creation and removal, tree row insertion, panel resize, typing, scrolling, and drag and drop also retain immediate layout. The pinned renderer exposes no shared group opacity across its backends. Color and paint offsets provide the surface transitions in this pass. Production component contact sheets, exit animation for removed overlays, and the remaining control surfaces still need work.
+
+## Motion Lab
+
+Choose **Settings > Appearance & Behavior > Appearance > Open Motion Lab** to compare all three motion tokens. The examples show a focus highlight, a popover, and a dialog. Each card shows the selected response and damping, or the reduced-motion fade duration.
+
+Use **Replay phase** to choose an entrance or exit. **Replay** starts from its origin. **Pause** freezes playback, and the 50 ms step buttons sample the selected phase at fixed times. **Reverse** retargets a live spring while retaining its position and velocity. The speed buttons change review playback, and the theme and Reduce Motion controls apply only to the lab. In reduced mode, the sample positions stay fixed while their colors fade. The timer stops when all three samples settle.
+
+These examples exercise the shared engine. The production component transitions and visual parity checks are separate acceptance work.
 
 ### Engine verification
 

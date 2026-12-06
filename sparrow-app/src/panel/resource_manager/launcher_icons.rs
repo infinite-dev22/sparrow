@@ -2,7 +2,7 @@
 
 use super::project_changes::{
     BackupEntry, GeneratedFileDrift, ProjectFileChange, apply_project_changes,
-    preview_generated_file_drift, revert_project_changes,
+    preview_generated_file_drift, revert_project_changes, text_diff,
 };
 use image::{
     ImageFormat, Rgba, RgbaImage,
@@ -173,6 +173,12 @@ impl AndroidIconLayers<'_> {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LinuxIconTarget {
+    application_id: String,
+    desktop_executable: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct LauncherIconPlan {
     root: PathBuf,
@@ -184,7 +190,7 @@ pub(super) struct LauncherIconPlan {
     android_monochrome: bool,
     android_background: bool,
     windows_outputs: bool,
-    linux_application_id: Option<String>,
+    linux_target: Option<LinuxIconTarget>,
     ios_catalog: Option<AppleCatalogSnapshot>,
     macos_catalog: Option<AppleCatalogSnapshot>,
     web_background: Option<[u8; 3]>,
@@ -250,6 +256,8 @@ struct BackupMetadata {
     windows_outputs: bool,
     #[serde(default)]
     linux_application_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    linux_desktop_entry: bool,
 }
 
 #[cfg(test)]
@@ -318,7 +326,7 @@ pub(super) fn preview_launcher_icon_plan_for_targets(
             "The standard Windows Runner.rc references app_icon.ico; a multi-resolution ICO will be generated without changing Runner.rc.".into(),
         );
     }
-    let linux_application_id = targets
+    let linux_target = targets
         .contains(&LauncherTarget::Linux)
         .then(|| linux_icon_target_available(&root, &mut warnings))
         .flatten();
@@ -406,8 +414,8 @@ pub(super) fn preview_launcher_icon_plan_for_targets(
             size: None,
         });
     }
-    if let Some(application_id) = &linux_application_id {
-        files.extend(linux_icon_files(&root, application_id, &source)?);
+    if let Some(target) = &linux_target {
+        files.extend(linux_icon_files(&root, target, &source)?);
     }
     files.extend(ios_files);
     files.extend(macos_files);
@@ -473,8 +481,13 @@ pub(super) fn preview_launcher_icon_plan_for_targets(
     )?;
 
     let mask_previews = preview_masks(&files, &source)?;
-    let context_previews =
-        preview_contexts(&files, &mask_previews, linux_application_id.as_deref())?;
+    let context_previews = preview_contexts(
+        &files,
+        &mask_previews,
+        linux_target
+            .as_ref()
+            .map(|target| target.application_id.as_str()),
+    )?;
     Ok(LauncherIconPlan {
         root,
         backup_id: new_backup_id(),
@@ -485,7 +498,7 @@ pub(super) fn preview_launcher_icon_plan_for_targets(
         android_monochrome,
         android_background,
         windows_outputs: windows_output.is_some(),
-        linux_application_id,
+        linux_target,
         ios_catalog,
         macos_catalog,
         web_background,
@@ -748,6 +761,7 @@ impl LauncherIconPlan {
                 {
                     Some("ico") => "multi-resolution ICO (16–256 px)".into(),
                     Some("xml") => "adaptive icon XML".into(),
+                    Some("desktop") => "desktop launcher".into(),
                     _ => file
                         .size
                         .map(|size| format!("{size}×{size} PNG"))
@@ -764,6 +778,23 @@ impl LauncherIconPlan {
                 )
             })
             .collect::<Vec<_>>();
+        if let Some(desktop) = self.files.iter().find(|file| {
+            file.relative_path
+                .extension()
+                .is_some_and(|extension| extension == "desktop")
+        }) {
+            let current = desktop
+                .before
+                .as_deref()
+                .map(String::from_utf8_lossy)
+                .unwrap_or_default();
+            let proposed = String::from_utf8_lossy(&desktop.after);
+            lines.push(text_diff(
+                &desktop.relative_path.to_string_lossy(),
+                &current,
+                &proposed,
+            ));
+        }
         lines.extend(self.drift.iter().map(|drift| {
             format!(
                 "Warning: {} changed since Sparrow generated it.\n{}",
@@ -786,8 +817,8 @@ impl LauncherIconPlan {
         if self.windows_outputs {
             validate_windows_project(&self.root)?;
         }
-        if let Some(application_id) = &self.linux_application_id {
-            validate_linux_project(&self.root, application_id)?;
+        if let Some(target) = &self.linux_target {
+            validate_linux_project(&self.root, target)?;
         }
         if let Some(snapshot) = &self.ios_catalog {
             validate_apple_catalog_snapshot(&self.root, "ios", snapshot)?;
@@ -832,8 +863,14 @@ impl LauncherIconPlan {
             &files,
             "icon",
             |files, created_directories| {
+                let linux_desktop_entry = self
+                    .linux_target
+                    .as_ref()
+                    .is_some_and(|target| target.desktop_executable.is_some());
                 let metadata = BackupMetadata {
-                    version: if self.android_background {
+                    version: if linux_desktop_entry {
+                        9
+                    } else if self.android_background {
                         8
                     } else if self.android_monochrome {
                         7
@@ -854,7 +891,11 @@ impl LauncherIconPlan {
                         .iter()
                         .any(|file| file.relative_path.starts_with("web")),
                     windows_outputs: self.windows_outputs,
-                    linux_application_id: self.linux_application_id.clone(),
+                    linux_application_id: self
+                        .linux_target
+                        .as_ref()
+                        .map(|target| target.application_id.clone()),
+                    linux_desktop_entry,
                 };
                 serde_json::to_value(metadata).map_err(|error| {
                     format!("Could not record the icon backup: {error}")
@@ -1120,7 +1161,7 @@ fn validate_windows_project(root: &Path) -> Result<(), String> {
 fn linux_icon_target_available(
     root: &Path,
     warnings: &mut Vec<String>,
-) -> Option<String> {
+) -> Option<LinuxIconTarget> {
     let linux_directory = root.join("linux");
     match fs::symlink_metadata(&linux_directory) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
@@ -1172,35 +1213,78 @@ fn linux_icon_target_available(
         );
         return None;
     };
-    let Some(application_id) = parse_linux_application_id(cmake) else {
+    let Some(application_id) = parse_linux_cmake_setting(cmake, "APPLICATION_ID")
+        .filter(|value| is_safe_linux_application_id(value))
+    else {
         warnings.push(
             "Linux icon export skipped because linux/CMakeLists.txt does not declare one safe standard set(APPLICATION_ID \"…\") value.".into(),
         );
         return None;
     };
 
-    warnings.push(format!(
-        "Linux icons are staged for manual Freedesktop installation as {application_id}: install them under share/icons/hicolor and set Icon={application_id} in a .desktop entry; Sparrow does not edit the desktop entry or Linux native runner."
-    ));
-    Some(application_id)
+    let desktop_executable = parse_linux_cmake_setting(cmake, "BINARY_NAME")
+        .filter(|name| is_safe_desktop_executable(name))
+        .filter(|_| is_desktop_application_id(application_id))
+        .map(str::to_owned);
+    if let Some(executable) = &desktop_executable {
+        warnings.push(format!(
+            "For manual Freedesktop installation, copy linux/icons/hicolor into the installation’s icons directory and linux/icons/{application_id}.desktop into applications. Install the Flutter bundle together and make {executable} available on the desktop session’s PATH."
+        ));
+    } else {
+        warnings.push(format!(
+            "For manual Freedesktop installation, copy linux/icons/hicolor into the installation’s icons directory and use Icon={application_id} in your desktop entry. Creating a desktop entry requires a reverse-DNS APPLICATION_ID and one safe quoted BINARY_NAME."
+        ));
+    }
+    Some(LinuxIconTarget {
+        application_id: application_id.to_string(),
+        desktop_executable,
+    })
 }
 
-fn parse_linux_application_id(cmake: &str) -> Option<String> {
-    let mut assignments = cmake.lines().filter(|line| {
-        let line = line.trim();
-        let Some(remainder) = line.strip_prefix("set(APPLICATION_ID") else {
-            return false;
-        };
-        remainder.chars().next().is_some_and(char::is_whitespace)
+fn parse_linux_cmake_setting<'a>(cmake: &'a str, setting: &str) -> Option<&'a str> {
+    let mut assignments = cmake.lines().filter_map(|line| {
+        let (command, arguments) = line.trim().split_once('(')?;
+        if !command.trim_end().eq_ignore_ascii_case("set") {
+            return None;
+        }
+        let value = arguments.trim_start().strip_prefix(setting)?;
+        value
+            .chars()
+            .next()
+            .is_some_and(char::is_whitespace)
+            .then_some(value)
     });
     let assignment = assignments.next()?.trim();
     if assignments.next().is_some() {
         return None;
     }
-    let remainder = assignment.strip_prefix("set(APPLICATION_ID")?.trim();
-    let value = remainder.strip_suffix(')')?.trim();
-    let value = value.strip_prefix('"')?.strip_suffix('"')?;
-    is_safe_linux_application_id(value).then(|| value.to_string())
+    assignment
+        .strip_suffix(')')?
+        .trim()
+        .strip_prefix('"')?
+        .strip_suffix('"')
+}
+
+fn is_desktop_application_id(application_id: &str) -> bool {
+    is_safe_linux_application_id(application_id)
+        && application_id.contains('.')
+        && application_id
+            .split('.')
+            .all(|part| !part.as_bytes()[0].is_ascii_digit())
+}
+
+fn is_safe_desktop_executable(executable: &str) -> bool {
+    executable.len() <= 255
+        && executable.as_bytes().first().is_some_and(|character| {
+            character.is_ascii_alphanumeric() || *character == b'_'
+        })
+        && executable.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')
+        })
+}
+
+fn linux_desktop_path(application_id: &str) -> PathBuf {
+    Path::new("linux/icons").join(format!("{application_id}.desktop"))
 }
 
 fn is_safe_linux_application_id(application_id: &str) -> bool {
@@ -1216,18 +1300,18 @@ fn is_safe_linux_application_id(application_id: &str) -> bool {
 
 fn validate_linux_project(
     root: &Path,
-    expected_application_id: &str,
+    expected_target: &LinuxIconTarget,
 ) -> Result<(), String> {
     let mut warnings = Vec::new();
-    let application_id = linux_icon_target_available(root, &mut warnings).ok_or_else(|| {
+    let target = linux_icon_target_available(root, &mut warnings).ok_or_else(|| {
         format!(
             "The Linux application ID could not be validated after the preview. {}",
             warnings.join(" ")
         )
     })?;
-    if application_id != expected_application_id {
+    if &target != expected_target {
         return Err(
-            "The Linux APPLICATION_ID changed after the preview. Preview the icon changes again before applying.".into(),
+            "The Linux APPLICATION_ID or BINARY_NAME changed after the preview. Preview the icon changes again before applying.".into(),
         );
     }
     Ok(())
@@ -1235,11 +1319,12 @@ fn validate_linux_project(
 
 fn linux_icon_files(
     root: &Path,
-    application_id: &str,
+    linux_target: &LinuxIconTarget,
     source: &RgbaImage,
 ) -> Result<Vec<PlannedFile>, String> {
+    let application_id = &linux_target.application_id;
     let filename = format!("{application_id}.png");
-    let mut files = Vec::with_capacity(LINUX_ICON_SIZES.len());
+    let mut files = Vec::with_capacity(LINUX_ICON_SIZES.len() + 1);
     for size in LINUX_ICON_SIZES {
         let relative_path = Path::new("linux/icons/hicolor")
             .join(format!("{size}x{size}"))
@@ -1259,6 +1344,19 @@ fn linux_icon_files(
             before,
             after: bytes.into_inner(),
             size: Some(size),
+        });
+    }
+    if let Some(executable) = &linux_target.desktop_executable {
+        let relative_path = linux_desktop_path(application_id);
+        let after = format!(
+            "[Desktop Entry]\nType=Application\nName={executable}\nExec={executable}\nTryExec={executable}\nIcon={application_id}\nTerminal=false\n"
+        ).into_bytes();
+        let before = read_safe_project_file(root, &relative_path)?;
+        files.push(PlannedFile {
+            relative_path,
+            before,
+            after,
+            size: None,
         });
     }
     Ok(files)
@@ -1942,7 +2040,7 @@ fn path_to_manifest(path: &Path) -> String {
 }
 
 fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
-    if !matches!(metadata.version, 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8)
+    if !matches!(metadata.version, 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9)
         || metadata.reverted
     {
         return Err("There is no unreverted launcher icon change to restore.".into());
@@ -1976,6 +2074,17 @@ fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
         return Err(
             "The launcher icon backup record has an invalid Linux application ID."
                 .into(),
+        );
+    }
+    if metadata.linux_desktop_entry
+        && (metadata.version < 9
+            || !metadata
+                .linux_application_id
+                .as_deref()
+                .is_some_and(is_desktop_application_id))
+    {
+        return Err(
+            "The launcher icon backup has an unexpected Linux desktop entry.".into(),
         );
     }
     if metadata.android_monochrome
@@ -2035,6 +2144,9 @@ fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
                 .join("apps")
                 .join(format!("{application_id}.png"))
         }));
+        if metadata.linux_desktop_entry {
+            expected.push(linux_desktop_path(application_id));
+        }
     }
     if metadata.version == 3 && metadata.web_outputs {
         expected.extend(WEB_OUTPUTS.iter().map(|(path, _, _)| PathBuf::from(path)));
@@ -2844,7 +2956,7 @@ mod tests {
         let plan =
             preview_launcher_icon_plan(project.path(), &source, true).unwrap();
 
-        assert_eq!(plan.files.len(), 2);
+        assert_eq!(plan.files.len(), 3);
         assert!(plan.details().contains("manual Freedesktop installation"));
         for (path, size) in paths.into_iter().zip([48, 256]) {
             assert!(plan.details().contains(path));
@@ -2861,7 +2973,17 @@ mod tests {
             assert_eq!(image.dimensions(), (size, size));
         }
 
+        let entry = project
+            .path()
+            .join("linux/icons/com.example.sparrow_probe.desktop");
+        assert!(!entry.exists());
+        assert!(plan.details().contains("+Exec=sparrow_probe"));
+        assert!(plan.details().contains("+Icon=com.example.sparrow_probe"));
         plan.apply().unwrap();
+        assert_eq!(
+            fs::read_to_string(&entry).unwrap(),
+            "[Desktop Entry]\nType=Application\nName=sparrow_probe\nExec=sparrow_probe\nTryExec=sparrow_probe\nIcon=com.example.sparrow_probe\nTerminal=false\n",
+        );
         assert_eq!(fs::read(&cmake_path).unwrap(), original_cmake);
         assert!(paths.iter().all(|path| project.path().join(path).is_file()));
 
@@ -2869,6 +2991,7 @@ mod tests {
 
         assert_eq!(fs::read(&cmake_path).unwrap(), original_cmake);
         assert!(paths.iter().all(|path| !project.path().join(path).exists()));
+        assert!(!entry.exists());
         assert!(!project.path().join("linux/icons").exists());
     }
 
@@ -2893,6 +3016,61 @@ mod tests {
                 .join("linux/icons/hicolor/48x48/apps/com.example.sparrow_probe.png")
                 .exists()
         );
+    }
+
+    #[test]
+    fn linux_desktop_preview_tracks_the_binary_and_restores_an_existing_entry() {
+        let project = project_with_linux();
+        let root = project.path();
+        let source = source_png(root, 64, 64);
+        let cmake = root.join("linux/CMakeLists.txt");
+        let original_cmake = fs::read(&cmake).unwrap();
+        let entry = root.join("linux/icons/com.example.sparrow_probe.desktop");
+        let original_entry =
+            b"[Desktop Entry]\r\nName=My existing app\r\nExec=my-wrapper\r\n";
+        fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        fs::write(&entry, original_entry).unwrap();
+        let plan = preview_launcher_icon_plan(root, &source, true).unwrap();
+        assert!(plan.details().contains("-Exec=my-wrapper"));
+        assert!(plan.details().contains("+TryExec=sparrow_probe"));
+        assert_eq!(fs::read(&entry).unwrap(), original_entry);
+
+        fs::write(&cmake, "set(BINARY_NAME \"new_binary\")\nset(APPLICATION_ID \"com.example.sparrow_probe\")\n").unwrap();
+        assert!(plan.apply().unwrap_err().contains("BINARY_NAME changed"));
+        assert_eq!(fs::read(&entry).unwrap(), original_entry);
+        fs::write(&cmake, original_cmake).unwrap();
+
+        plan.apply().unwrap();
+        assert!(
+            fs::read_to_string(&entry)
+                .unwrap()
+                .contains("Exec=sparrow_probe")
+        );
+        let second_preview =
+            preview_launcher_icon_plan(root, &source, true).unwrap();
+        for (before, after) in plan.files.iter().zip(&second_preview.files) {
+            assert_eq!(before.after, after.after);
+        }
+        revert_last_launcher_icons(root).unwrap();
+        assert_eq!(fs::read(&entry).unwrap(), original_entry);
+    }
+
+    #[test]
+    fn linux_icon_export_omits_the_desktop_entry_for_unsafe_or_ambiguous_settings() {
+        let project = project_with_linux();
+        let root = project.path();
+        let source = source_png(root, 64, 64);
+        for declarations in [
+            "set(BINARY_NAME \"bad %U\")\nset(APPLICATION_ID \"com.example.app\")\n",
+            "set(BINARY_NAME \"probe\")\nSET ( BINARY_NAME \"other\")\nset(APPLICATION_ID \"com.example.app\")\n",
+            "set(BINARY_NAME \"probe\")\nset(APPLICATION_ID \"com.9example.app\")\n",
+        ] {
+            fs::write(root.join("linux/CMakeLists.txt"), declarations).unwrap();
+            let plan = preview_launcher_icon_plan(root, &source, true).unwrap();
+            assert_eq!(plan.files.len(), 2);
+            assert!(plan.details().contains("one safe quoted BINARY_NAME"));
+            assert!(plan.files.iter().all(|file| file.size.is_some()));
+        }
     }
 
     #[test]
@@ -3835,6 +4013,7 @@ mod tests {
                 web_outputs,
                 windows_outputs: false,
                 linux_application_id: None,
+                linux_desktop_entry: false,
             };
 
             assert!(

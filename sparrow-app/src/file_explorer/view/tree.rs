@@ -241,7 +241,7 @@ pub(super) fn file_explorer_view(
             container(
                 virtual_stack(
                     move || FileNodeVirtualList::new(root.get()),
-                    move |node| (node.kind.clone(), node.is_dir, node.open, node.level),
+                    move |node| (node.kind.clone(), node.is_dir, node.level),
                     move |node| {
                         let level = node.level;
                         let data = data.clone();
@@ -253,19 +253,19 @@ pub(super) fn file_explorer_view(
                         let open = node.open;
                         let is_dir = node.is_dir;
                         let is_root = node.is_root;
+                        let directory = kind.path().filter(|_| is_dir).map(Path::to_path_buf);
                         let role = kind.path().and_then(|path| {
                             project::role(path, workspace_root.as_deref())
                         });
 
                         let view = stack((
-                            svg(move || {
-                                let config = config.get();
-                                let svg_str = match open {
-                                    true => SparrowIcons::ITEM_OPENED,
-                                    false => SparrowIcons::ITEM_CLOSED,
-                                };
-                                config.ui_svg(svg_str)
-                            })
+                            crate::widgets::tree_chevron(
+                                config,
+                                move || directory.as_deref().map_or(open, |path| {
+                                    root.with(|tree| tree.get_file_node(path).is_some_and(|node| node.open))
+                                }),
+                                move || is_dir,
+                            )
                             .style(move |s| {
                                 let config = config.get();
                                 let size = config.ui.icon_size() as f32;
@@ -273,11 +273,6 @@ pub(super) fn file_explorer_view(
                                 s.size(size, size)
                                     .flex_shrink(0.0f32)
                                     .margin_left(CHEVRON_MARGIN)
-                                    .color(if is_dir {
-                                        config.color(SparrowColor::SPARROW_ICON_ACTIVE)
-                                    } else {
-                                        Color::TRANSPARENT
-                                    })
                             }),
                             {
                                 let kind = kind.clone();

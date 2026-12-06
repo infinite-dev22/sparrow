@@ -15,6 +15,7 @@ use std::{
     rc::Rc,
 };
 use crate::widgets::sparrow_scroll;
+use crate::widgets::motion::{MotionToken, motion_progress, surface_border};
 
 type Enabled = Rc<dyn Fn() -> bool>;
 type Submit = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
@@ -246,11 +247,17 @@ impl ModalFocus {
                 }).style(|s| s.flex_col().width_full());
                 let menu = sparrow_scroll(rows).ensure_visible(move || floem::kurbo::Rect::new(0.0, selected.get() as f64 * 26.0, 1.0, (selected.get() + 1) as f64 * 26.0))
                     .style(move |s| s.width(width).max_height(312.0));
-                let menu = stack((menu,)).keyboard_navigable().on_event_stop(EventListener::PointerDown, |_| {})
-                    .style(move |s| s.absolute().inset_left(x).inset_top(y).width(width).max_height(320.0).padding_vert(4.0).flex_col().border(1.0).border_radius(5.0)
-                        .font_family(config.get().ui.font_family.clone()).font_size(13.0)
-                        .border_color(config.get().color(crate::config::color::SparrowColor::SPARROW_BORDER))
-                        .background(config.get().color(crate::config::color::SparrowColor::PANEL_BACKGROUND)));
+                let progress = motion_progress(MotionToken::Standard, || true, false);
+                let menu = stack((menu,)).keyboard_navigable()
+                    .on_event_stop(EventListener::PointerDown, |_| {})
+                    .style(move |s| {
+                        use crate::config::color::SparrowColor;
+                        let config = config.get();
+                        s.absolute().inset_left(x).inset_top(y).width(width).max_height(320.0).padding_vert(4.0).flex_col().border(1.0).border_radius(5.0)
+                            .font_family(config.ui.font_family.clone()).font_size(13.0)
+                            .border_color(surface_border(config.color(SparrowColor::SPARROW_BORDER), config.color(SparrowColor::EDITOR_CARET), progress.get()))
+                            .background(config.color(SparrowColor::PANEL_BACKGROUND))
+                    });
                 let id = menu.id();
                 let key_navigation = navigation.clone();
                 let key_popup = popup.clone();

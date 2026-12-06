@@ -1,16 +1,49 @@
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 
 use floem::{
-    AnyView, View,
+    AnyView, View, ViewId,
+    context::PaintCx,
     event::EventListener,
-    reactive::{ReadSignal, SignalGet, SignalUpdate, create_rw_signal},
-    style::{ScaleY, Transition},
+    reactive::{
+        Memo, ReadSignal, SignalGet, SignalUpdate, create_effect, create_memo,
+        create_rw_signal,
+    },
     text::Weight,
-    unit::Pct,
     views::{Decorators, label, stack, stack_from_iter},
 };
 
+use super::motion::{MotionToken, motion_progress};
 use crate::config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons};
+
+/// Retain the actions' layout space while suppressing hidden paint.
+struct HeaderActions {
+    id: ViewId,
+    hovered: ReadSignal<bool>,
+    reveal: ReadSignal<f64>,
+    reduced: Memo<bool>,
+}
+
+impl View for HeaderActions {
+    fn id(&self) -> ViewId {
+        self.id
+    }
+
+    fn paint(&mut self, cx: &mut PaintCx) {
+        let reduced = self.reduced.get_untracked();
+        let progress = self.reveal.get_untracked();
+        if !(self.hovered.get_untracked() || !reduced && progress > 0.0) {
+            return;
+        }
+        if reduced || progress == 1.0 {
+            cx.paint_children(self.id);
+        } else {
+            cx.save();
+            cx.offset((4.0 * (1.0 - progress), 0.0));
+            cx.paint_children(self.id);
+            cx.restore();
+        }
+    }
+}
 
 /// Panel tabs and other persistent content stay visible as the action group
 /// animates. Reserving space for the group keeps tab widths stable on hover.
@@ -23,6 +56,8 @@ pub fn panel_title_bar(
     config: ReadSignal<Arc<SparrowConfig>>,
 ) -> impl View {
     let hovered = create_rw_signal(false);
+    let reveal = motion_progress(MotionToken::Micro, move || hovered.get(), false);
+    let reduced = create_memo(|_| crate::system_motion::workbench_reduces_motion());
     let actions = stack((
         stack_from_iter(actions),
         super::clickable_icon(
@@ -36,17 +71,25 @@ pub fn panel_title_bar(
     ))
     .disabled(move || !hovered.get())
     .style(move |s| {
-        let visible = hovered.get();
         s.items_center()
             .gap(2.0)
-            .flex_shrink(0.0_f32)
-            // A zero scale makes Floem's renderer transform singular.
-            .scale_y(Pct(if visible { 100.0 } else { 0.01 }))
-            .apply_if(!crate::system_motion::workbench_reduces_motion(), |s| {
-                s.transition(ScaleY, Transition::ease_in_out(Duration::from_millis(140)))
-            })
-            .apply_if(!visible, |s| s.pointer_events_none())
+            .apply_if(!hovered.get(), |s| s.pointer_events_none())
     });
+    let action_group_id = ViewId::new();
+    action_group_id.set_children([actions]);
+    create_effect(move |_| {
+        reveal.get();
+        hovered.get();
+        reduced.get();
+        action_group_id.request_paint();
+    });
+    let actions = HeaderActions {
+        id: action_group_id,
+        hovered: hovered.read_only(),
+        reveal,
+        reduced,
+    }
+    .style(|s| s.flex_shrink(0.0_f32));
 
     stack((
         stack((
@@ -75,6 +118,16 @@ pub fn panel_title_bar(
     .on_event_cont(EventListener::PointerLeave, move |_| hovered.set(false))
     .style(move |s| {
         let config = config.get();
+        let border = config.color(SparrowColor::SPARROW_BORDER);
+        let border = if reduced.get() {
+            let progress = reveal.get() as f32;
+            border.lerp_rect(
+                config.color(SparrowColor::SPARROW_ICON_ACTIVE),
+                0.72 * progress * (1.0 - progress),
+            )
+        } else {
+            border
+        };
         s.height(config.ui.header_height().max(config.ui.icon_size() + 12) as f64)
             .font_size(13.0)
             .width_full()
@@ -84,6 +137,6 @@ pub fn panel_title_bar(
             .gap(4.0)
             .flex_shrink(0.0_f32)
             .border_bottom(1.0)
-            .border_color(config.color(SparrowColor::SPARROW_BORDER))
+            .border_color(border)
     })
 }

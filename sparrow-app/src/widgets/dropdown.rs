@@ -22,7 +22,8 @@ use floem::{
     action::{add_overlay, remove_overlay},
     event::{Event, EventListener, EventPropagation},
     prop, prop_extractor,
-    style::{CustomStylable, CustomStyle, Style, StyleClass, StyleClassRef, Width},
+    peniko::Brush,
+    style::{BorderTopColor, CustomStylable, CustomStyle, Style, StyleClass, StyleClassRef, TextColor, Width},
     style_class,
     unit::PxPctAuto,
     views::{Decorators, container, empty, stack, svg, text},
@@ -31,6 +32,7 @@ use floem::{
 use floem::views::{list, scroll::ScrollClass};
 
 use crate::config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons};
+use crate::widgets::motion::{MotionToken, motion_progress, surface_border};
 use crate::widgets::sparrow_scroll;
 
 // Floem's OverlayView moves overlays inside a five-pixel window margin at
@@ -773,15 +775,23 @@ impl<T: Clone> Dropdown<T> {
         let frame_size = overlay_frame_size(size);
         self.overlay_id = Some(add_overlay(Point::ZERO, move |_| {
             let (menu, list_id) = list(&*list_item_fn.clone(), active_index.clone());
-            let menu = menu
-                .style(move |s| {
-                    s.apply(list_style.clone())
-                        .absolute()
-                        .inset_left(point.x)
-                        .inset_top(point.y)
-                        .z_index(401)
-                })
-                .on_event_stop(EventListener::PointerDown, |_| {});
+            let progress = motion_progress(MotionToken::Standard, || true, false);
+            let menu = menu.style(move |s| {
+                let border = list_style.get(BorderTopColor);
+                let text = list_style.get(TextColor);
+                let progress = progress.get();
+                let s = s.apply(list_style.clone())
+                    .absolute()
+                    .inset_left(point.x)
+                    .inset_top(point.y)
+                    .z_index(401);
+                if progress < 1.0
+                    && let (Brush::Solid(border), Some(text)) = (border, text)
+                {
+                    return s.border_color(surface_border(border, text, progress));
+                }
+                s
+            }).on_event_stop(EventListener::PointerDown, |_| {});
             list_id.request_focus();
             stack((
                 empty()

@@ -563,13 +563,16 @@ impl AndroidIconForm {
 
         let body = sparrow_scroll(
             stack((
-                label(|| {
-                    "Linux icon output is export-only; hicolor installation and .desktop wiring are manual."
+                label(|| "Linux exports stage icons and a desktop entry for manual installation.")
+                .style(move |style| {
+                    style.text_ellipsis().apply_if(
+                        !targets.with(|targets| targets.contains(&LauncherTarget::Linux)),
+                        |style| style.hide(),
+                    )
                 })
-                .style(|style| style.text_ellipsis())
                 .tooltip(|| {
                     label(|| {
-                        "Generates Android/Web icons, Windows ICOs, Apple AppIcon catalogs, and Linux hicolor (48/256 px) exports. Linux installation and desktop-entry integration are manual; custom targets are skipped. The selected platforms are previewed before files are written. iOS 18 variants remain unsupported."
+                        "Linux icons use the hicolor theme. A desktop entry is staged when the Flutter runner declares a safe application ID and executable name. Install the exported files separately."
                     })
                     .style(|style| style.max_width(700.0))
                 }),

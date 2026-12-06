@@ -20,6 +20,7 @@ mod icon_button;
 pub(crate) mod image_preview;
 mod menu_button;
 pub mod modal_focus;
+pub(crate) mod motion;
 mod panel_title_bar;
 pub mod popup_menu;
 mod progress_bar;

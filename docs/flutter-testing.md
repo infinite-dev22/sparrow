@@ -43,4 +43,6 @@ The regression fixture at `sparrow-app/src/dart/fixtures/flutter_test_events.jso
 
 ### Disposable Widget Previewer fixture
 
-Run `cargo test -p sparrow-app --locked --offline --lib mobile_preview`. The fixtures cover the Widget Previewer command and shutdown, loopback URL validation, and PNG export. An ignored test exercises viewport resize with an installed Chromium browser and local sockets.
+Run `cargo test -p sparrow-app --locked --offline --lib mobile_preview`. The fixtures cover the Widget Previewer command and shutdown, loopback URL validation, and PNG export. The renderer timeout fixture uses a local WebSocket. An ignored test exercises viewport resize with an installed Chromium browser.
+
+Sparrow initially allows three minutes for the Widget Previewer to become ready. A build status from Flutter’s machine protocol raises that limit to eight minutes from launch. Use **Flutter output** to inspect the build or **Stop** to end it immediately. If the tool exits or Chrome cannot load the preview, Sparrow shows the error and restores **Start previews** in the same window.

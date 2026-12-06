@@ -12,7 +12,7 @@ use floem::{
 
 use super::{
     frame::Frame,
-    renderer::{self, Input, Update, Viewport},
+    renderer::{self, Engine, Input, Update, Viewport},
     server,
 };
 
@@ -25,7 +25,7 @@ pub(super) struct Session {
     pub viewport: RwSignal<Viewport>,
     scope: Scope,
     run_scope: Rc<RefCell<Option<Scope>>>,
-    engine: Rc<RefCell<Option<Sender<Input>>>>,
+    engine: Rc<RefCell<Option<Engine>>>,
     server: Rc<RefCell<Option<Sender<()>>>>,
 }
 
@@ -49,7 +49,7 @@ impl Session {
 
     pub fn send(&self, input: Input) {
         if let Some(engine) = self.engine.borrow().as_ref() {
-            let _ = engine.send(input);
+            engine.send(input);
         }
     }
 

@@ -20,7 +20,9 @@ use crate::{
     widgets::{
         ButtonKind, M3Button,
         file_picker::{FileDialogOptions, save_as},
-        m3_from_config, sparrow_scroll,
+        m3_from_config,
+        motion::{MotionToken, motion_progress, surface_border},
+        sparrow_scroll,
     },
     window_tab::WindowTabData,
 };
@@ -39,6 +41,9 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     let status = session.status;
     let output = session.output;
     let viewport = session.viewport;
+    let ready = floem::reactive::create_memo(move |_| frame.with(Option::is_some));
+    let readiness =
+        motion_progress(MotionToken::Standard, move || ready.get(), false);
     let panel = window.panel.clone();
     let visibility = session.clone();
     create_effect(move |_| {
@@ -184,6 +189,20 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                 .apply_if(frame.with(Option::is_some), |s| s.hide())
         }),
         screen::surface(session.clone()),
+        empty().style(move |s| {
+            let accent = surface_border(
+                floem::peniko::Color::TRANSPARENT,
+                config.get().color(SparrowColor::EDITOR_LINK),
+                readiness.get(),
+            );
+            s.absolute()
+                .size_full()
+                .border(1.0)
+                .border_radius(6.0)
+                .border_color(accent)
+                .pointer_events_none()
+                .apply_if(!ready.get() || readiness.get() == 1.0, |s| s.hide())
+        }),
     ))
     .on_resize(move |rect| {
         let size = (

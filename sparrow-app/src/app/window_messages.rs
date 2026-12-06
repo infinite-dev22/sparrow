@@ -22,6 +22,9 @@ use floem::{
 };
 use lsp_types::MessageType;
 
+use crate::widgets::motion::{
+    MotionToken, motion_progress, motion_surface, surface_border,
+};
 use crate::widgets::{clickable_icon, sparrow_scroll};
 
 pub(super) fn window_message_view(window: Rc<WindowTabData>) -> impl View {
@@ -37,10 +40,11 @@ pub(super) fn window_message_view(window: Rc<WindowTabData>) -> impl View {
         let open_report = crash_report.clone();
         let report_window = window.clone();
         let has_report = open_report.is_some();
+        let arrival = motion_progress(MotionToken::Standard, || true, false);
         let dismiss = move || {
             messages.update(|messages| messages.retain(|entry| entry != &identity));
         };
-        stack((
+        let card = stack((
             svg(move || {
                 if let MessageType::ERROR = message.typ {
                     config.get().ui_svg(SparrowIcons::ERROR)
@@ -110,10 +114,15 @@ pub(super) fn window_message_view(window: Rc<WindowTabData>) -> impl View {
                 .padding(10.0)
                 .border(1.0)
                 .border_radius(6.0)
-                .border_color(config.color(SparrowColor::SPARROW_BORDER))
+                .border_color(surface_border(
+                    config.color(SparrowColor::SPARROW_BORDER),
+                    config.color(SparrowColor::EDITOR_LINK),
+                    arrival.get(),
+                ))
                 .background(config.color(SparrowColor::PANEL_BACKGROUND))
-                .apply_if(i > 0, |s| s.margin_top(10.0))
-        })
+        });
+        motion_surface(card, arrival, 5.0)
+            .style(move |s| s.width_full().apply_if(i > 0, |s| s.margin_top(10.0)))
     };
 
     container(

@@ -64,6 +64,7 @@ use tracing_subscriber::{filter::Targets, reload::Handle};
 mod grammars;
 pub(crate) mod logging;
 mod log_viewer;
+pub(crate) mod motion_lab;
 mod startup;
 mod startup_logo;
 pub(crate) mod startup_preview;

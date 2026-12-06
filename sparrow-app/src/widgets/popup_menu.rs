@@ -1,5 +1,6 @@
 //! Themed, in-window menus shared by the editor, tool windows and toolbar.
 use crate::widgets::sparrow_scroll;
+use crate::widgets::motion::{MotionToken, motion_progress, surface_border};
 use crate::{config::color::SparrowColor, window_tab::CommonData};
 use floem::{
     IntoView, View, ViewId,
@@ -245,11 +246,17 @@ fn show(menu: Menu, position: Option<Point>, anchor: Option<ViewId>) {
                 }
                 (x.min((bounds.width-width).max(0.0)).max(0.0), y.min((bounds.height-height).max(0.0)).max(0.0))
             };
+            let progress=motion_progress(MotionToken::Standard, || true, false);
             sparrow_scroll(rows).ensure_visible(move ||{let selected=selections.with(|s|s.get(depth).copied().unwrap_or(0));floem::kurbo::Rect::new(0.0,selected as f64*26.0,1.0,(selected+1)as f64*26.0)})
                 .on_event_stop(EventListener::PointerDown,|_|{})
-                .style(move |s|s.absolute().inset_left(placement().0).inset_top(placement().1).width(width).max_height(height).padding(4.0).border(1.0).border_radius(5.0)
-                    .border_color(config.get().color(SparrowColor::SPARROW_BORDER)).background(config.get().color(SparrowColor::PANEL_BACKGROUND)).box_shadow_blur(12.0)
-                    .font_size(13.0).font_family(config.get().ui.font_family.clone()))
+                .style(move |s|{
+                    let config=config.get();
+                    let (x,y)=placement();
+                    s.absolute().inset_left(x).inset_top(y).width(width).max_height(height).padding(4.0).border(1.0).border_radius(5.0)
+                        .border_color(surface_border(config.color(SparrowColor::SPARROW_BORDER), config.color(SparrowColor::EDITOR_CARET), progress.get()))
+                        .background(config.color(SparrowColor::PANEL_BACKGROUND)).box_shadow_blur(12.0)
+                        .font_size(13.0).font_family(config.ui.font_family.clone())
+                })
         }).style(|s|s.absolute().size_full());
         let view = stack((columns,))
             .keyboard_navigable()
