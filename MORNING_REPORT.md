@@ -286,6 +286,22 @@ Rebuilt Sparrow and its proxy offline from `956c2e3f`. The full app ran against 
 
 The full-app run verified focus using the next keyboard action. It did not instrument focus timestamps. Some synthetic Escape or Down events did not produce a distinct visible state change, so the Settings and Find in Files rapid-reopen results remain inconclusive. [100% input log](target/popup-exit-qa/full/100/input.log) · [200% input log](target/popup-exit-qa/full/200/input.log)
 
+### IDE menu shadow fix and rapid-reopen verification
+
+The IDE menu animated the blur radius of Floem's default opaque black shadow. As the menu became transparent, the shrinking blur exposed a black rectangle. The shadow now keeps its 12-pixel blur and fades the theme's dropdown shadow color using the same opacity as the menu.
+
+The rebuilt full app ran in fresh 100% and 200% Mutter Wayland sessions. At the sampled main-menu pixel, the old build reached RGB `(0, 0, 0)` at both scales. The fixed build moved through `(27, 30, 37)` at 100% and `(26, 29, 36)` at 200%, with the workbench color `(25, 26, 28)` as the lowest value in each series. The contact sheets also show the File submenu fading over the workbench. Submenu chevrons are still visible late in the fade. [100% menu frames](target/popup-exit-qa/shadow/100/menu-exit.png) · [200% menu frames](target/popup-exit-qa/shadow/200/menu-exit.png) · [Pixel comparison](target/popup-exit-qa/shadow/pixel-comparison.log)
+
+Temporary logging in the full-app test build recorded the old popup's opacity when the replacement opened. All three popups reopened with the keyboard while their outgoing opacity was above zero. The Settings dropdown reopened on Enter with **Islands Dark** checked. Down reopened the IDE menu after Escape and reopened Find in Files Scope after an outside click, with the dialog still open. No pointer click on a trigger was needed after dismissal.
+
+| Popup | 100% delay and outgoing opacity | 200% delay and outgoing opacity |
+|---|---|---|
+| Settings Color Theme | 167 ms · 4.7% | 168 ms · 4.6% |
+| Main IDE menu | 275 ms · 0.9% | 233 ms · 3.0% |
+| Find in Files Scope | 128 ms · 14.3% | 142 ms · 10.3% |
+
+The delays run from logical dismissal to opening the replacement popup. After removing the temporary tracing, the offline workspace test check and Sparrow and proxy builds passed. [100% test log](target/popup-exit-qa/shadow/100/sparrow.log) · [200% test log](target/popup-exit-qa/shadow/200/sparrow.log)
+
 ## Flutter Preview verification in isolated Wayland
 
 On the current checkout, a fresh app test build passed 20 focused startup, picker, and Flutter Preview tests in a

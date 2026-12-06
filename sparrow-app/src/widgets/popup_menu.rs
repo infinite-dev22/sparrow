@@ -269,7 +269,9 @@ fn show(menu: Menu, position: Option<Point>, anchor: Option<ViewId>) {
                     )
                         .absolute().inset_left(x).inset_top(y).width(width).max_height(height).padding(4.0).border(1.0).border_radius(5.0)
                         .border_color(appearance.border(config.color(SparrowColor::SPARROW_BORDER), config.color(SparrowColor::EDITOR_CARET)))
-                        .background(appearance.color(config.color(SparrowColor::PANEL_BACKGROUND))).box_shadow_blur(12.0 * appearance.progress.get())
+                        .background(appearance.color(config.color(SparrowColor::PANEL_BACKGROUND)))
+                        .box_shadow_blur(12.0)
+                        .box_shadow_color(appearance.color(config.color(SparrowColor::SPARROW_DROPDOWN_SHADOW)))
                         .font_size(13.0).font_family(config.ui.font_family.clone())
                 })
         }).style(|s|s.absolute().size_full());
