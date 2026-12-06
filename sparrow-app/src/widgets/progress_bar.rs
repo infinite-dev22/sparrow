@@ -6,9 +6,9 @@ use floem::{
     reactive::{Memo, ReadSignal, RwSignal, SignalGet, create_effect, create_memo},
     views::Decorators,
 };
-use std::{sync::Arc, time::Instant};
+use std::sync::Arc;
 
-/// Shows a percentage or an animated gradient when the percentage is unknown.
+/// Shows a percentage or an indeterminate indicator when the percentage is unknown.
 /// The caller supplies elapsed seconds so multiple bars share one animation clock.
 pub fn progress_bar(
     percentage: impl Fn() -> Option<u32> + 'static,
@@ -16,40 +16,31 @@ pub fn progress_bar(
     config: ReadSignal<Arc<SparrowConfig>>,
 ) -> impl View {
     let target = create_memo(move |_| percentage().map(|p| p.min(100)));
+    let reduced = create_memo(|_| crate::system_motion::workbench_reduces_motion());
     let id = ViewId::new();
     create_effect(move |_| {
-        target.get();
-        phase.get();
+        let target = target.get();
+        if target.is_none() && !reduced.get() {
+            phase.get();
+        }
         config.get();
         id.request_paint();
     });
     ProgressBar {
         id,
         target,
+        reduced,
         phase,
         config,
-        displayed: 0.0,
-        last: Instant::now(),
-        known: false,
     }
     .style(|s| s.pointer_events_none())
 }
 struct ProgressBar {
     id: ViewId,
     target: Memo<Option<u32>>,
+    reduced: Memo<bool>,
     phase: RwSignal<f64>,
     config: ReadSignal<Arc<SparrowConfig>>,
-    displayed: f64,
-    last: Instant,
-    known: bool,
-}
-fn approach(value: f64, target: f64, seconds: f64) -> f64 {
-    let next = value + (target - value) * (1.0 - (-seconds / 0.12).exp());
-    if (target - next).abs() < 0.05 {
-        target
-    } else {
-        next
-    }
 }
 fn gradient_alpha(position: f64) -> f64 {
     (std::f64::consts::PI * position.clamp(0.0, 1.0))
@@ -70,25 +61,28 @@ impl View for ProgressBar {
         let track = config.color(SparrowColor::PANEL_HOVERED_BACKGROUND);
         let rounded = rect.to_rounded_rect(rect.height() / 2.0);
         cx.fill(&rounded, track, 0.0);
-        let now = Instant::now();
-        let seconds = now.duration_since(self.last).as_secs_f64();
-        self.last = now;
         if let Some(target) = self.target.get_untracked() {
-            if !self.known {
-                self.displayed = 0.0;
-            }
-            self.known = true;
-            self.displayed =
-                approach(self.displayed, target as f64, seconds.min(0.1));
             let fill = Rect::new(
                 rect.x0,
                 rect.y0,
-                rect.x0 + rect.width() * self.displayed / 100.0,
+                rect.x0 + rect.width() * f64::from(target) / 100.0,
                 rect.y1,
             );
             cx.fill(&fill.to_rounded_rect(rect.height() / 2.0), accent, 0.0);
+        } else if self.reduced.get_untracked() {
+            // Dashes across the entire track communicate that the total is unknown.
+            let step = rect.width() / 7.0;
+            for index in 0..7 {
+                let center = rect.x0 + step * (f64::from(index) + 0.5);
+                let dash = Rect::new(
+                    center - step * 0.28,
+                    rect.y0,
+                    center + step * 0.28,
+                    rect.y1,
+                );
+                cx.fill(&dash.to_rounded_rect(rect.height() / 2.0), accent, 0.0);
+            }
         } else {
-            self.known = false;
             let phase = (self.phase.get_untracked() / 1.6).fract();
             let width = rect.width() * 0.65;
             let left = rect.x0 - width + phase * (rect.width() + width);
@@ -124,12 +118,7 @@ impl View for ProgressBar {
 mod tests {
     use super::*;
     #[test]
-    fn determinate_motion_is_smooth_and_frame_rate_independent() {
-        let once = approach(0.0, 75.0, 0.1);
-        let twice = approach(approach(0.0, 75.0, 0.05), 75.0, 0.05);
-        assert!((once - twice).abs() < 0.0001);
-        assert!(once > 0.0 && once < 75.0);
-        assert_eq!(approach(75.0, 0.0, 10.0), 0.0);
+    fn moving_highlight_is_clear_at_both_edges() {
         assert!(gradient_alpha(0.0) < 0.001);
         assert!(gradient_alpha(1.0) < 0.001);
         assert!(gradient_alpha(0.5) > 0.999);

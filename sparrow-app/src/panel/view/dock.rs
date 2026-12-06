@@ -110,7 +110,7 @@ pub fn panel_container_view(
     });
 
     let is_bottom = position.is_bottom();
-    stack((
+    let contents = stack((
         panel_view(window_tab_data.clone(), position.first()),
         panel_view(window_tab_data.clone(), position.second()),
         super::resize::handle(panel.clone(), position, config),
@@ -140,32 +140,32 @@ pub fn panel_container_view(
         ),
     ))
     .style(move |s| {
-        let size = extent.get();
-        let is_maximized = is_bottom && panel.panel_bottom_maximized(true);
         let config = config.get();
-        s.apply_if(!panel.is_container_shown(&position, true), |s| s.hide())
-            .apply_if(position == PanelContainerPosition::Bottom, |s| {
-                s.width_pct(100.0)
-                    .flex_shrink(0.0_f32)
-                    .apply_if(!is_maximized, |s| s.height(size as f32))
-                    .apply_if(is_maximized, |s| s.flex_grow(1.0_f32).flex_basis(0.0))
-                    .background(config.color(SparrowColor::PANEL_BACKGROUND))
-            })
-            .apply_if(position == PanelContainerPosition::Left, |s| {
-                s.width(size as f32)
-                    .height_pct(100.0)
-                    .background(config.color(SparrowColor::PANEL_BACKGROUND))
-            })
-            .apply_if(position == PanelContainerPosition::Right, |s| {
-                s.width(size as f32)
-                    .height_pct(100.0)
-                    .background(config.color(SparrowColor::PANEL_BACKGROUND))
-            })
+        s.size_full()
             .apply_if(!is_bottom, |s| s.flex_col())
             .border_radius(ISLAND_RADIUS)
+            .background(config.color(SparrowColor::PANEL_BACKGROUND))
             .color(config.color(SparrowColor::PANEL_FOREGROUND))
-    })
-    .debug_name(format!("{:?} Panel Container View", position))
+    });
+
+    // Floem restyles descendants whenever a view with an inherited property
+    // changes style. Keep drag-driven dimensions off the foreground owner.
+    container(contents)
+        .style(move |s| {
+            let size = extent.get();
+            let is_maximized = is_bottom && panel.panel_bottom_maximized(true);
+            s.apply_if(!panel.is_container_shown(&position, true), |s| s.hide())
+                .apply_if(is_bottom, |s| {
+                    s.width_pct(100.0)
+                        .flex_shrink(0.0_f32)
+                        .apply_if(!is_maximized, |s| s.height(size as f32))
+                        .apply_if(is_maximized, |s| {
+                            s.flex_grow(1.0_f32).flex_basis(0.0)
+                        })
+                })
+                .apply_if(!is_bottom, |s| s.width(size as f32).height_pct(100.0))
+        })
+        .debug_name(format!("{position:?} Panel Container View"))
 }
 
 fn panel_view(

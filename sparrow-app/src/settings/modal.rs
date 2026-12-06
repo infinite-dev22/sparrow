@@ -881,6 +881,25 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                 .items_center()
         }),
         history_toolbar,
+        dyn_stack(
+            move || visible.get().then(|| page.get()),
+            |page| *page,
+            move |_| {
+                let progress = motion_progress(MotionToken::Standard, || true, false);
+                empty().style(move |s| {
+                    s.absolute()
+                        .inset_bottom(0)
+                        .width_full()
+                        .height(1)
+                        .pointer_events_none()
+                        .background(
+                            config.get().color(SparrowColor::EDITOR_LINK)
+                                .multiply_alpha((0.35 * (1.0 - progress.get())) as f32),
+                        )
+                })
+            },
+        )
+        .style(|s| s.absolute().size_full().pointer_events_none()),
     ))
     .style(|s| {
         s.width_full()
@@ -1130,14 +1149,23 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                 .size_full()
                 .items_center()
                 .justify_center()
-                .background(floem::peniko::Color::from_rgba8(
-                    0, 0, 0, (70.0 * progress.get()).round() as u8,
-                ))
-                .apply_if(!visible.get(), |s| s.hide())
         });
-    keyboard
-        .bind_root(dialog, visible, config)
-        .style(|s| s.z_index(210))
+    let backdrop = empty().style(move |s| {
+        let alpha = (70.0 * progress.get()).round() as u8;
+        s.absolute()
+            .size_full()
+            .pointer_events_none()
+            .background(floem::peniko::Color::from_rgba8(0, 0, 0, alpha))
+            .apply_if(alpha == 0, |s| s.hide())
+    });
+    stack((backdrop, keyboard.bind_root(dialog, visible, config)))
+        .style(move |s| {
+            s.absolute()
+                .size_full()
+                .z_index(210)
+                .apply_if(!visible.get(), |s| s.pointer_events_none())
+                .apply_if(!visible.get() && progress.get() == 0.0, |s| s.hide())
+        })
 }
 #[cfg(test)]
 mod tests {

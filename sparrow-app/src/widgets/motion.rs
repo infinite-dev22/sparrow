@@ -149,6 +149,16 @@ pub(crate) fn motion_progress(
     active: impl Fn() -> bool + 'static,
     initial: bool,
 ) -> ReadSignal<f64> {
+    motion_progress_while(token, active, initial, || true)
+}
+
+/// Snap to the active value during direct manipulation.
+pub(crate) fn motion_progress_while(
+    token: MotionToken,
+    active: impl Fn() -> bool + 'static,
+    initial: bool,
+    animate: impl Fn() -> bool + 'static,
+) -> ReadSignal<f64> {
     let scope = Scope::current();
     let progress = scope.create_rw_signal(f64::from(initial));
     let playback = Rc::new(Playback {
@@ -160,12 +170,21 @@ pub(crate) fn motion_progress(
     scope.create_effect(move |previous| {
         let enabled = active();
         let reduced = crate::system_motion::workbench_reduces_motion();
-        let condition = (enabled, reduced);
-        if previous == Some((enabled, reduced)) {
+        let animate = animate();
+        let condition = (enabled, reduced, animate);
+        if previous == Some(condition) {
             return condition;
         }
-        let mut transition = playback.state.get();
-        transition.reorient(token, enabled, reduced, &playback.clock);
+        let transition = if animate {
+            let mut transition = playback.state.get();
+            transition.reorient(token, enabled, reduced, &playback.clock);
+            transition
+        } else {
+            if let Some(timer) = playback.timer.take() {
+                timer.cancel();
+            }
+            Transition::Still(f64::from(enabled))
+        };
         playback.state.set(transition);
         playback.tick();
         condition

@@ -3,7 +3,10 @@
 use crate::window_tab::WindowTabData;
 use floem::{
     View,
-    reactive::{Memo, RwSignal, SignalGet, SignalUpdate, SignalWith},
+    reactive::{
+        Memo, RwSignal, SignalGet, SignalUpdate, SignalWith, create_effect,
+        create_memo,
+    },
     views::{Decorators, label, stack},
 };
 use std::{
@@ -12,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::{Activity, activity::activities};
+use super::activity::activities;
 use crate::widgets::progress_bar;
 
 pub fn status(window: Rc<WindowTabData>) -> impl View {
@@ -21,25 +24,38 @@ pub fn status(window: Rc<WindowTabData>) -> impl View {
     let open = tasks.open;
     let items = activities(window);
     let phase = tasks.phase;
+    let sweeping = create_memo(move |_| {
+        let reduced = crate::system_motion::workbench_reduces_motion();
+        items.with(|items| {
+            needs_sweep(
+                items.iter().map(|item| item.percentage),
+                open.get(),
+                reduced,
+            )
+        })
+    });
     let generation = Rc::new(Cell::new(0));
-    floem::reactive::create_effect(move |previous: Option<bool>| {
-        let active = !items.get().is_empty();
-        if previous != Some(active) {
+    create_effect(move |previous| {
+        let should_sweep = sweeping.get();
+        if previous != Some(should_sweep) {
             generation.set(generation.get() + 1);
-            if active {
+            if should_sweep {
+                phase.set(0.0);
                 animate(
                     phase,
-                    items,
+                    sweeping,
                     generation.clone(),
                     generation.get(),
                     Instant::now(),
                 );
             }
         }
-        if !active {
+        should_sweep
+    });
+    create_effect(move |_| {
+        if items.with(Vec::is_empty) {
             open.set(false);
         }
-        active
     });
     stack((
         label(move || {
@@ -102,21 +118,44 @@ pub fn status(window: Rc<WindowTabData>) -> impl View {
     })
 }
 
+fn needs_sweep(
+    percentages: impl Iterator<Item = Option<u32>>,
+    details_open: bool,
+    reduced: bool,
+) -> bool {
+    !reduced
+        && percentages
+            .take(if details_open { usize::MAX } else { 1 })
+            .any(|value| value.is_none())
+}
+
 fn animate(
     phase: RwSignal<f64>,
-    items: Memo<Vec<Activity>>,
+    sweeping: Memo<bool>,
     generation: Rc<Cell<u64>>,
     ticket: u64,
     started: Instant,
 ) {
     floem::action::exec_after(Duration::from_millis(16), move |_| {
-        if generation.get() == ticket
-            && items
-                .try_get_untracked()
-                .is_some_and(|items| !items.is_empty())
-        {
+        if generation.get() == ticket && sweeping.try_get_untracked() == Some(true) {
             phase.set(started.elapsed().as_secs_f64());
-            animate(phase, items, generation, ticket, started);
+            animate(phase, sweeping, generation, ticket, started);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sweep_runs_only_for_visible_indeterminate_tasks_with_motion_enabled() {
+        let tasks = [Some(50), None];
+        assert!(!needs_sweep(tasks.into_iter(), false, false));
+        assert!(needs_sweep(tasks.into_iter(), true, false));
+        assert!(!needs_sweep(tasks.into_iter(), true, true));
+        assert!(needs_sweep([None].into_iter(), false, false));
+        assert!(!needs_sweep([Some(100)].into_iter(), true, false));
+        assert!(!needs_sweep([].into_iter(), true, false));
+    }
 }

@@ -2,6 +2,7 @@
 
 use crate::widgets::popup_menu::PopupMenuExt;
 use crate::widgets::popup_menu::{Menu, MenuItem};
+use crate::widgets::motion::{MotionToken, motion_progress};
 use std::rc::Rc;
 
 use floem::{
@@ -137,6 +138,11 @@ fn stripe_picker(
                 }
             };
             let button_active = is_active.clone();
+            let progress = motion_progress(
+                MotionToken::Micro,
+                is_active.clone(),
+                floem::reactive::untrack(&is_active),
+            );
             container(
                 crate::widgets::icon_button(
                     move || icon,
@@ -147,9 +153,11 @@ fn stripe_picker(
                         icon_size: Some(16.0),
                         radius: Some(6.0),
                         foreground: button_active().then_some(floem::peniko::Color::WHITE),
-                        background: button_active().then(|| config.get().color(
-                            SparrowColor::SPARROW_BUTTON_PRIMARY_BACKGROUND,
-                        )),
+                        background: (progress.get() > 0.0).then(|| {
+                            config.get()
+                                .color(SparrowColor::SPARROW_BUTTON_PRIMARY_BACKGROUND)
+                                .multiply_alpha(progress.get() as f32)
+                        }),
                     },
                 )
                 .on_click_stop(move |_| window_tab_data.toggle_panel_visual(p))

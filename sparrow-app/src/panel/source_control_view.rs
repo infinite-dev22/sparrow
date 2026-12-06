@@ -23,6 +23,7 @@ use crate::{
 mod file_list;
 
 use crate::widgets::sparrow_scroll;
+use crate::widgets::motion::{MotionToken, motion_progress, surface_border};
 use file_list::file_diffs_view;
 
 fn commit_colors(config: ReadSignal<Arc<SparrowConfig>>) -> M3Colors {
@@ -684,6 +685,8 @@ pub fn source_control_panel(
             .flex_shrink(0.0_f32)
             .apply_if(!show_cloud_review(), |s| s.hide())
     });
+    let ai_panel_reveal = motion_progress(MotionToken::Standard, move || ai_open.get(), false);
+    let ai_busy = motion_progress(MotionToken::Micro, move || ai_generating.get(), false);
     let ai_panel = stack((
         stack((
             label(move || {
@@ -765,7 +768,13 @@ pub fn source_control_panel(
             .padding(8.0)
             .border(1.0)
             .border_radius(6.0)
-            .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
+            .border_color({
+                let config = config.get();
+                let border = config.color(SparrowColor::SPARROW_BORDER);
+                let accent = config.color(SparrowColor::EDITOR_LINK);
+                surface_border(border, accent, ai_panel_reveal.get())
+                    .lerp_rect(accent, 0.32 * ai_busy.get() as f32)
+            })
             .apply_if(!ai_open.get(), |s| s.hide())
     });
 

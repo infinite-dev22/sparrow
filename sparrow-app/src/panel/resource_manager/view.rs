@@ -8,6 +8,7 @@ use crate::widgets::{
 use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
     widgets::clickable_icon,
+    widgets::motion::{MotionToken, motion_progress},
     widgets::popup_menu::{Menu, MenuItem, PopupMenuExt},
     window_tab::WindowTabData,
 };
@@ -385,6 +386,21 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         resource.kind,
                         resource.name.clone(),
                     );
+                    let is_selected = move || {
+                        selected.with(|resource| {
+                            resource.as_ref().is_some_and(|resource| {
+                                resource.module == check.0
+                                    && resource.kind == check.1
+                                    && resource.name == check.2
+                            })
+                        })
+                    };
+                    let initially_selected = floem::reactive::untrack(&is_selected);
+                    let selection = motion_progress(
+                        MotionToken::Micro,
+                        is_selected,
+                        initially_selected,
+                    );
                     stack((
                         resource_thumbnail(
                             resource.variants.first().cloned(),
@@ -665,18 +681,9 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                             )
                             .apply_if(grid.get(), |s| s.width(170.0).flex_col())
                             .apply_if(!grid.get(), |s| s.width_full())
-                            .apply_if(
-                                selected.with(|r| {
-                                    r.as_ref().is_some_and(|r| {
-                                        (r.module.clone(), r.kind, r.name.clone())
-                                            == check
-                                    })
-                                }),
-                                |s| {
-                                    s.background(config.get().color(
-                                        SparrowColor::PANEL_HOVERED_BACKGROUND,
-                                    ))
-                                },
+                            .background(
+                                config.get().color(SparrowColor::PANEL_HOVERED_BACKGROUND)
+                                    .multiply_alpha(selection.get() as f32),
                             )
                     })
                 },
