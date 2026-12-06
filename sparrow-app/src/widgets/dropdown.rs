@@ -13,8 +13,8 @@ use std::{any::Any, rc::Rc, sync::Arc};
 use floem::keyboard::{Key, NamedKey};
 use floem::peniko::kurbo::{Point, Rect, Size};
 use floem::reactive::{
-    ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, as_child_of_current_scope, create_effect,
-    create_updater,
+    ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, as_child_of_current_scope,
+    create_effect, create_updater,
 };
 
 use floem::{
@@ -22,15 +22,17 @@ use floem::{
     action::{add_overlay, remove_overlay},
     event::{Event, EventListener, EventPropagation},
     prop, prop_extractor,
-    style::{CustomStylable, CustomStyle, Style, StyleClass, StyleClassRef, Width},
+    peniko::Brush,
+    style::{BorderTopColor, CustomStylable, CustomStyle, Style, StyleClass, StyleClassRef, TextColor, Width},
     style_class,
     unit::PxPctAuto,
-    views::{Decorators, empty, stack, svg, text},
+    views::{Decorators, container, empty, stack, svg, text},
 };
 
 use floem::views::{list, scroll::ScrollClass};
 
 use crate::config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons};
+use crate::widgets::motion::{MotionToken, motion_progress, surface_border};
 use crate::widgets::sparrow_scroll;
 
 // Floem's OverlayView moves overlays inside a five-pixel window margin at
@@ -44,7 +46,52 @@ fn overlay_frame_size(window: Size) -> Size {
 }
 
 type ChildFn<T> = dyn Fn(T) -> (AnyView, Scope);
-type ListViewFn<T> = Rc<dyn Fn(&dyn Fn(T) -> AnyView) -> AnyView>;
+type PopupSelectionFn = Rc<dyn Fn() -> Option<usize>>;
+type ListViewFn<T> = Rc<dyn Fn(&dyn Fn(T) -> AnyView, PopupSelectionFn) -> (AnyView, ViewId)>;
+type SelectedIndexFn<T> = Rc<dyn Fn(&T, &[T]) -> Option<usize>>;
+
+fn selected_option_index<T>(
+    options: &[T],
+    active: &T,
+    matches: impl Fn(&T, &T) -> bool,
+) -> Option<usize> {
+    options.iter().position(|option| matches(option, active))
+}
+
+fn initialize_popup_selection(
+    selection: RwSignal<Option<usize>>,
+    index: Option<usize>,
+) {
+    selection.set(index);
+}
+
+fn track_popup_selection(selection: RwSignal<Option<usize>>, selected_index: PopupSelectionFn) {
+    create_effect(move |_| initialize_popup_selection(selection, selected_index()));
+}
+
+fn commit_then_close<T>(
+    selected: T,
+    on_accept: Option<Rc<dyn Fn(T)>>,
+    close: impl FnOnce(),
+) {
+    if let Some(on_accept) = on_accept {
+        on_accept(selected);
+    }
+    close();
+}
+
+fn append_accept_callback<T: Clone + 'static>(
+    existing: Option<Rc<dyn Fn(T)>>,
+    next: Rc<dyn Fn(T)>,
+) -> Rc<dyn Fn(T)> {
+    match existing {
+        Some(existing) => Rc::new(move |value| {
+            existing(value.clone());
+            next(value);
+        }),
+        None => next,
+    }
+}
 
 style_class!(
     /// A Style class that is applied to all dropdowns.
@@ -191,6 +238,9 @@ prop_extractor!(DropdownStyle {
 pub struct Dropdown<T: 'static> {
     id: ViewId,
     current_value: T,
+    active_item: Rc<dyn Fn() -> T>,
+    options: Vec<T>,
+    selected_index: Option<SelectedIndexFn<T>>,
     pointer_pressed: bool,
     main_view: ViewId,
     main_view_scope: Scope,
@@ -200,7 +250,7 @@ pub struct Dropdown<T: 'static> {
     list_style: Style,
     overlay_id: Option<ViewId>,
     window_origin: Option<Point>,
-    on_accept: Option<Box<dyn Fn(T)>>,
+    on_accept: Option<Rc<dyn Fn(T)>>,
     on_open: Option<Box<dyn Fn(bool)>>,
     style: DropdownStyle,
 }
@@ -268,13 +318,7 @@ impl<T: 'static + Clone> View for Dropdown<T> {
                 }
                 Message::ListSelect(val) => {
                     if let Ok(val) = val.downcast::<T>() {
-                        if self.style.close_on_accept() {
-                            self.close_dropdown();
-                            self.id.request_focus();
-                        }
-                        if let Some(on_select) = &self.on_accept {
-                            on_select(*val);
-                        }
+                        self.accept_selection(*val);
                     }
                 }
                 Message::ActiveElement(val) => {
@@ -418,29 +462,38 @@ impl<T: Clone> Dropdown<T> {
         let dropdown_id = ViewId::new();
 
         let list_item_fn = Rc::new(list_item_fn);
+        let options: Vec<T> = iterator.clone().into_iter().collect();
 
-        let list_view = Rc::new(move |list_item_fn: &dyn Fn(T) -> AnyView| {
-            let iterator = iterator.clone();
-            let iter_clone = iterator.clone();
-            let inner_list = list(iterator.into_iter().map(|value| {
-                let selected = value.clone();
-                list_item_fn(value).on_click_stop(move |_| {
-                    dropdown_id.update_state(Message::ActiveElement(Box::new(selected.clone())));
-                    dropdown_id.update_state(Message::ListSelect(Box::new(selected.clone())));
-                })
-            }))
+        let list_view = Rc::new(
+            move |list_item_fn: &dyn Fn(T) -> AnyView, selected_index: PopupSelectionFn| {
+                let iterator = iterator.clone();
+                let iter_clone = iterator.clone();
+                let mut rows = Vec::new();
+                let inner_list = list(iterator.into_iter().map(|value| {
+                    let selected = value.clone();
+                    let row = list_item_fn(value);
+                    rows.push(row.id());
+                    row.on_click_stop(move |_| {
+                        dropdown_id.update_state(Message::ListSelect(Box::new(
+                            selected.clone(),
+                        )));
+                    })
+                }));
+                let selection = inner_list.selection();
+                track_popup_selection(selection, selected_index);
+                let inner_list_id = inner_list.id();
+                let inner_list = inner_list
                 .on_accept(move |opt_idx| {
                     if let Some(idx) = opt_idx {
                         if let Some(val) = iter_clone.clone().into_iter().nth(idx) {
-                            dropdown_id.update_state(Message::ActiveElement(
-                                Box::new(val.clone()),
-                            ));
                             dropdown_id
                                 .update_state(Message::ListSelect(Box::new(val)));
                         }
                     }
                 })
-                .style(|s| s.size_full())
+                // Let the list grow to fit its rows. Floem clamps scrolling
+                // against this child's layout height, even when rows overflow it.
+                .style(|s| s.width_full())
                 .keyboard_navigable()
                 .on_event(EventListener::KeyDown, move |event| {
                     if matches!(event, Event::KeyDown(key) if key.key.logical_key == Key::Named(NamedKey::Escape)) {
@@ -455,17 +508,22 @@ impl<T: Clone> Dropdown<T> {
                     dropdown_id.update_state(Message::ListFocusLost);
                 })
                 .on_event_stop(EventListener::PointerMove, |_| {});
-            let inner_list_id = inner_list.id();
-            sparrow_scroll(inner_list)
-                .on_event_stop(EventListener::FocusGained, move |_| {
-                    inner_list_id.request_focus();
-                })
-                .into_any()
-        });
+                let scroll = sparrow_scroll(inner_list).scroll_to_view(move || {
+                    selection.get().and_then(|index| rows.get(index).copied())
+                });
+                (scroll.into_any(), inner_list_id)
+            },
+        );
 
-        let initial = create_updater(active_item, move |new_state| {
-            dropdown_id.update_state(Message::ActiveElement(Box::new(new_state)));
-        });
+        let active_item = Rc::new(active_item);
+        let updater_active_item = active_item.clone();
+        let initial = create_updater(
+            move || updater_active_item(),
+            move |new_state| {
+                dropdown_id
+                    .update_state(Message::ActiveElement(Box::new(new_state)));
+            },
+        );
 
         let main_fn = Box::new(as_child_of_current_scope(main_view));
 
@@ -477,6 +535,9 @@ impl<T: Clone> Dropdown<T> {
         Self {
             id: dropdown_id,
             current_value: initial,
+            active_item,
+            options,
+            selected_index: None,
             pointer_pressed: false,
             main_view,
             main_view_scope,
@@ -526,11 +587,12 @@ impl<T: Clone> Dropdown<T> {
     where
         AIF: Fn() -> T + 'static,
         I: IntoIterator<Item = T> + Clone + 'static,
-        T: Clone + std::fmt::Display + 'static,
+        T: Clone + PartialEq + std::fmt::Display + 'static,
     {
         Self::custom(active_item, Self::default_main_view, iterator, |v| {
             floem::views::text(v).into_any()
         })
+        .selection_by(|option, active| option == active)
     }
 
     /// Creates a new dropdown with a read-write signal for the active item.
@@ -557,7 +619,7 @@ impl<T: Clone> Dropdown<T> {
     where
         AI: SignalGet<T> + SignalUpdate<T> + Copy + 'static,
         I: IntoIterator<Item = T> + Clone + 'static,
-        T: Clone + std::fmt::Display + 'static,
+        T: Clone + PartialEq + std::fmt::Display + 'static,
     {
         Self::custom(
             move || active_item.get(),
@@ -565,6 +627,7 @@ impl<T: Clone> Dropdown<T> {
             iterator,
             |t| text(t).into_any(),
         )
+        .selection_by(|option, active| option == active)
         .on_accept(move |nv| active_item.set(nv))
     }
 
@@ -591,6 +654,21 @@ impl<T: Clone> Dropdown<T> {
         self
     }
 
+    /// Sets how the active value is matched to an option when the popup opens.
+    ///
+    /// The callback should compare stable option identities, not display labels.
+    pub fn selection_by(
+        mut self,
+        matches: impl Fn(&T, &T) -> bool + 'static,
+    ) -> Self {
+        self.selected_index = Some(Rc::new(move |active, options| {
+            selected_option_index(options, active, |option, current| {
+                matches(option, current)
+            })
+        }));
+        self
+    }
+
     /// Sets a reactive condition for showing or hiding the dropdown list.
     ///
     /// # Reactivity
@@ -604,11 +682,14 @@ impl<T: Clone> Dropdown<T> {
         self
     }
 
-    /// Sets a callback function to be called when an item is selected from the dropdown.
+    /// Adds a callback to run when an item is selected from the dropdown.
     ///
-    /// Only one `on_accept` callback can be set at a time.
+    /// Multiple callbacks run in registration order.
     pub fn on_accept(mut self, on_accept: impl Fn(T) + 'static) -> Self {
-        self.on_accept = Some(Box::new(on_accept));
+        self.on_accept = Some(append_accept_callback(
+            self.on_accept.take(),
+            Rc::new(on_accept),
+        ));
         self
     }
 
@@ -618,6 +699,16 @@ impl<T: Clone> Dropdown<T> {
     pub fn on_open(mut self, on_open: impl Fn(bool) + 'static) -> Self {
         self.on_open = Some(Box::new(on_open));
         self
+    }
+
+    fn accept_selection(&mut self, value: T) {
+        let close_on_accept = self.style.close_on_accept();
+        commit_then_close(value, self.on_accept.clone(), || {
+            if close_on_accept {
+                self.close_dropdown();
+                self.id.request_focus();
+            }
+        });
     }
 
     fn swap_state(&self) {
@@ -634,10 +725,10 @@ impl<T: Clone> Dropdown<T> {
             self.id.request_layout();
             cx.app_state_mut().compute_layout();
             if let Some(layout) = self.id.get_layout() {
-                self.update_list_style(layout.size.width as f64);
+                let list_style = self.resolved_list_style(layout.size.width as f64);
                 let point = self.window_origin.unwrap_or_default()
                     + (0., layout.size.height as f64);
-                self.create_overlay(point);
+                self.create_overlay(point, list_style);
 
                 if let Some(on_open) = &self.on_open {
                     on_open(true);
@@ -655,17 +746,26 @@ impl<T: Clone> Dropdown<T> {
         }
     }
 
-    fn update_list_style(&mut self, width: f64) {
-        if let PxPctAuto::Pct(pct) = self.list_style.get(Width) {
-            let new_width = width * pct / 100.0;
-            self.list_style = self.list_style.clone().width(new_width);
+    fn resolved_list_style(&self, width: f64) -> Style {
+        let style = self.list_style.clone();
+        match style.get(Width) {
+            PxPctAuto::Pct(pct) => style.width(width * pct / 100.0),
+            _ => style,
         }
     }
 
-    fn create_overlay(&mut self, point: Point) {
+    fn create_overlay(&mut self, point: Point, list_style: Style) {
         let list = self.list_view.clone();
-        let list_style = self.list_style.clone();
         let list_item_fn = self.list_item_fn.clone();
+        let active_item = self.active_item.clone();
+        let options = self.options.clone();
+        let selected_index = self.selected_index.clone();
+        let active_index: PopupSelectionFn = Rc::new(move || {
+            let active_value = active_item();
+            selected_index
+                .as_ref()
+                .and_then(|selected_index| selected_index(&active_value, &options))
+        });
         let dropdown_id = self.id;
         let mut root = self.id;
         while let Some(parent) = root.parent() {
@@ -674,16 +774,24 @@ impl<T: Clone> Dropdown<T> {
         let size = root.get_size().unwrap_or_default();
         let frame_size = overlay_frame_size(size);
         self.overlay_id = Some(add_overlay(Point::ZERO, move |_| {
-            let menu = list(&*list_item_fn.clone())
-                .style(move |s| {
-                    s.apply(list_style.clone())
-                        .absolute()
-                        .inset_left(point.x)
-                        .inset_top(point.y)
-                        .z_index(401)
-                })
-                .on_event_stop(EventListener::PointerDown, |_| {});
-            let list_id = menu.id();
+            let (menu, list_id) = list(&*list_item_fn.clone(), active_index.clone());
+            let progress = motion_progress(MotionToken::Standard, || true, false);
+            let menu = menu.style(move |s| {
+                let border = list_style.get(BorderTopColor);
+                let text = list_style.get(TextColor);
+                let progress = progress.get();
+                let s = s.apply(list_style.clone())
+                    .absolute()
+                    .inset_left(point.x)
+                    .inset_top(point.y)
+                    .z_index(401);
+                if progress < 1.0
+                    && let (Brush::Solid(border), Some(text)) = (border, text)
+                {
+                    return s.border_color(surface_border(border, text, progress));
+                }
+                s
+            }).on_event_stop(EventListener::PointerDown, |_| {});
             list_id.request_focus();
             stack((
                 empty()
@@ -759,25 +867,88 @@ pub fn dropdown<T>(
     config: ReadSignal<Arc<SparrowConfig>>,
 ) -> Dropdown<T>
 where
-    T: Clone + std::fmt::Display + 'static,
+    T: Clone + PartialEq + std::fmt::Display + 'static,
+{
+    dropdown_with_label(value, items, config, |item| item.to_string(), |_| {})
+}
+
+/// Shared controlled dropdown with a caller-provided label and post-commit callback.
+pub fn dropdown_with_label<T>(
+    value: RwSignal<T>,
+    items: impl IntoIterator<Item = T> + Clone + 'static,
+    config: ReadSignal<Arc<SparrowConfig>>,
+    display: impl Fn(&T) -> String + Clone + 'static,
+    on_accept: impl Fn(T) + 'static,
+) -> Dropdown<T>
+where
+    T: Clone + PartialEq + 'static,
+{
+    controlled_dropdown_with_label(
+        move || value.get(),
+        items,
+        config,
+        display,
+        move |selected| {
+            value.set(selected.clone());
+            on_accept(selected);
+        },
+    )
+}
+
+/// Shared dropdown for a value that the caller commits through its own transaction.
+pub(crate) fn controlled_dropdown_with_label<T>(
+    active_item: impl Fn() -> T + 'static,
+    items: impl IntoIterator<Item = T> + Clone + 'static,
+    config: ReadSignal<Arc<SparrowConfig>>,
+    display: impl Fn(&T) -> String + Clone + 'static,
+    on_accept: impl Fn(T) + 'static,
+) -> Dropdown<T>
+where
+    T: Clone + PartialEq + 'static,
 {
     let items: Vec<T> = items.into_iter().collect();
     let list_height = (items.len() as f64 * 28.0 + 2.0).clamp(2.0, 240.0);
+    let main_display = display.clone();
+    let active_item = Rc::new(active_item);
+    let trigger_item = active_item.clone();
     Dropdown::custom(
-        move || value.get(),
+        move || trigger_item(),
         move |item| {
-            Dropdown::main_display(item, move || {
+            Dropdown::<String>::main_display(main_display(&item), move || {
                 config.get().ui_svg(SparrowIcons::PALETTE_MENU)
             })
         },
         items,
-        |item| {
-            text(item)
-                .style(|s| s.height(28.0).padding_horiz(6.0).items_center())
-                .into_any()
+        move |item| {
+            let label = display(&item);
+            let active_item = active_item.clone();
+            stack((
+                container(
+                    svg(move || config.get().ui_svg(SparrowIcons::CHECK))
+                        .style(move |s| {
+                            s.size(14.0, 14.0)
+                                .color(config.get().color(SparrowColor::SPARROW_ICON_ACTIVE))
+                                .apply_if(active_item() != item, |s| s.hide())
+                        }),
+                )
+                .style(|s| s.width(14.0).flex_shrink(0.0_f32)),
+                text(label).style(|s| s.min_width(0.0).flex_grow(1.0_f32).text_ellipsis()),
+            ))
+            .style(move |s| {
+                let config = config.get();
+                s.height(28.0)
+                    .width_full()
+                    .padding_horiz(6.0)
+                    .gap(6.0)
+                    .items_center()
+                    .hover(|s| s.background(config.color(SparrowColor::PANEL_HOVERED_BACKGROUND)))
+                    .selected(|s| s.background(config.color(SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND)))
+            })
+            .into_any()
         },
     )
-    .on_accept(move |selected| value.set(selected))
+    .selection_by(|option, active| option == active)
+    .on_accept(on_accept)
     .style(move |s| {
         let config = config.get();
         let border = config.color(SparrowColor::SPARROW_BORDER);
@@ -814,6 +985,194 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn themed_dropdown_matches_the_last_persisted_value() {
+        let config = Arc::new(SparrowConfig::load(
+            &crate::workspace::SparrowWorkspace::default(),
+            &[],
+            &[],
+        ));
+        let config = floem::reactive::create_rw_signal(config).read_only();
+        let saved = floem::reactive::create_rw_signal("A");
+        let mut dropdown = controlled_dropdown_with_label(
+            move || saved.get(),
+            ["A", "B", "C"],
+            config,
+            |name| (*name).to_owned(),
+            move |name| {
+                if name != "B" {
+                    saved.set(name);
+                }
+            },
+        );
+
+        dropdown.accept_selection("B");
+        assert_eq!(saved.get_untracked(), "A");
+        assert_eq!(dropdown.current_value, "A");
+        let selected_index = dropdown.selected_index.clone().unwrap();
+        assert_eq!(
+            selected_index(&(dropdown.active_item)(), &dropdown.options),
+            Some(0),
+        );
+
+        dropdown.accept_selection("C");
+        assert_eq!(saved.get_untracked(), "C");
+        assert_eq!(
+            selected_index(&(dropdown.active_item)(), &dropdown.options),
+            Some(2),
+        );
+    }
+
+    #[test]
+    fn rejected_selection_keeps_the_controlled_value() {
+        let controlled = floem::reactive::create_rw_signal("A");
+        let mut dropdown = Dropdown::new(move || controlled.get(), ["A", "B", "C"])
+            .on_accept(move |value| {
+                if value != "B" {
+                    controlled.set(value);
+                }
+            });
+
+        dropdown.accept_selection("B");
+        assert_eq!(controlled.get_untracked(), "A");
+        assert_eq!(dropdown.current_value, "A");
+        assert_eq!(
+            selected_option_index(&dropdown.options, &(dropdown.active_item)(), |a, b| a == b),
+            Some(0),
+        );
+
+        dropdown.accept_selection("C");
+        assert_eq!(controlled.get_untracked(), "C");
+        assert_eq!(
+            selected_option_index(&dropdown.options, &(dropdown.active_item)(), |a, b| a == b),
+            Some(2),
+        );
+    }
+
+    #[test]
+    fn percentage_popup_width_resolves_again_after_resize() {
+        let mut dropdown = Dropdown::new(|| "A", ["A", "B"]);
+        dropdown.list_style = Style::new().width_pct(100.0);
+
+        assert_eq!(dropdown.resolved_list_style(120.0).get(Width), PxPctAuto::Px(120.0));
+        assert_eq!(dropdown.resolved_list_style(210.0).get(Width), PxPctAuto::Px(210.0));
+        assert_eq!(dropdown.list_style.get(Width), PxPctAuto::Pct(100.0));
+    }
+
+    #[test]
+    fn popup_selection_matches_controlled_value() {
+        let options = ["A", "B", "C"];
+        let active_value = "B";
+        let popup = list(options.iter().map(|option| text(*option)));
+        let active_index =
+            selected_option_index(&options, &active_value, |option, active| {
+                option == active
+            });
+        initialize_popup_selection(popup.selection(), active_index);
+
+        assert_eq!(popup.selection().get_untracked(), Some(1));
+        assert_eq!(
+            options[popup.selection().get_untracked().unwrap()],
+            active_value
+        );
+    }
+
+    #[test]
+    fn popup_reopen_uses_latest_controlled_value() {
+        let options = ["A", "B", "C"];
+        let active_value = floem::reactive::create_rw_signal("B");
+
+        for (new_value, expected_index) in [("B", 1), ("C", 2)] {
+            active_value.set(new_value);
+            let current_value = active_value.get_untracked();
+            let popup = list(options.iter().map(|option| text(*option)));
+            let active_index =
+                selected_option_index(&options, &current_value, |option, active| {
+                    option == active
+                });
+            initialize_popup_selection(popup.selection(), active_index);
+
+            assert_eq!(popup.selection().get_untracked(), Some(expected_index));
+        }
+    }
+
+    #[test]
+    fn open_popup_tracks_programmatic_value_changes() {
+        let options = ["A", "B", "C"];
+        let active_value = floem::reactive::create_rw_signal("B");
+        let popup = list(options.iter().map(|option| text(*option)));
+        let selection = popup.selection();
+        let current_value = active_value;
+        let selected_index: PopupSelectionFn = Rc::new(move || {
+            let active = current_value.get();
+            selected_option_index(&options, &active, |option, current| option == current)
+        });
+        track_popup_selection(selection, selected_index);
+
+        assert_eq!(selection.get_untracked(), Some(1));
+        active_value.set("C");
+        assert_eq!(selection.get_untracked(), Some(2));
+    }
+
+    #[test]
+    fn popup_selection_uses_identity_when_labels_match() {
+        #[derive(Clone)]
+        struct OptionWithLabel {
+            id: u8,
+            label: &'static str,
+        }
+
+        impl PartialEq for OptionWithLabel {
+            fn eq(&self, other: &Self) -> bool {
+                self.id == other.id
+            }
+        }
+
+        let options = [
+            OptionWithLabel {
+                id: 1,
+                label: "Duplicate",
+            },
+            OptionWithLabel {
+                id: 2,
+                label: "Duplicate",
+            },
+        ];
+        let active = OptionWithLabel {
+            id: 2,
+            label: "Duplicate",
+        };
+
+        let index = selected_option_index(&options, &active, |option, current| {
+            option == current
+        });
+
+        assert_eq!(index, Some(1));
+        assert_eq!(options[index.unwrap()].label, active.label);
+    }
+
+    #[test]
+    fn selection_is_committed_before_popup_closes() {
+        use std::cell::RefCell;
+
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let committed = events.clone();
+        let side_effect = events.clone();
+        let closed = events.clone();
+        let on_accept: Rc<dyn Fn(String)> = append_accept_callback(
+            Some(Rc::new(move |_: String| {
+                committed.borrow_mut().push("commit")
+            })),
+            Rc::new(move |_: String| side_effect.borrow_mut().push("side effect")),
+        );
+
+        commit_then_close("B".to_owned(), Some(on_accept), move || {
+            closed.borrow_mut().push("close");
+        });
+
+        assert_eq!(*events.borrow(), ["commit", "side effect", "close"]);
+    }
 
     #[test]
     fn overlay_frame_does_not_trigger_floem_paint_translation() {

@@ -13,7 +13,7 @@ use sparrow_rpc::file::{Naming, NamingState};
 use crate::{
     config::color::SparrowColor,
     file_explorer::data::FileExplorerData,
-    widgets::{ButtonKind, button, text_input::TextInputBuilder},
+    widgets::{ButtonKind, text_input::TextInputBuilder},
 };
 
 fn naming_description(naming: &Naming) -> (&'static str, &'static str, String) {
@@ -132,14 +132,16 @@ pub(crate) fn file_naming_popup(data: FileExplorerData) -> impl View {
                 .apply_if(!retry.get(), |s| s.hide())
         }),
         stack((
-            button(|| "Cancel", ButtonKind::Plain, config)
+            crate::widgets::M3Button::new(|| "Cancel")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| cancel.cancel_naming())
                 .disabled(busy),
-            button(
-                move || if busy() { "Working…" } else { action().1 },
-                ButtonKind::Primary,
-                config,
-            )
+            crate::widgets::M3Button::new(move || if busy() { "Working…" } else { action().1 })
+                .kind(ButtonKind::Primary)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
             .on_click_stop(move |_| submit.finish_naming())
             .disabled(busy),
         ))

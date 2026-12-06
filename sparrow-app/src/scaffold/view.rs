@@ -206,24 +206,24 @@ fn scaffold_view(window: Rc<WindowTabData>) -> impl View {
         )),
         input.style(move |s| s.apply_if(export_mode.get(), |s| s.hide())),
         focus.control(
-            crate::widgets::labeled_checkbox(
-                move || auto_register.get(),
-                || "Automatically register router and providers",
-                move |checked| {
+            crate::widgets::M3Checkbox::new(move || auto_register.get())
+                .label(|| "Automatically register router and providers")
+                .config(config)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .on_change(move |checked| {
                     auto_register.set(checked);
                     registration_plan.set(None);
-                },
-                config,
-            )
-            .disabled(move || busy.get())
-            .style(move |s| {
-                s.apply_if(
-                    undoing.get()
-                        || export_mode.get()
-                        || !template.get().is_some_and(|t| t.registration),
-                    |s| s.hide(),
-                )
-            }),
+                })
+                .disabled(move || busy.get())
+                .into_view()
+                .style(move |s| {
+                    s.apply_if(
+                        undoing.get()
+                            || export_mode.get()
+                            || !template.get().is_some_and(|t| t.registration),
+                        |s| s.hide(),
+                    )
+                }),
         ),
         sparrow_scroll(label(move || {
             plan.get().map(|p| p.notes.join("\n")).unwrap_or_default()
@@ -238,33 +238,39 @@ fn scaffold_view(window: Rc<WindowTabData>) -> impl View {
         label(move || error.get()).style(|s| s.width_full()),
         crate::widgets::action_group((
             focus.control(
-                crate::widgets::compact_button(move || {
+                crate::widgets::M3Button::new(move || {
                     if export_mode.get() {
                         "Preview Export"
                     } else {
                         "Preview Changes"
                     }
-                }, crate::widgets::ButtonKind::Outlined, config)
+                }).kind(crate::widgets::ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
                 .on_click_stop(move |_| preview.preview(&w))
                 .disabled(move || busy.get()),
             ),
             focus.control(
-                crate::widgets::compact_button(move || {
+                crate::widgets::M3Button::new(move || {
                     if undoing.get() {
                         "Undo Scaffold"
                     } else {
                         "Apply Changes"
                     }
-                }, crate::widgets::ButtonKind::Primary, config)
+                }).kind(crate::widgets::ButtonKind::Primary).colors(move || crate::widgets::m3_from_config(config)).into_view()
                 .on_click_stop(move |_| apply.apply(&aw))
                 .disabled(move || plan.get().is_none() || busy.get()),
             ),
             focus.control(
-                crate::widgets::compact_button(|| "Undo Last Scaffold…", crate::widgets::ButtonKind::Outlined, config)
+                crate::widgets::M3Button::new(|| "Undo Last Scaffold…")
+                    .kind(crate::widgets::ButtonKind::Outlined)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .into_view()
                     .on_click_stop(move |_| undo.open_undo())
                     .disabled(move || history.get().is_empty()),
             ),
-            focus.control(crate::widgets::compact_button(|| "Pub Get", crate::widgets::ButtonKind::Outlined, config).on_click_stop(move |_| {
+            focus.control(crate::widgets::M3Button::new(|| "Pub Get")
+                .kind(crate::widgets::ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view().on_click_stop(move |_| {
                 let Some(root) = pub_window.workspace.path.as_deref() else {
                     return;
                 };
@@ -291,7 +297,10 @@ fn scaffold_view(window: Rc<WindowTabData>) -> impl View {
                 }
             })).style(move |s| s.apply_if(export_mode.get(), |s| s.hide())),
             focus.control(
-                crate::widgets::compact_button(|| "Close", crate::widgets::ButtonKind::Outlined, config).on_click_stop(move |_| active.set(false)),
+                crate::widgets::M3Button::new(|| "Close")
+                    .kind(crate::widgets::ButtonKind::Outlined)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .into_view().on_click_stop(move |_| active.set(false)),
             ),
         )),
         focus.control(

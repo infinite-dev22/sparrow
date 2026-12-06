@@ -127,28 +127,33 @@ pub(super) fn settings_item_view(
                     })
                     .into_any()
             } else if let SettingsValue::Dropdown(dropdown) = &item.value {
-                let current_value = dropdown
-                    .items
-                    .get(dropdown.active_index)
-                    .or_else(|| dropdown.items.last())
-                    .map(|s| s.to_string())
-                    .unwrap_or_default();
-                let current_value = create_rw_signal(current_value);
+                let current_value = create_rw_signal(dropdown.active_value.clone());
 
                 {
                     let kind = item.kind.clone();
                     let field = item.field.clone();
-                    crate::widgets::dropdown(current_value, dropdown.items.clone(), config)
-                        .on_accept(move |selected| {
-                            current_value.set(selected.clone());
-                            if let Ok(value) = serde::Serialize::serialize(
-                                &selected,
-                                toml_edit::ser::ValueSerializer::new(),
-                            ) {
-                                SparrowConfig::update_file(&kind, &field, value);
+                    let is_ai_provider = kind == "ai-commit" && field == "provider";
+                    crate::widgets::dropdown_with_label(
+                        current_value,
+                        dropdown.items.clone(),
+                        config,
+                        move |id| {
+                            if is_ai_provider {
+                                crate::config::ai_commit::AiCommitConfig::provider_label(id)
+                            } else {
+                                id.clone()
                             }
-                        })
-                        .style(|s| s.width(250.0).max_width_full())
+                        },
+                        move |selected| {
+                                if let Ok(value) = serde::Serialize::serialize(
+                                    &selected,
+                                    toml_edit::ser::ValueSerializer::new(),
+                                ) {
+                                    SparrowConfig::update_file(&kind, &field, value);
+                                }
+                        },
+                    )
+                    .style(|s| s.width(250.0).max_width_full())
                 }
                 .into_any()
             } else if item.header {
@@ -208,8 +213,11 @@ pub(super) fn settings_item_view(
 
                 container(
                     stack((
-                        crate::widgets::checkbox(move || checked.get(), config)
-                            .on_update(move |value| checked.set(value)),
+                        crate::widgets::M3Checkbox::new(move || checked.get())
+                            .config(config)
+                            .colors(move || crate::widgets::m3_from_config(config))
+                            .on_change(move |value| checked.set(value))
+                            .into_view(),
                         label(|| " ".to_string()).style(|s| s.line_height(1.8)),
                     ))
                     .style(|s| s.items_center()),

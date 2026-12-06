@@ -203,12 +203,12 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         stack((list, preview_view))
             .style(|s| s.height(360.0).min_height(0.0).width_full()),
         stack((
-            crate::widgets::labeled_checkbox(
-                move || show.get(),
-                || "Preview",
-                move |checked| show.set(checked),
-                config,
-            ),
+            crate::widgets::M3Checkbox::new(move || show.get())
+                .label(|| "Preview")
+                .config(config)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .on_change(move |checked| show.set(checked))
+                .into_view(),
             empty().style(|s| s.flex_grow(1.0_f32)),
             label(|| "Retry")
                 .on_click_stop(move |_| {

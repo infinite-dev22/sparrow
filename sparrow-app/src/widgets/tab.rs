@@ -1,17 +1,18 @@
-use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use floem::{
     IntoView, View, ViewId,
     kurbo::Rect,
-    peniko::Color,
     reactive::{
         ReadSignal, RwSignal, SignalGet, SignalTrack, SignalUpdate, create_effect,
-        create_rw_signal,
+        create_rw_signal, untrack,
     },
-    views::{Decorators, Scroll, button},
+    views::{Decorators, Scroll},
 };
 
 use crate::config::{SparrowConfig, color::SparrowColor};
+
+use super::motion::{MotionToken, motion_progress};
 
 /// A selectable tab label. The caller owns selection and switches the content.
 pub fn tab_button(
@@ -20,10 +21,23 @@ pub fn tab_button(
     select: impl FnMut() + 'static,
     config: ReadSignal<Arc<SparrowConfig>>,
 ) -> impl View {
-    super::button::native_button_keyboard(button(content).action(select)).style(
-        move |s| {
+    let select = Rc::new(RefCell::new(select));
+    let selected = Rc::new(selected);
+    let active = selected.clone();
+    let progress = motion_progress(
+        MotionToken::Micro,
+        move || active(),
+        untrack(|| selected()),
+    );
+    super::M3Button::with_content(content)
+        .text()
+        .colors(move || super::m3_from_config(config))
+        .on_click(move || (select.borrow_mut())())
+        .into_view()
+        .style(move |s| {
             let config = config.get();
             let selected = selected();
+            let progress = progress.get() as f32;
             super::selectable_row_style(
                 s.height(24.0)
                     .items_center()
@@ -32,19 +46,43 @@ pub fn tab_button(
                     .flex_shrink(0.0_f32)
                     .border_radius(4.0)
                     .border(1.0)
-                    .border_color(if selected {
-                        config.color(SparrowColor::EDITOR_LINK)
-                    } else {
-                        Color::TRANSPARENT
-                    }),
+                    .border_color(
+                        config
+                            .color(SparrowColor::EDITOR_LINK)
+                            .multiply_alpha(progress),
+                    ),
                 &config,
                 selected,
+            )
+            .background(
+                config
+                    .color(SparrowColor::PANEL_SELECTION_BACKGROUND)
+                    .multiply_alpha(progress),
             )
             .focus_visible(|s| {
                 s.border_color(config.color(SparrowColor::EDITOR_CARET))
             })
+        })
+}
+
+/// Close affordance for compact tab strips. Use the same glyph size and hit
+/// target across tools while keeping it inside a 24-pixel tab.
+pub(crate) fn tab_close_button(
+    close: impl Fn() + 'static,
+    tooltip: &'static str,
+    config: ReadSignal<Arc<SparrowConfig>>,
+) -> impl View {
+    super::icon_button(
+        || crate::config::icon::SparrowIcons::CLOSE,
+        move || tooltip,
+        config,
+        || super::IconButtonStyle {
+            size: Some(20.0),
+            icon_size: Some(14.0),
+            ..Default::default()
         },
     )
+    .on_click_stop(move |_| close())
 }
 
 #[derive(Clone, Copy)]
@@ -53,7 +91,7 @@ pub struct TabStrip {
 }
 
 impl TabStrip {
-    pub fn button(
+    pub fn tab(
         self,
         content: impl IntoView + 'static,
         selected: impl Fn() -> bool + Clone + 'static,

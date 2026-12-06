@@ -6,7 +6,7 @@ use floem::{
     IntoView, View,
     event::{EventListener, EventPropagation},
     reactive::{Memo, SignalGet, SignalUpdate, SignalWith, create_memo, create_rw_signal},
-    views::{Decorators, empty, stack, tab},
+    views::{Decorators, container, empty, stack, tab},
 };
 
 use crate::panel::{
@@ -27,6 +27,7 @@ use crate::{
         implementation_view::implementation_panel,
         references_view::references_panel,
     },
+    widgets::motion::{MotionToken, motion_progress},
     window_tab::{DragContent, WindowTabData},
 };
 
@@ -91,6 +92,15 @@ pub fn panel_container_view(
 
     let panel_size = panel.size;
     let available = panel.available_size;
+    let shown = {
+        let panel = panel.clone();
+        move || panel.is_container_shown(&position, true)
+    };
+    let reveal = motion_progress(
+        MotionToken::Emphasized,
+        shown.clone(),
+        floem::reactive::untrack(shown),
+    );
     let extent = create_memo(move |_| {
         panel_size.with(|size| match position {
             PanelContainerPosition::Left => size.left.max(0.0) * dock_width_scale.get(),
@@ -105,6 +115,20 @@ pub fn panel_container_view(
         panel_view(window_tab_data.clone(), position.second()),
         super::resize::handle(panel.clone(), position, config),
         island_corners(config, window_tab_data.common.project_color),
+        empty().style(move |s| {
+            s.absolute()
+                .size_full()
+                .border(1.0)
+                .border_radius(ISLAND_RADIUS)
+                .border_color(
+                    config
+                        .get()
+                        .color(SparrowColor::EDITOR_LINK)
+                        .multiply_alpha((0.2 * (1.0 - reveal.get())) as f32),
+                )
+                .pointer_events_none()
+                .apply_if(reveal.get() == 1.0, |s| s.hide())
+        }),
         stack((drop_view(position.first()), drop_view(position.second()))).style(
             move |s| {
                 let is_dragging_panel = is_dragging_panel();
@@ -255,7 +279,29 @@ fn panel_view(
                         .into_any()
                 }
             };
-            view.style(|s| s.size_pct(100.0, 100.0))
+            let needs_header = match kind {
+                PanelKind::Search
+                | PanelKind::CallHierarchy
+                | PanelKind::References
+                | PanelKind::Implementation
+                | PanelKind::FlutterInspector
+                | PanelKind::FlutterTest => true,
+                PanelKind::Problem => !position.is_bottom(),
+                _ => false,
+            };
+            let view = view.style(|s| s.size_full());
+            if needs_header {
+                stack((
+                    crate::panel::chrome::header(
+                        window_tab_data.clone(), kind, kind.title(), empty(),
+                    ),
+                    container(view).style(|s| s.width_full().flex_grow(1.0_f32).flex_basis(0).min_height(0)),
+                ))
+                .style(|s| s.flex_col().size_full())
+                .into_any()
+            } else {
+                view.into_any()
+            }
         },
     )
         .style(move |s| {

@@ -65,8 +65,6 @@ impl PanelBuilder {
                 } else {
                     s.flex_grow(1.0f32).flex_basis(0.0)
                 }
-            } else if position.is_bottom() {
-                s.flex_grow(0.3f32).flex_basis(0.0)
             } else {
                 s
             };

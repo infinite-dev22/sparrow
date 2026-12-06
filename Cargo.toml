@@ -21,7 +21,7 @@ name = "sparrow-proxy"
 path = "sparrow-proxy/src/bin/sparrow-proxy.rs"
 
 [workspace]
-members = ["sparrow-app", "sparrow-proxy", "sparrow-rpc", "sparrow-core"]
+members = ["sparrow-app", "sparrow-proxy", "sparrow-rpc", "sparrow-core", "sparrow-motion"]
 
 [workspace.package]
 version      = "0.4.6"
@@ -40,6 +40,7 @@ crossbeam-channel = { version = "0.5.12" }
 directories       = { version = "4.0.1" }
 flate2            = { version = "1.0" }
 git2              = { version = "0.21.0", features = ["vendored-openssl", "vendored-libgit2"] }
+keyring           = { version = "4.2.0", default-features = false, features = ["v1"] }
 globset           = { version = "0.4.14" }
 hashbrown         = { version = "0.14.5", features = ["serde"] }
 im                = { version = "15.0.0", features = ["serde"] }
@@ -55,6 +56,7 @@ regex             = { version = "1.10.5" }
 remain            = { version = "0.2" }
 semver            = { version = "1.0" }
 reqwest           = { version = "0.11", features = ["blocking", "json", "socks"] }
+tokio             = { version = "1.38.0", features = ["macros", "net", "rt", "sync", "time"] }
 serde             = { version = "1.0" }
 serde_json        = { version = "1.0" }
 smallvec          = { version = "1.15.1" }
@@ -66,6 +68,7 @@ thiserror         = { version = "1.0" }
 toml              = { version = "*" }
 toml_edit         = { version = "0.20.2", features = ["serde"] }
 url               = { version = "2.5.0" }
+zeroize           = "1"
 zstd              = { version = "0.11.2" }
 tungstenite       = { version = "0.30.0" }
 
@@ -82,6 +85,10 @@ sparrow-proxy = { path = "./sparrow-proxy" }
 git = "https://github.com/lapce/floem"
 rev = "b0a2f3e542585ee5c23ebbc798c6132663e7065e"
 features = ["editor", "serde", "default-image-formats", "rfd-async-std"]
+
+[workspace.dependencies.floem_renderer]
+git = "https://github.com/lapce/floem"
+rev = "b0a2f3e542585ee5c23ebbc798c6132663e7065e"
 
 [workspace.dependencies.floem-editor-core]
 git = "https://github.com/lapce/floem"

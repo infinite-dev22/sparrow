@@ -1,6 +1,6 @@
-//! In-IDE Flutter previews and simulated device controls.
-mod device;
+//! In-IDE Flutter widget previews.
 mod files;
+mod frame;
 mod renderer;
 mod screen;
 mod server;

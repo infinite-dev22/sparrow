@@ -1,4 +1,4 @@
-//! Owns the Flutter web server or official Widget Previewer process.
+//! Owns Flutter's Widget Previewer subprocess.
 use std::{
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
@@ -6,66 +6,77 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossbeam_channel::{Receiver, Sender};
 use serde_json::Value;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Mode {
-    App,
-    Widgets,
-}
 
 #[derive(Clone)]
 pub(super) enum Event {
     Ready(String),
+    Output(String),
     Failed(String),
+}
+
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(180);
+const BUILD_STARTUP_TIMEOUT: Duration = Duration::from_secs(480);
+
+// The Dart web compiler can run for minutes without another message after the
+// Flutter tool starts the preview scaffold. Only a machine status from that
+// stage extends the initial deadline, and it never resets the elapsed budget.
+fn startup_budget(current: Duration, line: &str) -> Duration {
+    if current == BUILD_STARTUP_TIMEOUT {
+        return current;
+    }
+    let Ok(events) = serde_json::from_str::<Vec<Value>>(line.trim()) else {
+        return current;
+    };
+    if events.iter().any(|event| {
+        event["event"] == "widget_preview.logMessage"
+            && event["params"]["level"] == "status"
+            && event["params"]["message"].as_str().is_some_and(|message| {
+                message.starts_with("Launching the Widget Preview Scaffold")
+                    || message
+                        .starts_with("Waiting for connection from debug service on ")
+            })
+    }) {
+        BUILD_STARTUP_TIMEOUT
+    } else {
+        current
+    }
 }
 
 pub(super) fn start(
     flutter: PathBuf,
     root: PathBuf,
-    mode: Mode,
-) -> (Sender<()>, std::sync::mpsc::Receiver<Event>) {
-    let (stop_tx, stop_rx) = crossbeam_channel::bounded(1);
-    let (tx, rx) = std::sync::mpsc::channel();
+) -> (
+    crossbeam_channel::Sender<()>,
+    std::sync::mpsc::Receiver<Event>,
+) {
+    let (stop, cancelled) = crossbeam_channel::bounded(1);
+    let (output, events) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        if let Err(error) = run(&flutter, &root, mode, stop_rx, &tx) {
-            let _ = tx.send(Event::Failed(error));
+        if let Err(error) = run(&flutter, &root, cancelled, &output) {
+            let _ = output.send(Event::Failed(error));
         }
     });
-    (stop_tx, rx)
+    (stop, events)
 }
 
 fn run(
     flutter: &Path,
     root: &Path,
-    mode: Mode,
-    cancel: Receiver<()>,
+    cancelled: crossbeam_channel::Receiver<()>,
     output: &std::sync::mpsc::Sender<Event>,
 ) -> Result<(), String> {
     let mut command = Command::new(flutter);
-    match mode {
-        Mode::App => command.args([
-            "run",
-            "-d",
-            "web-server",
-            "--web-hostname",
-            "127.0.0.1",
-            "--web-port",
-            "0",
-            "--machine",
-        ]),
-        Mode::Widgets => {
-            command.args(["widget-preview", "start", "--web-server", "--machine"])
-        }
-    };
     let child = group(&mut command)
+        .args(["widget-preview", "start", "--web-server", "--machine"])
         .current_dir(root)
-        .stdin(Stdio::piped())
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| format!("Could not start Flutter: {error}"))?;
+        .map_err(|error| {
+            format!("Could not start Flutter Widget Previewer. {error}")
+        })?;
     let mut process = Managed(child);
     let (lines, log) = crossbeam_channel::unbounded();
     for stream in [
@@ -82,36 +93,60 @@ fn run(
         });
     }
     drop(lines);
+
     let mut ready = false;
-    let mut last = String::new();
-    let deadline = Instant::now() + Duration::from_secs(180);
+    let started = Instant::now();
+    let mut budget = STARTUP_TIMEOUT;
     loop {
-        match cancel.try_recv() {
-            Ok(()) | Err(crossbeam_channel::TryRecvError::Disconnected) => {
-                return Ok(());
-            }
-            Err(crossbeam_channel::TryRecvError::Empty) => {}
-        }
-        match log.recv_timeout(Duration::from_millis(150)) {
-            Ok(line) => {
+        crossbeam_channel::select! {
+            recv(cancelled) -> _ => return Ok(()),
+            recv(log) -> line => {
+                let line = line.map_err(|_| "Flutter Widget Previewer exited. See Flutter output for details.")?;
+                if !ready {
+                    budget = startup_budget(budget, &line);
+                }
                 if !ready && let Some(url) = launch_url(&line) {
-                    output.send(Event::Ready(url)).map_err(|e| e.to_string())?;
+                    output.send(Event::Ready(url)).map_err(|error| error.to_string())?;
                     ready = true;
                 }
-                if !line.trim().is_empty() {
-                    last = line;
+                for message in output_messages(&line) {
+                    output.send(Event::Output(message.chars().take(2000).collect()))
+                        .map_err(|error| error.to_string())?;
                 }
             }
-            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
-                return Err(format!("Flutter preview server exited. {last}"));
+            default(Duration::from_millis(150)) => {
+                if let Some(status) = process.0.try_wait().map_err(|error| error.to_string())? {
+                    // Descendants can keep the inherited output pipes open
+                    // even after the Flutter command has exited.
+                    return Err(format!(
+                        "Flutter Widget Previewer exited ({status}). See Flutter output for details."
+                    ));
+                }
             }
-            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {}
         }
-        if !ready && Instant::now() >= deadline {
-            return Err(format!(
-                "Flutter preview server did not become ready. {last}"
-            ));
+        if !ready && started.elapsed() >= budget {
+            return Err("Flutter Widget Previewer did not become ready. See Flutter output for details.".into());
         }
+    }
+}
+
+fn output_messages(line: &str) -> Vec<String> {
+    if let Ok(events) = serde_json::from_str::<Vec<Value>>(line) {
+        return events
+            .iter()
+            .filter_map(|event| {
+                let params = &event["params"];
+                params["message"]
+                    .as_str()
+                    .or_else(|| params["error"].as_str())
+                    .map(str::to_owned)
+            })
+            .collect();
+    }
+    if line.trim().is_empty() {
+        Vec::new()
+    } else {
+        vec![line.to_owned()]
     }
 }
 
@@ -194,9 +229,111 @@ mod tests {
     use super::*;
 
     #[test]
-    fn accepts_only_the_flutter_local_launch_event() {
-        assert_eq!(launch_url(r#"[{"event":"app.webLaunchUrl","params":{"url":"http://localhost:7500"}}]"#).as_deref(), Some("http://localhost:7500/"));
-        assert!(launch_url(r#"[{"event":"app.webLaunchUrl","params":{"url":"http://example.com:7500"}}]"#).is_none());
-        assert!(launch_url(r#"[{"event":"app.debugPort","params":{"url":"http://localhost:7500"}}]"#).is_none());
+    fn only_a_machine_build_status_extends_the_bounded_startup_budget() {
+        const MESSAGE: &str =
+            "Waiting for connection from debug service on Web Server...";
+        let event = |name: &str, level: &str| {
+            serde_json::json!([{
+                "event": name,
+                "params": { "message": MESSAGE, "level": level },
+            }])
+            .to_string()
+        };
+        let progress = event("widget_preview.logMessage", "status");
+        assert_eq!(startup_budget(STARTUP_TIMEOUT, MESSAGE), STARTUP_TIMEOUT);
+        assert_eq!(
+            startup_budget(STARTUP_TIMEOUT, &event("unrelated", "status")),
+            STARTUP_TIMEOUT
+        );
+        assert_eq!(
+            startup_budget(
+                STARTUP_TIMEOUT,
+                &event("widget_preview.logMessage", "error")
+            ),
+            STARTUP_TIMEOUT
+        );
+        assert_eq!(
+            startup_budget(STARTUP_TIMEOUT, &progress),
+            BUILD_STARTUP_TIMEOUT
+        );
+        assert_eq!(
+            startup_budget(BUILD_STARTUP_TIMEOUT, &progress),
+            BUILD_STARTUP_TIMEOUT
+        );
+    }
+
+    #[test]
+    fn accepts_only_loopback_flutter_preview_urls() {
+        assert_eq!(launch_url(r#"[{"event":"widget_preview.app.webLaunchUrl","params":{"url":"http://127.0.0.1:7500"}}]"#).as_deref(),
+            Some("http://127.0.0.1:7500/"));
+        assert!(launch_url(r#"[{"event":"widget_preview.started","params":{"url":"http://example.com:7500"}}]"#).is_none());
+    }
+
+    #[test]
+    fn flutter_output_displays_messages_without_protocol_envelopes() {
+        assert_eq!(
+            output_messages(
+                r#"[{"event":"widget_preview.logMessage","params":{"level":"status","message":"Building previews"}}]"#
+            ),
+            ["Building previews"]
+        );
+        assert!(
+            output_messages(
+                r#"[{"event":"widget_preview.initializing","params":{"pid":123}}]"#
+            )
+            .is_empty()
+        );
+        assert_eq!(output_messages("A Flutter error"), ["A Flutter error"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exited_previewer_reports_failure_while_a_child_keeps_output_open() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let project = tempfile::tempdir().unwrap();
+        let flutter = project.path().join("flutter");
+        std::fs::write(
+            &flutter,
+            "#!/bin/sh\nsleep 30 &\necho 'fixture startup failure' >&2\nexit 7\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&flutter, std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+        let (_stop, events) = start(flutter, project.path().into());
+        assert!(matches!(
+            events.recv_timeout(Duration::from_secs(5)),
+            Ok(Event::Output(message)) if message == "fixture startup failure"
+        ));
+        assert!(matches!(
+            events.recv_timeout(Duration::from_secs(5)),
+            Ok(Event::Failed(message)) if message.contains("exit status: 7")
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn widget_previewer_uses_widget_command_and_stops() {
+        use std::os::unix::fs::PermissionsExt;
+        let project = tempfile::tempdir().unwrap();
+        let flutter = project.path().join("flutter");
+        std::fs::write(&flutter, r#"#!/bin/sh
+[ "$*" = "widget-preview start --web-server --machine" ] || exit 1
+printf '%s\n' '[{"event":"widget_preview.started","params":{"url":"http://127.0.0.1:7500"}}]'
+while :; do sleep 1; done
+"#).unwrap();
+        std::fs::set_permissions(&flutter, std::fs::Permissions::from_mode(0o700))
+            .unwrap();
+        let (stop, events) = start(flutter, project.path().into());
+        assert!(matches!(
+            events.recv_timeout(Duration::from_secs(5)),
+            Ok(Event::Ready(_))
+        ));
+        stop.send(()).unwrap();
+        while events.recv_timeout(Duration::from_secs(5)).is_ok() {}
+        assert!(matches!(
+            events.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        ));
     }
 }

@@ -14,7 +14,7 @@ use crate::{
         performance::{PerformanceData, Sample},
         vm_service::VmServiceClient,
     },
-    widgets::{ButtonKind, button, text_input},
+    widgets::{ButtonKind, TextField, m3_from_config},
 };
 
 pub(super) fn view(
@@ -64,7 +64,7 @@ pub(super) fn view(
                 }
                 _ => "In progress".into(),
             };
-            crate::widgets::button_with_content(
+            crate::widgets::M3Button::with_content(
                 stack((
                     label(move || title.clone())
                         .style(|s| s.text_ellipsis().selectable(false)),
@@ -75,9 +75,10 @@ pub(super) fn view(
                     }),
                 ))
                 .style(|s| s.flex_col().width_full().min_width(0).gap(2.0)),
-                ButtonKind::Plain,
-                config,
             )
+            .kind(ButtonKind::Plain)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .on_click_stop(move |_| selected.set(Some(id.clone())))
             .style(move |s| {
                 s.width_full().min_width(0).padding(6.0).apply_if(
@@ -118,17 +119,13 @@ pub(super) fn view(
             config,
         ),
         stack((
-            button(
-                move || {
+            crate::widgets::M3Button::new(move || {
                     if data.recording.get() {
                         "Stop capture"
                     } else {
                         "Start capture"
                     }
-                },
-                ButtonKind::Outlined,
-                config,
-            )
+                }).kind(ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
             .on_click_stop(move |_| {
                 if capture.sample_performance(Sample::Recording(
                     !data.recording.get_untracked(),
@@ -137,7 +134,10 @@ pub(super) fn view(
                 }
             })
             .disabled(busy),
-            button(|| "Clear", ButtonKind::Plain, config)
+            crate::widgets::M3Button::new(|| "Clear")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| {
                     if client.sample_performance(Sample::ClearNetwork) {
                         data.network_busy.set(true);
@@ -147,9 +147,9 @@ pub(super) fn view(
                 .disabled(move || busy() || data.network.with(Vec::is_empty)),
         ))
         .style(|s| s.items_center().gap(4.0)),
-        text_input(filter, config)
-            .placeholder("Filter by method, URL or status")
-            .style(|s| s.width_full()),
+        TextField::new(filter)
+            .colors(move || m3_from_config(config))
+            .placeholder("Filter by method, URL or status"),
         label(move || {
             data.network_error.get().unwrap_or_else(|| {
                 if data.network.with(Vec::is_empty) {

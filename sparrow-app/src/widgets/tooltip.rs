@@ -11,6 +11,8 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc, time::Duration
 
 use crate::config::{SparrowConfig, color::SparrowColor};
 
+use super::motion::{MotionToken, motion_progress, motion_surface, surface_border};
+
 struct Hover {
     owner: ViewId,
     ticket: Rc<()>,
@@ -133,7 +135,10 @@ pub(crate) fn tooltip<T: IntoView + 'static>(
                     return;
                 }
                 hover.overlay = Some(add_overlay(position, move |_| {
-                    tip().into_view().style(|s| s.pointer_events_none())
+                    let arrival =
+                        motion_progress(MotionToken::Micro, || true, false);
+                    motion_surface(tip(), arrival, 2.0)
+                        .style(|s| s.pointer_events_none())
                 }));
             });
         });
@@ -176,6 +181,7 @@ pub(crate) fn tooltip_tip<V: View + 'static>(
     config: ReadSignal<Arc<SparrowConfig>>,
     child: V,
 ) -> impl IntoView {
+    let arrival = motion_progress(MotionToken::Micro, || true, false);
     container(child).style(move |s| {
         let config = config.get();
         s.padding_horiz(10.0)
@@ -187,7 +193,11 @@ pub(crate) fn tooltip_tip<V: View + 'static>(
             .background(config.color(SparrowColor::TOOLTIP_BACKGROUND))
             .border(1)
             .border_radius(6)
-            .border_color(config.color(SparrowColor::SPARROW_BORDER))
+            .border_color(surface_border(
+                config.color(SparrowColor::SPARROW_BORDER),
+                config.color(SparrowColor::TOOLTIP_FOREGROUND),
+                arrival.get(),
+            ))
             .box_shadow_blur(3.0)
             .box_shadow_color(config.color(SparrowColor::SPARROW_DROPDOWN_SHADOW))
             .margin_left(0.0)

@@ -19,6 +19,7 @@ pub(super) enum Page {
     Plugins,
     VersionControl,
     Git,
+    AiCommit,
     Run,
     RunConfigurations,
     Debugger,
@@ -26,6 +27,7 @@ pub(super) enum Page {
     Dart,
     Flutter,
     Tools,
+    Ai,
     ActionsOnSave,
     Devices,
     Logcat,
@@ -69,6 +71,8 @@ pub(super) const PAGES: &[(Page, &str, &str, Option<Page>)] = &[
     (Dart, "dart", "Dart", Some(Languages)),
     (Flutter, "flutter", "Flutter", Some(Languages)),
     (Tools, "tools", "Tools", None),
+    (Ai, "ai", "AI", Some(Tools)),
+    (AiCommit, "ai-commit", "AI Commit Messages", Some(Ai)),
     (
         ActionsOnSave,
         "actions-on-save",
@@ -109,6 +113,8 @@ impl Page {
         match self {
             Menus => "menus and toolbars quick actions",
             Keymap => "keymap keyboard shortcuts key bindings",
+            VersionControl => "version control git accounts credentials tokens",
+            AiCommit => "ai commit messages ollama gemini compatible cloud API key commit subject model providers review selected changes",
             Git => "git commit history repository",
             RunConfigurations => "run debug launch configurations",
             Devices => "android devices device manager running devices",
@@ -128,8 +134,11 @@ impl Page {
             Editor => {
                 Some("Configure editing, typography, completion, and diagnostics.")
             }
-            VersionControl => {
-                Some("Configure the diff editor and open repository tools.")
+            VersionControl => Some(
+                "Manage remote accounts, configure the diff editor, and open repository tools.",
+            ),
+            AiCommit => {
+                Some("Configure local Ollama or a cloud provider for commit messages and change reviews.")
             }
             Run => Some("Set up launch configurations and debugger behavior."),
             Languages => {
@@ -146,6 +155,7 @@ impl Page {
 /// Each setting has one owner, independent of which scope is being edited.
 pub(super) fn owner(kind: &str, field: &str) -> Page {
     match (kind, field) {
+        ("ai-commit", _) => AiCommit,
         ("core", "dart-sdk-path") => Dart,
         ("core", "flutter-sdk-path") => Flutter,
         ("core", "color-theme" | "icon-theme" | "custom-titlebar") => Appearance,
@@ -210,5 +220,26 @@ pub(super) fn section(page: Page, field: &str) -> &'static str {
         }
         Terminal => "Profiles",
         _ => "",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Appearance, owner, section};
+    use crate::config::ui::UIConfig;
+
+    #[test]
+    fn reduce_motion_setting_is_exposed_under_appearance_workbench() {
+        let field_index = UIConfig::FIELDS
+            .iter()
+            .position(|field| *field == "reduce_motion")
+            .expect("reduce_motion should be included in the settings catalog");
+
+        assert_eq!(owner("ui", "reduce-motion"), Appearance);
+        assert_eq!(section(Appearance, "reduce-motion"), "Workbench");
+        assert!(
+            UIConfig::DESCS[field_index]
+                .contains("startup splash")
+        );
     }
 }

@@ -1019,10 +1019,9 @@ mod tests {
                 let selected = version
                     .and_then(|v| versions.iter().find(|r| r["version"] == v));
                 let (status, body, content_type) = if archive.is_some()
-                    && selected.is_some()
+                    && let Some(selected) = selected
                 {
-                    let yaml = serde_yaml::to_string(&selected.unwrap()["pubspec"])
-                        .unwrap();
+                    let yaml = serde_yaml::to_string(&selected["pubspec"]).unwrap();
                     let mut tar = tar::Builder::new(Vec::new());
                     let mut header = tar::Header::new_gnu();
                     header.set_mode(0o644);

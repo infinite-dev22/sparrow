@@ -1,4 +1,5 @@
 pub mod about;
+pub mod ai_commit;
 pub mod app;
 pub mod code_action;
 pub mod code_lens;
@@ -34,6 +35,7 @@ pub mod rename;
 pub mod workspace_undo;
 pub(crate) mod project_appearance;
 pub mod settings;
+pub mod system_motion;
 pub mod snippet;
 pub mod source_control;
 pub mod status;
@@ -71,10 +73,13 @@ pub mod project_search;
 pub mod search_everywhere;
 
 pub mod git_actions;
+pub mod vcs_credentials;
 
 pub mod background_tasks;
 
 mod ui_test_guard;
+#[cfg(all(feature = "ui-automation", debug_assertions, unix))]
+mod ui_automation;
 pub mod widgets;
 
 // Keep the original module paths available to existing callers.

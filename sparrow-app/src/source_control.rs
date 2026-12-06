@@ -36,6 +36,8 @@ pub struct SourceControlData {
     pub tags: RwSignal<im::Vector<String>>,
     pub editor: EditorData,
     pub(crate) commit_action: RwSignal<Option<ViewId>>,
+    pub(crate) suggest_commit_message: RwSignal<Option<Rc<dyn Fn()>>>,
+    pub(crate) repository_ai_enabled: RwSignal<bool>,
     pub common: Rc<CommonData>,
 }
 
@@ -120,6 +122,8 @@ impl SourceControlData {
             tags: cx.create_rw_signal(im::Vector::new()),
             editor: editors.make_local(cx, common.clone()),
             commit_action: cx.create_rw_signal(None),
+            suggest_commit_message: cx.create_rw_signal(None),
+            repository_ai_enabled: cx.create_rw_signal(true),
             common,
         }
     }

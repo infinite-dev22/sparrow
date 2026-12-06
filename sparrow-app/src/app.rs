@@ -28,12 +28,12 @@ use crate::{
     update::ReleaseInfo,
     window::{TabsInfo, WindowData, WindowInfo},
     window_tab::WindowTabData,
-    workspace::{SparrowWorkspace, SparrowWorkspaceType},
+    workspace::SparrowWorkspace,
 };
 use anyhow::{Context, Result, anyhow};
 use clap::Parser;
 use floem::{
-    View,
+    IntoView, View,
     event::{Event, EventListener, EventPropagation},
     ext_event::{create_ext_action, create_signal_from_channel},
     peniko::kurbo::{Point, Size},
@@ -64,6 +64,12 @@ use tracing_subscriber::{filter::Targets, reload::Handle};
 mod grammars;
 pub(crate) mod logging;
 mod log_viewer;
+pub(crate) mod motion_lab;
+mod startup;
+mod startup_logo;
+pub(crate) mod startup_preview;
+mod startup_timing;
+mod welcome;
 mod window_messages;
 mod workbench;
 mod workspace_tabs;
@@ -74,6 +80,10 @@ use crate::{
 };
 use workbench::workbench;
 use workspace_tabs::workspace_tab_header;
+
+/// Fixed size of the welcome / project-chooser window. Always used when a
+/// window opens without a project, regardless of any remembered size.
+pub(crate) const WELCOME_WINDOW_SIZE: Size = Size::new(800.0, 650.0);
 
 pub(crate) fn sparrow_window_config() -> WindowConfig {
     WindowConfig::default().app_id("dev.sparrow.sparrow")
@@ -86,12 +96,18 @@ pub(crate) fn sparrow_window_config() -> WindowConfig {
 struct Cli {
     #[clap(long,hide=true)]
     run_config_task: Option<String>,
-    /// Launch new window even if sparrow is already running
-    #[clap(short, long, action)]
-    new: bool,
+    #[clap(short = 'n', long = "new", action, hide = true)]
+    _new: bool,
     /// Don't return instantly when opened in a terminal
     #[clap(short, long, action)]
     wait: bool,
+    /// Review the startup animation without opening a workspace
+    #[clap(long, conflicts_with = "paths")]
+    preview_startup_animation: bool,
+    /// Enable the debug-only local UI automation socket.
+    #[cfg(all(feature = "ui-automation", debug_assertions, unix))]
+    #[clap(long, hide = true, value_name = "SOCKET")]
+    ui_automation_socket: Option<PathBuf>,
 
     /// Additional local color/icon theme package directories.
     #[clap(
@@ -181,14 +197,25 @@ impl AppData {
     }
 
     pub fn new_window(&self, folder: Option<PathBuf>) {
+        if let Some(window) = self.active_window() {
+            if let Some(path) = folder {
+                window.request_workspace(SparrowWorkspace { path: Some(path), ..Default::default() }, Vec::new());
+            }
+            return;
+        }
+        let welcome = folder.is_none();
         let config = self
             .active_window()
+            .filter(|_| !welcome)
             .map(|window| {
                 self.default_window_config()
                     .size(window.common.size.get_untracked())
                     .position(window.position.get_untracked() + (50.0, 50.0))
             })
             .or_else(|| {
+                if welcome {
+                    return None;
+                }
                 let db: Arc<SparrowDb> = use_context().unwrap();
                 db.get_window().ok().map(|info| {
                     self.default_window_config()
@@ -197,7 +224,11 @@ impl AppData {
                 })
             })
             .unwrap_or_else(|| {
-                self.default_window_config().size(Size::new(800.0, 600.0))
+                self.default_window_config().size(if welcome {
+                    WELCOME_WINDOW_SIZE
+                } else {
+                    Size::new(800.0, 600.0)
+                })
             });
         let config = if cfg!(target_os = "macos")
             || self.config.get_untracked().core.custom_titlebar
@@ -240,6 +271,7 @@ impl AppData {
                 }
             }
             AppCommand::WindowClosed(window_id) => {
+                crate::widgets::file_picker::close_active();
                 if self.app_terminated.get_untracked() {
                     return;
                 }
@@ -261,6 +293,7 @@ impl AppData {
                 }
             }
             AppCommand::CloseWindow(window_id) => {
+                crate::widgets::file_picker::close_active();
                 floem::close_window(window_id);
             }
             AppCommand::NewWindow { folder } => {
@@ -276,150 +309,75 @@ impl AppData {
         &self,
         db: Arc<SparrowDb>,
         paths: Vec<PathObject>,
+        inherit_shell: bool,
     ) -> floem::Application {
-        let mut app = floem::Application::new();
-
-        let mut initial_windows = 0;
-
-        // Split user input into known existing directors and
-        // file paths that exist or not
-        let (dirs, files): (Vec<&PathObject>, Vec<&PathObject>) =
-            paths.iter().partition(|p| p.is_dir);
-
-        let files: Vec<PathObject> = files.into_iter().cloned().collect();
-        let mut files = if files.is_empty() { None } else { Some(files) };
-
-        if !dirs.is_empty() {
-            // There were directories specified, so we'll load those as windows
-
-            // Use the last opened window's size and position as the default
-            let (size, mut pos) = db
-                .get_window()
-                .map(|i| (i.size, i.pos))
-                .unwrap_or_else(|_| (Size::new(800.0, 600.0), Point::new(0.0, 0.0)));
-
-            for dir in dirs {
-                #[cfg(windows)]
-                let workspace_type = if !std::env::var("WSL_DISTRO_NAME")
-                    .unwrap_or_default()
-                    .is_empty()
-                    || !std::env::var("WSL_INTEROP").unwrap_or_default().is_empty()
-                {
-                    SparrowWorkspaceType::RemoteWSL(crate::workspace::WslHost {
-                        host: String::new(),
-                    })
-                } else {
-                    SparrowWorkspaceType::Local
-                };
-                #[cfg(not(windows))]
-                let workspace_type = SparrowWorkspaceType::Local;
-
-                let info = WindowInfo {
-                    size,
-                    pos,
-                    maximised: false,
-                    tabs: TabsInfo {
-                        active_tab: 0,
-                        workspaces: vec![SparrowWorkspace {
-                            kind: workspace_type,
-                            path: Some(dir.path.to_owned()),
-                            last_open: 0,
-                        }],
-                    },
-                };
-
-                pos += (50.0, 50.0);
-
-                let config = self
-                    .default_window_config()
-                    .size(info.size)
-                    .position(info.pos);
-                let config = if cfg!(target_os = "macos")
-                    || self.config.get_untracked().core.custom_titlebar
-                {
-                    config.show_titlebar(false)
-                } else {
-                    config
-                };
-                let app_data = self.clone();
-                let files = files.take().unwrap_or_default();
-                app = app.window(
-                    move |window_id| app_data.app_view(window_id, info, files),
-                    Some(config),
-                );
-                initial_windows += 1;
-            }
-        } else if files.is_none() {
-            // There were no dirs and no files specified, so we'll load the last windows
-            match db.get_app() {
-                Ok(app_info) => {
-                    for info in app_info.windows {
-                        let config = self
-                            .default_window_config()
-                            .size(info.size)
-                            .position(info.pos);
-                        let config = if cfg!(target_os = "macos")
-                            || self.config.get_untracked().core.custom_titlebar
-                        {
-                            config.show_titlebar(false)
-                        } else {
-                            config
-                        };
-                        let app_data = self.clone();
-                        app = app.window(
-                            move |window_id| {
-                                app_data.app_view(window_id, info, vec![])
-                            },
-                            Some(config),
-                        );
-                        initial_windows += 1;
-                    }
-                }
-                Err(err) => {
-                    tracing::error!("{:?}", err);
-                }
-            }
-        }
-
-        if initial_windows == 0 {
-            let mut info = db.get_window().unwrap_or_else(|_| WindowInfo {
-                size: Size::new(800.0, 600.0),
+        let mut info = if paths.is_empty() {
+            db.get_app().ok().and_then(|app| app.windows.into_iter().next())
+        } else {
+            None
+        }.unwrap_or_else(|| {
+            let mut window = db.get_window().unwrap_or_else(|_| WindowInfo {
+                size: Size::new(900.0, 640.0),
                 pos: Point::ZERO,
                 maximised: false,
-                tabs: TabsInfo {
-                    active_tab: 0,
-                    workspaces: vec![SparrowWorkspace::default()],
-                },
+                tabs: TabsInfo { active_tab: 0, workspaces: Vec::new() },
             });
-            info.tabs = TabsInfo {
-                active_tab: 0,
-                workspaces: vec![SparrowWorkspace::default()],
-            };
-            let config = self
-                .default_window_config()
-                .size(info.size)
-                .position(info.pos);
-            let config = if cfg!(target_os = "macos")
-                || self.config.get_untracked().core.custom_titlebar
-            {
-                config.show_titlebar(false)
-            } else {
-                config
-            };
-            let app_data = self.clone();
-            app = app.window(
-                move |window_id| {
-                    app_data.app_view(
-                        window_id,
-                        info,
-                        files.take().unwrap_or_default(),
-                    )
-                },
-                Some(config),
-            );
+            let mut workspace = SparrowWorkspace::default();
+            workspace.path = paths.iter().find(|path| path.is_dir).map(|path| path.path.clone());
+            #[cfg(windows)]
+            if workspace.path.is_some() && (std::env::var_os("WSL_DISTRO_NAME").is_some() || std::env::var_os("WSL_INTEROP").is_some()) {
+                workspace.kind = crate::workspace::SparrowWorkspaceType::RemoteWSL(crate::workspace::WslHost { host: String::new() });
+            }
+            window.tabs = TabsInfo { active_tab: 0, workspaces: vec![workspace] };
+            window
+        });
+        if paths.iter().filter(|path| path.is_dir).count() > 1 {
+            tracing::info!("Multiple project paths were supplied; opening the first");
         }
-
-        app
+        if let Some(workspace) = info.tabs.workspaces.get_mut(info.tabs.active_tab)
+            && !workspace.kind.is_remote()
+            && workspace.path.as_ref().is_some_and(|path| !path.is_dir())
+        {
+            workspace.path = None;
+        }
+        let files: Vec<PathObject> = paths.into_iter().filter(|path| !path.is_dir).collect();
+        // No project to open → always show the welcome window at its fixed size.
+        let showing_welcome = info
+            .tabs
+            .workspaces
+            .get(info.tabs.active_tab)
+            .is_some_and(|workspace| {
+                workspace.path.is_none() && !workspace.kind.is_remote()
+            })
+            && files.is_empty();
+        if showing_welcome {
+            info.size = WELCOME_WINDOW_SIZE;
+            info.maximised = false;
+        }
+        let config = self.default_window_config().size(info.size).position(info.pos);
+        let config = if cfg!(target_os = "macos") || self.config.get_untracked().core.custom_titlebar {
+            config.show_titlebar(false)
+        } else {
+            config
+        };
+        let app_data = self.clone();
+        let theme = self.config.read_only();
+        let ui_scale = self.window_scale.read_only();
+        let maximize = info.maximised;
+        floem::Application::new().window(
+            move |splash| startup::view(theme, inherit_shell, move || {
+                floem::new_window(
+                    move |id| {
+                        let view = app_data.app_view(id, info, files);
+                        startup::first_workbench_frame(view, theme, ui_scale, maximize, splash)
+                    },
+                    Some(config.with_transparent(true)),
+                );
+            }),
+            Some(sparrow_window_config().title("Sparrow").show_titlebar(false)
+                .undecorated(true).with_transparent(true).resizable(false)
+                .apply_default_theme(false).size((640.0, 440.0))),
+        )
     }
 
     fn app_view(
@@ -468,6 +426,18 @@ impl AppData {
         self.windows.update(|windows| {
             windows.insert(window_id, window_data.clone());
         });
+        let geometry_revision = window_data.common.geometry_revision;
+        let save_geometry_revision = geometry_revision;
+        let save_geometry_command = window_data.app_command.clone();
+        floem::action::debounce_action(
+            geometry_revision,
+            std::time::Duration::from_millis(500),
+            move || {
+                if save_geometry_revision.get_untracked() > 0 {
+                    save_geometry_command.send(AppCommand::SaveApp);
+                }
+            },
+        );
         let window_size = window_data.common.size;
         let position = window_data.position;
         let window_scale = window_data.window_scale;
@@ -479,6 +449,8 @@ impl AppData {
         let view = stack((
             workspace_tab_header(window_data.clone()),
             window(window_data.clone()),
+            #[cfg(target_os = "linux")]
+            crate::widgets::file_picker::wayland_activation::observe_surface(true),
             stack((
                 drag_resize_window_area(ResizeDirection::West, empty()).style(|s| {
                     s.absolute().width(4.0).height_full().pointer_events_auto()
@@ -567,25 +539,26 @@ impl AppData {
                     },
                 ),
             ))
-            .debug_name("Drag Resize Areas")
-            .style(move |s| {
-                s.absolute()
-                    .size_full()
-                    .apply_if(
-                        cfg!(target_os = "macos")
-                            || !config.get_untracked().core.custom_titlebar,
-                        |s| s.hide(),
-                    )
-                    .pointer_events_none()
-            }),
+                .debug_name("Drag Resize Areas")
+                .style(move |s| {
+                    s.absolute()
+                        .size_full()
+                        .apply_if(
+                            cfg!(target_os = "macos")
+                                || !config.get_untracked().core.custom_titlebar,
+                            |s| s.hide(),
+                        )
+                        .pointer_events_none()
+                }),
         ))
-        .style(|s| s.flex_col().size_full());
+            .style(|s| s.flex_col().size_full());
         let view_id = view.id();
         app_view_id.set(view_id);
 
         view_id.request_focus();
 
-        view.window_scale(move || window_scale.get())
+        let view = view
+            .window_scale(move || window_scale.get())
             .keyboard_navigable()
             .on_event(EventListener::KeyUp, move |event| {
                 // Floem sends keys directly to the focused field, without
@@ -594,8 +567,8 @@ impl AppData {
                 if let Event::KeyUp(key) = event {
                     if key.key.logical_key
                         == floem::keyboard::Key::Named(
-                            floem::keyboard::NamedKey::Escape,
-                        )
+                        floem::keyboard::NamedKey::Escape,
+                    )
                     {
                         if crate::widgets::modal_focus::consume_popup_escape()
                             || crate::widgets::modal_focus::external_dialog_active()
@@ -611,7 +584,9 @@ impl AppData {
                                 tab.file_explorer.cancel_naming();
                                 return EventPropagation::Stop;
                             }
-                            let modal = if tab.log_viewer_visible.get_untracked() {
+                            let modal = if tab.alert_data.active.get_untracked() {
+                                Some(tab.alert_data.active)
+                            } else if tab.log_viewer_visible.get_untracked() {
                                 Some(tab.log_viewer_visible)
                             } else if tab.settings_modal_visible.get_untracked()
                             {
@@ -659,9 +634,9 @@ impl AppData {
                     // retaining Floem focus for Tab navigation to its actions.
                     if tab.file_explorer.naming.with_untracked(|naming| naming.state().is_none())
                         && tab.common.focus.get_untracked()
-                            != crate::window_tab::Focus::Panel(
-                                crate::panel::kind::PanelKind::SourceControl,
-                            )
+                        != crate::window_tab::Focus::Panel(
+                        crate::panel::kind::PanelKind::SourceControl,
+                    )
                     {
                         view_id.request_focus();
                     }
@@ -686,12 +661,18 @@ impl AppData {
             .on_event_stop(EventListener::WindowResized, move |event| {
                 if let Event::WindowResized(size) = event {
                     window_size.set(*size);
+                    geometry_revision.update(|revision| {
+                        *revision = revision.wrapping_add(1);
+                    });
                     crate::ui_test_guard::size(size.width, size.height);
                 }
             })
             .on_event_stop(EventListener::WindowMoved, move |event| {
                 if let Event::WindowMoved(point) = event {
                     position.set(*point);
+                    geometry_revision.update(|revision| {
+                        *revision = revision.wrapping_add(1);
+                    });
                 }
             })
             .on_event_stop(EventListener::WindowGotFocus, move |_| {
@@ -699,6 +680,8 @@ impl AppData {
                 app_command.send(AppCommand::WindowGotFocus(window_id));
             })
             .on_event_stop(EventListener::WindowClosed, move |_| {
+                #[cfg(target_os = "linux")]
+                crate::widgets::file_picker::wayland_activation::detach_owner(window_id);
                 app_command.send(AppCommand::WindowClosed(window_id));
             })
             .on_event_stop(EventListener::DroppedFile, move |event: &Event| {
@@ -724,7 +707,10 @@ impl AppData {
                     }
                 }
             })
-            .debug_name("App View")
+            .debug_name("App View");
+        #[cfg(all(feature = "ui-automation", debug_assertions, unix))]
+        crate::ui_automation::attach_view(view.id());
+        view
     }
 }
 
@@ -767,13 +753,23 @@ fn window_tab(
     let git_modal=window_tab_data.git_actions.active;
     let symbol_modal=window_tab_data.rename.active;
     let interaction_layer_open=move || naming_open() ||symbol_modal.get()||file_modal.get()||scaffold_modal.get()||formatting_modal.get()||search_modal.get()||everywhere_modal.get()||git_modal.get();
+    let alert_open = window_tab_data.alert_data.active;
     let modal_open =
-        move || naming_open() || log_viewer.get() || settings_modal.get() || run_modal.get() || project_modal.get() || file_modal.get() || scaffold_modal.get() || formatting_modal.get() || search_modal.get() || everywhere_modal.get() || git_modal.get();
+        move || alert_open.get() || naming_open() || log_viewer.get() || settings_modal.get() || run_modal.get() || project_modal.get() || file_modal.get() || scaffold_modal.get() || formatting_modal.get() || search_modal.get() || everywhere_modal.get() || git_modal.get();
 
+    let no_workspace = window_tab_data.workspace.path.is_none() && !window_tab_data.workspace.kind.is_remote();
+    let tabs = window_tab_data.main_split.editor_tabs;
+    let is_welcome = move || no_workspace && !tabs.with(|tabs| {
+        tabs.values().any(|tab| tab.with(|tab| !tab.children.is_empty()))
+    });
+    let welcome = if no_workspace {
+        welcome::view(window_tab_data.clone()).style(move |s| s.apply_if(!is_welcome(), |s| s.hide())).into_any()
+    } else {
+        empty().style(|s| s.hide()).into_any()
+    };
     let project_color = window_tab_data.common.project_color;
     let background_tasks_open = window_tab_data.common.background_tasks.open;
     let about_open = window_tab_data.about_data.visible;
-    let alert_open = window_tab_data.alert_data.active;
     let view = stack((
         stack((
             crate::project_appearance::glow_view(config, project_color),
@@ -783,29 +779,31 @@ fn window_tab(
                 project_chip_origin,
                 branch_chip_origin,
                 device_chip_origin,
-            ),
-            workbench(window_tab_data.clone()),
+            ).style(move |s| s.apply_if(is_welcome(), |s| s.hide())),
+            welcome::title(window_tab_data.clone()).style(move |s| s.apply_if(!is_welcome(), |s| s.hide())),
+            workbench(window_tab_data.clone()).style(move |s| s.apply_if(is_welcome(), |s| s.hide())),
+            welcome,
             status(
                 window_tab_data.clone(),
                 source_control,
                 workbench_command,
                 status_height,
                 config,
-            ),
+            ).style(move |s| s.apply_if(is_welcome(), |s| s.hide())),
         ))
-        .on_resize(move |rect| {
-            layout_rect.set(rect);
-        })
-        .on_move(move |point| {
-            window_origin.set(point);
-        })
-        .style(move |s| {
-            s.size_full().flex_col().background(
-                config.get().color(SparrowColor::SPARROW_WINDOW_BACKGROUND),
-            )
-        })
-        .disabled(modal_open)
-        .debug_name("Base Layer"),
+            .on_resize(move |rect| {
+                layout_rect.set(rect);
+            })
+            .on_move(move |point| {
+                window_origin.set(point);
+            })
+            .style(move |s| {
+                s.size_full().flex_col().background(
+                    config.get().color(SparrowColor::SPARROW_WINDOW_BACKGROUND),
+                )
+            })
+            .disabled(modal_open)
+            .debug_name("Base Layer"),
         completion(window_tab_data.clone()).disabled(modal_open),
         signature_help(window_tab_data.clone()).disabled(modal_open),
         hover(window_tab_data.clone()).disabled(modal_open),
@@ -830,42 +828,42 @@ fn window_tab(
         branch_switcher(window_tab_data.clone(), branch_chip_origin),
         device_selector_overlay(window_tab_data.clone(), device_chip_origin),
     ))
-    .on_cleanup(move || {
-        inspections.cancel();
-        window_tab_scope.dispose();
-    })
-    .on_event_cont(EventListener::PointerMove, move |event| {
-        if let Event::PointerMove(pointer) = event {
-            crate::widgets::popup_menu::pointer(pointer.pos);
-        }
-        if hover_active.get_untracked() {
-            hover_active.set(false);
-        }
-    })
-    .style(move |s| {
-        let config = config.get();
-        s.size_full()
-            .color(config.color(SparrowColor::EDITOR_FOREGROUND))
-            .background(config.color(SparrowColor::EDITOR_BACKGROUND))
-            .font_size(config.ui.font_size() as f32)
-            .line_height(1.4)
-            .apply_if(!config.ui.font_family.is_empty(), |s| {
-                s.font_family(config.ui.font_family.clone())
-            })
-            .class(floem::views::scroll::Handle, |s| {
-                s.background(config.color(SparrowColor::SPARROW_SCROLL_BAR))
-            })
-    })
-    .on_event_cont(EventListener::WindowLostFocus, {
-        let view_id = window_tab_data.common.view_id;
-        move |_| {
-            crate::widgets::tooltip::dismiss_window(view_id.get_untracked());
-            for menu in title_menus {
-                menu.set(false);
+        .on_cleanup(move || {
+            inspections.cancel();
+            window_tab_scope.dispose();
+        })
+        .on_event_cont(EventListener::PointerMove, move |event| {
+            if let Event::PointerMove(pointer) = event {
+                crate::widgets::popup_menu::pointer(pointer.pos);
             }
-        }
-    })
-    .debug_name("Window Tab");
+            if hover_active.get_untracked() {
+                hover_active.set(false);
+            }
+        })
+        .style(move |s| {
+            let config = config.get();
+            s.size_full()
+                .color(config.color(SparrowColor::EDITOR_FOREGROUND))
+                .background(config.color(SparrowColor::EDITOR_BACKGROUND))
+                .font_size(config.ui.font_size() as f32)
+                .line_height(1.4)
+                .apply_if(!config.ui.font_family.is_empty(), |s| {
+                    s.font_family(config.ui.font_family.clone())
+                })
+                .class(floem::views::scroll::Handle, |s| {
+                    s.background(config.color(SparrowColor::SPARROW_SCROLL_BAR))
+                })
+        })
+        .on_event_cont(EventListener::WindowLostFocus, {
+            let view_id = window_tab_data.common.view_id;
+            move |_| {
+                crate::widgets::tooltip::dismiss_window(view_id.get_untracked());
+                for menu in title_menus {
+                    menu.set(false);
+                }
+            }
+        })
+        .debug_name("Window Tab");
 
     let view_id = view.id();
     window_tab_data.common.view_id.set(view_id);
@@ -883,60 +881,65 @@ fn window(window_data: WindowData) -> impl View {
     let window_focus = create_rw_signal(false);
     let ime_enabled = window_data.ime_enabled;
     let window_maximized = window_data.common.window_maximized;
+    let geometry_revision = window_data.common.geometry_revision;
 
     tab(active, items, key, move |(_, window_tab_data)| {
         window_tab(window_tab_data, window_tabs)
     })
-    .window_title(move || {
-        let active = active();
-        let window_tabs = window_tabs.get();
-        let workspace = window_tabs
-            .get(active)
-            .or_else(|| window_tabs.last())
-            .and_then(|(_, window_tab)| window_tab.workspace.display());
-        match workspace {
-            Some(workspace) => format!("{workspace} - Sparrow"),
-            None => "Sparrow".to_string(),
-        }
-    })
-    .on_event_stop(EventListener::ImeEnabled, move |_| {
-        ime_enabled.set(true);
-    })
-    .on_event_stop(EventListener::ImeDisabled, move |_| {
-        ime_enabled.set(false);
-    })
-    .on_event_cont(EventListener::WindowGotFocus, move |_| {
-        window_focus.set(true);
-    })
-    .on_event_cont(EventListener::WindowMaximizeChanged, move |event| {
-        if let Event::WindowMaximizeChanged(maximized) = event {
-            window_maximized.set(*maximized);
-        }
-    })
-    .window_menu(move || {
-        window_focus.track();
-        let active = active();
-        let window_tabs = window_tabs.get();
-        let window_tab = window_tabs.get(active).or_else(|| window_tabs.last());
-        if let Some((_, window_tab)) = window_tab {
-            window_tab.common.keypress.track();
-            let workbench_command = window_tab.common.workbench_command;
-            let sparrow_command = window_tab.common.sparrow_command;
-            window_menu(
-                sparrow_command,
-                workbench_command,
-                crate::menus::MenuContext::from_window(window_tab),
-            )
-            .into_native()
-        } else {
-            Menu::new("Sparrow").into_native()
-        }
-    })
-    .style(|s| s.size_full())
-    .debug_name("Window")
+        .window_title(move || {
+            let active = active();
+            let window_tabs = window_tabs.get();
+            let workspace = window_tabs
+                .get(active)
+                .or_else(|| window_tabs.last())
+                .and_then(|(_, window_tab)| window_tab.workspace.display());
+            match workspace {
+                Some(workspace) => format!("{workspace} - Sparrow"),
+                None => "Sparrow".to_string(),
+            }
+        })
+        .on_event_stop(EventListener::ImeEnabled, move |_| {
+            ime_enabled.set(true);
+        })
+        .on_event_stop(EventListener::ImeDisabled, move |_| {
+            ime_enabled.set(false);
+        })
+        .on_event_cont(EventListener::WindowGotFocus, move |_| {
+            window_focus.set(true);
+        })
+        .on_event_cont(EventListener::WindowMaximizeChanged, move |event| {
+            if let Event::WindowMaximizeChanged(maximized) = event {
+                window_maximized.set(*maximized);
+                geometry_revision.update(|revision| {
+                    *revision = revision.wrapping_add(1);
+                });
+            }
+        })
+        .window_menu(move || {
+            window_focus.track();
+            let active = active();
+            let window_tabs = window_tabs.get();
+            let window_tab = window_tabs.get(active).or_else(|| window_tabs.last());
+            if let Some((_, window_tab)) = window_tab {
+                window_tab.common.keypress.track();
+                let workbench_command = window_tab.common.workbench_command;
+                let sparrow_command = window_tab.common.sparrow_command;
+                window_menu(
+                    sparrow_command,
+                    workbench_command,
+                    crate::menus::MenuContext::from_window(window_tab),
+                )
+                    .into_native()
+            } else {
+                Menu::new("Sparrow").into_native()
+            }
+        })
+        .style(|s| s.size_full())
+        .debug_name("Window")
 }
 
 pub fn launch() {
+    startup_timing::enable(std::time::Instant::now());
     let cli = Cli::parse();
     if let Some(json)=cli.run_config_task.as_deref(){let code=match crate::dart::run_config::execute_task_snapshot(json){Ok(code)=>code,Err(error)=>{eprintln!("{error}");1}};std::process::exit(code);}
 
@@ -956,17 +959,17 @@ pub fn launch() {
             include_bytes!(
                 "../../extra/fonts/MaterialIcons/MaterialIcons-Regular.otf"
             )
-            .as_slice(),
+                .as_slice(),
             include_bytes!("../../extra/fonts/Inter/Inter-Regular.otf").as_slice(),
             include_bytes!("../../extra/fonts/Inter/Inter-SemiBold.otf").as_slice(),
             include_bytes!(
                 "../../extra/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf"
             )
-            .as_slice(),
+                .as_slice(),
             include_bytes!(
                 "../../extra/fonts/JetBrainsMono/JetBrainsMono-Italic.ttf"
             )
-            .as_slice(),
+                .as_slice(),
             include_bytes!("../../extra/fonts/JetBrainsMono/JetBrainsMono-Medium.ttf")
                 .as_slice(),
             include_bytes!("../../extra/fonts/JetBrainsMono/JetBrainsMono-MediumItalic.ttf")
@@ -983,12 +986,12 @@ pub fn launch() {
         }
 
         const FONT_DEJAVU_SANS_REGULAR: &[u8] = include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../extra/fonts/DejaVu/DejaVuSans.ttf"
+        env!("CARGO_MANIFEST_DIR"),
+        "/../extra/fonts/DejaVu/DejaVuSans.ttf"
         ));
         const FONT_DEJAVU_SANS_MONO_REGULAR: &[u8] = include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../extra/fonts/DejaVu/DejaVuSansMono.ttf"
+        env!("CARGO_MANIFEST_DIR"),
+        "/../extra/fonts/DejaVu/DejaVuSansMono.ttf"
         ));
 
         FONT_SYSTEM
@@ -1003,11 +1006,22 @@ pub fn launch() {
             )));
     }
 
-    let stdin = std::io::stdin();
-    if !stdin.is_terminal() {
-        trace!(TraceLevel::INFO, "Loading custom environment from shell");
-        load_shell_env();
+    if cli.preview_startup_animation {
+        let config = Arc::new(SparrowConfig::load(
+            &SparrowWorkspace::default(),
+            &[],
+            &cli.plugin_path,
+        ));
+        floem::Application::new()
+            .window(
+                move |_| startup_preview::view(config),
+                Some(startup_preview::window_config()),
+            )
+            .run();
+        return;
     }
+
+    let inherit_shell = !std::io::stdin().is_terminal();
 
     // small hack to unblock terminal if launched from it
     // launch it as a separate process that waits
@@ -1053,9 +1067,8 @@ pub fn launch() {
     //     return;
     // }
 
-    // If the cli is not requesting a new window, and we're not developing a plugin, we try to open
-    // in the existing Sparrow process
-    if !cli.new {
+    // Route launcher and command-line requests to the running IDE.
+    {
         match get_socket() {
             Ok(socket) => {
                 if let Err(e) = try_open_in_existing_process(socket, &cli.paths) {
@@ -1155,6 +1168,8 @@ pub fn launch() {
     let config =
         SparrowConfig::load(&SparrowWorkspace::default(), &[], &plugin_paths);
 
+    startup_timing::mark(startup_timing::Stage::ConfigLoaded);
+
     // Restore scale from config
     window_scale.set(config.ui.scale());
 
@@ -1172,7 +1187,19 @@ pub fn launch() {
         plugin_paths,
     };
 
-    let app = app_data.create_windows(db.clone(), cli.paths);
+    #[cfg(all(feature = "ui-automation", debug_assertions, unix))]
+    let ui_automation_server = cli.ui_automation_socket.and_then(|path| {
+        match crate::ui_automation::start(path) {
+            Ok(server) => Some(server),
+            Err(error) => {
+                eprintln!("Failed to start UI automation socket: {error:#}");
+                None
+            }
+        }
+    });
+
+    let app = app_data.create_windows(db.clone(), cli.paths, inherit_shell);
+    crate::system_motion::init_workbench_motion(scope, config.read_only());
 
     {
         let app_data = app_data.clone();
@@ -1278,10 +1305,11 @@ pub fn launch() {
         let app_data = app_data.clone();
         create_effect(move |_| {
             if let Some(CoreNotification::OpenPaths { paths }) = notification.get() {
-                if let Some(window_tab) = app_data.active_window_tab() {
-                    window_tab.open_paths(&paths);
-                    // focus window after open doc
-                    floem::action::focus_window();
+                if let Some(window) = app_data.active_window() {
+                    window.run_window_command(crate::command::WindowCommand::OpenPaths(paths));
+                    if !crate::widgets::file_picker::focus_existing() {
+                        floem::action::focus_window();
+                    }
                 }
             }
         });
@@ -1302,8 +1330,11 @@ pub fn launch() {
         });
     }
 
-    app.on_event(move |event| match event {
+    let app = app.on_event(move |event| match event {
         floem::AppEvent::WillTerminate => {
+            crate::widgets::file_picker::close_active();
+            #[cfg(target_os = "linux")]
+            crate::widgets::file_picker::wayland_activation::shutdown();
             app_data.app_terminated.set(true);
             if let Err(err) = db.insert_app(app_data.clone()) {
                 tracing::error!("{:?}", err);
@@ -1316,12 +1347,14 @@ pub fn launch() {
                 app_data.new_window(None);
             }
         }
-    })
-    .run();
+    });
+    app.run();
+    #[cfg(all(feature = "ui-automation", debug_assertions, unix))]
+    drop(ui_automation_server);
 }
 
 /// Uses a login shell to load the correct shell environment for the current user.
-pub fn load_shell_env() {
+fn read_shell_env() -> String {
     use std::process::Command;
 
     #[cfg(not(windows))]
@@ -1333,7 +1366,7 @@ pub fn load_shell_env() {
                 TraceLevel::ERROR,
                 "Failed to obtain shell environment: {error}"
             );
-            return;
+            return String::new();
         }
     };
 
@@ -1354,7 +1387,7 @@ pub fn load_shell_env() {
     #[cfg(windows)]
     command.creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW);
 
-    let env = match command.output() {
+    match command.output() {
         Ok(output) => String::from_utf8(output.stdout).unwrap_or_default(),
 
         Err(error) => {
@@ -1362,10 +1395,12 @@ pub fn load_shell_env() {
                 TraceLevel::ERROR,
                 "Failed to obtain shell environment: {error}"
             );
-            return;
+            return String::new();
         }
-    };
+    }
+}
 
+fn apply_shell_env(env: String) {
     env.split('\n')
         .filter_map(|line| line.split_once('='))
         .for_each(|(key, value)| unsafe {
@@ -1854,7 +1889,7 @@ pub fn window_menu(
                         serde_json::to_value(
                             crate::panel::kind::PanelKind::DeviceManager,
                         )
-                        .expect("panel kind serializes"),
+                            .expect("panel kind serializes"),
                     ),
                 });
             }))
@@ -1873,7 +1908,7 @@ pub fn window_menu(
                                 serde_json::to_value(
                                     crate::panel::kind::PanelKind::WidgetTree,
                                 )
-                                .expect("panel kind serializes"),
+                                    .expect("panel kind serializes"),
                             ),
                         });
                     }))
@@ -1884,7 +1919,7 @@ pub fn window_menu(
                                 serde_json::to_value(
                                     crate::panel::kind::PanelKind::DartOutline,
                                 )
-                                .expect("panel kind serializes"),
+                                    .expect("panel kind serializes"),
                             ),
                         });
                     })),
@@ -1900,7 +1935,7 @@ pub fn window_menu(
                     data: serde_json::to_value(
                         crate::panel::kind::PanelKind::SourceControl,
                     )
-                    .ok(),
+                        .ok(),
                 });
             }))
             .entry(MenuItem::new("Push...").action(move ||sparrow_command.send(SparrowCommand{kind:CommandKind::Workbench(GitCommand),data:Some(serde_json::json!(["push"]))})))
@@ -1921,7 +1956,7 @@ pub fn window_menu(
                     data: serde_json::to_value(
                         crate::panel::kind::PanelKind::GitHistory,
                     )
-                    .ok(),
+                        .ok(),
                 });
             }))
             .entry(MenuItem::new("Manage Remotes...").action(move ||sparrow_command.send(SparrowCommand{kind:CommandKind::Workbench(GitCommand),data:Some(serde_json::json!(["remote", "-v"]))})))
@@ -1948,17 +1983,6 @@ pub fn window_menu(
             }))
             .entry(MenuItem::new("Previous Editor Tab").action(move || {
                 workbench_command.send(PreviousEditorTab);
-            }))
-            .separator()
-            .entry(MenuItem::new("Next Window Tab").action(move || {
-                workbench_command.send(NextWindowTab);
-            }))
-            .entry(MenuItem::new("Previous Window Tab").action(move || {
-                workbench_command.send(PreviousWindowTab);
-            }))
-            .separator()
-            .entry(MenuItem::new("New Window").action(move || {
-                workbench_command.send(NewWindow);
             })),
     );
 

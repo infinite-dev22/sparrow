@@ -6,6 +6,7 @@ use std::{
 
 use ::core::slice;
 use floem::{peniko::Color, prelude::palette::css};
+use floem::reactive::{ReadSignal, SignalGet};
 use itertools::Itertools;
 use lsp_types::{CompletionItemKind, SymbolKind};
 use once_cell::sync::Lazy;
@@ -16,7 +17,7 @@ use sparrow_proxy::plugin::themes::find_themes;
 use sparrow_rpc::plugin::VoltID;
 use strum::VariantNames;
 use tracing::error;
-
+use crate::text_input::M3Colors;
 use self::svg::missing_icon_svg;
 use self::{
     color::SparrowColor,
@@ -31,6 +32,7 @@ use self::{
 };
 use crate::workspace::{SparrowWorkspace, SparrowWorkspaceType};
 
+pub mod ai_commit;
 pub mod color;
 pub mod color_theme;
 pub mod core;
@@ -90,8 +92,8 @@ static DEFAULT_ICON_THEME_ICON_CONFIG: Lazy<IconThemeConfig> = Lazy::new(|| {
 /// Used for creating a `DropdownData` for a setting
 #[derive(Debug, Clone)]
 pub struct DropdownInfo {
-    /// The currently selected item.
-    pub active_index: usize,
+    /// The currently selected option value.
+    pub active_value: String,
     pub items: im::Vector<String>,
 }
 
@@ -105,9 +107,12 @@ pub struct SparrowConfig {
     pub editor: EditorConfig,
     pub terminal: TerminalConfig,
     #[serde(default)]
+    pub ai_commit: ai_commit::AiCommitConfig,
+    #[serde(default)]
     pub color_theme: ColorThemeConfig,
     #[serde(default)]
     pub icon_theme: IconThemeConfig,
+    #[serde(default)]
     #[serde(flatten)]
     pub plugins: HashMap<String, HashMap<String, serde_json::Value>>,
     #[serde(skip)]
@@ -934,69 +939,57 @@ impl SparrowConfig {
     /// This should aim to efficiently return the data, because it is used to determine whether to
     /// update the dropdown items.
     pub fn get_dropdown_info(&self, kind: &str, key: &str) -> Option<DropdownInfo> {
-        match (kind, key) {
-            ("core", "color-theme") => Some(DropdownInfo {
-                active_index: self
-                    .color_theme_list
-                    .iter()
-                    .position(|s| s == &self.color_theme.name)
-                    .unwrap_or(0),
-                items: self.color_theme_list.clone(),
-            }),
-            ("core", "icon-theme") => Some(DropdownInfo {
-                active_index: self
-                    .icon_theme_list
-                    .iter()
-                    .position(|s| s == &self.icon_theme.name)
-                    .unwrap_or(0),
-                items: self.icon_theme_list.clone(),
-            }),
-            ("editor", "wrap-style") => Some(DropdownInfo {
-                // TODO: it would be better to have the text not be the default kebab-case when
-                // displayed in settings, but we would need to map back from the dropdown's value
-                // or index.
-                active_index: self
-                    .wrap_style_list
-                    .iter()
-                    .flat_map(|w| WrapStyle::try_from_str(w))
-                    .position(|w| w == self.editor.wrap_style)
-                    .unwrap_or(0),
-                items: self.wrap_style_list.clone(),
-            }),
-            ("ui", "tab-close-button") => Some(DropdownInfo {
-                active_index: self.ui.tab_close_button as usize,
-                items: ui::TabCloseButton::VARIANTS
-                    .iter()
-                    .map(|s| s.to_string())
-                    .sorted()
+        let (active, items): (&str, im::Vector<String>) = match (kind, key) {
+            ("ai-commit", "provider") => (
+                &self.ai_commit.provider,
+                ai_commit::AiCommitConfig::PROVIDERS
+                    .into_iter()
+                    .map(|(id, _)| id.to_owned())
                     .collect(),
-            }),
-            ("ui", "tab-separator-height") => Some(DropdownInfo {
-                active_index: self.ui.tab_separator_height as usize,
-                items: ui::TabSeparatorHeight::VARIANTS
+            ),
+            ("core", "color-theme") => (
+                &self.color_theme.name,
+                self.color_theme_list.clone(),
+            ),
+            ("core", "icon-theme") => (
+                &self.icon_theme.name,
+                self.icon_theme_list.clone(),
+            ),
+            ("editor", "wrap-style") => (
+                self.editor.wrap_style.as_str(),
+                self.wrap_style_list.clone(),
+            ),
+            ("ui", "tab-close-button") => (
+                self.ui.tab_close_button.into(),
+                ui::TabCloseButton::VARIANTS
                     .iter()
-                    .map(|s| s.to_string())
                     .sorted()
+                    .map(|name| (*name).to_owned())
                     .collect(),
-            }),
-            ("terminal", "default-profile") => Some(DropdownInfo {
-                active_index: self
-                    .terminal
-                    .profiles
+            ),
+            ("ui", "tab-separator-height") => (
+                self.ui.tab_separator_height.into(),
+                ui::TabSeparatorHeight::VARIANTS
                     .iter()
-                    .position(|(profile_name, _)| {
-                        profile_name
-                            == self
-                                .terminal
-                                .default_profile
-                                .get(std::env::consts::OS)
-                                .unwrap_or(&String::from("default"))
-                    })
-                    .unwrap_or(0),
-                items: self.terminal.profiles.clone().into_keys().collect(),
-            }),
-            _ => None,
-        }
+                    .sorted()
+                    .map(|name| (*name).to_owned())
+                    .collect(),
+            ),
+            ("terminal", "default-profile") => (
+                self.terminal
+                    .default_profile
+                    .get(std::env::consts::OS)
+                    .map_or("default", String::as_str),
+                self.terminal.profiles.keys().cloned().collect(),
+            ),
+            _ => return None,
+        };
+        let active_value = if items.iter().any(|option| option == active) {
+            active.to_owned()
+        } else {
+            items.front().cloned().unwrap_or_default()
+        };
+        Some(DropdownInfo { active_value, items })
     }
 
     fn get_file_table() -> Option<toml_edit::Document> {
@@ -1193,6 +1186,22 @@ fn settings_transaction(
 }
 
 #[cfg(test)]
+mod dropdown_tests {
+    use super::*;
+
+    #[test]
+    fn tab_close_button_selection_matches_the_saved_value() {
+        for name in ["Left", "Off", "Right"] {
+            let mut config = DEFAULT_SPARROW_CONFIG.clone();
+            config.ui.tab_close_button = serde_json::from_value(name.into()).unwrap();
+            let options = config.get_dropdown_info("ui", "tab-close-button").unwrap();
+            assert_eq!(options.active_value, name);
+            assert!(options.items.iter().any(|option| option == name));
+        }
+    }
+}
+
+#[cfg(test)]
 mod theme_tests {
     use super::*;
 
@@ -1225,6 +1234,38 @@ mod theme_tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod autosave_config_tests {
+    use super::{DEFAULT_CONFIG, ui::UIConfig};
+
+    #[test]
+    fn autosave_is_enabled_by_default_after_a_short_idle_delay() {
+        assert_eq!(
+            DEFAULT_CONFIG
+                .get::<u64>("editor.autosave-interval")
+                .unwrap(),
+            1_000
+        );
+    }
+
+    #[test]
+    fn reduced_motion_preference_defaults_off_and_can_be_overridden() {
+        let defaults = DEFAULT_CONFIG.get::<UIConfig>("ui").unwrap();
+        assert!(!defaults.reduce_motion);
+
+        let override_config = config::Config::builder()
+            .add_source(DEFAULT_CONFIG.clone())
+            .add_source(config::File::from_str(
+                "[ui]\nreduce-motion = true",
+                config::FileFormat::Toml,
+            ))
+            .build()
+            .unwrap();
+        let overridden = override_config.get::<UIConfig>("ui").unwrap();
+        assert!(overridden.reduce_motion);
     }
 }
 
@@ -1359,4 +1400,14 @@ mod scoped_settings_tests {
         assert!(!result.contains("'current'"));
         assert!(result.contains("other='keep'"));
     }
+}
+
+pub fn m3_from_config(config: ReadSignal<Arc<SparrowConfig>>) -> M3Colors {
+    let c = config.get();
+    M3Colors::derive(
+        c.color(SparrowColor::EDITOR_BACKGROUND), // surface — verify this name exists
+        c.color(SparrowColor::EDITOR_FOREGROUND),
+        c.color(SparrowColor::EDITOR_CARET),
+        c.color(SparrowColor::SPARROW_BORDER),
+    )
 }

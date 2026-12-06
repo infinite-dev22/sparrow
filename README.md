@@ -7,7 +7,7 @@ Sparrow is a native IDE for Dart and Flutter, built in Rust with Floem. It bring
 ## What you can do
 
 - **Edit Dart with SDK-backed tooling.** Use completion, go to definition, rename, quick fixes, and project inspections. Review dependency conflicts and proposed changes in `pubspec.yaml`.
-- **Run, debug, and test Flutter apps.** Create projects, choose a device and run configuration, use hot reload, inspect widgets, and review frame, memory, and network activity. Mobile Preview runs Flutter’s web build in a simulated device inside Sparrow.
+- **Run, debug, and test Flutter apps.** Create projects, choose a device and run configuration, use hot reload, inspect widgets, and review frame, memory, and network activity. Flutter Preview renders annotated widgets in an interactive canvas inside Sparrow.
 - **Work with Android logs.** Stream Logcat from a connected device and filter project logs using the selected Gradle build variant.
 - **Navigate and manage a project.** Search files and symbols, replace text across files, preview assets, review Git changes and history, and run shell commands in the integrated terminal.
 

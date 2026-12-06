@@ -1,6 +1,7 @@
 //! Reference-style modal settings with deferred, validated edits.
 use super::{SettingsData, SettingsItem, SettingsValue};
-use crate::widgets::modal_focus::ModalFocus;
+use crate::widgets::{TextField, m3_from_config, modal_focus::ModalFocus};
+use crate::widgets::motion::{MotionToken, motion_progress, surface_border};
 use crate::{
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     panel::kind::PanelKind,
@@ -20,6 +21,8 @@ use std::{
     rc::Rc,
     sync::Arc,
 };
+mod accounts;
+mod ai_cloud;
 mod catalog;
 mod form;
 mod layout;
@@ -120,14 +123,7 @@ fn initial(value: &SettingsValue) -> Option<(String, Type)> {
         SettingsValue::Bool(b) => Some((b.to_string(), Type::Bool)),
         SettingsValue::Integer(n) => Some((n.to_string(), Type::Integer)),
         SettingsValue::Float(n) => Some((n.to_string(), Type::Float)),
-        SettingsValue::Dropdown(d) => Some((
-            d.items
-                .get(d.active_index)
-                .or_else(|| d.items.last())
-                .cloned()
-                .unwrap_or_default(),
-            Type::String,
-        )),
+        SettingsValue::Dropdown(d) => Some((d.active_value.clone(), Type::String)),
         _ => None,
     }
 }
@@ -310,8 +306,9 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     let epoch = cx.create_rw_signal(0usize);
     let error = cx.create_rw_signal(String::new());
     let help_open = cx.create_rw_signal(false);
-    let search = keyboard.input(query, config);
-    let search_id = search.id();
+    let (search, search_id) = keyboard.text_field_with_id(
+        TextField::new(query).colors(move || m3_from_config(config)),
+    );
     window.settings_search_input.set(Some(search_id));
     let root_id = window.common.view_id;
     let close = move || {
@@ -478,29 +475,24 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             || scope_drafts
                 .with(|drafts| !drafts[usize::from(!project_scope.get())].is_empty())
     });
-    let scope_label = cx.create_rw_signal(String::new());
-    cx.create_effect(move |_| {
-        scope_label.set(
-            if project_scope.get() {
-                "Settings for: This project"
-            } else {
-                "Settings for: IDE"
-            }
-            .into(),
-        );
-    });
     let scopes = if can_project {
-        vec![
-            "Settings for: IDE".into(),
-            "Settings for: This project".into(),
-        ]
+        vec![false, true]
     } else {
-        vec!["Settings for: IDE".into()]
+        vec![false]
     };
     let scope_picker = keyboard.control(
-        crate::widgets::dropdown(scope_label, scopes, config).on_accept(
-            move |selected| {
-                let project = selected == "Settings for: This project";
+        crate::widgets::dropdown::controlled_dropdown_with_label(
+            move || project_scope.get(),
+            scopes,
+            config,
+            |project| {
+                if *project {
+                    "Settings for: This project".into()
+                } else {
+                    "Settings for: IDE".into()
+                }
+            },
+            move |project| {
                 if project == project_scope.get_untracked() {
                     return;
                 }
@@ -661,7 +653,56 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         },
     )
     .style(|s| s.flex_col().width_full());
+    let startup_preview = form::link(
+        &keyboard,
+        "Preview startup animation",
+        move || crate::app::startup_preview::open(settings_config.get_untracked()),
+        config,
+    )
+    .style(move |s| {
+        s.apply_if(
+            displayed_page.get() != Page::Appearance || !show_page_actions(),
+            |s| s.hide(),
+        )
+    });
+    let motion_lab = form::link(
+        &keyboard,
+        "Open Motion Lab",
+        move || crate::app::motion_lab::open(settings_config.get_untracked()),
+        config,
+    )
+    .style(move |s| {
+        s.apply_if(
+            displayed_page.get() != Page::Appearance || !show_page_actions(),
+            |s| s.hide(),
+        )
+    });
     let tools_window = window.clone();
+    let account_settings =
+        accounts::view(config, window.notifications).style(move |s| {
+            s.apply_if(displayed_page.get() != Page::VersionControl, |s| s.hide())
+        });
+    let ai_window = window.clone();
+    let ai_keyboard = keyboard.clone();
+    let ai_cloud_settings = dyn_stack(
+        move || if visible.get() && displayed_page.get() == Page::AiCommit && show_page_actions() {
+            vec![project_scope.get()]
+        } else {
+            Vec::new()
+        },
+        |scope| *scope,
+        move |_| {
+            let scoped_config = settings_config.read_only();
+            let root = ai_window.workspace.path.clone().filter(|_| can_project);
+            let keyboard = ai_keyboard.clone();
+            stack((
+                ai_cloud::model_discovery(scoped_config, keyboard, pending, epoch),
+                ai_cloud::view(scoped_config),
+                ai_cloud::repository(scoped_config, root, ai_window.source_control.repository_ai_enabled),
+            ))
+            .style(|s| s.flex_col().width_full().gap(10.0))
+        },
+    ).style(|s| s.flex_col().width_full());
     let tools_keyboard = keyboard.clone();
     let external_buttons = dyn_stack(
         move || {
@@ -693,19 +734,18 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             }, config)
         },
     ).style(|s| s.flex_col().items_start().width_full());
-    let button_keyboard = keyboard.clone();
-    let button = move |text: &'static str| {
-        button_keyboard.control_if(
-            crate::widgets::button(
-                move || text,
-                if text == "OK" {
+    let settings_action_keyboard = keyboard.clone();
+    let settings_action = move |text: &'static str| {
+        settings_action_keyboard.control_if(
+            crate::widgets::M3Button::new(move || text)
+                .kind(if text == "OK" {
                     crate::widgets::ButtonKind::Primary
                 } else {
                     crate::widgets::ButtonKind::Outlined
-                },
-                config,
-            )
-            .style(layout::button_minimum),
+                })
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
+                .style(layout::button_minimum),
             move || text != "Apply" || dirty.get_untracked(),
         )
     };
@@ -746,8 +786,9 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                 .apply_if(query.with(String::is_empty), |s| s.hide())
         });
     let icon_grid = tokens::size("search", "search_icon_grid");
-    let search = search_field_with_style(
-        search.on_event(EventListener::KeyDown, move |event| {
+    search_id.add_event_listener(
+        EventListener::KeyDown,
+        Box::new(move |event| {
             navigation::search_navigation(
                 event,
                 tree_id,
@@ -757,6 +798,9 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                 index,
             )
         }),
+    );
+    let search = search_field_with_style(
+        search,
         search_clear,
         config,
         SparrowIcons::SEARCH,
@@ -904,7 +948,11 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         sparrow_scroll(
             stack((
                 overview,
+                startup_preview,
+                motion_lab,
                 external_buttons,
+                account_settings,
+                ai_cloud_settings,
                 menu_editor,
                 label(|| "No settings match your search.").style(move |s| {
                     s.margin_top(12.0)
@@ -1043,17 +1091,16 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             }),
         stack((
             keyboard.control(
-                crate::widgets::button(
-                    || tokens::text("footer", "help_label"),
-                    crate::widgets::ButtonKind::Plain,
-                    config,
-                )
+                crate::widgets::M3Button::new(|| tokens::text("footer", "help_label"))
+                    .kind(crate::widgets::ButtonKind::Plain)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .into_view()
                 .on_click_stop(move |_| help_open.update(|open| *open = !*open)),
             ),
             empty().style(|s| s.flex_grow(1.0_f32)),
-            button(tokens::text("footer", "ok_label")).on_click_stop(move |_| accept()),
-            button(tokens::text("footer", "cancel_label")).on_click_stop(move |_| close()),
-            button(tokens::text("footer", "apply_label"))
+            settings_action(tokens::text("footer", "ok_label")).on_click_stop(move |_| accept()),
+            settings_action(tokens::text("footer", "cancel_label")).on_click_stop(move |_| close()),
+            settings_action(tokens::text("footer", "apply_label"))
                 .on_click_stop(move |_| { save(); })
                 .disabled(move || !dirty.get()),
         ))
@@ -1061,12 +1108,21 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     ))
     .style(|s| s.width_full().flex_col().flex_shrink(0.0_f32));
 
+    let progress = motion_progress(MotionToken::Emphasized, move || visible.get(), false);
     let card = stack((
         title,
         layout::settings_split(sidebar, page_content, config),
         footer,
     ))
-    .style(move |s| layout::dialog_card(s, &config.get()));
+    .style(move |s| {
+        let config = config.get();
+        let border = surface_border(
+            config.color(SparrowColor::SPARROW_BORDER),
+            config.color(SparrowColor::EDITOR_CARET),
+            progress.get(),
+        );
+        layout::dialog_card(s, &config).border_color(border)
+    });
     let dialog = container(card)
         .on_event_stop(EventListener::PointerDown, |_| {})
         .style(move |s| {
@@ -1074,7 +1130,9 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                 .size_full()
                 .items_center()
                 .justify_center()
-                .background(floem::peniko::Color::from_rgba8(0, 0, 0, 70))
+                .background(floem::peniko::Color::from_rgba8(
+                    0, 0, 0, (70.0 * progress.get()).round() as u8,
+                ))
                 .apply_if(!visible.get(), |s| s.hide())
         });
     keyboard
@@ -1084,6 +1142,27 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropdown_drafts_round_trip_saved_values_independently_of_option_order() {
+        let items: im::Vector<_> = ["Left", "Off", "Right"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        for name in ["Right", "Off", "Left"] {
+            let value = SettingsValue::Dropdown(crate::config::DropdownInfo {
+                active_value: name.into(),
+                items: items.clone(),
+            });
+            let (raw, kind) = initial(&value).unwrap();
+            let stored =
+                validated_draft_value("ui", "tab-close-button", &Edit { raw, kind })
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(stored.as_str(), Some(name));
+        }
+    }
+
     #[test]
     fn category_navigation_skips_collapsed_children_and_retains_search_results() {
         let collapsed = visible_pages(&BTreeSet::new(), None);

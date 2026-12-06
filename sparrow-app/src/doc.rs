@@ -861,7 +861,8 @@ impl Doc {
             let doc = self.clone();
             let scope = self.scope;
             let proxy = self.common.proxy.clone();
-            let format = config.editor.format_on_save;
+            let format =
+                config.editor.format_on_save && config.editor.format_on_autosave;
             exec_after(
                 Duration::from_millis(config.editor.autosave_interval),
                 move |_| {
@@ -1500,6 +1501,12 @@ impl Doc {
 
     pub fn head_changes(&self) -> RwSignal<im::Vector<DiffLines>> {
         self.head_changes
+    }
+
+    pub(crate) fn head_text(&self) -> Option<Rope> {
+        self.histories.with_untracked(|histories| {
+            histories.get("head").map(|history| history.buffer.text().clone())
+        })
     }
 
     /// Retrieve the `head` version of the buffer

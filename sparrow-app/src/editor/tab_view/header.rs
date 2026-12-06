@@ -31,6 +31,7 @@ use floem::{
 };
 
 use crate::widgets::clickable_icon;
+use crate::widgets::motion::{MotionToken, motion_progress};
 use crate::widgets::tooltip::tooltip_tip;
 use crate::widgets::{TabStrip, tab_strip};
 
@@ -45,6 +46,7 @@ pub(super) fn editor_tab_header(
 ) -> impl View {
     let main_split = window_tab_data.main_split.clone();
     let plugin = window_tab_data.plugin.clone();
+    let source_control = window_tab_data.source_control.clone();
     let editors = window_tab_data.main_split.editors;
     let diff_editors = window_tab_data.main_split.diff_editors;
     let focus = window_tab_data.common.focus;
@@ -90,6 +92,7 @@ pub(super) fn editor_tab_header(
         let child_for_mouse_close_2 = child.clone();
         let main_split = main_split.clone();
         let plugin = plugin.clone();
+        let source_control = source_control.clone();
         let child_view = {
             let info = child.view_info(editors, diff_editors, plugin, config);
             let hovered = create_rw_signal(false);
@@ -118,8 +121,10 @@ pub(super) fn editor_tab_header(
             })
             .style(|s| s.padding(4.));
 
+            let diagnostics = main_split.clone();
+            let git_docs = main_split.clone();
             let tab_content = crate::widgets::tooltip::tooltip(
-                label(move || info.with(|info| info.name.clone())).style(move |s| {
+                crate::widgets::file_decoration::error_underline(label(move || info.with(|info| info.name.clone())).style(move |s| {
                     s.apply_if(
                         !info
                             .with(|info| info.confirmed)
@@ -127,8 +132,13 @@ pub(super) fn editor_tab_header(
                             .unwrap_or(true),
                         |s| s.font_style(FontStyle::Italic),
                     )
+                    .apply_opt(info.with(|info| info.path.as_deref().and_then(|path|
+                        crate::widgets::file_decoration::git_color(path, &source_control, &git_docs)
+                    )), |s, color| s.color(config.get().color(color)))
                     .selectable(false)
-                }),
+                }), config, move || info.with(|info| info.path.as_deref().is_some_and(|path|
+                    crate::widgets::file_decoration::has_error(path, &diagnostics, false)
+                ))),
                 move || {
                     tooltip_tip(
                         config,
@@ -241,6 +251,11 @@ pub(super) fn editor_tab_header(
 
         let header_content_size = create_rw_signal(Size::ZERO);
         let drag_over_left: RwSignal<Option<bool>> = create_rw_signal(None);
+        let selected = motion_progress(
+            MotionToken::Micro,
+            move || editor_tab_active.get() == i.get(),
+            editor_tab_active.get_untracked() == i.get_untracked(),
+        );
         let tab_view = stack((
             child_view
                 .on_double_click_stop(move |_| {
@@ -367,7 +382,10 @@ pub(super) fn editor_tab_header(
         .style(move |s| {
             let config = config.get();
             let active = editor_tab_active.get() == i.get();
+            let progress = selected.get() as f32;
             let border = config.color(SparrowColor::SPARROW_TAB_ACTIVE_BORDER);
+            let inactive = config.color(SparrowColor::SPARROW_TAB_INACTIVE_BACKGROUND);
+            let selected_background = config.color(SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND);
 
             // Islands look: the active tab is a rounded pill with a thin blue outline,
             // inactive tabs are plain text.
@@ -378,17 +396,10 @@ pub(super) fn editor_tab_header(
                 .justify_center()
                 .border_radius(if config.ui.rounded_corners { 4.0 } else { 0.0 })
                 .cursor(CursorStyle::Pointer)
-                .background(config.color(if active {
-                    SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND
-                } else {
-                    SparrowColor::SPARROW_TAB_INACTIVE_BACKGROUND
-                }))
+                .background(inactive.lerp_rect(selected_background, progress))
                 .apply_if(active, |s| {
-                    s.border(1.0).border_color(if is_focused() {
-                        border
-                    } else {
-                        border.multiply_alpha(0.5)
-                    })
+                    let focus_alpha = if is_focused() { 1.0 } else { 0.5 };
+                    s.border(1.0).border_color(border.multiply_alpha(progress * focus_alpha))
                 })
                 .hover(|s| {
                     s.background(

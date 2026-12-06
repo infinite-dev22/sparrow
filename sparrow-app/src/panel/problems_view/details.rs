@@ -17,7 +17,7 @@ use crate::{
     doc::Doc,
     editor::location::{EditorLocation, EditorPosition},
     widgets::{
-        ButtonKind, button, button_with_content,
+        ButtonKind,
         popup_menu::{Menu, MenuItem, show_context_menu},
         sparrow_scroll, tooltip_label,
     },
@@ -93,7 +93,10 @@ pub(super) fn details(
                     .border_radius(5.0)
             }),
             stack((
-                button(|| "Quick Fixes…", ButtonKind::Primary, config)
+                crate::widgets::M3Button::new(|| "Quick Fixes…")
+                    .kind(ButtonKind::Primary)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .into_view()
                     .on_click_stop(move |_| {
                         show_actions(
                             fix.clone(),
@@ -102,7 +105,10 @@ pub(super) fn details(
                             false,
                         )
                     }),
-                button(|| "Suppress…", ButtonKind::Outlined, config).on_click_stop(
+                crate::widgets::M3Button::new(|| "Suppress…")
+                    .kind(ButtonKind::Outlined)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .into_view().on_click_stop(
                     move |_| {
                         show_actions(
                             suppress.clone(),
@@ -123,7 +129,7 @@ pub(super) fn details(
                 .style(|s| s.width_full().selectable(true)),
             tooltip_label(
                 config,
-                button_with_content(
+                crate::widgets::M3Button::with_content(
                     stack((
                         label(move || file_name.clone()).style(|s| {
                             s.min_width(0.0).text_ellipsis().selectable(false)
@@ -132,9 +138,10 @@ pub(super) fn details(
                             .style(|s| s.flex_shrink(0.0_f32).selectable(false)),
                     ))
                     .style(|s| s.min_width(0.0).items_center()),
-                    ButtonKind::Plain,
-                    config,
                 )
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| jump(&open, &target, false))
                 .style(move |s| {
                     let config = config.get();
@@ -153,11 +160,10 @@ pub(super) fn details(
                 |url| url.clone(),
                 move |url| {
                     let commands = window.common.internal_command;
-                    button(
-                        || "Diagnostic documentation ↗",
-                        ButtonKind::Outlined,
-                        config,
-                    )
+                    crate::widgets::M3Button::new(|| "Diagnostic documentation ↗")
+                        .kind(ButtonKind::Outlined)
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .into_view()
                     .on_click_stop(move |_| {
                         commands.send(InternalCommand::OpenWebUri {
                             uri: url.to_string(),

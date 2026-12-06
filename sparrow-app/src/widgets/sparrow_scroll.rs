@@ -1,3 +1,4 @@
+use floem::style::CursorStyle;
 use floem::{
     IntoView,
     views::{Decorators, Scroll, scroll},
@@ -8,12 +9,14 @@ use floem::{
 /// Callers can use Floem's `scroll_style`, `on_scroll`, and
 /// `ensure_visible` methods to customize individual views.
 pub fn sparrow_scroll(child: impl IntoView + 'static) -> Scroll {
-    scroll(child).scroll_style(|s| {
-        s.handle_thickness(8)
-            .handle_rounded(true)
-            .track_thickness(8)
-            .track_rounded(true)
-    })
+    scroll(child)
+        .scroll_style(|s| {
+            s.handle_thickness(8)
+                .handle_rounded(true)
+                .track_thickness(8)
+                .track_rounded(true)
+        })
+        .style(|s| s.cursor(CursorStyle::Pointer))
 }
 
 /// Scroll an intrinsic-width row with horizontal gestures or a vertical wheel.

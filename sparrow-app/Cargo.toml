@@ -11,6 +11,7 @@ rust-version = { workspace = true }
 [dependencies]
 serde_yaml = "0.9.34"
 roxmltree = "0.20"
+resvg = { version = "0.45.1", default-features = false, features = ["text"] }
 alacritty_terminal = { workspace = true }
 anyhow             = { workspace = true }
 backtrace          = { workspace = true }
@@ -26,6 +27,7 @@ indexmap           = { workspace = true }
 interprocess       = { workspace = true }
 itertools          = { workspace = true }
 sparrow-core         = { workspace = true }
+sparrow-motion       = { path = "../sparrow-motion" }
 sparrow-proxy        = { workspace = true }
 sparrow-rpc          = { workspace = true }
 lapce-xi-rope      = { workspace = true }
@@ -35,6 +37,8 @@ once_cell          = { workspace = true }
 parking_lot        = { workspace = true }
 rayon              = { workspace = true }
 reqwest            = { workspace = true }
+tokio              = { workspace = true }
+keyring            = { workspace = true }
 smallvec           = { workspace = true }
 strum              = { workspace = true }
 strum_macros       = { workspace = true }
@@ -52,8 +56,10 @@ tracing-log        = { workspace = true }
 tracing-subscriber = { workspace = true }
 tracing-appender   = { workspace = true }
 url                = { workspace = true }
+zeroize            = { workspace = true }
 zstd               = { workspace = true }
 floem              = { workspace = true }
+floem_renderer     = { workspace = true }
 
 pulldown-cmark   = { version = "0.11.0" }
 Inflector        = { version = "0.11.4" }
@@ -65,16 +71,28 @@ config           = { version = "=0.13.4", default-features = false, features = [
 structdesc       = { git = "https://github.com/lapce/structdesc", rev = "bb56969f22fdb2c2d6c03f158fd4a2bdc983b659" }
 base64           = { version = "0.21.7" }
 image            = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "ico"] }
+cosmic-text      = "0.14.2"
+futures-lite     = "2"
 sha2             = { version = "0.10.8" }
 zip              = { version = "0.6.6", default-features = false, features = ["deflate"] }
 percent-encoding = { version = "2.3.1" }
 tungstenite = "0.30.0"
+[target.'cfg(target_os = "linux")'.dependencies]
+raw-window-handle = "0.6"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+ashpd = { version = "0.11.0", default-features = false, features = ["async-std"] }
+futures-util = "0.3"
+
 [target.'cfg(windows)'.dependencies]
-windows = "0.62.2"
+windows = { version = "0.62.2", features = ["UI_ViewManagement", "Win32_System_WinRT"] }
 
 [target.'cfg(target_os="macos")'.dependencies]
 fs_extra = "1.2.0"
 dmg      = "0.1.1"
+objc2 = "0.6.3"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSWorkspace"] }
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 workspace = true
@@ -85,6 +103,10 @@ default        = ["updater", "vendored-fonts"]
 portable       = ["sparrow-core/portable"]
 updater        = []
 vendored-fonts = []
+ui-automation  = []
+
+[build-dependencies]
+roxmltree = "0.20"
 
 [dev-dependencies]
 criterion = "0.5"

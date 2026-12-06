@@ -15,7 +15,7 @@ use floem::{
 use crate::{
     config::{SparrowConfig, color::SparrowColor},
     widgets::{
-        ButtonKind, Divider, button, button_with_content, empty_state,
+        ButtonKind, Divider, empty_state,
         sparrow_scroll, tab_strip,
     },
 };
@@ -59,7 +59,7 @@ pub(super) fn pane(
 ) -> impl View {
     let tabs = tab_strip(|strip| {
         stack_from_iter(DetailTab::ALL.map(|page| {
-            strip.button(
+            strip.tab(
                 label(move || page.label()).style(|s| s.selectable(false)),
                 move || tab.get() == page,
                 move || tab.set(page),
@@ -69,15 +69,11 @@ pub(super) fn pane(
     });
     let controls = stack((
         label(|| "Log details").style(|s| s.font_bold().flex_grow(1.0_f32)),
-        button(
-            move || match tab.get() {
+        crate::widgets::M3Button::new(move || match tab.get() {
                 DetailTab::Overview => "Copy summary",
                 DetailTab::Technical => "Copy JSON",
                 DetailTab::Context | DetailTab::Raw => "Copy entry",
-            },
-            ButtonKind::Plain,
-            config,
-        )
+            }).kind(ButtonKind::Plain).colors(move || crate::widgets::m3_from_config(config)).into_view()
         .on_click_stop(move |_| {
             if let Some(entry) = selection.get_untracked() {
                 let file = file.get_untracked();
@@ -89,7 +85,10 @@ pub(super) fn pane(
                 SystemClipboard::new().put_string(&value);
             }
         }),
-        button(|| "Close details", ButtonKind::Plain, config)
+        crate::widgets::M3Button::new(|| "Close details")
+            .kind(ButtonKind::Plain)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .on_click_stop(move |_| selection.set(None)),
     ))
     .style(|s| {
@@ -231,7 +230,10 @@ fn technical(
             .style(|s| s.width_full().items_start().gap(8.0))
         }))
         .style(|s| s.flex_col().width_full().gap(6.0)),
-        button(|| "Filter by component", ButtonKind::Plain, config)
+        crate::widgets::M3Button::new(|| "Filter by component")
+            .kind(ButtonKind::Plain)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .on_click_stop(move |_| {
                 if let Some(component) = &filter {
                     query.set(component.clone());
@@ -288,7 +290,7 @@ fn context(
             let time = entry.time.clone();
             let level = entry.level;
             let text = entry.summary.clone();
-            button_with_content(
+            crate::widgets::M3Button::with_content(
                 label(move || format!("{time}  {}  {text}", level.label())).style(
                     |s| {
                         s.width_full()
@@ -297,9 +299,10 @@ fn context(
                             .selectable(false)
                     },
                 ),
-                ButtonKind::Plain,
-                config,
             )
+            .kind(ButtonKind::Plain)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .on_click_stop(move |_| reveal(entry.clone()))
             .style(move |s| {
                 s.width_full()

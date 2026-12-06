@@ -5,14 +5,14 @@ use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
     project_search::{preview, view::open_files},
     widgets::{
-        ButtonKind, Divider, button, empty_state,
+        ButtonKind, Divider, empty_state,
         floating_search::{floating_search, search_field},
-        labeled_checkbox,
+        M3Checkbox,
         modal_focus::{ModalChoice, ModalFocus, restore_workbench_on_close},
         search_match_options::search_match_options,
         search_result_row::{search_result_bounds, search_result_row},
         sparrow_scroll, tab_strip,
-        text_input::text_input,
+        text_input::{TextField, m3_from_config},
     },
     window_tab::WindowTabData,
 };
@@ -187,23 +187,25 @@ pub(crate) fn view(window: Rc<WindowTabData>) -> impl View {
     let submit = accept.clone();
     // Floem's text input consumes Enter on key-down and its submit callback
     // receives no modifiers. Handle both shortcuts on the focused field.
-    let input = focus
-        .input_with_placeholder(query, config, "Search")
-        .on_event(EventListener::KeyUp, move |event| {
-            let Event::KeyUp(key) = event else {
-                return EventPropagation::Continue;
-            };
-            if key.key.logical_key != Key::Named(NamedKey::Enter) {
-                return EventPropagation::Continue;
-            }
-            match key.modifiers {
-                modifiers if modifiers.is_empty() => submit(false),
-                Modifiers::SHIFT if can_split() => submit(true),
-                _ => {}
-            }
-            EventPropagation::Stop
-        });
-    let input_id = input.id();
+    let (input, input_id) = focus.text_field_with_id(
+        TextField::new(query)
+            .colors(move || m3_from_config(config))
+            .placeholder("Search")
+            .on_input_event(EventListener::KeyUp, move |event| {
+                let Event::KeyUp(key) = event else {
+                    return EventPropagation::Continue;
+                };
+                if key.key.logical_key != Key::Named(NamedKey::Enter) {
+                    return EventPropagation::Continue;
+                }
+                match key.modifiers {
+                    modifiers if modifiers.is_empty() => submit(false),
+                    Modifiers::SHIFT if can_split() => submit(true),
+                    _ => {}
+                }
+                EventPropagation::Stop
+            }),
+    );
     create_effect(move |_| {
         if active.get() {
             exec_after(Duration::from_millis(30), move |_| {
@@ -215,7 +217,7 @@ pub(crate) fn view(window: Rc<WindowTabData>) -> impl View {
     });
     let tabs = tab_strip(|strip| {
         stack_from_iter(Tab::ALL.map(|(mode, name)| {
-            focus.control(strip.button(
+            focus.control(strip.tab(
                 label(move || name),
                 move || tab.get() == mode,
                 move || {
@@ -227,16 +229,23 @@ pub(crate) fn view(window: Rc<WindowTabData>) -> impl View {
         }))
     });
     let include = focus
-        .control(labeled_checkbox(
-            move || places.get() == Places::All,
-            || "Include non-project items",
-            move |on| places.set(if on { Places::All } else { Places::Project }),
-            config,
-        ))
+        .control(
+            M3Checkbox::new(move || places.get() == Places::All)
+                .label(|| "Include non-project items")
+                .config(config)
+                .colors(move || m3_from_config(config))
+                .on_change(move |on| {
+                    places.set(if on { Places::All } else { Places::Project })
+                })
+                .into_view(),
+        )
         .style(move |s| s.apply_if(tab.get() != Tab::All, |s| s.hide()));
     let scope = focus
         .menu(
-            button(move || places.get().label(), ButtonKind::Plain, config),
+            crate::widgets::M3Button::new(move || places.get().label())
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view(),
             move || {
                 [Places::Project, Places::Open, Places::All]
                     .into_iter()
@@ -251,7 +260,11 @@ pub(crate) fn view(window: Rc<WindowTabData>) -> impl View {
             s.apply_if(matches!(tab.get(), Tab::All | Tab::Actions), |s| s.hide())
         });
     let file_mask = focus
-        .control(text_input(state.mask, config).placeholder("All file types"))
+        .text_field(
+            TextField::new(state.mask)
+                .colors(move || m3_from_config(config))
+                .placeholder("All file types"),
+        )
         .style(move |s| s.width(104).apply_if(tab.get() != Tab::Text, |s| s.hide()));
     let preview_toggle = focus.icon(
         || SparrowIcons::LAYOUT_PANEL,
@@ -419,7 +432,10 @@ pub(crate) fn view(window: Rc<WindowTabData>) -> impl View {
             }),
             focus
                 .control_if(
-                    button(|| "Open in Right Split", ButtonKind::Plain, config)
+                    crate::widgets::M3Button::new(|| "Open in Right Split")
+                        .kind(ButtonKind::Plain)
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .into_view()
                         .on_click_stop(move |_| accept_split(true))
                         .disabled(move || !can_split()),
                     can_split,

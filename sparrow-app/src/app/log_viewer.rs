@@ -14,30 +14,15 @@ use std::{
     time::Duration,
 };
 
-use floem::{
-    View,
-    event::EventListener,
-    ext_event::{create_ext_action, create_trigger, register_ext_trigger},
-    reactive::{
-        SignalGet, SignalUpdate, SignalWith, batch, create_effect, create_memo,
-        create_rw_signal,
-    },
-    views::{Decorators, container, label, stack, virtual_stack},
-};
+use floem::{event::EventListener, ext_event::{create_ext_action, create_trigger, register_ext_trigger}, reactive::{
+    SignalGet, SignalUpdate, SignalWith, batch, create_effect, create_memo,
+    create_rw_signal,
+}, views::{Decorators, container, label, stack, virtual_stack}, IntoView, View};
+use floem::views::svg;
 use notify::{PollWatcher, RecursiveMode, Watcher};
 use sparrow_core::directory::Directory;
 
 use super::logging::{CrashEntry, CrashReport};
-
-use crate::{
-    config::color::SparrowColor,
-    popup_menu::{Menu, MenuItem, PopupMenuExt},
-    widgets::{
-        ButtonKind, Divider, button, dialog_surface, sparrow_scroll,
-        text_input::text_input,
-    },
-    window_tab::WindowTabData,
-};
 
 const MAX_BYTES: u64 = 512 * 1024;
 const MAX_ENTRIES: usize = 2500;
@@ -45,6 +30,16 @@ const MAX_ENTRIES: usize = 2500;
 mod details;
 mod entry;
 
+use crate::config::icon::SparrowIcons;
+use crate::{
+    config::color::SparrowColor,
+    popup_menu::{Menu, MenuItem, PopupMenuExt},
+    widgets::{
+        ButtonKind, Divider, TextField, dialog_surface, m3_from_config,
+        sparrow_scroll,
+    },
+    window_tab::WindowTabData,
+};
 use details::DetailTab;
 use entry::{Entry, Level, parse_entries};
 
@@ -192,9 +187,17 @@ pub(super) fn view(window: Rc<WindowTabData>) -> impl View {
     let detail_tab = create_rw_signal(DetailTab::Overview);
     let body_width = create_rw_signal(0.0);
     let target_row = create_rw_signal(None::<usize>);
-    let search = text_input(query, config)
+    let search = TextField::new(query)
+        .colors(move || m3_from_config(config))
         .placeholder("Search log messages")
-        .style(|s| s.flex_grow(1.0_f32).flex_basis(0.0));
+        .trailing_icon(svg(move || config.get().ui_svg(SparrowIcons::SEARCH)))
+        .into_view()
+        .style(|s| {
+            s.width(floem::unit::PxPctAuto::Auto)
+                .flex_grow(1.0_f32)
+                .flex_basis(0.0)
+                .min_width(180.0)
+        });
     let search_id = search.id();
 
     let watcher = Rc::new(RefCell::new(None::<PollWatcher>));
@@ -507,27 +510,29 @@ pub(super) fn view(window: Rc<WindowTabData>) -> impl View {
         stack((
             label(|| "IDE Logs")
                 .style(|s| s.font_bold().font_size(17.0).flex_grow(1.0_f32)),
-            button(|| "Open Log Folder", ButtonKind::Plain, config).on_click_stop(
+            crate::widgets::M3Button::new(|| "Open Log Folder")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view().on_click_stop(
                 move |_| {
                     workbench.send(
                         crate::command::SparrowWorkbenchCommand::OpenLogsDirectory,
                     )
                 },
             ),
-            button(|| "Close", ButtonKind::Plain, config)
+            crate::widgets::M3Button::new(|| "Close")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| visible.set(false)),
         ))
         .style(|s| s.items_center().width_full().gap(8.0)),
         stack((
-            button(
-                move || {
+            crate::widgets::M3Button::new(move || {
                     snapshot
                         .with(|data| data.file.clone())
                         .unwrap_or_else(|| "Log files".into())
-                },
-                ButtonKind::Outlined,
-                config,
-            )
+                }).kind(ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
             .ide_popout_menu(move || {
                 snapshot.with(|data| {
                     data.files.iter().fold(
@@ -553,14 +558,10 @@ pub(super) fn view(window: Rc<WindowTabData>) -> impl View {
                     )
                 })
             }),
-            button(
-                move || match minimum_level.get() {
+            crate::widgets::M3Button::new(move || match minimum_level.get() {
                     Level::Other => "All levels".to_owned(),
                     level => format!("{} and above", level.label()),
-                },
-                ButtonKind::Outlined,
-                config,
-            )
+                }).kind(ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
             .ide_popout_menu(move || {
                 Level::ALL.into_iter().fold(
                     Menu::new("Minimum level"),
@@ -577,19 +578,18 @@ pub(super) fn view(window: Rc<WindowTabData>) -> impl View {
                 )
             }),
             search,
-            button(
-                move || {
+            crate::widgets::M3Button::new(move || {
                     if live.get() {
                         "Pause live"
                     } else {
                         "Start live"
                     }
-                },
-                ButtonKind::Outlined,
-                config,
-            )
+                }).kind(ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
             .on_click_stop(move |_| live.update(|active| *active = !*active)),
-            button(|| "Refresh", ButtonKind::Outlined, config)
+            crate::widgets::M3Button::new(|| "Refresh")
+                .kind(ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| refresh.update(|count| *count += 1)),
         ))
         .style(|s| {

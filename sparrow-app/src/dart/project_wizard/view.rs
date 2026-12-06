@@ -1,10 +1,10 @@
 //! New Dart and Flutter project form.
 
 use super::{PLATFORMS, TEMPLATES};
-use crate::widgets::{labeled_checkbox, radio_group, text_input};
+use crate::widgets::{M3Checkbox, M3RadioGroup, TextField, m3_from_config};
 use crate::{config::color::SparrowColor, window_tab::WindowTabData};
 use floem::{
-    View,
+    IntoView, View,
     reactive::{SignalGet, SignalUpdate, SignalWith},
     views::{Decorators, container, dyn_stack, label, stack},
 };
@@ -19,7 +19,9 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     let empty = wizard.empty;
     let message = wizard.message;
     let config = window.common.config;
-    let name = text_input(wizard.name, config);
+    let name = TextField::new(wizard.name)
+        .colors(move || m3_from_config(config))
+        .into_view();
     let name_id = name.id();
     floem::reactive::create_effect(move |_| {
         if active.get() {
@@ -35,26 +37,30 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                 label(|| "Project name"),
                 name,
                 label(|| "Parent directory (absolute path)"),
-                text_input(wizard.parent, config),
+                TextField::new(wizard.parent)
+                    .colors(move || m3_from_config(config)),
                 label(|| "Project type"),
-                radio_group(template, TEMPLATES.map(str::to_owned), config),
-                labeled_checkbox(
-                    move || empty.get(),
-                    || "Empty skeleton (apps); otherwise counter template",
-                    move |checked| empty.set(checked),
-                    config,
-                ),
+                M3RadioGroup::new(template, TEMPLATES.map(str::to_owned))
+                    .colors(move || m3_from_config(config))
+                    .into_view(),
+                M3Checkbox::new(move || empty.get())
+                    .label(|| "Empty skeleton (apps); otherwise counter template")
+                    .config(config)
+                    .colors(move || m3_from_config(config))
+                    .on_change(move |checked| empty.set(checked))
+                    .into_view(),
                 label(|| "Platforms (apps and plugins; packages choose their native targets)"),
                 dyn_stack(
                     || PLATFORMS.to_vec(),
                     |s| *s,
                     move |platform| {
-                        labeled_checkbox(
-                            move || {
+                        M3Checkbox::new(move || {
                                 platforms.with(|items| items.iter().any(|p| p == platform))
-                            },
-                            move || platform,
-                            move |checked| {
+                            })
+                            .label(move || platform)
+                            .config(config)
+                            .colors(move || m3_from_config(config))
+                            .on_change(move |checked| {
                                 platforms.update(|items| {
                                     if checked {
                                         if !items.iter().any(|p| p == platform) {
@@ -64,9 +70,8 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                                         items.retain(|p| p != platform);
                                     }
                                 });
-                            },
-                            config,
-                        )
+                            })
+                            .into_view()
                     },
                 ),
                 label(move || message.get())

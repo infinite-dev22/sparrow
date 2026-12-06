@@ -2,7 +2,9 @@
 
 use crate::panel::{resource_manager::Resource, resource_rename::Plan};
 use crate::{
-    config::color::SparrowColor, widgets::text_input, window_tab::WindowTabData,
+    config::color::SparrowColor,
+    widgets::{TextField, m3_from_config},
+    window_tab::WindowTabData,
 };
 use floem::{
     View,
@@ -64,14 +66,23 @@ impl RenameForm {
         let config = window.common.config;
         stack((
             label(||"Rename resource and usages").style(|s|s.font_bold()),
-            text_input(rename_name, config).disabled(move ||rename_busy.get()).placeholder("New resource name"),
+            TextField::new(rename_name)
+                .colors(move || m3_from_config(config))
+                .disabled(move || rename_busy.get())
+                .placeholder("New resource name"),
             sparrow_scroll(label(move ||rename_plan.with(|p|p.as_ref().map(|p|p.details()).unwrap_or_default()))).style(|s|s.width_full().max_height(220.0)),
             label(move ||rename_error.get()),
             crate::widgets::action_group((
-                crate::widgets::compact_button(|| "Cancel", crate::widgets::ButtonKind::Outlined, config)
+                crate::widgets::M3Button::new(|| "Cancel")
+                    .kind(crate::widgets::ButtonKind::Outlined)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .into_view()
                     .disabled(move || rename_busy.get())
                     .on_click_stop(move |_|{if !rename_busy.get_untracked(){rename_resource.set(None);}}),
-                crate::widgets::compact_button(move ||if rename_busy.get(){"Working…"}else if rename_plan.with(|p|p.is_some()){"Apply rename"}else{"Preview usages"}, crate::widgets::ButtonKind::Primary, config)
+                crate::widgets::M3Button::new(move ||if rename_busy.get(){"Working…"}else if rename_plan.with(|p|p.is_some()){"Apply rename"}else{"Preview usages"})
+                    .kind(crate::widgets::ButtonKind::Primary)
+                    .colors(move || crate::widgets::m3_from_config(config))
+                    .into_view()
                     .disabled(move || rename_busy.get())
                     .on_click_stop({let window=window.clone();move |_|{
                     if rename_busy.get_untracked(){return;}

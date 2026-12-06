@@ -7,6 +7,18 @@ icon-theme = "sparrow Modern"
 custom-titlebar = true
 file-explorer-double-click = true
 
+[ai-commit]
+enabled = true
+provider = "ollama"
+cloud-base-url = ""
+cloud-model = ""
+base-url = "http://127.0.0.1:11434"
+model = ""
+style = "imperative"
+language = "English"
+max-diff-chars = 20000
+exclude-globs = "**/.env*,**/*.pem,**/*.key,**/*.p12,**/*.pfx,**/*.keystore,**/id_rsa*,**/id_ed25519*,**/secrets/**,**/.sparrow/**,**/target/**,**/build/**,**/.dart_tool/**,**/*.min.js,**/*.map,**/Cargo.lock,**/pubspec.lock"
+
 [editor]
 font-family = "JetBrains Mono, Noto Sans Mono, monospace"
 font-size = 14
@@ -35,7 +47,7 @@ format-on-save = false
 highlight-matching-brackets = true
 highlight-selection-occurrences = true
 highlight-scope-lines = false
-autosave-interval = 0
+autosave-interval = 1000
 format-on-autosave = true
 normalize-line-endings = true
 enable-inlay-hints = true
@@ -104,4 +116,5 @@ list-line-height = 22
 tab-close-button = "Right"
 open-editors-visible = false
 rounded-corners = true
+reduce-motion = false
 tool-window-stripe-width = 35
