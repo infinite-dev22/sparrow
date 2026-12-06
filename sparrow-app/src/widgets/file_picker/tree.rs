@@ -368,15 +368,15 @@ pub(super) fn view(
                         )
                     })
             })
-            .on_event_cont(EventListener::PointerDown, move |event| {
-                if let Event::PointerDown(pointer) = event
-                    && pointer.button.is_primary()
-                {
-                    let extend = pointer
-                        .modifiers
-                        .intersects(Modifiers::CONTROL | Modifiers::META);
-                    down.choose(&pointer_entry, extend, &options);
-                }
+            .on_click_stop(move |event| {
+                let extend = matches!(
+                    event,
+                    Event::PointerUp(pointer)
+                        if pointer
+                            .modifiers
+                            .intersects(Modifiers::CONTROL | Modifiers::META)
+                );
+                down.choose(&pointer_entry, extend, &options);
             })
             .on_double_click_stop(move |_| {
                 if entry.directory {
