@@ -782,6 +782,20 @@ mod layout_tests {
             panel_position(&order, &PanelKind::DartOutline)
         );
     }
+
+    #[test]
+    fn structure_and_flutter_outline_keep_separate_layout_entries() {
+        let order = default_panel_order();
+        let (order, _) = normalize_panel_layout(order, im::HashMap::new());
+
+        assert_unique(&order);
+        assert_ne!(
+            panel_position(&order, &PanelKind::WidgetTree),
+            panel_position(&order, &PanelKind::DartOutline)
+        );
+        assert!(order[&PanelPosition::RightTop].contains(&PanelKind::WidgetTree));
+        assert!(order[&PanelPosition::RightTop].contains(&PanelKind::DartOutline));
+    }
 }
 
 fn toggle_tool_windows(
@@ -871,8 +885,8 @@ mod reference_layout_tests {
         assert_eq!(info.size.left, 420.0);
         assert!(info.styles[&PanelPosition::LeftTop].shown);
         info.size.left = 510.0;
-        let mut restored: PanelInfo = serde_json::from_str(
-            &serde_json::to_string(&info).unwrap()).unwrap();
+        let mut restored: PanelInfo =
+            serde_json::from_str(&serde_json::to_string(&info).unwrap()).unwrap();
         assert!(!restored.upgrade_reference_layout());
         assert_eq!(restored.size.left, 510.0);
     }

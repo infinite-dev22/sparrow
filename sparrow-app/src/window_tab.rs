@@ -1235,12 +1235,16 @@ impl WindowTabData {
         {
             let inspector = flutter_inspector.clone();
             let hot_reload = flutter_hot_reload.clone();
+            let panel = window_tab_data.panel.clone();
             cx.create_effect(move |_| {
-                if hot_reload.state.get() == crate::dart::FlutterRunState::Idle
-                    && inspector.state.get_untracked()
+                if hot_reload.state.get() != crate::dart::FlutterRunState::Running {
+                    if inspector.state.get_untracked()
                         != crate::dart::InspectorState::Disconnected
-                {
-                    inspector.disconnect();
+                    {
+                        inspector.disconnect();
+                    }
+                    panel.hide_panel(&PanelKind::FlutterInspector);
+                    panel.hide_panel(&PanelKind::FlutterPerformance);
                 }
             });
         }
@@ -4052,6 +4056,13 @@ impl WindowTabData {
 
     pub fn show_panel(&self, kind: PanelKind) {
         let kind = kind.canonical();
+        if matches!(kind, PanelKind::FlutterInspector | PanelKind::FlutterPerformance)
+            && (self.flutter_hot_reload.state.get_untracked()
+                != crate::dart::FlutterRunState::Running
+                || self.flutter_hot_reload.ws_uri.get_untracked().is_none())
+        {
+            return;
+        }
         if matches!(kind, PanelKind::FlutterInspector | PanelKind::FlutterPerformance) {
             if let (Some(term), Some(uri)) = (self.flutter_hot_reload.active_term.get_untracked(), self.flutter_hot_reload.ws_uri.get_untracked()) {
                 self.flutter_inspector.on_vm_url(term, uri);

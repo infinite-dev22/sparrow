@@ -29,7 +29,7 @@
 //!   thread. The UI just calls `connect(url)` or `disconnect()`.
 
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     io,
     net::TcpStream,
     sync::{
@@ -185,6 +185,17 @@ impl VmServiceClient {
         let _ = self.tx.send(Command::Disconnect);
     }
 
+    /// Fetch the current widget hierarchy without reconnecting to the VM service.
+    pub fn refresh_widget_tree(&self) {
+        let generation = self.generation.load(Ordering::SeqCst);
+        if generation == 0
+            || self.ready_generation.load(Ordering::Acquire) != generation
+        {
+            return;
+        }
+        let _ = self.tx.send(Command::RefreshWidgetTree { generation });
+    }
+
     pub fn is_connected(&self) -> bool {
         let generation = self.generation.load(Ordering::SeqCst);
         generation != 0
@@ -282,6 +293,9 @@ impl VmServiceClient {
 enum Command {
     Connect(Connection),
     Disconnect,
+    RefreshWidgetTree {
+        generation: u64,
+    },
     SamplePerformance {
         generation: u64,
         sample: Sample,
@@ -322,6 +336,7 @@ impl ConnectionWorker {
                     Ok(Command::Connect(url)) => url,
                     Ok(
                         Command::Disconnect
+                        | Command::RefreshWidgetTree { .. }
                         | Command::CallServiceExtension { .. }
                         | Command::SamplePerformance { .. },
                     ) => continue,
@@ -389,6 +404,17 @@ impl ConnectionWorker {
                         return Ok(None);
                     }
                     Err(TryRecvError::Empty) => break,
+                    Ok(Command::RefreshWidgetTree { generation }) => {
+                        if generation == connection.generation
+                            && generation == self.generation.load(Ordering::SeqCst)
+                        {
+                            self.send_widget_tree_request(
+                                &mut socket,
+                                next_request_id(),
+                                &isolate_id,
+                            )?;
+                        }
+                    }
                     Ok(Command::SamplePerformance { generation, sample }) => {
                         if generation != connection.generation
                             || generation != self.generation.load(Ordering::SeqCst)
@@ -938,20 +964,114 @@ pub struct InspectorNodeData {
     pub children: Vec<RwSignal<InspectorNodeData>>,
 }
 
-impl InspectorNodeData {
-    fn from_node(cx: Scope, node: InspectorNode) -> RwSignal<InspectorNodeData> {
-        let children: Vec<RwSignal<InspectorNodeData>> = node
-            .children
-            .clone()
-            .into_iter()
-            .map(|c| Self::from_node(cx, c))
-            .collect();
-        cx.create_rw_signal(InspectorNodeData {
-            node,
-            open: cx.create_rw_signal(true),
-            children,
-        })
+type InspectorPath = Vec<String>;
+
+fn inspector_node_segment(node: &InspectorNode, sibling_index: usize) -> String {
+    if node.value_id.is_empty() {
+        format!("{}:{}:{sibling_index}", node.type_name, node.description)
+    } else {
+        format!("id:{}", node.value_id)
     }
+}
+
+fn collect_inspector_nodes(
+    node: RwSignal<InspectorNodeData>,
+    path: InspectorPath,
+    selected: Option<RwSignal<InspectorNodeData>>,
+    nodes: &mut HashMap<InspectorPath, RwSignal<InspectorNodeData>>,
+    selected_path: &mut Option<InspectorPath>,
+) {
+    if selected == Some(node) {
+        *selected_path = Some(path.clone());
+    }
+    let data = node.get_untracked();
+    nodes.insert(path.clone(), node);
+    for (index, child) in data.children.iter().enumerate() {
+        let child_data = child.get_untracked();
+        let mut child_path = path.clone();
+        child_path.push(inspector_node_segment(&child_data.node, index));
+        collect_inspector_nodes(*child, child_path, selected, nodes, selected_path);
+    }
+}
+
+fn reconcile_inspector_node(
+    cx: Scope,
+    node: InspectorNode,
+    path: InspectorPath,
+    previous: &HashMap<InspectorPath, RwSignal<InspectorNodeData>>,
+    current: &mut HashMap<InspectorPath, RwSignal<InspectorNodeData>>,
+) -> RwSignal<InspectorNodeData> {
+    let previous_node = previous.get(&path).copied();
+    let open = previous_node
+        .map(|node| node.get_untracked().open)
+        .unwrap_or_else(|| cx.create_rw_signal(true));
+    let children = node
+        .children
+        .iter()
+        .enumerate()
+        .map(|(index, child)| {
+            let mut child_path = path.clone();
+            child_path.push(inspector_node_segment(child, index));
+            reconcile_inspector_node(
+                cx,
+                child.clone(),
+                child_path,
+                previous,
+                current,
+            )
+        })
+        .collect();
+    let node_data = InspectorNodeData {
+        node,
+        open,
+        children,
+    };
+    let signal = if let Some(previous_node) = previous_node {
+        previous_node.set(node_data);
+        previous_node
+    } else {
+        cx.create_rw_signal(node_data)
+    };
+    current.insert(path, signal);
+    signal
+}
+
+fn replace_inspector_tree(
+    cx: Scope,
+    root_signal: RwSignal<Option<RwSignal<InspectorNodeData>>>,
+    selected_signal: RwSignal<Option<RwSignal<InspectorNodeData>>>,
+    tree: InspectorNode,
+) {
+    let previous_root = root_signal.get_untracked();
+    let selected = selected_signal.get_untracked();
+    let mut previous_nodes = HashMap::new();
+    let mut selected_path = None;
+    if let Some(root) = previous_root {
+        let root_data = root.get_untracked();
+        let root_path = vec![inspector_node_segment(&root_data.node, 0)];
+        collect_inspector_nodes(
+            root,
+            root_path,
+            selected,
+            &mut previous_nodes,
+            &mut selected_path,
+        );
+    }
+
+    let root_path = vec![inspector_node_segment(&tree, 0)];
+    let mut current_nodes = HashMap::new();
+    let root = reconcile_inspector_node(
+        cx,
+        tree,
+        root_path,
+        &previous_nodes,
+        &mut current_nodes,
+    );
+    root_signal.set(Some(root));
+    let selected = selected_path
+        .and_then(|path| current_nodes.get(&path).copied())
+        .or_else(|| previous_root.is_none().then_some(root));
+    selected_signal.set(selected);
 }
 
 #[derive(Clone)]
@@ -1040,14 +1160,19 @@ impl FlutterInspectorData {
                 self.state.set(InspectorState::Disconnected);
                 self.runtime_switches.set(RuntimeFlags::default());
                 self.root.set(None);
+                self.selected_node.set(None);
             }
             Notification::Error(generation, e) if self.is_current(*generation) => {
                 tracing::warn!("VM service error: {e}");
                 self.state.set(InspectorState::Disconnected);
             }
             Notification::WidgetTree(tree) => {
-                let root = InspectorNodeData::from_node(self.cx, tree.clone());
-                self.root.set(Some(root));
+                replace_inspector_tree(
+                    self.cx,
+                    self.root,
+                    self.selected_node,
+                    tree.clone(),
+                );
             }
             _ => {}
         }
@@ -1149,6 +1274,14 @@ mod tests {
             json!({ "enabled": "true", "isolateId": "isolates/1" })
         );
         respond(&mut socket, &tree["id"], json!({}));
+        client.refresh_widget_tree();
+        let refresh = request(&mut socket);
+        assert_eq!(
+            refresh["method"],
+            "ext.flutter.inspector.getRootWidgetSummaryTree"
+        );
+        assert_eq!(refresh["params"]["isolateId"], "isolates/1");
+        respond(&mut socket, &refresh["id"], json!({}));
         socket
             .get_ref()
             .set_read_timeout(Some(Duration::from_millis(50)))
@@ -1295,5 +1428,97 @@ mod tests {
             parse_summary_tree(&alternative).unwrap().description,
             "Root"
         );
+    }
+
+    fn inspector_node(
+        description: &str,
+        type_name: &str,
+        value_id: &str,
+        children: Vec<InspectorNode>,
+    ) -> InspectorNode {
+        InspectorNode {
+            description: description.into(),
+            type_name: type_name.into(),
+            value_id: value_id.into(),
+            properties: Vec::new(),
+            children,
+        }
+    }
+
+    #[test]
+    fn widget_tree_refresh_preserves_selection_and_expansion() {
+        let cx = Scope::new();
+        let root = cx.create_rw_signal(None);
+        let selected = cx.create_rw_signal(None);
+        replace_inspector_tree(
+            cx,
+            root,
+            selected,
+            inspector_node(
+                "[root]",
+                "Root",
+                "root-id",
+                vec![inspector_node("Text('first')", "Text", "text-id", vec![])],
+            ),
+        );
+
+        let previous_root = root.get_untracked().unwrap();
+        let previous_child = previous_root.get_untracked().children[0];
+        previous_root.get_untracked().open.set(false);
+        previous_child.get_untracked().open.set(false);
+        selected.set(Some(previous_child));
+
+        replace_inspector_tree(
+            cx,
+            root,
+            selected,
+            inspector_node(
+                "[root]",
+                "Root",
+                "root-id",
+                vec![inspector_node("Text('updated')", "Text", "text-id", vec![])],
+            ),
+        );
+
+        let refreshed_root = root.get_untracked().unwrap();
+        let refreshed_child = refreshed_root.get_untracked().children[0];
+        assert_eq!(refreshed_root, previous_root);
+        assert_eq!(refreshed_child, previous_child);
+        assert_eq!(selected.get_untracked(), Some(previous_child));
+        assert!(!refreshed_root.get_untracked().open.get_untracked());
+        assert!(!refreshed_child.get_untracked().open.get_untracked());
+        assert_eq!(
+            refreshed_child.get_untracked().node.description,
+            "Text('updated')"
+        );
+    }
+
+    #[test]
+    fn widget_tree_refresh_clears_a_removed_selection() {
+        let cx = Scope::new();
+        let root = cx.create_rw_signal(None);
+        let selected = cx.create_rw_signal(None);
+        replace_inspector_tree(
+            cx,
+            root,
+            selected,
+            inspector_node(
+                "[root]",
+                "Root",
+                "root-id",
+                vec![inspector_node("Text", "Text", "text-id", vec![])],
+            ),
+        );
+        let child = root.get_untracked().unwrap().get_untracked().children[0];
+        selected.set(Some(child));
+
+        replace_inspector_tree(
+            cx,
+            root,
+            selected,
+            inspector_node("[root]", "Root", "root-id", vec![]),
+        );
+
+        assert!(selected.get_untracked().is_none());
     }
 }
