@@ -49,7 +49,7 @@ use sparrow_rpc::{
     core::CoreNotification,
     dap_types::{ConfigSource, RunDebugConfig},
     file::{Naming, PathObject},
-    plugin::PluginId,
+    plugin::{PluginId, VoltID},
     proxy::{ProxyResponse, ProxyRpcHandler, ProxyStatus},
     source_control::FileDiff,
     terminal::TermId,
@@ -246,6 +246,69 @@ pub struct WindowTabData {
     pub run_config_modal_visible: RwSignal<bool>,
 }
 
+pub(crate) struct WorkspaceInitialization {
+    disabled_volts: Vec<VoltID>,
+    workspace_disabled_volts: Vec<VoltID>,
+    workspace_info: Option<WorkspaceInfo>,
+    config: SparrowConfig,
+}
+
+impl WorkspaceInitialization {
+    pub(crate) fn placeholder(config: SparrowConfig) -> Self {
+        Self {
+            disabled_volts: Vec::new(),
+            workspace_disabled_volts: Vec::new(),
+            workspace_info: None,
+            config,
+        }
+    }
+
+    pub(crate) fn load(
+        workspace: &SparrowWorkspace,
+        db: &SparrowDb,
+        extra_plugin_paths: &[PathBuf],
+    ) -> Self {
+        let disabled_volts = db.get_disabled_volts().unwrap_or_default();
+        let workspace_disabled_volts = db
+            .get_workspace_disabled_volts(workspace)
+            .unwrap_or_default();
+        let mut all_disabled_volts = disabled_volts.clone();
+        all_disabled_volts.extend(workspace_disabled_volts.clone());
+
+        let mut workspace_info = if workspace.path.is_some() {
+            db.get_workspace_info(workspace).ok()
+        } else {
+            let mut info = db.get_workspace_info(workspace).ok();
+            if let Some(info) = info.as_mut() {
+                info.split.children.clear();
+            }
+            info
+        };
+
+        if workspace_info
+            .as_mut()
+            .is_some_and(|info| info.panel.upgrade_reference_layout())
+        {
+            for (section, key, value) in WindowTabData::reference_appearance_values() {
+                SparrowConfig::update_file(section, key, value);
+            }
+        }
+
+        let config = SparrowConfig::load(
+            workspace,
+            &all_disabled_volts,
+            extra_plugin_paths,
+        );
+
+        Self {
+            disabled_volts,
+            workspace_disabled_volts,
+            workspace_info,
+            config,
+        }
+    }
+}
+
 impl std::fmt::Debug for WindowTabData {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WindowTabData")
@@ -341,39 +404,31 @@ impl WindowTabData {
         workspace: Arc<SparrowWorkspace>,
         window_common: Rc<WindowCommonData>,
     ) -> Self {
-        let cx = cx.create_child();
         let db: Arc<SparrowDb> = use_context().unwrap();
-
-        let disabled_volts = db.get_disabled_volts().unwrap_or_default();
-        let workspace_disabled_volts = db
-            .get_workspace_disabled_volts(&workspace)
-            .unwrap_or_default();
-        let mut all_disabled_volts = disabled_volts.clone();
-        all_disabled_volts.extend(workspace_disabled_volts.clone());
-
-        let mut workspace_info = if workspace.path.is_some() {
-            db.get_workspace_info(&workspace).ok()
-        } else {
-            let mut info = db.get_workspace_info(&workspace).ok();
-            if let Some(info) = info.as_mut() {
-                info.split.children.clear();
-            }
-            info
-        };
-
-        // Upgrade pre-reference workspaces once; subsequent resizing and panel
-        // choices remain workspace preferences, rather than resetting each launch.
-        if workspace_info.as_mut().is_some_and(|info| info.panel.upgrade_reference_layout()) {
-            for (section, key, value) in Self::reference_appearance_values() {
-                SparrowConfig::update_file(section, key, value);
-            }
-        }
-
-        let config = SparrowConfig::load(
+        let initialization = WorkspaceInitialization::load(
             &workspace,
-            &all_disabled_volts,
+            &db,
             &window_common.extra_plugin_paths,
         );
+        Self::new_with_initialization(cx, workspace, window_common, initialization)
+    }
+
+    pub(crate) fn new_with_initialization(
+        cx: Scope,
+        workspace: Arc<SparrowWorkspace>,
+        window_common: Rc<WindowCommonData>,
+        initialization: WorkspaceInitialization,
+    ) -> Self {
+        let cx = cx.create_child();
+        let db: Arc<SparrowDb> = use_context().unwrap();
+        let WorkspaceInitialization {
+            disabled_volts,
+            workspace_disabled_volts,
+            workspace_info,
+            config,
+        } = initialization;
+        let mut all_disabled_volts = disabled_volts.clone();
+        all_disabled_volts.extend(workspace_disabled_volts.clone());
         let sparrow_command = Listener::new_empty(cx);
         let workbench_command = Listener::new_empty(cx);
         let internal_command = Listener::new_empty(cx);
@@ -2434,7 +2489,7 @@ impl WindowTabData {
             FlutterStop => {
                 self.flutter_hot_reload.stop();
             }
-            FlutterNewProject => self.flutter_project.active.set(true),
+            FlutterNewProject => self.flutter_project.open(),
             ScaffoldNewFeature => self.scaffold.open_feature(self),
             ScaffoldUndo => self.scaffold.open_undo(),
             ScaffoldFromPack => self.scaffold.open_catalog(self,false),

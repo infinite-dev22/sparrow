@@ -1,6 +1,6 @@
 # Flutter projects and assets
 
-Choose **Flutter: New Project** in the command palette to open the wizard. Enter a Dart package name and an existing absolute parent directory, then choose app, package, plugin, module, or FFI package. Apps offer the counter or empty skeleton template. Android, iOS, Web, Linux, macOS, and Windows targets can be selected for apps and plugins. Flutter's package and module templates do not accept platform flags; FFI packages generate their native build support through the package template.
+Choose **Flutter: New Project** in the command palette to open the two-step wizard. First choose a Flutter application or a Dart package (library), then enter the package name and an existing absolute parent directory. Applications also accept a reverse-domain organization, target platforms, and an empty starter option; library projects use Flutter's package template and don't include app-only platform settings.
 
 Create runs the detected SDK's `flutter create` in a background worker and opens the successful project in a new workspace tab. Existing destinations are rejected. Errors remain in the dialog; Flutter may leave a partially generated directory after a failed creation. Package dependency resolution uses Flutter's normal behavior and may require network access.
 

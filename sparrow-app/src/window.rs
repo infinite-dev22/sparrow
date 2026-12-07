@@ -1,4 +1,9 @@
-use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+};
 
 use floem::{
     ViewId,
@@ -21,7 +26,7 @@ use crate::{
     listener::Listener,
     update::ReleaseInfo,
     widgets::alert::AlertButton,
-    window_tab::WindowTabData,
+    window_tab::{WindowTabData, WorkspaceInitialization},
     workspace::SparrowWorkspace,
 };
 
@@ -109,6 +114,23 @@ pub struct WindowData {
     pub config: RwSignal<Arc<SparrowConfig>>,
     pub ime_enabled: RwSignal<bool>,
     pub common: Rc<WindowCommonData>,
+    workspace_switch_requests: WorkspaceSwitchRequests,
+    pub(crate) initial_workspace: Option<SparrowWorkspace>,
+}
+
+#[derive(Clone, Default)]
+struct WorkspaceSwitchRequests(Rc<Cell<u64>>);
+
+impl WorkspaceSwitchRequests {
+    fn begin(&self) -> u64 {
+        let next = self.0.get().wrapping_add(1);
+        self.0.set(next);
+        next
+    }
+
+    fn is_current(&self, request: u64) -> bool {
+        self.0.get() == request
+    }
 }
 
 impl WindowData {
@@ -116,6 +138,7 @@ impl WindowData {
         window_id: WindowId,
         app_view_id: RwSignal<ViewId>,
         info: WindowInfo,
+        config: Arc<SparrowConfig>,
         window_scale: RwSignal<f64>,
         latest_release: ReadSignal<Arc<Option<ReleaseInfo>>>,
         extra_plugin_paths: Arc<Vec<PathBuf>>,
@@ -123,12 +146,7 @@ impl WindowData {
     ) -> Self {
         let cx = Scope::new();
         let initial_size = initial_layout_size(info.size);
-        let config = SparrowConfig::load(
-            &SparrowWorkspace::default(),
-            &[],
-            &extra_plugin_paths,
-        );
-        let config = cx.create_rw_signal(Arc::new(config));
+        let config = cx.create_rw_signal(config);
         let root_view_id = cx.create_rw_signal(ViewId::new());
 
         let window_tabs = cx.create_rw_signal(im::Vector::new());
@@ -160,12 +178,19 @@ impl WindowData {
             extra_plugin_paths,
         });
 
-        let workspace = info
+        let requested_workspace = info
             .tabs
             .workspaces
             .into_iter()
             .nth(info.tabs.active_tab)
             .unwrap_or_default();
+        let initial_workspace = (requested_workspace.path.is_some()
+            || requested_workspace.kind.is_remote())
+        .then_some(requested_workspace.clone());
+        let workspace = initial_workspace
+            .as_ref()
+            .map(|_| SparrowWorkspace::default())
+            .unwrap_or(requested_workspace.clone());
         crate::widgets::file_picker::set_project(
             workspace
                 .path
@@ -173,10 +198,20 @@ impl WindowData {
                 .filter(|_| !workspace.kind.is_remote()),
         );
         if let Some(db) = use_context::<Arc<SparrowDb>>() {
-            let _ = db.update_recent_workspace(&workspace);
+            let _ = db.update_recent_workspace(&requested_workspace);
         }
-        let window_tab =
-            Rc::new(WindowTabData::new(cx, Arc::new(workspace), common.clone()));
+        let window_tab = if initial_workspace.is_some() {
+            Rc::new(WindowTabData::new_with_initialization(
+                cx,
+                Arc::new(workspace),
+                common.clone(),
+                WorkspaceInitialization::placeholder(
+                    config.get_untracked().as_ref().clone(),
+                ),
+            ))
+        } else {
+            Rc::new(WindowTabData::new(cx, Arc::new(workspace), common.clone()))
+        };
         window_tabs
             .update(|tabs| tabs.push_back((cx.create_rw_signal(0), window_tab)));
 
@@ -196,6 +231,8 @@ impl WindowData {
             config,
             ime_enabled: cx.create_rw_signal(false),
             common,
+            workspace_switch_requests: WorkspaceSwitchRequests::default(),
+            initial_workspace,
         };
 
         {
@@ -242,6 +279,7 @@ impl WindowData {
         let Some(current) = self.active_window_tab() else {
             return;
         };
+        let request_id = self.workspace_switch_requests.begin();
         if current.workspace.kind == workspace.kind
             && current.workspace.path == workspace.path
         {
@@ -258,6 +296,7 @@ impl WindowData {
                 window.clone(),
                 workspace.clone(),
                 files.clone(),
+                request_id,
             )
         };
         let has_project =
@@ -353,7 +392,11 @@ impl WindowData {
         active.set(true);
     }
 
-    fn replace_workspace(&self, workspace: SparrowWorkspace) {
+    fn replace_workspace(
+        &self,
+        workspace: SparrowWorkspace,
+        initialization: crate::window_tab::WorkspaceInitialization,
+    ) {
         crate::widgets::file_picker::close_active();
         crate::widgets::file_picker::set_project(
             workspace
@@ -362,17 +405,18 @@ impl WindowData {
                 .filter(|_| !workspace.kind.is_remote()),
         );
         let db: Arc<SparrowDb> = use_context().unwrap();
-        if let Some(old) = self.active_window_tab() {
-            if let Err(error) = db.insert_window_tab(old.clone()) {
+        for (_, old) in self.window_tabs.get_untracked() {
+            if let Err(error) = db.save_window_tab(old.clone()) {
                 tracing::error!(%error, "Could not save workspace state");
             }
             old.proxy.shutdown();
         }
         let _ = db.update_recent_workspace(&workspace);
-        let tab = Rc::new(WindowTabData::new(
+        let tab = Rc::new(WindowTabData::new_with_initialization(
             self.scope,
             Arc::new(workspace),
             self.common.clone(),
+            initialization,
         ));
         self.window_tabs
             .set(im::vector![(self.scope.create_rw_signal(0), tab)]);
@@ -520,19 +564,25 @@ fn switch_workspace_after_save(
     window: WindowData,
     workspace: SparrowWorkspace,
     files: Vec<sparrow_rpc::file::PathObject>,
+    request_id: u64,
 ) {
+    if !window.workspace_switch_requests.is_current(request_id) {
+        return;
+    }
     let Some(current) = window.active_window_tab() else {
         return;
     };
     let alert = current.alert_data.clone();
-    current.main_split.save_unsaved_files(move |result| match result {
+    window.clone().save_unsaved_files(move |result| match result {
         Ok(()) => {
-            window.replace_workspace(workspace);
-            if let Some(tab) = window.active_window_tab() {
-                tab.open_paths(&files);
+            if window.workspace_switch_requests.is_current(request_id) {
+                prepare_workspace_and_replace(window, workspace, files, request_id);
             }
         }
         Err(error) => {
+            if !window.workspace_switch_requests.is_current(request_id) {
+                return;
+            }
             let retry_window = window.clone();
             let retry_workspace = workspace.clone();
             let retry_files = files.clone();
@@ -549,6 +599,7 @@ fn switch_workspace_after_save(
                             retry_window.clone(),
                             retry_workspace.clone(),
                             retry_files.clone(),
+                            request_id,
                         );
                     }),
                 },
@@ -559,6 +610,47 @@ fn switch_workspace_after_save(
             ]);
             alert.active.set(true);
         }
+    });
+}
+
+fn prepare_workspace_and_replace(
+    window: WindowData,
+    workspace: SparrowWorkspace,
+    files: Vec<sparrow_rpc::file::PathObject>,
+    request_id: u64,
+) {
+    let Some(current) = window.active_window_tab() else {
+        return;
+    };
+    let db: Arc<SparrowDb> = use_context().unwrap();
+    let extra_plugin_paths = window.common.extra_plugin_paths.clone();
+    let task_title = workspace
+        .display()
+        .map(|name| format!("Opening {name}"))
+        .unwrap_or_else(|| "Preparing workspace".into());
+    let task = current.common.background_tasks.begin(task_title, None);
+    let worker_workspace = workspace.clone();
+    let send = floem::ext_event::create_ext_action(
+        window.scope,
+        move |initialization| {
+            if !window.workspace_switch_requests.is_current(request_id) {
+                return;
+            }
+            window.replace_workspace(workspace, initialization);
+            if let Some(tab) = window.active_window_tab() {
+                tab.open_paths(&files);
+            }
+        },
+    );
+
+    std::thread::spawn(move || {
+        let _task = task;
+        let initialization = crate::window_tab::WorkspaceInitialization::load(
+            &worker_workspace,
+            &db,
+            &extra_plugin_paths,
+        );
+        send(initialization);
     });
 }
 
@@ -640,5 +732,16 @@ mod tests {
         assert_eq!(restored.size, expected.size);
         assert_eq!(restored.pos, expected.pos);
         assert!(restored.maximised);
+    }
+
+    #[test]
+    fn newer_workspace_open_request_invalidates_older_request() {
+        let requests = WorkspaceSwitchRequests::default();
+
+        let older = requests.begin();
+        let newer = requests.begin();
+
+        assert!(!requests.is_current(older));
+        assert!(requests.is_current(newer));
     }
 }

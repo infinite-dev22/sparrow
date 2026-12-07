@@ -411,13 +411,16 @@ impl AppData {
             window_id,
             app_view_id,
             info,
+            self.config.get_untracked(),
             self.window_scale,
             self.latest_release.read_only(),
             self.plugin_paths.clone(),
             self.app_command,
         );
 
-        {
+        if let Some(workspace) = window_data.initial_workspace.clone() {
+            window_data.request_workspace(workspace, files);
+        } else {
             let cur_window_tab = window_data.active.get_untracked();
             let (_, window_tab) =
                 &window_data.window_tabs.get_untracked()[cur_window_tab];
