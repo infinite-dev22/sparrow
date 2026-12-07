@@ -275,7 +275,6 @@ pub struct Doc {
     pub common: Rc<CommonData>,
 
     autosave_timer: RwSignal<Option<TimerToken>>,
-    autosave_failed: RwSignal<bool>,
     disk_revision_stale: RwSignal<bool>,
 
     get_highlights_status: RwSignal<DocumentHighlightsStatus>,
@@ -330,7 +329,6 @@ impl Doc {
             code_lens: cx.create_rw_signal(im::HashMap::new()),
             folding_ranges: cx.create_rw_signal(FoldingRanges::default()),
             autosave_timer: cx.create_rw_signal(None),
-            autosave_failed: cx.create_rw_signal(false),
             disk_revision_stale: cx.create_rw_signal(false),
             get_highlights_status: cx
                 .create_rw_signal(DocumentHighlightsStatus::Ready),
@@ -387,7 +385,6 @@ impl Doc {
             code_lens: cx.create_rw_signal(im::HashMap::new()),
             folding_ranges: cx.create_rw_signal(FoldingRanges::default()),
             autosave_timer: cx.create_rw_signal(None),
-            autosave_failed: cx.create_rw_signal(false),
             disk_revision_stale: cx.create_rw_signal(false),
             get_highlights_status: cx
                 .create_rw_signal(DocumentHighlightsStatus::Ready),
@@ -444,7 +441,6 @@ impl Doc {
             code_lens: cx.create_rw_signal(im::HashMap::new()),
             folding_ranges: cx.create_rw_signal(FoldingRanges::default()),
             autosave_timer: cx.create_rw_signal(None),
-            autosave_failed: cx.create_rw_signal(false),
             disk_revision_stale: cx.create_rw_signal(false),
             get_highlights_status: cx
                 .create_rw_signal(DocumentHighlightsStatus::Ready),
@@ -742,17 +738,6 @@ impl Doc {
             && self.buffer.with_untracked(|b| b.is_pristine())
     }
 
-    /// Keep the tab stable during autosave while retaining the indicator for
-    /// save failures and documents that require an explicit save.
-    pub(crate) fn show_unsaved_indicator(&self) -> bool {
-        let autosave_enabled = self.common.config.get().editor.autosave_interval > 0
-            && self.content.with(|content| {
-                matches!(content, DocContent::File { read_only: false, .. })
-            });
-        (!autosave_enabled || self.autosave_failed.get())
-            && (self.disk_revision_stale.get()
-                || self.buffer.with(|buffer| !buffer.is_pristine()))
-    }
 
     /// Get the buffer's current revision. This is used to track whether the buffer has changed.
     pub fn rev(&self) -> u64 {
@@ -1677,9 +1662,7 @@ impl Doc {
             }
             let current_rev = buffer.with_untracked(|buffer| buffer.rev());
             let written = matches!(&result, Ok(ProxyResponse::SaveResponse {}));
-            if current_rev == rev {
-                doc.autosave_failed.set(!written);
-            } else if written {
+            if current_rev != rev && written {
                 // An undo can return to the former pristine revision while
                 // the previous edit is being written. That text needs saving too.
                 doc.disk_revision_stale.set(true);
@@ -1688,6 +1671,7 @@ impl Doc {
                 }
             }
             let result = saved_revision_result(rev, current_rev, result);
+            let retry_auto_save = result.is_err() && current_rev == rev && !doc.is_pristine();
             if result.is_ok() {
                 batch(|| {
                     buffer.update(|buffer| buffer.set_pristine());
@@ -1695,10 +1679,50 @@ impl Doc {
                 });
             }
             after_action(result.map_err(|error| format!("{display_path}: {error}")));
+            if retry_auto_save {
+                doc.check_auto_save();
+            }
         });
         self.common
             .proxy
             .save(rev, path, true, move |result| send(result));
+    }
+
+    pub(crate) fn save_until_pristine(
+        &self,
+        after_action: impl FnOnce(Result<(), String>) + 'static,
+    ) {
+        self.save_until_pristine_with_callback(Rc::new(RefCell::new(Some(Box::new(
+            after_action,
+        )))));
+    }
+
+    fn save_until_pristine_with_callback(
+        &self,
+        after_action: Rc<RefCell<Option<Box<dyn FnOnce(Result<(), String>)>>>>,
+    ) {
+        if self.is_pristine() {
+            if let Some(after_action) = after_action.borrow_mut().take() {
+                after_action(Ok(()));
+            }
+            return;
+        }
+
+        let doc = self.clone();
+        self.save_with_result(move |result| {
+            if result.is_ok() && doc.is_pristine() {
+                if let Some(after_action) = after_action.borrow_mut().take() {
+                    after_action(Ok(()));
+                }
+            } else if result
+                .as_ref()
+                .is_err_and(|error| error.contains("changed while saving"))
+            {
+                doc.save_until_pristine_with_callback(after_action);
+            } else if let Some(after_action) = after_action.borrow_mut().take() {
+                after_action(result);
+            }
+        });
     }
 
     pub fn set_inline_completion(

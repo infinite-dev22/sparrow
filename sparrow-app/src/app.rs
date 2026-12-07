@@ -293,8 +293,15 @@ impl AppData {
                 }
             }
             AppCommand::CloseWindow(window_id) => {
-                crate::widgets::file_picker::close_active();
-                floem::close_window(window_id);
+                if let Some(window) = self
+                    .windows
+                    .with_untracked(|windows| windows.get(&window_id).cloned())
+                {
+                    close_window_after_save(window);
+                } else {
+                    crate::widgets::file_picker::close_active();
+                    floem::close_window(window_id);
+                }
             }
             AppCommand::NewWindow { folder } => {
                 self.new_window(folder);
@@ -725,6 +732,44 @@ impl AppData {
         crate::ui_automation::attach_view(view.id());
         view
     }
+}
+
+fn close_window_after_save(window: WindowData) {
+    let window_id = window.window_id;
+    let error_window = window.clone();
+    window.save_unsaved_files(move |result| match result {
+        Ok(()) => {
+            crate::widgets::file_picker::close_active();
+            floem::close_window(window_id);
+        }
+        Err(error) => {
+            let Some(tab) = error_window.active_window_tab() else {
+                return;
+            };
+            let alert = tab.alert_data.clone();
+            let retry_alert = alert.clone();
+            let retry_command = error_window.app_command;
+            let retry_window_id = window_id;
+            let keep_open_alert = alert.clone();
+            let alert_active = alert.active;
+            alert.title.set("Unable to save open files".into());
+            alert.msg.set(error);
+            alert.buttons.set(vec![
+                crate::widgets::alert::AlertButton {
+                    text: "Retry".into(),
+                    action: Rc::new(move || {
+                        retry_alert.active.set(false);
+                        retry_command.send(AppCommand::CloseWindow(retry_window_id));
+                    }),
+                },
+                crate::widgets::alert::AlertButton {
+                    text: "Keep Open".into(),
+                    action: Rc::new(move || keep_open_alert.active.set(false)),
+                },
+            ]);
+            alert_active.set(true);
+        }
+    });
 }
 
 pub use crate::widgets::{

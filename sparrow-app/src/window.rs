@@ -1,4 +1,4 @@
-use std::{path::PathBuf, rc::Rc, sync::Arc};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::Arc};
 
 use floem::{
     ViewId,
@@ -20,6 +20,7 @@ use crate::{
     keypress::EventRef,
     listener::Listener,
     update::ReleaseInfo,
+    widgets::alert::AlertButton,
     window_tab::WindowTabData,
     workspace::SparrowWorkspace,
 };
@@ -251,12 +252,13 @@ impl WindowData {
         let project_name = workspace.display().unwrap_or_default();
         let switch = {
             let window = self.clone();
-            move || {
-                window.replace_workspace(workspace.clone());
-                if let Some(tab) = window.active_window_tab() {
-                    tab.open_paths(&files);
-                }
-            }
+            let workspace = workspace.clone();
+            let files = files.clone();
+            move || switch_workspace_after_save(
+                window.clone(),
+                workspace.clone(),
+                files.clone(),
+            )
         };
         let has_project =
             current.workspace.path.is_some() || current.workspace.kind.is_remote();
@@ -264,7 +266,19 @@ impl WindowData {
             .main_split
             .editors
             .with_editors_untracked(|editors| {
-                editors.values().any(|editor| !editor.doc().is_pristine())
+                editors.values().any(|editor| {
+                    let doc = editor.doc();
+                    !doc.is_pristine()
+                        && !doc.content.with_untracked(|content| {
+                            matches!(
+                                content,
+                                crate::doc::DocContent::File {
+                                    read_only: false,
+                                    ..
+                                }
+                            )
+                        })
+                })
             });
         if !has_project && !dirty {
             switch();
@@ -332,6 +346,21 @@ impl WindowData {
             .set(im::vector![(self.scope.create_rw_signal(0), tab)]);
         self.active.set(0);
         self.app_command.send(AppCommand::SaveApp);
+    }
+
+    pub(crate) fn save_unsaved_files(
+        &self,
+        complete: impl FnOnce(Result<(), String>) + 'static,
+    ) {
+        let complete: WindowSaveCompletion =
+            Rc::new(RefCell::new(Some(Box::new(complete))));
+        save_window_tabs_until_clean(self.clone(), complete);
+    }
+
+    fn has_unsaved_files(&self) -> bool {
+        self.window_tabs.with_untracked(|tabs| {
+            tabs.iter().any(|(_, tab)| tab.main_split.has_unsaved_files())
+        })
     }
 
     pub fn run_window_command(&self, cmd: WindowCommand) {
@@ -453,6 +482,96 @@ impl WindowData {
         });
         self.active.set(to_index);
     }
+}
+
+fn switch_workspace_after_save(
+    window: WindowData,
+    workspace: SparrowWorkspace,
+    files: Vec<sparrow_rpc::file::PathObject>,
+) {
+    let Some(current) = window.active_window_tab() else {
+        return;
+    };
+    let alert = current.alert_data.clone();
+    current.main_split.save_unsaved_files(move |result| match result {
+        Ok(()) => {
+            window.replace_workspace(workspace);
+            if let Some(tab) = window.active_window_tab() {
+                tab.open_paths(&files);
+            }
+        }
+        Err(error) => {
+            let retry_window = window.clone();
+            let retry_workspace = workspace.clone();
+            let retry_files = files.clone();
+            let active = alert.active;
+            let keep_open_alert = alert.clone();
+            alert.title.set("Unable to save open files".into());
+            alert.msg.set(error);
+            alert.buttons.set(vec![
+                AlertButton {
+                    text: "Retry".into(),
+                    action: Rc::new(move || {
+                        active.set(false);
+                        switch_workspace_after_save(
+                            retry_window.clone(),
+                            retry_workspace.clone(),
+                            retry_files.clone(),
+                        );
+                    }),
+                },
+                AlertButton {
+                    text: "Keep Open".into(),
+                    action: Rc::new(move || keep_open_alert.active.set(false)),
+                },
+            ]);
+            alert.active.set(true);
+        }
+    });
+}
+
+type WindowSaveCompletion = Rc<RefCell<Option<Box<dyn FnOnce(Result<(), String>)>>>>;
+
+fn save_window_tabs_until_clean(
+    window: WindowData,
+    complete: WindowSaveCompletion,
+) {
+    let tabs = window
+        .window_tabs
+        .with_untracked(|tabs| tabs.iter().map(|(_, tab)| tab.clone()).collect());
+    let check_window = window.clone();
+    save_window_tabs_pass(
+        tabs,
+        Box::new(move |result| match result {
+            Err(error) => {
+                if let Some(complete) = complete.borrow_mut().take() {
+                    complete(Err(error));
+                }
+            }
+            Ok(()) if check_window.has_unsaved_files() => {
+                save_window_tabs_until_clean(check_window, complete);
+            }
+            Ok(()) => {
+                if let Some(complete) = complete.borrow_mut().take() {
+                    complete(Ok(()));
+                }
+            }
+        }),
+    );
+}
+
+fn save_window_tabs_pass(
+    mut tabs: Vec<Rc<WindowTabData>>,
+    complete: Box<dyn FnOnce(Result<(), String>)>,
+) {
+    let Some(tab) = tabs.pop() else {
+        complete(Ok(()));
+        return;
+    };
+    tab.main_split.save_unsaved_files(move |result| match result {
+        Ok(()) => save_window_tabs_pass(tabs, complete),
+        Err(error) => complete(Err(error)),
+    });
 }
 
 #[cfg(test)]

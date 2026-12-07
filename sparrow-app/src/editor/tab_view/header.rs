@@ -95,7 +95,6 @@ pub(super) fn editor_tab_header(
         let source_control = source_control.clone();
         let child_view = {
             let info = child.view_info(editors, diff_editors, plugin, config);
-            let hovered = create_rw_signal(false);
 
             use crate::config::ui::TabCloseButton;
 
@@ -109,14 +108,6 @@ pub(super) fn editor_tab_header(
                             .apply_opt(info.with(|info| info.color), |s, c| {
                                 s.color(c)
                             })
-                            .apply_if(
-                                !info.with(|info| info.is_pristine)
-                                    && config.ui.tab_close_button
-                                        == TabCloseButton::Off,
-                                |s| {
-                                    s.color(config.color(SparrowColor::SPARROW_WARN))
-                                },
-                            )
                     })
             })
             .style(|s| s.padding(4.));
@@ -155,13 +146,7 @@ pub(super) fn editor_tab_header(
             );
 
             let tab_close_button = clickable_icon(
-                move || {
-                    if hovered.get() || info.with(|info| info.is_pristine) {
-                        SparrowIcons::CLOSE
-                    } else {
-                        SparrowIcons::UNSAVED
-                    }
-                },
+                || SparrowIcons::CLOSE,
                 move || {
                     let editor_tab_id =
                         editor_tab.with_untracked(|t| t.editor_tab_id);
@@ -175,13 +160,7 @@ pub(super) fn editor_tab_header(
                 || "Close",
                 config,
             )
-            .on_event_stop(EventListener::PointerDown, |_| {})
-            .on_event_stop(EventListener::PointerEnter, move |_| {
-                hovered.set(true);
-            })
-            .on_event_stop(EventListener::PointerLeave, move |_| {
-                hovered.set(false);
-            });
+            .on_event_stop(EventListener::PointerDown, |_| {});
 
             stack((
                 tab_icon.style(move |s| {

@@ -33,7 +33,6 @@ impl SparrowIcons {
     pub const TOOLBOX: &'static str = "toolbox";
     pub const START: &'static str = "start";
     pub const RUN_ERRORS: &'static str = "run_errors";
-    pub const UNSAVED: &'static str = "unsaved";
     pub const WARNING: &'static str = "warning";
     pub const TERMINAL: &'static str = "terminal";
     pub const SETTINGS: &'static str = "settings";

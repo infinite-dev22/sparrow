@@ -3,7 +3,7 @@ pub(crate) mod view;
 use crate::widgets::file_picker::{FileDialogOptions, save_as};
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     path::{Path, PathBuf},
     rc::Rc,
@@ -2104,6 +2104,52 @@ impl MainSplitData {
         child: EditorTabChild,
         force: bool,
     ) -> Option<()> {
+        if !force && self.has_unsaved_files() {
+            let main_split = self.clone();
+            let child_to_close = child.clone();
+            let internal_command = self.common.internal_command;
+            self.save_unsaved_files(move |result| match result {
+                Ok(()) => {
+                    main_split.editor_tab_child_close(
+                        editor_tab_id,
+                        child_to_close,
+                        false,
+                    );
+                }
+                Err(error) => {
+                    let retry_split = main_split.clone();
+                    let retry_child = child_to_close.clone();
+                    let retry_command = internal_command;
+                    let keep_open_command = internal_command;
+                    internal_command.send(InternalCommand::ShowAlert {
+                        title: "Unable to save open files".into(),
+                        msg: error,
+                        buttons: vec![
+                            AlertButton {
+                                text: "Retry".into(),
+                                action: Rc::new(move || {
+                                    retry_command.send(InternalCommand::HideAlert);
+                                    retry_split.editor_tab_child_close(
+                                        editor_tab_id,
+                                        retry_child.clone(),
+                                        false,
+                                    );
+                                }),
+                            },
+                            AlertButton {
+                                text: "Keep Open".into(),
+                                action: Rc::new(move || {
+                                    keep_open_command
+                                        .send(InternalCommand::HideAlert);
+                                }),
+                            },
+                        ],
+                    });
+                }
+            });
+            return Some(());
+        }
+
         if !force {
             if let Some((name, doc, editor)) =
                 self.editor_tab_child_close_warning(&child)
@@ -2257,6 +2303,58 @@ impl MainSplitData {
         }
 
         Some(())
+    }
+
+    pub(crate) fn has_unsaved_files(&self) -> bool {
+        self.docs.with_untracked(|docs| {
+            docs.values().any(|doc| {
+                !doc.is_pristine()
+                    && doc.content.with_untracked(|content| {
+                        matches!(content, DocContent::File { read_only: false, .. })
+                    })
+            })
+        })
+    }
+
+    pub(crate) fn save_unsaved_files(
+        &self,
+        complete: impl FnOnce(Result<(), String>) + 'static,
+    ) {
+        let complete: SaveCompletion = Rc::new(RefCell::new(Some(Box::new(complete))));
+        self.save_unsaved_files_pass(complete);
+    }
+
+    fn save_unsaved_files_pass(&self, complete: SaveCompletion) {
+        let docs = self.docs.with_untracked(|docs| {
+            docs.values()
+                .filter(|doc| {
+                    !doc.is_pristine()
+                        && doc.content.with_untracked(|content| {
+                            matches!(content, DocContent::File { read_only: false, .. })
+                        })
+                })
+                .cloned()
+                .collect()
+        });
+        let main_split = self.clone();
+        save_docs_until_clean(
+            docs,
+            Box::new(move |result| match result {
+                Err(error) => {
+                    if let Some(complete) = complete.borrow_mut().take() {
+                        complete(Err(error));
+                    }
+                }
+                Ok(()) if main_split.has_unsaved_files() => {
+                    main_split.save_unsaved_files_pass(complete);
+                }
+                Ok(()) => {
+                    if let Some(complete) = complete.borrow_mut().take() {
+                        complete(Ok(()));
+                    }
+                }
+            }),
+        );
     }
 
     pub fn editor_tab_update_layout(
@@ -3364,6 +3462,22 @@ fn previous_in_file_errors_offset(
     });
     (path.clone(), diagnostic.range.map(|(start, _)| EditorPosition::Offset(start))
         .unwrap_or(EditorPosition::Position(diagnostic.diagnostic.range.start)))
+}
+
+type SaveCompletion = Rc<RefCell<Option<Box<dyn FnOnce(Result<(), String>)>>>>;
+
+fn save_docs_until_clean(
+    mut docs: Vec<Rc<Doc>>,
+    complete: Box<dyn FnOnce(Result<(), String>)>,
+) {
+    let Some(doc) = docs.pop() else {
+        complete(Ok(()));
+        return;
+    };
+    doc.save_until_pristine(move |result| match result {
+        Ok(()) => save_docs_until_clean(docs, complete),
+        Err(error) => complete(Err(error)),
+    });
 }
 
 fn next_in_file_errors_offset(

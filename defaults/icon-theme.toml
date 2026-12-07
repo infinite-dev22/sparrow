@@ -21,7 +21,6 @@ name = "sparrow Modern"
 "add"            = "plus.svg"                    # Lucide: plus
 "minus"          = "remove.svg"                # Lucide: remove
 "close"          = "x.svg"                       # Lucide: x
-"unsaved"        = "circle-filled.svg"           # Lucide: circle (filled variant)
 "warning"        = "triangle-alert.svg"          # Lucide: triangle-alert
 "problem"        = "circle-alert.svg"            # Lucide: circle-alert
 

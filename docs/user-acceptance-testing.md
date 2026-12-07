@@ -40,9 +40,10 @@
 
 ## 3. Autosave
 
-- In a disposable project, edit a writable source file and stop typing. After the configured idle delay (default is about one second), verify the file on disk reflects the edit and the editor no longer indicates unsaved content.
-- Disable autosave in Settings, edit again, wait several seconds, and confirm the file is not written until an explicit save. Re-enable it afterward if desired.
-- Expected: autosave is quiet and reliable, does not repeatedly trigger while typing, and respects the explicit off setting. Note whether formatting-on-save/autosave matches your preference.
+- In a disposable project, edit a writable source file and stop typing. After the configured idle delay (default is about one second), verify the file on disk reflects the edit; editor tabs should not show a dirty/unsaved marker at any point.
+- Disable autosave in Settings, edit again, wait several seconds, and confirm the file is not written yet. Close its editor tab and verify the latest text is saved before the tab disappears. Re-enable autosave afterward if desired.
+- With autosave disabled, repeat using **Close Window** and **Close Workspace**; verify project files are saved before Sparrow replaces or closes their workspace. If a save fails, verify the editor/workspace remains open and Retry is available.
+- Expected: autosave is quiet, does not repeatedly trigger while typing, retries transient write failures, and respects the explicit off setting without skipping save-on-close. Note whether formatting-on-save/autosave matches your preference.
 
 ## 4. Flutter Preview
 
