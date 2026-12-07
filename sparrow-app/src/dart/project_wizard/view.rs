@@ -2,8 +2,8 @@
 
 use super::{PLATFORMS, ProjectType};
 use crate::widgets::{
-    ButtonKind, M3Button, M3Checkbox, M3RadioGroup, TextField,
-    dialog_surface, m3_from_config,
+    ButtonKind, M3Button, M3Checkbox, M3RadioGroup, TextField, dialog_surface,
+    m3_from_config,
 };
 use crate::{config::color::SparrowColor, window_tab::WindowTabData};
 use floem::{
@@ -30,11 +30,14 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     let name_id = name.id();
     floem::reactive::create_effect(move |_| {
         if active.get() && step.get() == 1 {
-            floem::action::exec_after(std::time::Duration::from_millis(30), move |_| {
-                if active.get_untracked() && step.get_untracked() == 1 {
-                    name_id.request_focus();
-                }
-            });
+            floem::action::exec_after(
+                std::time::Duration::from_millis(30),
+                move |_| {
+                    if active.get_untracked() && step.get_untracked() == 1 {
+                        name_id.request_focus();
+                    }
+                },
+            );
         }
     });
     let app_type = move || project_type.get() == ProjectType::App;
@@ -99,11 +102,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                 .placeholder("com.example")
                 .colors(move || m3_from_config(config)),
         ))
-        .style(move |s| {
-            s.flex_col()
-                .gap(5.0)
-                .apply_if(!app_type(), |s| s.hide())
-        }),
+        .style(move |s| s.flex_col().gap(5.0).apply_if(!app_type(), |s| s.hide())),
         stack((
             label(|| "Target platforms"),
             platform_checks,
@@ -114,13 +113,8 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                 .on_change(move |checked| empty.set(checked))
                 .into_view(),
         ))
-        .style(move |s| {
-            s.flex_col()
-                .gap(5.0)
-                .apply_if(!app_type(), |s| s.hide())
-        }),
-        label(move || message.get())
-            .style(|s| s.max_width(600.0).selectable(true)),
+        .style(move |s| s.flex_col().gap(5.0).apply_if(!app_type(), |s| s.hide())),
+        label(move || message.get()).style(|s| s.max_width(600.0).selectable(true)),
     ))
     .style(move |s| {
         s.flex_col()

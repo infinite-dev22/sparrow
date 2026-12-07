@@ -629,6 +629,11 @@ fn prepare_workspace_and_replace(
         .map(|name| format!("Opening {name}"))
         .unwrap_or_else(|| "Preparing workspace".into());
     let task = current.common.background_tasks.begin(task_title, None);
+    let progress = current.common.background_tasks.reporter();
+    let assets_root = workspace
+        .path
+        .clone()
+        .filter(|_| !workspace.kind.is_remote());
     let worker_workspace = workspace.clone();
     let send = floem::ext_event::create_ext_action(
         window.scope,
@@ -637,6 +642,9 @@ fn prepare_workspace_and_replace(
                 return;
             }
             window.replace_workspace(workspace, initialization);
+            if let Some(root) = assets_root {
+                std::thread::spawn(move || crate::dart::assets::start(root));
+            }
             if let Some(tab) = window.active_window_tab() {
                 tab.open_paths(&files);
             }
@@ -649,6 +657,7 @@ fn prepare_workspace_and_replace(
             &worker_workspace,
             &db,
             &extra_plugin_paths,
+            Some(progress),
         );
         send(initialization);
     });

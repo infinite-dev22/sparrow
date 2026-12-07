@@ -251,15 +251,26 @@ pub(crate) struct WorkspaceInitialization {
     workspace_disabled_volts: Vec<VoltID>,
     workspace_info: Option<WorkspaceInfo>,
     config: SparrowConfig,
+    dart_lsp: crate::dart::DartLspService,
+    dart_lsp_rx: std::sync::mpsc::Receiver<crate::dart::DartNotification>,
+    debugger_settings: sparrow_rpc::dap_types::DebuggerSettings,
+    run_configs: Vec<RunDebugConfig>,
+    active_run_config_idx: usize,
 }
 
 impl WorkspaceInitialization {
     pub(crate) fn placeholder(config: SparrowConfig) -> Self {
+        let (dart_lsp, dart_lsp_rx) = crate::dart::DartLspService::spawn_unavailable();
         Self {
             disabled_volts: Vec::new(),
             workspace_disabled_volts: Vec::new(),
             workspace_info: None,
             config,
+            dart_lsp,
+            dart_lsp_rx,
+            debugger_settings: Default::default(),
+            run_configs: Vec::new(),
+            active_run_config_idx: 0,
         }
     }
 
@@ -267,6 +278,7 @@ impl WorkspaceInitialization {
         workspace: &SparrowWorkspace,
         db: &SparrowDb,
         extra_plugin_paths: &[PathBuf],
+        progress: Option<crate::background_tasks::Reporter>,
     ) -> Self {
         let disabled_volts = db.get_disabled_volts().unwrap_or_default();
         let workspace_disabled_volts = db
@@ -299,12 +311,44 @@ impl WorkspaceInitialization {
             &all_disabled_volts,
             extra_plugin_paths,
         );
+        let (dart_lsp, dart_lsp_rx) = match &workspace.kind {
+            SparrowWorkspaceType::Local => match workspace.path.clone() {
+                Some(root) => match progress {
+                    Some(progress) => {
+                        crate::dart::DartLspService::spawn_with_progress(root, progress)
+                    }
+                    None => crate::dart::DartLspService::spawn(root),
+                },
+                None => crate::dart::DartLspService::spawn_unavailable(),
+            },
+            _ => crate::dart::DartLspService::spawn_unavailable(),
+        };
+        let debugger_settings =
+            crate::debug_settings::load(workspace.path.as_deref());
+        let run_configs = workspace
+            .path
+            .as_deref()
+            .map(|root| {
+                crate::dart::run_config::load(root)
+                    .unwrap_or_else(|| crate::dart::run_config::discover_defaults(root))
+            })
+            .unwrap_or_default();
+        let active_run_config_idx = workspace_info
+            .as_ref()
+            .and_then(|info| info.selected_run_configuration.as_ref())
+            .and_then(|name| run_configs.iter().position(|config| &config.name == name))
+            .unwrap_or_default();
 
         Self {
             disabled_volts,
             workspace_disabled_volts,
             workspace_info,
             config,
+            dart_lsp,
+            dart_lsp_rx,
+            debugger_settings,
+            run_configs,
+            active_run_config_idx,
         }
     }
 }
@@ -409,6 +453,7 @@ impl WindowTabData {
             &workspace,
             &db,
             &window_common.extra_plugin_paths,
+            None,
         );
         Self::new_with_initialization(cx, workspace, window_common, initialization)
     }
@@ -426,6 +471,11 @@ impl WindowTabData {
             workspace_disabled_volts,
             workspace_info,
             config,
+            dart_lsp,
+            dart_lsp_rx,
+            debugger_settings,
+            run_configs: initial_run_configs,
+            active_run_config_idx: initial_run_config_idx,
         } = initialization;
         let mut all_disabled_volts = disabled_volts.clone();
         all_disabled_volts.extend(workspace_disabled_volts.clone());
@@ -484,24 +534,11 @@ impl WindowTabData {
         });
 
         let background_tasks = crate::background_tasks::BackgroundTasks::new(cx);
-        let (dart_lsp, dart_lsp_rx) = match &workspace.kind {
-            SparrowWorkspaceType::Local => match workspace.path.clone() {
-                Some(root) => DartLspService::spawn_with_progress(root, background_tasks.reporter()),
-                None => DartLspService::spawn_unavailable(),
-            },
-            _ => DartLspService::spawn_unavailable(),
-        };
-
-        if let Some(root) = &workspace.path {
-            if workspace.kind == SparrowWorkspaceType::Local {
-                crate::dart::assets::start(root.clone());
-            }
-        }
         let signature_help =
             cx.create_rw_signal(crate::dart::SignatureHelpData::new(cx));
 
         let common = Rc::new(CommonData {
-            debugger_settings: cx.create_rw_signal(crate::debug_settings::load(workspace.path.as_deref())),
+            debugger_settings: cx.create_rw_signal(debugger_settings),
             debug_inline_values: cx.create_rw_signal(None),
             background_tasks,
             project_color: cx.create_rw_signal(None),
@@ -722,17 +759,9 @@ impl WindowTabData {
         let about_data = AboutData::new(cx, common.focus);
         let alert_data = AlertBoxData::new(cx, common.clone());
 
-        let run_configs = cx.create_rw_signal(Vec::new());
-        let active_run_config_idx = cx.create_rw_signal(0);
+        let run_configs = cx.create_rw_signal(initial_run_configs);
+        let active_run_config_idx = cx.create_rw_signal(initial_run_config_idx);
         let run_config_modal_visible = cx.create_rw_signal(false);
-
-        let loaded_configs = workspace.path.as_deref().map(|root| {
-            crate::dart::run_config::load(root).unwrap_or_else(|| crate::dart::run_config::discover_defaults(root))
-        }).unwrap_or_default();
-        if let Some(name)=workspace_info.as_ref().and_then(|info|info.selected_run_configuration.as_ref()) {
-            if let Some(index)=loaded_configs.iter().position(|config|&config.name==name){active_run_config_idx.set(index);}
-        }
-        run_configs.set(loaded_configs);
 
         let window_tab_data = Self {
             scope: cx,

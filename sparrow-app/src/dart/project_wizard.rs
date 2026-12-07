@@ -69,7 +69,9 @@ pub fn arguments(
             .unwrap()
             .is_match(organization)
     {
-        return Err("Use a reverse-domain organization name, such as com.example.".into());
+        return Err(
+            "Use a reverse-domain organization name, such as com.example.".into(),
+        );
     }
     let parent = PathBuf::from(parent);
     if !parent.is_absolute() || !parent.is_dir() {
@@ -103,7 +105,9 @@ pub fn arguments(
     Ok((destination, args))
 }
 impl ProjectWizard {
-    pub fn is_busy(&self) -> bool { self.busy.get_untracked() }
+    pub fn is_busy(&self) -> bool {
+        self.busy.get_untracked()
+    }
 
     pub fn open(&self) {
         self.step.set(0);
@@ -144,7 +148,10 @@ impl ProjectWizard {
                 return;
             }
         };
-        let task = window.common.background_tasks.begin("Creating Flutter project", None);
+        let task = window
+            .common
+            .background_tasks
+            .begin("Creating Flutter project", None);
         self.busy.set(true);
         self.message.set("Creating Flutter project…".into());
         let this = self.clone();
@@ -175,27 +182,27 @@ impl ProjectWizard {
         );
         std::thread::spawn(move || {
             let _task = task;
-            let result = crate::dart::sdk::find_flutter_binary(
-                workspace_root.as_deref(),
-            )
-                .ok_or_else(|| "Flutter SDK not found.".to_string())
-                .and_then(|program| {
-                    std::fs::create_dir(&worker_destination)
-                        .map_err(|e| format!("Cannot create destination: {e}"))?;
-                    let output = std::process::Command::new(program)
-                        .args(args)
-                        .output()
-                        .map_err(|e| e.to_string())?;
-                    if output.status.success() {
-                        Ok(())
-                    } else {
-                        Err(format!(
-                            "{}\n{}",
-                            String::from_utf8_lossy(&output.stdout),
-                            String::from_utf8_lossy(&output.stderr)
-                        ))
-                    }
-                });
+            let result =
+                crate::dart::sdk::find_flutter_binary(workspace_root.as_deref())
+                    .ok_or_else(|| "Flutter SDK not found.".to_string())
+                    .and_then(|program| {
+                        std::fs::create_dir(&worker_destination).map_err(|e| {
+                            format!("Cannot create destination: {e}")
+                        })?;
+                        let output = std::process::Command::new(program)
+                            .args(args)
+                            .output()
+                            .map_err(|e| e.to_string())?;
+                        if output.status.success() {
+                            Ok(())
+                        } else {
+                            Err(format!(
+                                "{}\n{}",
+                                String::from_utf8_lossy(&output.stdout),
+                                String::from_utf8_lossy(&output.stderr)
+                            ))
+                        }
+                    });
             send(result);
         });
     }
@@ -207,10 +214,16 @@ mod tests {
     fn validates_destinations_and_templates() {
         let root = tempfile::tempdir().unwrap();
         let parent = root.path().to_str().unwrap();
-        assert!(arguments("../oops", parent, "app", "com.example", &[], false).is_err());
-        assert!(arguments("demo", parent, "plugin", "com.example", &[], false).is_err());
+        assert!(
+            arguments("../oops", parent, "app", "com.example", &[], false).is_err()
+        );
+        assert!(
+            arguments("demo", parent, "plugin", "com.example", &[], false).is_err()
+        );
         assert!(arguments("demo", parent, "app", "invalid", &[], false).is_err());
-        assert!(arguments("demo", parent, "app", "com.example", &[], false).is_err());
+        assert!(
+            arguments("demo", parent, "app", "com.example", &[], false).is_err()
+        );
         let (_, args) = arguments(
             "demo",
             parent,
@@ -222,15 +235,32 @@ mod tests {
         .unwrap();
         assert!(args.contains(&"--empty".into()));
         assert!(args.windows(2).any(|pair| pair == ["--org", "org.example"]));
-        assert!(args.windows(2).any(|pair| pair == ["--platforms", "linux,web"]));
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--platforms", "linux,web"])
+        );
 
-        let (_, args) = arguments("library", parent, "package", "", &[], true).unwrap();
-        assert!(args.windows(2).any(|pair| pair == ["--template", "package"]));
+        let (_, args) =
+            arguments("library", parent, "package", "", &[], true).unwrap();
+        assert!(
+            args.windows(2)
+                .any(|pair| pair == ["--template", "package"])
+        );
         assert!(!args.contains(&"--org".into()));
         assert!(!args.contains(&"--platforms".into()));
         assert!(!args.contains(&"--empty".into()));
 
         std::fs::create_dir(root.path().join("demo")).unwrap();
-        assert!(arguments("demo", parent, "app", "com.example", &["linux".into()], false).is_err());
+        assert!(
+            arguments(
+                "demo",
+                parent,
+                "app",
+                "com.example",
+                &["linux".into()],
+                false
+            )
+            .is_err()
+        );
     }
 }
