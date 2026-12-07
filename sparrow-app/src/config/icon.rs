@@ -204,6 +204,14 @@ impl SparrowIcons {
     pub const WIDGET_LIST: &'static str = "widget_list";
     pub const WIDGET_GRID: &'static str = "widget_grid";
     pub const WIDGET_LAYOUT: &'static str = "widget_layout";
+    pub const WIDGET_CONTENT: &'static str = "widget_content";
+    pub const WIDGET_INPUT: &'static str = "widget_input";
+    pub const WIDGET_INTERACTION: &'static str = "widget_interaction";
+    pub const WIDGET_NAVIGATION: &'static str = "widget_navigation";
+    pub const WIDGET_ANIMATION: &'static str = "widget_animation";
+    pub const WIDGET_PAINTING: &'static str = "widget_painting";
+    pub const WIDGET_STATE: &'static str = "widget_state";
+    pub const WIDGET_ASYNC: &'static str = "widget_async";
 
     // ── Dart language features ──
     pub const DART_MIXIN: &'static str = "dart_mixin";

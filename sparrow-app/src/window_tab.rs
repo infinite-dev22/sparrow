@@ -4107,7 +4107,7 @@ impl WindowTabData {
         self.common.focus.set(Focus::Panel(kind));
     }
 
-    fn reload_flutter_after_saving(&self, restart: bool) {
+    pub fn reload_flutter_after_saving(&self, restart: bool) {
         let flutter = self.flutter_hot_reload.clone();
         self.reload_after_saving(move || {
             if restart {
@@ -4236,6 +4236,41 @@ impl WindowTabData {
         debug!("Starting Dart/Flutter target: {}", config.name);
         match mode {
             RunDebugMode::Run => {
+                let daemon_launch = self
+                    .flutter_hot_reload
+                    .active_app_id
+                    .get_untracked()
+                    .is_none()
+                    .then(|| {
+                        config
+                            .cwd
+                            .as_deref()
+                            .map(std::path::PathBuf::from)
+                            .or_else(|| self.workspace.path.clone())
+                            .and_then(|project_dir| {
+                                crate::dart::run_config::daemon_launch(
+                                    config,
+                                    project_dir,
+                                    device.as_ref().map(|device| device.id.as_str()),
+                                )
+                            })
+                    })
+                    .flatten();
+                if daemon_launch
+                    .is_some_and(|launch| self.flutter_hot_reload.start_daemon_run(launch))
+                {
+                    self.terminal.active_run.set(None);
+                    if config.flutter_options.activate_tool_window
+                        || config.flutter_options.focus_tool_window
+                    {
+                        self.panel.show_panel(&PanelKind::FlutterRun);
+                    }
+                    if config.flutter_options.focus_tool_window {
+                        self.common.focus.set(Focus::Panel(PanelKind::FlutterRun));
+                        self.common.view_id.get_untracked().request_focus();
+                    }
+                    return;
+                }
                 self.start_process_console(cx, mode, config, false);
             }
             RunDebugMode::Debug => {

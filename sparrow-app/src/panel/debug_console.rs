@@ -15,6 +15,7 @@ use std::{path::Path, rc::Rc, sync::LazyLock};
 pub(super) enum Target {
     File(EditorLocation),
     Web(String),
+    Settings(Option<String>),
 }
 #[derive(Clone, Debug)]
 pub(super) struct Part {
@@ -22,10 +23,45 @@ pub(super) struct Part {
     pub target: Option<Target>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Severity {
+    Error,
+    Warning,
+    Normal,
+}
+
+fn severity(line: &str) -> Severity {
+    let line = line.trim_start();
+    let lower = line.to_ascii_lowercase();
+    if line.starts_with('❌')
+        || [
+            "error:",
+            "error ",
+            "exception:",
+            "unhandled exception",
+            "failed",
+            "fail",
+            "[error]",
+        ]
+        .iter()
+        .any(|marker| lower.starts_with(marker))
+    {
+        Severity::Error
+    } else if line.starts_with('⚠')
+        || ["warning:", "warning ", "warn:", "warn ", "[warning]", "[warn]"]
+        .iter()
+        .any(|marker| lower.starts_with(marker))
+    {
+        Severity::Warning
+    } else {
+        Severity::Normal
+    }
+}
+
 pub(super) fn parts(line: &str, root: Option<&Path>) -> Vec<Part> {
     static LINKS: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(
-        r"https?://[^\s<>]+|(?:file://|package:)?[^\s()<>\[\]]+\.dart(?::|\s+)\d+(?::\d+)?"
+        r"https?://[^\s<>]+|settings://[^\s<>]*|(?:file://|package:)?[^\s()<>\[\]]+\.dart(?::|\s+)\d+(?::\d+)?"
     ).unwrap()
     });
     let mut parts = Vec::new();
@@ -49,6 +85,11 @@ pub(super) fn parts(line: &str, root: Option<&Path>) -> Vec<Part> {
                 .ok()
                 .filter(|u| matches!(u.scheme(), "http" | "https"))
                 .map(|_| Target::Web(token.into()))
+        } else if let Some(query) = token.strip_prefix("settings://") {
+            let query = query.trim_matches('/');
+            Some(Target::Settings((!query.is_empty()).then(|| {
+                query.replace('-', " ").replace('_', " ").replace('/', " ")
+            })))
         } else {
             super::flutter_run_view::parse_stack_trace_link(token, root)
                 .map(Target::File)
@@ -70,6 +111,7 @@ pub(super) fn parts(line: &str, root: Option<&Path>) -> Vec<Part> {
 
 pub(super) fn row(line: String, window: Rc<WindowTabData>) -> impl View {
     let config = window.common.config;
+    let severity = severity(&line);
     let views = parts(&line, window.workspace.path.as_deref())
         .into_iter()
         .map(move |part| {
@@ -101,14 +143,30 @@ pub(super) fn row(line: String, window: Rc<WindowTabData>) -> impl View {
                             );
                         }
                     }
+                    Some(Target::Settings(query)) => {
+                        window
+                            .settings_search_query
+                            .set(query.clone().unwrap_or_default());
+                        window.settings_modal_visible.set(true);
+                    }
                     None => {}
                 })
                 .style(move |s| {
+                    let c = config.get();
+                    let foreground = if linked {
+                        c.color(SparrowColor::EDITOR_LINK)
+                    } else {
+                        match severity {
+                            Severity::Error => c.color(SparrowColor::SPARROW_ERROR),
+                            Severity::Warning => c.color(SparrowColor::SPARROW_WARN),
+                            Severity::Normal => c.color(SparrowColor::PANEL_FOREGROUND),
+                        }
+                    };
                     s.selectable(true)
                         .flex_shrink(0.0_f32)
+                        .color(foreground)
                         .apply_if(linked, |s| {
-                            s.color(config.get().color(SparrowColor::EDITOR_LINK))
-                                .cursor(CursorStyle::Pointer)
+                            s.cursor(CursorStyle::Pointer)
                                 .hover(|s| {
                                     s.background(config.get().color(
                                         SparrowColor::PANEL_HOVERED_BACKGROUND,
@@ -124,6 +182,18 @@ pub(super) fn row(line: String, window: Rc<WindowTabData>) -> impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn classifies_error_and_warning_output_separately() {
+        assert_eq!(severity("Error: build failed"), Severity::Error);
+        assert_eq!(severity("❌ Application stopped"), Severity::Error);
+        assert_eq!(severity("Unhandled exception: missing plugin"), Severity::Error);
+        assert_eq!(severity("WARNING: deprecated option"), Severity::Warning);
+        assert_eq!(severity("warning • deprecated option"), Severity::Warning);
+        assert_eq!(severity("⚠ device is slow"), Severity::Warning);
+        assert_eq!(severity("Launching app"), Severity::Normal);
+    }
+
     #[test]
     fn preserves_unicode_punctuation_and_multiple_links() {
         let text = "✓ Visit (https://example.org/help), then http://localhost:8123/path?q=1.";
@@ -178,6 +248,18 @@ mod tests {
             )
             .iter()
             .all(|p| p.target.is_none())
+        );
+    }
+
+    #[test]
+    fn explicit_settings_links_are_internal_targets() {
+        assert_eq!(
+            parts("Open settings://appearance/fonts", None)[1].target,
+            Some(Target::Settings(Some("appearance fonts".into())))
+        );
+        assert_eq!(
+            parts("Open settings://", None)[1].target,
+            Some(Target::Settings(None))
         );
     }
 }

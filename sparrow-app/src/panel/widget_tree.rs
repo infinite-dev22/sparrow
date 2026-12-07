@@ -185,7 +185,7 @@ fn widget_row(
                 n.open,
             )
         });
-    let indent = (depth as f32) * 10.0;
+    let indent = (depth as f32) * 12.0;
     let kind_label = kind.label();
 
     stack((
@@ -193,20 +193,38 @@ fn widget_row(
             .style(move |s| s.margin_left(indent).margin_right(2.0)),
         svg(move || config.get().ui_svg(kind.icon())).style(move |s| {
             let c = config.get();
-            let size = c.ui.icon_size() as f32;
+            let size = (c.ui.icon_size() as f32).max(14.0);
             s.size(size, size)
                 .margin_right(6.0)
+                .flex_shrink(0.0_f32)
                 .color(c.color(SparrowColor::SPARROW_ICON_ACTIVE))
         }),
-        label(move || class_name.clone()).style(|s| {
+        label(move || class_name.clone()).style(move |s| {
+            let c = config.get();
             s.selectable(false)
                 .flex_grow(1.0_f32)
                 .min_width(0.0)
                 .text_ellipsis()
+                .color(if widget_row_selected(source_path, selected, jump_target) {
+                    c.color(SparrowColor::PANEL_CURRENT_FOREGROUND)
+                } else {
+                    c.color(SparrowColor::PANEL_FOREGROUND)
+                })
         }),
         label(move || kind_label).style(move |s| {
-            s.color(config.get().color(SparrowColor::EDITOR_DIM))
-                .margin_right(10.0)
+            let c = config.get();
+            let tint = if widget_row_selected(source_path, selected, jump_target) {
+                c.color(SparrowColor::PANEL_CURRENT_FOREGROUND_DIM)
+            } else {
+                c.color(SparrowColor::PANEL_FOREGROUND_DIM)
+            };
+            s.color(tint)
+                .background(tint.multiply_alpha(0.10))
+                .padding_horiz(6.0)
+                .padding_vert(2.0)
+                .border_radius(7.0)
+                .font_size(10.0)
+                .margin_right(8.0)
                 .selectable(false)
         }),
     ))
@@ -227,12 +245,11 @@ fn widget_row(
         }
     })
     .style(move |s| {
-        let selected_row = source_path.get().is_some_and(|path| {
-            selected.get() == jump_target.map(|(start, _)| (path, start))
-        });
-        s.padding_left(10.0)
+        let selected_row = widget_row_selected(source_path, selected, jump_target);
+        s.padding_left(8.0)
             .items_center()
             .width_pct(100.0)
+            .border_radius(4.0)
             .cursor(CursorStyle::Pointer)
             .apply_if(selected_row, |s| {
                 s.background(
@@ -245,6 +262,19 @@ fn widget_row(
                 )
             })
     })
+}
+
+fn widget_row_selected(
+    source_path: ReadSignal<Option<PathBuf>>,
+    selected: RwSignal<Option<(PathBuf, usize)>>,
+    jump_target: Option<(usize, usize)>,
+) -> bool {
+    let Some((start, _)) = jump_target else {
+        return false;
+    };
+    source_path
+        .get()
+        .is_some_and(|path| selected.get() == Some((path, start)))
 }
 
 /// Chevron that toggles a node's `open` signal. For leaves, renders an
@@ -403,6 +433,17 @@ mod tests {
         rows.iter()
             .map(|(_, node)| node.get_untracked().info.class_name.clone())
             .collect()
+    }
+
+    #[test]
+    fn widget_without_jump_target_is_not_selected() {
+        let scope = floem::reactive::Scope::new();
+        let source_path = scope
+            .create_rw_signal(Some(PathBuf::from("main.dart")))
+            .read_only();
+        let selected = scope.create_rw_signal(None::<(PathBuf, usize)>);
+
+        assert!(!widget_row_selected(source_path, selected, None));
     }
 
     #[test]

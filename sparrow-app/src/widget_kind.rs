@@ -228,7 +228,6 @@ impl WidgetKind {
             | Self::Padding
             | Self::Expanded
             | Self::Viewport
-            | Self::AppBar
             | Self::Scaffold => SparrowIcons::WIDGET_LAYOUT,
 
             Self::Scrollable | Self::List | Self::Sliver => {
@@ -236,25 +235,21 @@ impl WidgetKind {
             }
             Self::Grid => SparrowIcons::WIDGET_GRID,
 
-            Self::Text
-            | Self::Icon
-            | Self::Decoration
-            | Self::Input
-            | Self::Button
-            | Self::Toggle
-            | Self::Slider
-            | Self::Navigation
-            | Self::Animated
-            | Self::Gesture
-            | Self::Painting => SparrowIcons::WIDGET,
+            Self::Text => SparrowIcons::WIDGET_CONTENT,
+            Self::Icon => SparrowIcons::WIDGET,
+            Self::Decoration | Self::Painting => SparrowIcons::WIDGET_PAINTING,
+            Self::Input | Self::Toggle | Self::Slider => SparrowIcons::WIDGET_INPUT,
+            Self::Button | Self::Gesture => SparrowIcons::WIDGET_INTERACTION,
+            Self::Navigation | Self::AppBar => SparrowIcons::WIDGET_NAVIGATION,
+            Self::Animated => SparrowIcons::WIDGET_ANIMATION,
+            Self::Async => SparrowIcons::WIDGET_ASYNC,
 
             Self::App => SparrowIcons::FLUTTER,
             Self::Material => SparrowIcons::MATERIAL,
             Self::Cupertino => SparrowIcons::CUPERTINO,
-            Self::Async => SparrowIcons::DART_FUTURE,
 
             Self::Provider | Self::Bloc | Self::Riverpod | Self::GetX => {
-                SparrowIcons::WIDGET
+                SparrowIcons::WIDGET_STATE
             }
 
             Self::Other => SparrowIcons::WIDGET,
