@@ -282,7 +282,6 @@ pub(super) fn view(
     let palette = scope.create_memo(move |_| SplashPalette::new(&config.get()));
     let cleanup_state = Rc::clone(&state);
     let content = surface(
-        config,
         move || palette.get(),
         elapsed,
         true,
@@ -335,7 +334,6 @@ impl SplashPalette {
 }
 
 pub(super) fn surface(
-    config: ReadSignal<Arc<SparrowConfig>>,
     palette: impl Fn() -> SplashPalette + Copy + 'static,
     elapsed: RwSignal<Option<f64>>,
     record_startup_timing: bool,
@@ -369,7 +367,7 @@ pub(super) fn surface(
                     .border_radius(diameter / 2.0)
                     .background(palette().accent.multiply_alpha(0.045))
             }),
-            startup_logo::view(elapsed, record_startup_timing, config),
+            startup_logo::view(elapsed, record_startup_timing),
         ))
         .style(|s| s.size(168.0, 160.0).items_center().justify_center()),
         label(|| "Sparrow").style(|s| {
@@ -384,14 +382,14 @@ pub(super) fn surface(
             s.absolute()
                 .inset_left(progress_offset(elapsed.get().unwrap_or_default()))
                 .inset_top(0.0)
-                .size(SEGMENT_WIDTH, 2.0)
-                .border_radius(1.0)
+                .size(SEGMENT_WIDTH, 4.0)
+                .border_radius(5.0)
                 .background(palette().accent)
         }),))
         .style(move |s| {
-            s.size(TRACK_WIDTH, 2.0)
+            s.size(TRACK_WIDTH, 4.0)
                 .margin_top(34.0)
-                .border_radius(1.0)
+                .border_radius(5.0)
                 .background(palette().accent.multiply_alpha(0.14))
         }),
         label(status).style(move |s| {

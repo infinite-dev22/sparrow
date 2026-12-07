@@ -136,6 +136,10 @@ pub struct AppInfo {
 pub enum AppCommand {
     SaveApp,
     NewWindow { folder: Option<PathBuf> },
+    OpenWorkspaceInNewWindow {
+        workspace: SparrowWorkspace,
+        files: Vec<PathObject>,
+    },
     CloseWindow(WindowId),
     WindowGotFocus(WindowId),
     WindowClosed(WindowId),
@@ -197,13 +201,23 @@ impl AppData {
     }
 
     pub fn new_window(&self, folder: Option<PathBuf>) {
-        if let Some(window) = self.active_window() {
-            if let Some(path) = folder {
-                window.request_workspace(SparrowWorkspace { path: Some(path), ..Default::default() }, Vec::new());
-            }
-            return;
-        }
-        let welcome = folder.is_none();
+        self.open_workspace_in_new_window(
+            SparrowWorkspace {
+                path: folder,
+                ..Default::default()
+            },
+            Vec::new(),
+        );
+    }
+
+    pub fn open_workspace_in_new_window(
+        &self,
+        workspace: SparrowWorkspace,
+        files: Vec<PathObject>,
+    ) {
+        let welcome = workspace.path.is_none()
+            && !workspace.kind.is_remote()
+            && files.is_empty();
         let config = self
             .active_window()
             .filter(|_| !welcome)
@@ -237,10 +251,6 @@ impl AppData {
         } else {
             config
         };
-        let workspace = SparrowWorkspace {
-            path: folder,
-            ..Default::default()
-        };
         let app_data = self.clone();
         floem::new_window(
             move |window_id| {
@@ -255,7 +265,7 @@ impl AppData {
                             workspaces: vec![workspace],
                         },
                     },
-                    vec![],
+                    files,
                 )
             },
             Some(config),
@@ -305,6 +315,9 @@ impl AppData {
             }
             AppCommand::NewWindow { folder } => {
                 self.new_window(folder);
+            }
+            AppCommand::OpenWorkspaceInNewWindow { workspace, files } => {
+                self.open_workspace_in_new_window(workspace, files);
             }
             AppCommand::WindowGotFocus(window_id) => {
                 self.active_window.set(window_id);

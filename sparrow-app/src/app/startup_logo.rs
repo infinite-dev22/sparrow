@@ -1,22 +1,17 @@
 //! Startup logo assembly. The original SVG is used for the static and settled logo.
 
-use std::{
-    fmt::Write,
-    sync::{Arc, OnceLock},
-};
+use std::{fmt::Write, sync::OnceLock};
 
 use floem::{
     IntoView, Renderer, View, ViewId,
     context::PaintCx,
     kurbo::{Affine, BezPath, Join, Point, Shape, Stroke, Vec2},
     peniko::Color,
-    reactive::{ReadSignal, RwSignal, SignalGet, create_effect},
+    reactive::{RwSignal, SignalGet, create_effect},
     views::{Decorators, svg},
 };
 
 use super::startup_timing::{self, Stage};
-use crate::config::{SparrowConfig, icon::SparrowIcons};
-
 include!(concat!(env!("OUT_DIR"), "/startup_logo_geometry.rs"));
 
 pub(super) const LOGO: &str =
@@ -85,7 +80,7 @@ fn pose(facet: &Facet, time: f64) -> Pose {
     let remaining = (1.0 - fraction).powi(3);
     let scale = 1.0 - remaining * 0.18;
     Pose {
-        opacity: (1.0 - remaining) as f32,
+        opacity: (0.35 + (1.0 - remaining) * 0.65) as f32,
         transform: Affine::translate(facet.displacement * remaining)
             * Affine::scale_about(scale, facet.center),
         scale,
@@ -165,11 +160,9 @@ struct AnimatedLogo {
 pub(super) fn view(
     time: RwSignal<Option<f64>>,
     record_startup_timing: bool,
-    config: ReadSignal<Arc<SparrowConfig>>,
 ) -> impl View {
     let id = ViewId::new();
-    let finished =
-        svg(move || config.get().ui_svg(SparrowIcons::LOGO)).style(|s| s.size(EDGE, EDGE));
+    let finished = svg(|| LOGO.to_owned()).style(|s| s.size(EDGE, EDGE));
     let finished_id = finished.id();
     id.set_children([finished.into_any()]);
     create_effect(move |_| {
@@ -241,7 +234,7 @@ mod tests {
         assert!(geometry.iter().any(|facet| facet.displacement.x < 0.0));
         assert!(geometry.iter().any(|facet| facet.displacement.x > 0.0));
         for facet in geometry {
-            assert_eq!(pose(facet, 0.0).opacity, 0.0);
+            assert!(pose(facet, 0.0).opacity > 0.0);
             let settled = pose(facet, ASSEMBLY_END);
             assert_eq!(settled.opacity, 1.0);
             assert_eq!(settled.transform, Affine::IDENTITY);
@@ -252,5 +245,23 @@ mod tests {
             .find(|facet| (facet.center.x - EDGE / 2.0).abs() < 10.0)
             .unwrap();
         assert!(sweep(middle, (ASSEMBLY_END + RESOLVE_END) / 2.0) > 0.0);
+    }
+
+    #[test]
+    fn initial_animation_frame_shows_moving_facets_without_a_static_underlay() {
+        let mut frame = String::new();
+        write_frame_svg(&mut frame, 0.0).unwrap();
+
+        assert!(!frame.contains("<svg"));
+        assert_eq!(frame.matches("<path ").count(), facets().len());
+        assert!(facets().iter().all(|facet| {
+            let pose = pose(facet, 0.0);
+            pose.opacity > 0.0
+        }));
+        assert!(
+            facets()
+                .iter()
+                .any(|facet| pose(facet, 0.0).transform != Affine::IDENTITY)
+        );
     }
 }

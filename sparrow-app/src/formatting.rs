@@ -3,8 +3,10 @@ mod view;
 
 pub use view::view;
 
-use crate::window_tab::WindowTabData;
+use crate::{editor::EditorData, window_tab::WindowTabData};
 use floem::reactive::{RwSignal, Scope, SignalGet, SignalUpdate, SignalWith};
+use lsp_types::CodeActionOrCommand;
+use sparrow_rpc::plugin::PluginId;
 use std::{
     path::{Path, PathBuf},
     rc::Rc,
@@ -15,9 +17,13 @@ pub struct State {
     target: RwSignal<PathBuf>,
     busy: RwSignal<bool>,
     message: RwSignal<String>,
+    optimize_imports: RwSignal<bool>,
+    code_cleanup: RwSignal<bool>,
 }
 impl State {
-    pub fn is_busy(&self)->bool{self.busy.get_untracked()}
+    pub fn is_busy(&self) -> bool {
+        self.busy.get_untracked()
+    }
 
     pub fn new(cx: Scope) -> Self {
         Self {
@@ -25,11 +31,15 @@ impl State {
             target: cx.create_rw_signal(PathBuf::new()),
             busy: cx.create_rw_signal(false),
             message: cx.create_rw_signal(String::new()),
+            optimize_imports: cx.create_rw_signal(true),
+            code_cleanup: cx.create_rw_signal(true),
         }
     }
     pub fn open(&self, target: PathBuf) {
         self.target.set(target);
         self.message.set(String::new());
+        self.optimize_imports.set(true);
+        self.code_cleanup.set(true);
         self.active.set(true);
     }
     fn run(&self, window: Rc<WindowTabData>) {
@@ -37,6 +47,42 @@ impl State {
             return;
         }
         let target = self.target.get_untracked();
+        let active_editor =
+            window
+                .main_split
+                .active_editor
+                .get_untracked()
+                .filter(|editor| {
+                    editor
+                        .doc()
+                        .content
+                        .with_untracked(|content| content.path() == Some(&target))
+                });
+        if let Some(editor) = active_editor {
+            if crate::dart::is_dart_path(&target) {
+                if !window.common.dart_lsp.is_available() {
+                    self.message
+                        .set(window.common.dart_lsp.unavailable_reason());
+                    return;
+                }
+                let actions = dart_action_kinds(
+                    self.optimize_imports.get_untracked(),
+                    self.code_cleanup.get_untracked(),
+                );
+                self.busy.set(true);
+                run_dart_actions_then_format(
+                    window,
+                    self.clone(),
+                    editor,
+                    target,
+                    actions,
+                );
+            } else {
+                editor.format();
+                self.active.set(false);
+            }
+            return;
+        }
         if window.main_split.docs.with_untracked(|docs| {
             docs.iter().any(|(p, d)| {
                 (p == &target || p.starts_with(&target)) && !d.is_pristine()
@@ -73,16 +119,89 @@ impl State {
                             "Formatted {} changed file(s).",
                             files.len()
                         ));
+                        state.active.set(false);
                     }
                     Err(e) => state.message.set(e),
                 }
             },
         );
         let root = window.workspace.path.clone();
-        let task = window.common.background_tasks.begin("Formatting Dart files", None);
-        std::thread::spawn(move || { let _task = task; send(format_scope(root.as_deref(), &target)); });
+        let task = window
+            .common
+            .background_tasks
+            .begin("Formatting Dart files", None);
+        std::thread::spawn(move || {
+            let _task = task;
+            send(format_scope(root.as_deref(), &target));
+        });
     }
 }
+
+fn run_dart_actions_then_format(
+    window: Rc<WindowTabData>,
+    state: State,
+    editor: EditorData,
+    path: PathBuf,
+    actions: Vec<&'static str>,
+) {
+    let Some((kind, remaining)) = actions.split_first() else {
+        editor.format();
+        state.busy.set(false);
+        state.active.set(false);
+        return;
+    };
+    let kind = *kind;
+
+    let doc = editor.doc();
+    let revision = doc.rev();
+    let path_for_next = path.clone();
+    let window_for_next = window.clone();
+    let editor_for_next = editor.clone();
+    let state_for_next = state.clone();
+    let remaining = remaining.to_vec();
+    let dart_lsp = window.common.dart_lsp.clone();
+    let send = floem::ext_event::create_ext_action(
+        window.scope,
+        move |actions: Vec<CodeActionOrCommand>| {
+            if doc.rev() == revision {
+                if let Some(action) = actions.into_iter().find(|action| match action
+                {
+                    CodeActionOrCommand::CodeAction(action) => {
+                        action.disabled.is_none()
+                    }
+                    CodeActionOrCommand::Command(_) => true,
+                }) {
+                    window.main_split.run_code_action(PluginId(0), action);
+                }
+            }
+            run_dart_actions_then_format(
+                window_for_next,
+                state_for_next,
+                editor_for_next,
+                path_for_next,
+                remaining,
+            );
+        },
+    );
+    dart_lsp.code_actions_with_kind(&path, 0, 0, &[], Some(kind), move |actions| {
+        send(actions)
+    });
+}
+
+fn dart_action_kinds(
+    optimize_imports: bool,
+    code_cleanup: bool,
+) -> Vec<&'static str> {
+    let mut actions = Vec::new();
+    if optimize_imports {
+        actions.push("source.organizeImports");
+    }
+    if code_cleanup {
+        actions.push("source.fixAll");
+    }
+    actions
+}
+
 fn collect(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
     if path.is_symlink() {
         return Ok(());
@@ -171,6 +290,17 @@ fn format_scope(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formatting_options_request_enabled_dart_actions_in_order() {
+        assert_eq!(
+            dart_action_kinds(true, true),
+            ["source.organizeImports", "source.fixAll"]
+        );
+        assert_eq!(dart_action_kinds(false, true), ["source.fixAll"]);
+        assert!(dart_action_kinds(false, false).is_empty());
+    }
+
     #[test]
     fn scope_excludes_generated_directories() {
         let dir = tempfile::tempdir().unwrap();

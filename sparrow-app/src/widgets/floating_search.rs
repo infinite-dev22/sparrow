@@ -11,7 +11,7 @@ use floem::{
 
 use crate::config::{SparrowConfig, color::SparrowColor};
 
-use super::{dialog_surface::dialog_frame, modal_focus::external_dialog_active};
+use super::{dialog_surface, modal_focus::external_dialog_active};
 
 const CORNER_RADIUS: f64 = 10.0;
 
@@ -42,11 +42,11 @@ pub(crate) fn floating_search(
     });
 
     let content = content.style(move |s| {
-        dialog_frame(s, &config.get())
-            .width_full()
-            .flex_grow(1.0_f32)
-            .min_height(0)
-            .border_radius(CORNER_RADIUS)
+        dialog_surface(
+            s.width_full().flex_grow(1.0_f32).min_height(0),
+            &config.get(),
+        )
+        .border_radius(CORNER_RADIUS)
     });
     let surface = stack((
         floem::views::stack_from_iter(shadow)

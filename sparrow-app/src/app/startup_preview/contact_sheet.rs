@@ -179,7 +179,9 @@ mod tests {
                 })
                 .count()
         };
-        assert_eq!(brightly_colored(0, 0), 0);
+        let mut initial_frame = String::new();
+        write_frame_svg(&mut initial_frame, 0.0).unwrap();
+        assert!(initial_frame.matches("<path ").count() >= 27);
         assert!(brightly_colored(2, 1) > 500);
         assert_eq!(brightly_colored(2, 1), brightly_colored(3, 1));
     }

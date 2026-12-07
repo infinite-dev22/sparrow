@@ -533,11 +533,11 @@ pub(in crate::scaffold::manager) fn view(window: Rc<WindowTabData>) -> impl View
                 discard_window.scaffold.error.set("Draft discarded; saved files are unchanged.".into());
             })),
         )),
-    )).style(move |s|s.width(1380.0).max_width_pct(96.0).max_height_pct(96.0).flex_col()
-        .gap(10.0).padding(18.0).border(1.0).border_radius(6.0)
-        .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
-        .background(config.get().color(SparrowColor::PANEL_BACKGROUND))
-        .color(config.get().color(SparrowColor::EDITOR_FOREGROUND)));
+    )).style(move |s|crate::widgets::dialog_surface(
+        s.width(1380.0).max_width_pct(96.0).max_height_pct(96.0).flex_col()
+            .gap(10.0).padding(18.0),
+        &config.get(),
+    ));
     let dialog = container(body).style(move |s|s.absolute().size_full().items_center().justify_center().z_index(100)
         .apply_if(!active.get(),|s|s.hide()))
         .on_event_stop(EventListener::PointerDown,|_|{})

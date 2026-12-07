@@ -1,7 +1,9 @@
 //! New Dart and Flutter project form.
 
 use super::{PLATFORMS, TEMPLATES};
-use crate::widgets::{M3Checkbox, M3RadioGroup, TextField, m3_from_config};
+use crate::widgets::{
+    M3Checkbox, M3RadioGroup, TextField, dialog_surface, m3_from_config,
+};
 use crate::{config::color::SparrowColor, window_tab::WindowTabData};
 use floem::{
     IntoView, View,
@@ -87,9 +89,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             .style(|s| s.flex_col().gap(8.0)),
         )
         .style(move |s| {
-            s.width(640.0)
-                .padding(24.0)
-                .background(config.get().color(SparrowColor::PANEL_BACKGROUND))
+            dialog_surface(s.width(640.0).padding(24.0), &config.get())
         }),
     )
     .on_event_stop(floem::event::EventListener::PointerDown, |_| {})

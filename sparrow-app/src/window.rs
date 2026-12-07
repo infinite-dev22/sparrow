@@ -284,40 +284,72 @@ impl WindowData {
             switch();
             return;
         }
-        let title = if opening {
-            "Switch Project"
-        } else {
-            "Close Project"
-        };
-        let message = if opening {
-            format!("Open {project_name} and close the current workspace?")
-        } else {
-            "Close the current project?".into()
-        };
-        let message = if dirty {
-            format!("{message} Unsaved changes will be discarded.")
-        } else {
-            message
-        };
-        let text = match (opening, dirty) {
-            (true, true) => "Discard Changes and Open",
-            (false, true) => "Discard Changes and Close",
-            (true, false) => "Open Project",
-            (false, false) => "Close Project",
-        };
         let active = current.alert_data.active;
-        current.alert_data.title.set(title.into());
-        current.alert_data.msg.set(message);
-        current
-            .alert_data
-            .buttons
-            .set(vec![crate::widgets::alert::AlertButton {
-                text: text.into(),
-                action: Rc::new(move || {
-                    active.set(false);
+        if opening {
+            let db: Arc<SparrowDb> = use_context().unwrap();
+            let app_command = self.app_command;
+            if let Some(new_window) = db.open_project_in_new_window() {
+                if new_window {
+                    app_command.send(AppCommand::OpenWorkspaceInNewWindow {
+                        workspace,
+                        files,
+                    });
+                } else {
                     switch();
-                }),
-            }]);
+                }
+                return;
+            }
+
+            let this_window_db = db.clone();
+            let this_window = Rc::new(move |remember| {
+                if remember
+                    && let Err(error) = this_window_db.save_open_project_in_new_window(false)
+                {
+                    tracing::error!(%error, "Could not save project-open preference");
+                }
+                switch();
+            });
+            let new_window_db = db;
+            let new_window_workspace = workspace;
+            let new_window_files = files;
+            let new_window = Rc::new(move |remember| {
+                if remember
+                    && let Err(error) = new_window_db.save_open_project_in_new_window(true)
+                {
+                    tracing::error!(%error, "Could not save project-open preference");
+                }
+                app_command.send(AppCommand::OpenWorkspaceInNewWindow {
+                    workspace: new_window_workspace.clone(),
+                    files: new_window_files.clone(),
+                });
+            });
+            current.alert_data.project_open.set(Some(
+                crate::widgets::alert::ProjectOpenPrompt {
+                    project_name,
+                    unsaved_changes: dirty,
+                    dont_ask_again: current.scope.create_rw_signal(false),
+                    this_window,
+                    new_window,
+                },
+            ));
+            active.set(true);
+            return;
+        }
+
+        let message = if dirty {
+            "Close the current project? Open files will be saved first."
+        } else {
+            "Close the current project?"
+        };
+        current.alert_data.title.set("Close Project".into());
+        current.alert_data.msg.set(message.into());
+        current.alert_data.buttons.set(vec![crate::widgets::alert::AlertButton {
+            text: "Close Project".into(),
+            action: Rc::new(move || {
+                active.set(false);
+                switch();
+            }),
+        }]);
         active.set(true);
     }
 

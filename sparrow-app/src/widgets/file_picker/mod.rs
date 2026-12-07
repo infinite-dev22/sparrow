@@ -774,11 +774,11 @@ fn dialog(
     ))
     .style(move |s| {
         let config = config.get();
-        let s = s.size_full()
-            .flex_col()
-            .background(config.color(SparrowColor::PANEL_BACKGROUND))
-            .color(config.color(SparrowColor::EDITOR_FOREGROUND))
-            .font_size(config.ui.font_size() as f32);
+        let s = crate::widgets::dialog_surface(
+            s.size_full().flex_col().font_size(config.ui.font_size() as f32),
+            &config,
+        )
+        .border_radius(crate::widgets::dialog_frame::DIALOG_RADIUS);
         crate::widgets::sparrow_scroll::scrollbar_theme(
             s,
             config.color(SparrowColor::SPARROW_SCROLL_BAR),

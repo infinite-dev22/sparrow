@@ -306,14 +306,7 @@ pub(super) fn view(config: Arc<SparrowConfig>) -> impl View {
     let palette =
         floem::reactive::create_memo(move |_| SplashPalette::new(&config.get()));
     let splash =
-        surface(
-            config.read_only(),
-            move || palette.get(),
-            elapsed,
-            false,
-            move || status.get(),
-        )
-        .style(
+        surface(move || palette.get(), elapsed, false, move || status.get()).style(
             |s| {
                 s.width_full()
                     .min_height(0.0)

@@ -2998,6 +2998,27 @@ impl EditorData {
         let content = doc.content.get_untracked();
 
         if let DocContent::File { path, .. } = content {
+            if crate::dart::is_dart_path(&path) {
+                if !self.common.dart_lsp.is_available() {
+                    return;
+                }
+                let tab_size = u32::try_from(
+                    self.common.config.get_untracked().editor.tab_width,
+                )
+                .unwrap_or(4)
+                .max(1);
+                let editor = self.clone();
+                let send = create_ext_action(self.scope, move |edits: Vec<TextEdit>| {
+                    if editor.doc().rev() == rev {
+                        editor.do_text_edit(&edits);
+                    }
+                });
+                self.common
+                    .dart_lsp
+                    .formatting(&path, tab_size, true, move |edits| send(edits));
+                return;
+            }
+
             let editor = self.clone();
             let send = create_ext_action(self.scope, move |result| {
                 if let Ok(Ok(ProxyResponse::GetDocumentFormatting { edits })) =
