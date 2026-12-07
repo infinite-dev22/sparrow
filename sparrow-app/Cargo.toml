@@ -44,7 +44,7 @@ strum              = { workspace = true }
 strum_macros       = { workspace = true }
 semver             = { workspace = true }
 serde              = { workspace = true }
-serde_json         = { workspace = true }
+serde_json         = { workspace = true, features = ["unbounded_depth"] }
 regex              = { workspace = true }
 tar                = { workspace = true }
 tempfile           = { workspace = true }
@@ -106,6 +106,8 @@ vendored-fonts = []
 ui-automation  = []
 
 [build-dependencies]
+cc = "1"
+pkg-config = "0.3"
 roxmltree = "0.20"
 
 [dev-dependencies]

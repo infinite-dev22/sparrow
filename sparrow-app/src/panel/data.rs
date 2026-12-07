@@ -33,6 +33,10 @@ pub fn default_panel_order() -> PanelOrder {
         ],
     );
     order.insert(
+        PanelPosition::LeftBottom,
+        im::vector![PanelKind::DartOutline],
+    );
+    order.insert(
         PanelPosition::BottomLeft,
         im::vector![
             PanelKind::FlutterRun,
@@ -58,7 +62,6 @@ pub fn default_panel_order() -> PanelOrder {
             PanelKind::FlutterPerformance,
             PanelKind::DeviceManager,
             PanelKind::WidgetTree,
-            PanelKind::DartOutline,
             PanelKind::MobilePreview,
         ],
     );
@@ -794,7 +797,7 @@ mod layout_tests {
             panel_position(&order, &PanelKind::DartOutline)
         );
         assert!(order[&PanelPosition::RightTop].contains(&PanelKind::WidgetTree));
-        assert!(order[&PanelPosition::RightTop].contains(&PanelKind::DartOutline));
+        assert!(order[&PanelPosition::LeftBottom].contains(&PanelKind::DartOutline));
     }
 }
 

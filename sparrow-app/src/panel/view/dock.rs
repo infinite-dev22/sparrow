@@ -284,7 +284,6 @@ fn panel_view(
                 | PanelKind::CallHierarchy
                 | PanelKind::References
                 | PanelKind::Implementation
-                | PanelKind::FlutterInspector
                 | PanelKind::FlutterTest => true,
                 PanelKind::Problem => !position.is_bottom(),
                 _ => false,

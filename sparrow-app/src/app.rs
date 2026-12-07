@@ -983,6 +983,10 @@ pub fn launch() {
                 "../../extra/fonts/MaterialIcons/MaterialIcons-Regular.otf"
             )
                 .as_slice(),
+            include_bytes!("../../extra/fonts/DevTools/Roboto-Medium.ttf")
+                .as_slice(),
+            include_bytes!("../../extra/fonts/DevTools/Roboto-Bold.ttf").as_slice(),
+            include_bytes!("../../extra/fonts/DevTools/Roboto-Regular.ttf").as_slice(),
             include_bytes!("../../extra/fonts/Roboto/Roboto[wdth,wght].ttf")
                 .as_slice(),
             include_bytes!(

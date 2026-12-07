@@ -149,9 +149,10 @@ impl PanelKind {
             PanelKind::CallHierarchy => PanelPosition::BottomLeft,
             PanelKind::References => PanelPosition::BottomLeft,
             PanelKind::Implementation => PanelPosition::BottomLeft,
-            PanelKind::WidgetTree
-            | PanelKind::DartOutline
-            | PanelKind::DocumentSymbol => PanelPosition::RightTop,
+            PanelKind::WidgetTree => PanelPosition::RightTop,
+            PanelKind::DartOutline | PanelKind::DocumentSymbol => {
+                PanelPosition::LeftBottom
+            }
             PanelKind::FlutterInspector => PanelPosition::RightTop,
             PanelKind::FlutterRun => PanelPosition::BottomLeft,
             PanelKind::FlutterTest => PanelPosition::BottomLeft,
