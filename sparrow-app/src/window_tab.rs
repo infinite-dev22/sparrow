@@ -560,6 +560,11 @@ impl WindowTabData {
                 PanelData {
                     panels: cx.create_rw_signal(panel_order),
                     styles: cx.create_rw_signal(styles),
+                    sticky_panels: cx.create_rw_signal(
+                        crate::panel::data::normalize_sticky_panels(
+                            i.panel.sticky_panels.clone(),
+                        ),
+                    ),
                     size: cx.create_rw_signal(i.panel.size.clone()),
                     resizing: cx.create_rw_signal(false),
                     hidden_styles: cx.create_rw_signal(None),
@@ -792,6 +797,7 @@ impl WindowTabData {
                     }
                 });
                 data.panel.styles.track();
+                data.panel.sticky_panels.track();
                 data.panel.size.track();
                 data.common.breakpoints.track();
                 data.common.bookmarks.track();
@@ -4598,6 +4604,7 @@ impl WindowTabData {
         self.panel
             .panels
             .set(crate::panel::data::default_panel_order());
+        self.panel.sticky_panels.set(Vec::new());
         self.panel.styles.update(|styles| {
             for (_, style) in styles.iter_mut() {
                 style.shown = false;

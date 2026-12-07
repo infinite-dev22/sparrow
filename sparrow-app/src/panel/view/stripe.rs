@@ -128,7 +128,7 @@ fn stripe_picker(
                 .filter(|kind| {
                     runtime_tool_available(*kind, runtime_tools_available)
                         && (active == Some((*kind, true))
-                            || (kind.pinned()
+                            || (panel.is_panel_sticky(*kind)
                                 && (*kind != PanelKind::Problems
                                     || problems_pinned.get())))
                 })

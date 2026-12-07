@@ -102,6 +102,8 @@ pub struct PanelInfo {
     pub layout_version: u32,
     pub panels: PanelOrder,
     pub styles: im::HashMap<PanelPosition, PanelStyle>,
+    #[serde(default)]
+    pub sticky_panels: Vec<PanelKind>,
     pub size: PanelSize,
     pub sections: im::HashMap<PanelSection, bool>,
 }
@@ -145,6 +147,7 @@ impl PanelInfo {
 pub struct PanelData {
     pub panels: RwSignal<PanelOrder>,
     pub styles: RwSignal<im::HashMap<PanelPosition, PanelStyle>>,
+    pub sticky_panels: RwSignal<Vec<PanelKind>>,
     pub size: RwSignal<PanelSize>,
     pub(crate) resizing: RwSignal<bool>,
     pub(crate) hidden_styles:
@@ -233,6 +236,7 @@ impl PanelData {
         Self {
             panels,
             styles,
+            sticky_panels: cx.create_rw_signal(Vec::new()),
             size,
             resizing: cx.create_rw_signal(false),
             hidden_styles: cx.create_rw_signal(None),
@@ -256,6 +260,7 @@ impl PanelData {
             layout_version: PANEL_LAYOUT_VERSION,
             panels: self.panels.get_untracked(),
             styles: self.styles.get_untracked(),
+            sticky_panels: self.sticky_panels.get_untracked(),
             size: self.size.get_untracked(),
             sections: self
                 .sections
@@ -325,8 +330,11 @@ impl PanelData {
     }
 
     pub fn show_panel(&self, kind: &PanelKind) {
-        self.last_opened.set(Some(kind.canonical()));
-        if let Some((index, position)) = self.panel_position(kind) {
+        let kind = kind.canonical();
+        self.last_opened.set(Some(kind));
+        self.sticky_panels
+            .update(|sticky| remember_sticky_panel(sticky, kind));
+        if let Some((index, position)) = self.panel_position(&kind) {
             self.styles.update(|styles| {
                 if let Some(style) = styles.get_mut(&position) {
                     style.shown = true;
@@ -334,6 +342,13 @@ impl PanelData {
                 }
             });
         }
+    }
+
+    pub fn is_panel_sticky(&self, kind: PanelKind) -> bool {
+        kind.pinned()
+            || self
+                .sticky_panels
+                .with(|sticky| sticky.contains(&kind.canonical()))
     }
 
     pub fn hide_panel(&self, kind: &PanelKind) {
@@ -473,6 +488,7 @@ impl PanelData {
     }
 
     pub fn move_panel_to_position(&self, kind: PanelKind, position: &PanelPosition) {
+        let kind = kind.canonical();
         let (panels, styles) = relocate_panel(
             self.panels.get_untracked(),
             self.styles.get_untracked(),
@@ -481,6 +497,8 @@ impl PanelData {
         );
         self.panels.set(panels);
         self.styles.set(styles);
+        self.sticky_panels
+            .update(|sticky| remember_sticky_panel(sticky, kind));
 
         let db: Arc<SparrowDb> = use_context().unwrap();
         db.save_panel_orders(self.panels.get_untracked());
@@ -499,6 +517,21 @@ impl PanelData {
             sections.insert(section, open);
         });
         open
+    }
+}
+
+pub(crate) fn normalize_sticky_panels(sticky: Vec<PanelKind>) -> Vec<PanelKind> {
+    let mut normalized = Vec::new();
+    for kind in sticky.into_iter().map(PanelKind::canonical) {
+        remember_sticky_panel(&mut normalized, kind);
+    }
+    normalized
+}
+
+fn remember_sticky_panel(sticky: &mut Vec<PanelKind>, kind: PanelKind) {
+    let kind = kind.canonical();
+    if !kind.pinned() && !sticky.contains(&kind) {
+        sticky.push(kind);
     }
 }
 
@@ -799,6 +832,25 @@ mod layout_tests {
         assert!(order[&PanelPosition::RightTop].contains(&PanelKind::WidgetTree));
         assert!(order[&PanelPosition::LeftBottom].contains(&PanelKind::DartOutline));
     }
+
+    #[test]
+    fn chosen_auxiliary_tools_remain_sticky_without_duplicate_or_default_pins() {
+        let mut sticky = Vec::new();
+        remember_sticky_panel(&mut sticky, PanelKind::Search);
+        remember_sticky_panel(&mut sticky, PanelKind::Search);
+        remember_sticky_panel(&mut sticky, PanelKind::DocumentSymbol);
+        remember_sticky_panel(&mut sticky, PanelKind::FileExplorer);
+
+        assert_eq!(sticky, vec![PanelKind::Search]);
+        assert_eq!(
+            normalize_sticky_panels(vec![
+                PanelKind::References,
+                PanelKind::DocumentSymbol,
+                PanelKind::References,
+            ]),
+            vec![PanelKind::References]
+        );
+    }
 }
 
 fn toggle_tool_windows(
@@ -854,6 +906,7 @@ mod reference_layout_tests {
                     active: 1, shown: true, maximized: true,
                 },
             },
+            sticky_panels: Vec::new(),
             size: PanelSize {
                 left: 220.0,
                 left_split: 0.5,
@@ -885,12 +938,15 @@ mod reference_layout_tests {
         });
         let mut info: PanelInfo = serde_json::from_value(legacy).unwrap();
         assert!(info.upgrade_reference_layout());
+        assert!(info.sticky_panels.is_empty());
         assert_eq!(info.size.left, 420.0);
         assert!(info.styles[&PanelPosition::LeftTop].shown);
+        info.sticky_panels.push(PanelKind::Search);
         info.size.left = 510.0;
         let mut restored: PanelInfo =
             serde_json::from_str(&serde_json::to_string(&info).unwrap()).unwrap();
         assert!(!restored.upgrade_reference_layout());
+        assert_eq!(restored.sticky_panels, vec![PanelKind::Search]);
         assert_eq!(restored.size.left, 510.0);
     }
 }
