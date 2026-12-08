@@ -1,12 +1,16 @@
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
     rc::Rc,
+    sync::mpsc::{Sender, channel},
 };
 
 use floem::{
     IntoView, View,
-    reactive::{RwSignal, SignalGet, SignalUpdate, SignalWith, create_rw_signal},
+    ext_event::create_ext_action,
+    reactive::{
+        RwSignal, Scope, SignalGet, SignalUpdate, SignalWith, create_rw_signal,
+    },
     views::{Decorators, dyn_container, label, stack, svg},
 };
 use serde::{Deserialize, Serialize};
@@ -14,10 +18,10 @@ use serde::{Deserialize, Serialize};
 use crate::{
     config::color::SparrowColor,
     widgets::{
-        ButtonKind,
+        ButtonKind, TextField,
         file_picker::{self, FileDialogOptions},
+        m3_from_config,
         popup_menu::{Menu, MenuItem},
-        TextField, m3_from_config,
     },
 };
 
@@ -37,24 +41,58 @@ struct Preferences {
 
 #[derive(Clone)]
 pub(super) struct Projects {
-    file: Rc<Option<PathBuf>>,
     preferences: RwSignal<Preferences>,
+    preference_revision: Rc<Cell<u64>>,
+    save_tx: Sender<Preferences>,
+    scope: Scope,
     editing_group: RwSignal<Option<String>>,
     group_name: RwSignal<String>,
 }
 
 impl Projects {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(scope: Scope) -> Self {
         let file = sparrow_core::directory::Directory::config_directory()
             .map(|directory| directory.join("recent-project-appearance.json"));
-        let preferences = file
-            .as_ref()
-            .and_then(|file| std::fs::read(file).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let preferences = create_rw_signal(Preferences::default());
+        let preference_revision = Rc::new(Cell::new(0));
+        let loaded_revision = preference_revision.clone();
+        let loaded_preferences = preferences;
+        let send_loaded = create_ext_action(scope, move |loaded| {
+            if loaded_revision.get() == 0 {
+                loaded_preferences.set(loaded);
+            }
+        });
+        let (save_tx, save_rx) = channel();
+        let worker_file = file.clone();
+        std::thread::spawn(move || {
+            let loaded = worker_file
+                .as_ref()
+                .and_then(|file| std::fs::read(file).ok())
+                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .unwrap_or_default();
+            send_loaded(loaded);
+
+            for next in save_rx {
+                let Some(path) = worker_file.as_ref() else {
+                    continue;
+                };
+                let save = serde_json::to_vec_pretty(&next)
+                    .map_err(std::io::Error::other)
+                    .and_then(|bytes| {
+                        let temporary = path.with_extension("tmp");
+                        std::fs::write(&temporary, bytes)?;
+                        std::fs::rename(temporary, path)
+                    });
+                if let Err(error) = save {
+                    tracing::error!(%error, "Could not save recent project appearance");
+                }
+            }
+        });
         Self {
-            file: Rc::new(file),
-            preferences: create_rw_signal(preferences),
+            preferences,
+            preference_revision,
+            save_tx,
+            scope,
             editing_group: create_rw_signal(None),
             group_name: create_rw_signal(String::new()),
         }
@@ -63,20 +101,12 @@ impl Projects {
     fn change(&self, change: impl FnOnce(&mut Preferences)) {
         let mut next = self.preferences.get_untracked();
         change(&mut next);
-        if let Some(path) = self.file.as_ref() {
-            let save = serde_json::to_vec_pretty(&next)
-                .map_err(std::io::Error::other)
-                .and_then(|bytes| {
-                    let temporary = path.with_extension("tmp");
-                    std::fs::write(&temporary, bytes)?;
-                    std::fs::rename(temporary, path)
-                });
-            if let Err(error) = save {
-                tracing::error!(%error, "Could not save recent project appearance");
-                return;
-            }
-        }
+        self.preference_revision
+            .set(self.preference_revision.get().wrapping_add(1));
         self.preferences.set(next);
+        if let Err(error) = self.save_tx.send(self.preferences.get_untracked()) {
+            tracing::error!(%error, "Could not queue recent project appearance save");
+        }
     }
 
     fn create_group(&self) {
@@ -234,29 +264,39 @@ impl Projects {
                         }]),
                     config,
                     move |file| {
-                        use std::io::Read;
                         let Some(path) =
                             file.and_then(|file| file.path.into_iter().next())
                         else {
                             return;
                         };
-                        let mut icon = String::new();
-                        if std::fs::File::open(path)
-                            .and_then(|file| {
-                                file.take(128 * 1024 + 1).read_to_string(&mut icon)
-                            })
-                            .is_ok()
-                            && !icon.is_empty()
-                            && icon.len() <= 128 * 1024
-                        {
-                            data.change(|prefs| {
-                                prefs
-                                    .projects
-                                    .entry(project.clone())
-                                    .or_default()
-                                    .icon = Some(icon)
-                            });
-                        }
+                        let send_data = data.clone();
+                        let project = project.clone();
+                        let send = create_ext_action(
+                            data.scope,
+                            move |icon: Option<String>| {
+                                if let Some(icon) = icon {
+                                    send_data.change(|prefs| {
+                                        prefs.projects.entry(project.clone()).or_default().icon =
+                                            Some(icon)
+                                    });
+                                }
+                            },
+                        );
+                        std::thread::spawn(move || {
+                            use std::io::Read;
+                            let mut icon = String::new();
+                            let icon = std::fs::File::open(path)
+                                .and_then(|file| {
+                                    file.take(128 * 1024 + 1)
+                                        .read_to_string(&mut icon)
+                                })
+                                .ok()
+                                .filter(|_| {
+                                    !icon.is_empty() && icon.len() <= 128 * 1024
+                                })
+                                .map(|_| icon);
+                            send(icon);
+                        });
                     },
                 );
             }))

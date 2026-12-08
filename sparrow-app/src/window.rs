@@ -2,12 +2,16 @@ use std::{
     cell::{Cell, RefCell},
     path::PathBuf,
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use floem::{
     ViewId,
     action::TimerToken,
+    ext_event::create_ext_action,
     peniko::kurbo::{Point, Size},
     reactive::{
         Memo, ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith,
@@ -115,6 +119,7 @@ pub struct WindowData {
     pub ime_enabled: RwSignal<bool>,
     pub common: Rc<WindowCommonData>,
     workspace_switch_requests: WorkspaceSwitchRequests,
+    config_reload_revision: Arc<AtomicU64>,
     pub(crate) initial_workspace: Option<SparrowWorkspace>,
 }
 
@@ -232,6 +237,7 @@ impl WindowData {
             ime_enabled: cx.create_rw_signal(false),
             common,
             workspace_switch_requests: WorkspaceSwitchRequests::default(),
+            config_reload_revision: Arc::new(AtomicU64::new(0)),
             initial_workspace,
         };
 
@@ -259,12 +265,29 @@ impl WindowData {
     }
 
     pub fn reload_config(&self) {
-        let config = SparrowConfig::load(
-            &SparrowWorkspace::default(),
-            &[],
-            &self.common.extra_plugin_paths,
-        );
-        self.config.set(Arc::new(config));
+        let revision =
+            self.config_reload_revision.fetch_add(1, Ordering::Relaxed) + 1;
+        let current_revision = self.config_reload_revision.clone();
+        let window = self.clone();
+        let send = create_ext_action(self.scope, move |(revision, config)| {
+            if current_revision.load(Ordering::Relaxed) == revision {
+                window.reload_config_with(Arc::new(config));
+            }
+        });
+        let extra_plugin_paths = self.common.extra_plugin_paths.clone();
+        std::thread::spawn(move || {
+            let config = SparrowConfig::load(
+                &SparrowWorkspace::default(),
+                &[],
+                &extra_plugin_paths,
+            );
+            send((revision, config));
+        });
+    }
+
+    pub(crate) fn reload_config_with(&self, config: Arc<SparrowConfig>) {
+        self.config_reload_revision.fetch_add(1, Ordering::Relaxed);
+        self.config.set(config);
         let window_tabs = self.window_tabs.get_untracked();
         for (_, window_tab) in window_tabs {
             window_tab.reload_config();
@@ -292,12 +315,14 @@ impl WindowData {
             let window = self.clone();
             let workspace = workspace.clone();
             let files = files.clone();
-            move || switch_workspace_after_save(
-                window.clone(),
-                workspace.clone(),
-                files.clone(),
-                request_id,
-            )
+            move || {
+                switch_workspace_after_save(
+                    window.clone(),
+                    workspace.clone(),
+                    files.clone(),
+                    request_id,
+                )
+            }
         };
         let has_project =
             current.workspace.path.is_some() || current.workspace.kind.is_remote();
@@ -342,7 +367,8 @@ impl WindowData {
             let this_window_db = db.clone();
             let this_window = Rc::new(move |remember| {
                 if remember
-                    && let Err(error) = this_window_db.save_open_project_in_new_window(false)
+                    && let Err(error) =
+                        this_window_db.save_open_project_in_new_window(false)
                 {
                     tracing::error!(%error, "Could not save project-open preference");
                 }
@@ -353,7 +379,8 @@ impl WindowData {
             let new_window_files = files;
             let new_window = Rc::new(move |remember| {
                 if remember
-                    && let Err(error) = new_window_db.save_open_project_in_new_window(true)
+                    && let Err(error) =
+                        new_window_db.save_open_project_in_new_window(true)
                 {
                     tracing::error!(%error, "Could not save project-open preference");
                 }
@@ -382,13 +409,16 @@ impl WindowData {
         };
         current.alert_data.title.set("Close Project".into());
         current.alert_data.msg.set(message.into());
-        current.alert_data.buttons.set(vec![crate::widgets::alert::AlertButton {
-            text: "Close Project".into(),
-            action: Rc::new(move || {
-                active.set(false);
-                switch();
-            }),
-        }]);
+        current
+            .alert_data
+            .buttons
+            .set(vec![crate::widgets::alert::AlertButton {
+                text: "Close Project".into(),
+                action: Rc::new(move || {
+                    active.set(false);
+                    switch();
+                }),
+            }]);
         active.set(true);
     }
 
@@ -435,7 +465,8 @@ impl WindowData {
 
     fn has_unsaved_files(&self) -> bool {
         self.window_tabs.with_untracked(|tabs| {
-            tabs.iter().any(|(_, tab)| tab.main_split.has_unsaved_files())
+            tabs.iter()
+                .any(|(_, tab)| tab.main_split.has_unsaved_files())
         })
     }
 
@@ -573,44 +604,48 @@ fn switch_workspace_after_save(
         return;
     };
     let alert = current.alert_data.clone();
-    window.clone().save_unsaved_files(move |result| match result {
-        Ok(()) => {
-            if window.workspace_switch_requests.is_current(request_id) {
-                prepare_workspace_and_replace(window, workspace, files, request_id);
+    window
+        .clone()
+        .save_unsaved_files(move |result| match result {
+            Ok(()) => {
+                if window.workspace_switch_requests.is_current(request_id) {
+                    prepare_workspace_and_replace(
+                        window, workspace, files, request_id,
+                    );
+                }
             }
-        }
-        Err(error) => {
-            if !window.workspace_switch_requests.is_current(request_id) {
-                return;
+            Err(error) => {
+                if !window.workspace_switch_requests.is_current(request_id) {
+                    return;
+                }
+                let retry_window = window.clone();
+                let retry_workspace = workspace.clone();
+                let retry_files = files.clone();
+                let active = alert.active;
+                let keep_open_alert = alert.clone();
+                alert.title.set("Unable to save open files".into());
+                alert.msg.set(error);
+                alert.buttons.set(vec![
+                    AlertButton {
+                        text: "Retry".into(),
+                        action: Rc::new(move || {
+                            active.set(false);
+                            switch_workspace_after_save(
+                                retry_window.clone(),
+                                retry_workspace.clone(),
+                                retry_files.clone(),
+                                request_id,
+                            );
+                        }),
+                    },
+                    AlertButton {
+                        text: "Keep Open".into(),
+                        action: Rc::new(move || keep_open_alert.active.set(false)),
+                    },
+                ]);
+                alert.active.set(true);
             }
-            let retry_window = window.clone();
-            let retry_workspace = workspace.clone();
-            let retry_files = files.clone();
-            let active = alert.active;
-            let keep_open_alert = alert.clone();
-            alert.title.set("Unable to save open files".into());
-            alert.msg.set(error);
-            alert.buttons.set(vec![
-                AlertButton {
-                    text: "Retry".into(),
-                    action: Rc::new(move || {
-                        active.set(false);
-                        switch_workspace_after_save(
-                            retry_window.clone(),
-                            retry_workspace.clone(),
-                            retry_files.clone(),
-                            request_id,
-                        );
-                    }),
-                },
-                AlertButton {
-                    text: "Keep Open".into(),
-                    action: Rc::new(move || keep_open_alert.active.set(false)),
-                },
-            ]);
-            alert.active.set(true);
-        }
-    });
+        });
 }
 
 fn prepare_workspace_and_replace(
@@ -635,9 +670,8 @@ fn prepare_workspace_and_replace(
         .clone()
         .filter(|_| !workspace.kind.is_remote());
     let worker_workspace = workspace.clone();
-    let send = floem::ext_event::create_ext_action(
-        window.scope,
-        move |initialization| {
+    let send =
+        floem::ext_event::create_ext_action(window.scope, move |initialization| {
             if !window.workspace_switch_requests.is_current(request_id) {
                 return;
             }
@@ -648,8 +682,7 @@ fn prepare_workspace_and_replace(
             if let Some(tab) = window.active_window_tab() {
                 tab.open_paths(&files);
             }
-        },
-    );
+        });
 
     std::thread::spawn(move || {
         let _task = task;
@@ -665,10 +698,7 @@ fn prepare_workspace_and_replace(
 
 type WindowSaveCompletion = Rc<RefCell<Option<Box<dyn FnOnce(Result<(), String>)>>>>;
 
-fn save_window_tabs_until_clean(
-    window: WindowData,
-    complete: WindowSaveCompletion,
-) {
+fn save_window_tabs_until_clean(window: WindowData, complete: WindowSaveCompletion) {
     let tabs = window
         .window_tabs
         .with_untracked(|tabs| tabs.iter().map(|(_, tab)| tab.clone()).collect());
@@ -701,10 +731,11 @@ fn save_window_tabs_pass(
         complete(Ok(()));
         return;
     };
-    tab.main_split.save_unsaved_files(move |result| match result {
-        Ok(()) => save_window_tabs_pass(tabs, complete),
-        Err(error) => complete(Err(error)),
-    });
+    tab.main_split
+        .save_unsaved_files(move |result| match result {
+            Ok(()) => save_window_tabs_pass(tabs, complete),
+            Err(error) => complete(Err(error)),
+        });
 }
 
 #[cfg(test)]

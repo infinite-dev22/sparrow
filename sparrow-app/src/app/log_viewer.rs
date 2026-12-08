@@ -14,11 +14,17 @@ use std::{
     time::Duration,
 };
 
-use floem::{event::EventListener, ext_event::{create_ext_action, create_trigger, register_ext_trigger}, reactive::{
-    SignalGet, SignalUpdate, SignalWith, batch, create_effect, create_memo,
-    create_rw_signal,
-}, views::{Decorators, container, label, stack, virtual_stack}, IntoView, View};
 use floem::views::svg;
+use floem::{
+    IntoView, View,
+    event::EventListener,
+    ext_event::{create_ext_action, create_trigger, register_ext_trigger},
+    reactive::{
+        SignalGet, SignalUpdate, SignalWith, batch, create_effect, create_memo,
+        create_rw_signal,
+    },
+    views::{Decorators, container, label, stack, virtual_stack},
+};
 use notify::{PollWatcher, RecursiveMode, Watcher};
 use sparrow_core::directory::Directory;
 
@@ -513,13 +519,12 @@ pub(super) fn view(window: Rc<WindowTabData>) -> impl View {
             crate::widgets::M3Button::new(|| "Open Log Folder")
                 .kind(ButtonKind::Plain)
                 .colors(move || crate::widgets::m3_from_config(config))
-                .into_view().on_click_stop(
-                move |_| {
+                .into_view()
+                .on_click_stop(move |_| {
                     workbench.send(
                         crate::command::SparrowWorkbenchCommand::OpenLogsDirectory,
                     )
-                },
-            ),
+                }),
             crate::widgets::M3Button::new(|| "Close")
                 .kind(ButtonKind::Plain)
                 .colors(move || crate::widgets::m3_from_config(config))
@@ -529,10 +534,13 @@ pub(super) fn view(window: Rc<WindowTabData>) -> impl View {
         .style(|s| s.items_center().width_full().gap(8.0)),
         stack((
             crate::widgets::M3Button::new(move || {
-                    snapshot
-                        .with(|data| data.file.clone())
-                        .unwrap_or_else(|| "Log files".into())
-                }).kind(ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
+                snapshot
+                    .with(|data| data.file.clone())
+                    .unwrap_or_else(|| "Log files".into())
+            })
+            .kind(ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .ide_popout_menu(move || {
                 snapshot.with(|data| {
                     data.files.iter().fold(
@@ -559,9 +567,12 @@ pub(super) fn view(window: Rc<WindowTabData>) -> impl View {
                 })
             }),
             crate::widgets::M3Button::new(move || match minimum_level.get() {
-                    Level::Other => "All levels".to_owned(),
-                    level => format!("{} and above", level.label()),
-                }).kind(ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
+                Level::Other => "All levels".to_owned(),
+                level => format!("{} and above", level.label()),
+            })
+            .kind(ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .ide_popout_menu(move || {
                 Level::ALL.into_iter().fold(
                     Menu::new("Minimum level"),
@@ -579,12 +590,15 @@ pub(super) fn view(window: Rc<WindowTabData>) -> impl View {
             }),
             search,
             crate::widgets::M3Button::new(move || {
-                    if live.get() {
-                        "Pause live"
-                    } else {
-                        "Start live"
-                    }
-                }).kind(ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
+                if live.get() {
+                    "Pause live"
+                } else {
+                    "Start live"
+                }
+            })
+            .kind(ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .on_click_stop(move |_| live.update(|active| *active = !*active)),
             crate::widgets::M3Button::new(|| "Refresh")
                 .kind(ButtonKind::Outlined)

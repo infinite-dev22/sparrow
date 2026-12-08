@@ -8,6 +8,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc,
+        atomic::{AtomicU64, Ordering},
         mpsc::{Sender, channel},
     },
     time::Instant,
@@ -63,7 +64,6 @@ use crate::outline::OutlineData;
 use crate::widget_tree::WidgetTreeData;
 use crate::{
     about::AboutData,
-    widgets::alert::{AlertBoxData, AlertButton},
     code_action::{CodeActionData, CodeActionStatus},
     command::{
         CommandExecuted, CommandKind, InternalCommand, SparrowCommand,
@@ -92,7 +92,9 @@ use crate::{
     palette::{DEFAULT_RUN_TOML, PaletteData, PaletteStatus, kind::PaletteKind},
     panel::{
         call_hierarchy_view::{CallHierarchyData, CallHierarchyItemData},
-        data::{PanelData, PanelSection, default_panel_order, normalize_panel_layout},
+        data::{
+            PanelData, PanelSection, default_panel_order, normalize_panel_layout,
+        },
         kind::PanelKind,
         position::PanelContainerPosition,
     },
@@ -105,6 +107,7 @@ use crate::{
         panel::TerminalPanelData,
     },
     tracing::*,
+    widgets::alert::{AlertBoxData, AlertButton},
     window::WindowCommonData,
     workspace::{SparrowWorkspace, SparrowWorkspaceType, WorkspaceInfo},
 };
@@ -244,6 +247,7 @@ pub struct WindowTabData {
     pub run_configs: RwSignal<Vec<RunDebugConfig>>,
     pub active_run_config_idx: RwSignal<usize>,
     pub run_config_modal_visible: RwSignal<bool>,
+    config_reload_revision: Arc<AtomicU64>,
 }
 
 pub(crate) struct WorkspaceInitialization {
@@ -260,7 +264,8 @@ pub(crate) struct WorkspaceInitialization {
 
 impl WorkspaceInitialization {
     pub(crate) fn placeholder(config: SparrowConfig) -> Self {
-        let (dart_lsp, dart_lsp_rx) = crate::dart::DartLspService::spawn_unavailable();
+        let (dart_lsp, dart_lsp_rx) =
+            crate::dart::DartLspService::spawn_unavailable();
         Self {
             disabled_volts: Vec::new(),
             workspace_disabled_volts: Vec::new(),
@@ -301,21 +306,21 @@ impl WorkspaceInitialization {
             .as_mut()
             .is_some_and(|info| info.panel.upgrade_reference_layout())
         {
-            for (section, key, value) in WindowTabData::reference_appearance_values() {
+            for (section, key, value) in WindowTabData::reference_appearance_values()
+            {
                 SparrowConfig::update_file(section, key, value);
             }
         }
 
-        let config = SparrowConfig::load(
-            workspace,
-            &all_disabled_volts,
-            extra_plugin_paths,
-        );
+        let config =
+            SparrowConfig::load(workspace, &all_disabled_volts, extra_plugin_paths);
         let (dart_lsp, dart_lsp_rx) = match &workspace.kind {
             SparrowWorkspaceType::Local => match workspace.path.clone() {
                 Some(root) => match progress {
                     Some(progress) => {
-                        crate::dart::DartLspService::spawn_with_progress(root, progress)
+                        crate::dart::DartLspService::spawn_with_progress(
+                            root, progress,
+                        )
                     }
                     None => crate::dart::DartLspService::spawn(root),
                 },
@@ -329,14 +334,17 @@ impl WorkspaceInitialization {
             .path
             .as_deref()
             .map(|root| {
-                crate::dart::run_config::load(root)
-                    .unwrap_or_else(|| crate::dart::run_config::discover_defaults(root))
+                crate::dart::run_config::load(root).unwrap_or_else(|| {
+                    crate::dart::run_config::discover_defaults(root)
+                })
             })
             .unwrap_or_default();
         let active_run_config_idx = workspace_info
             .as_ref()
             .and_then(|info| info.selected_run_configuration.as_ref())
-            .and_then(|name| run_configs.iter().position(|config| &config.name == name))
+            .and_then(|name| {
+                run_configs.iter().position(|config| &config.name == name)
+            })
             .unwrap_or_default();
 
         Self {
@@ -542,8 +550,18 @@ impl WindowTabData {
             debug_inline_values: cx.create_rw_signal(None),
             background_tasks,
             project_color: cx.create_rw_signal(None),
-            document_views: cx.create_rw_signal(workspace_info.as_ref().map(|info|info.document_views.clone()).unwrap_or_default()),
-            bookmarks: cx.create_rw_signal(workspace_info.as_ref().map(|info|info.bookmarks.clone()).unwrap_or_default()),
+            document_views: cx.create_rw_signal(
+                workspace_info
+                    .as_ref()
+                    .map(|info| info.document_views.clone())
+                    .unwrap_or_default(),
+            ),
+            bookmarks: cx.create_rw_signal(
+                workspace_info
+                    .as_ref()
+                    .map(|info| info.bookmarks.clone())
+                    .unwrap_or_default(),
+            ),
             workspace_undo: Default::default(),
             workspace: workspace.clone(),
             scope: cx,
@@ -582,8 +600,13 @@ impl WindowTabData {
             cx.create_rw_signal(CodeActionData::new(cx, common.clone()));
         let source_control =
             SourceControlData::new(cx, main_split.editors, common.clone());
-        if let Some(info)=workspace_info.as_ref() {
-            if !info.commit_message.is_empty(){source_control.editor.doc().reload(lapce_xi_rope::Rope::from(info.commit_message.clone()),false);}
+        if let Some(info) = workspace_info.as_ref() {
+            if !info.commit_message.is_empty() {
+                source_control.editor.doc().reload(
+                    lapce_xi_rope::Rope::from(info.commit_message.clone()),
+                    false,
+                );
+            }
             source_control.amend.set(info.amend_commit);
         }
         let widget_tree = WidgetTreeData::new(cx, common.clone());
@@ -648,7 +671,8 @@ impl WindowTabData {
                 // Active indices belong to this workspace's saved order, not
                 // the last order saved by a different workspace.
                 let panel_order = i.panel.panels.clone();
-                let (panel_order, styles) = normalize_panel_layout(panel_order, i.panel.styles.clone());
+                let (panel_order, styles) =
+                    normalize_panel_layout(panel_order, i.panel.styles.clone());
                 PanelData {
                     panels: cx.create_rw_signal(panel_order),
                     styles: cx.create_rw_signal(styles),
@@ -745,9 +769,10 @@ impl WindowTabData {
                                     flutter_hot_reload.state.get_untracked()
                                         == crate::dart::FlutterRunState::Running;
                                 if running && tracked == Some(*term_id) {
-                                    flutter_hot_reload.ws_uri.set(Some(url.to_string()));
+                                    flutter_hot_reload
+                                        .ws_uri
+                                        .set(Some(url.to_string()));
                                     // Inspector connection is explicit; discovering a VM is not an inspection request.
-
                                 }
                             }
                         }
@@ -834,24 +859,32 @@ impl WindowTabData {
             run_configs,
             active_run_config_idx,
             run_config_modal_visible,
+            config_reload_revision: Arc::new(AtomicU64::new(0)),
         };
 
         if let Some(problem) = crate::app::logging::status() {
-            window_tab_data.show_message("IDE logging", &ShowMessageParams {
-                typ: lsp_types::MessageType::WARNING,
-                message: problem,
-            });
+            window_tab_data.show_message(
+                "IDE logging",
+                &ShowMessageParams {
+                    typ: lsp_types::MessageType::WARNING,
+                    message: problem,
+                },
+            );
         }
         if let Some(report) = crate::app::logging::take_previous_crash_notice() {
             use crate::panel::workflow_tools::{PopupMessage, announce_message};
-            announce_message(window_tab_data.notifications, window_tab_data.messages, PopupMessage {
-                title: "Previous Sparrow crash".into(),
-                message: ShowMessageParams {
-                    typ: lsp_types::MessageType::WARNING,
-                    message: report.notice(),
+            announce_message(
+                window_tab_data.notifications,
+                window_tab_data.messages,
+                PopupMessage {
+                    title: "Previous Sparrow crash".into(),
+                    message: ShowMessageParams {
+                        typ: lsp_types::MessageType::WARNING,
+                        message: report.notice(),
+                    },
+                    crash_report: Some(report),
                 },
-                crash_report: Some(report),
-            });
+            );
         }
 
         {
@@ -900,7 +933,10 @@ impl WindowTabData {
                         if data.main_split.splits.try_get_untracked().is_some()
                             && let Some(info) = data.workspace_info()
                         {
-                            database.save_workspace_info((*data.workspace).clone(), info);
+                            database.save_workspace_info(
+                                (*data.workspace).clone(),
+                                info,
+                            );
                         }
                     },
                 )));
@@ -922,7 +958,9 @@ impl WindowTabData {
                         // Command palettes and other transient overlays close
                         // when they open a dialog; do not restore their stale focus.
                         previous_focus.set(match current {
-                            Focus::Workbench | Focus::None | Focus::Panel(_) => current,
+                            Focus::Workbench | Focus::None | Focus::Panel(_) => {
+                                current
+                            }
                             _ => Focus::Workbench,
                         });
                     }
@@ -1186,19 +1224,33 @@ impl WindowTabData {
                         // Dart progress is maintained in a worker-side snapshot; diagnostic
                         // bursts may coalesce this notification without losing task state.
                         DartNotification::Progress(_) => {}
-                        DartNotification::PackageResolution{id,result} => {
-                            crate::panel::workflow_tools::record_pub_get_result(notices,*id,result.clone());
+                        DartNotification::PackageResolution { id, result } => {
+                            crate::panel::workflow_tools::record_pub_get_result(
+                                notices,
+                                *id,
+                                result.clone(),
+                            );
                         }
                         DartNotification::Error(e) => {
                             tracing::warn!("dart lsp: {e}");
-                            crate::panel::workflow_tools::announce(notices, messages, "Dart analysis", &ShowMessageParams {
-                                typ: lsp_types::MessageType::ERROR,
-                                message: e.clone(),
-                            });
+                            crate::panel::workflow_tools::announce(
+                                notices,
+                                messages,
+                                "Dart analysis",
+                                &ShowMessageParams {
+                                    typ: lsp_types::MessageType::ERROR,
+                                    message: e.clone(),
+                                },
+                            );
                         }
                         DartNotification::ApplyEdit { id, edit } => {
-                            let applied = edit.as_ref().is_some_and(|edit| main_split_apply.apply_dart_server_edit(edit));
-                            main_split_apply.common.dart_lsp.respond_to_edit(id.clone(), applied);
+                            let applied = edit.as_ref().is_some_and(|edit| {
+                                main_split_apply.apply_dart_server_edit(edit)
+                            });
+                            main_split_apply
+                                .common
+                                .dart_lsp
+                                .respond_to_edit(id.clone(), applied);
                         }
                         DartNotification::Ready => {
                             crate::panel::workflow_tools::record(
@@ -1351,8 +1403,10 @@ impl WindowTabData {
                     let _ = inspector_panel.styles.get();
                     if running
                         && !ws_uri.is_empty()
-                        && (inspector_panel.is_panel_visible(&PanelKind::FlutterInspector)
-                            || inspector_panel.is_panel_visible(&PanelKind::FlutterPerformance))
+                        && (inspector_panel
+                            .is_panel_visible(&PanelKind::FlutterInspector)
+                            || inspector_panel
+                                .is_panel_visible(&PanelKind::FlutterPerformance))
                     {
                         let term_id = hot_reload
                             .active_term
@@ -1367,30 +1421,38 @@ impl WindowTabData {
         window_tab_data
     }
 
-    pub fn config_for_workspace(&self, workspace: &SparrowWorkspace) -> SparrowConfig {
-        let db: Arc<SparrowDb> = use_context().unwrap();
-
-        let disabled_volts = db.get_disabled_volts().unwrap_or_default();
-        let workspace_disabled_volts = db
-            .get_workspace_disabled_volts(workspace)
-            .unwrap_or_default();
-        let mut all_disabled_volts = disabled_volts;
-        all_disabled_volts.extend(workspace_disabled_volts);
-
-        SparrowConfig::load(
-            workspace,
-            &all_disabled_volts,
-            &self.common.window_common.extra_plugin_paths,
-        )
-    }
-
     pub fn reload_config(&self) {
-        let config = self.config_for_workspace(&self.workspace);
-        self.common.keypress.update(|keypress| {
-            keypress.update_keymaps(&config);
+        let revision =
+            self.config_reload_revision.fetch_add(1, Ordering::Relaxed) + 1;
+        let current_revision = self.config_reload_revision.clone();
+        let tab = self.clone();
+        let send = create_ext_action(self.scope, move |(revision, config)| {
+            if current_revision.load(Ordering::Relaxed) != revision {
+                return;
+            }
+            tab.common.keypress.update(|keypress| {
+                keypress.update_keymaps(&config);
+            });
+            tab.set_config.set(Arc::new(config));
         });
-
-        self.set_config.set(Arc::new(config));
+        let workspace = self.workspace.clone();
+        let db: Arc<SparrowDb> = use_context().unwrap();
+        let extra_plugin_paths =
+            self.common.window_common.extra_plugin_paths.clone();
+        std::thread::spawn(move || {
+            let disabled_volts = db.get_disabled_volts().unwrap_or_default();
+            let workspace_disabled_volts = db
+                .get_workspace_disabled_volts(&workspace)
+                .unwrap_or_default();
+            let mut all_disabled_volts = disabled_volts;
+            all_disabled_volts.extend(workspace_disabled_volts);
+            let config = SparrowConfig::load(
+                &workspace,
+                &all_disabled_volts,
+                &extra_plugin_paths,
+            );
+            send((revision, config));
+        });
     }
 
     pub fn run_sparrow_command(&self, cmd: SparrowCommand) {
@@ -1675,19 +1737,51 @@ impl WindowTabData {
                 let enabled = !self.common.config.get_untracked().editor.enable_inlay_hints;
                 // Keep an existing project override in its original scope.
                 let project = self.workspace.path.as_ref().map(|root| root.join(".sparrow/settings.toml"));
-                let target = project.filter(|path| {
-                    std::fs::read_to_string(path).ok()
-                        .and_then(|text| text.parse::<toml::Value>().ok())
-                        .is_some_and(|value| value.get("editor").and_then(|e|e.get("enable-inlay-hints")).is_some())
-                }).or_else(SparrowConfig::settings_file);
-                if let Some(target) = target {
-                    match SparrowConfig::update_scoped_settings(vec![(target, vec![(
-                        "editor".into(), "enable-inlay-hints".into(), Some(enabled.into()),
-                    )])]) {
-                        Ok(()) => self.reload_config(),
-                        Err(error) => self.show_alert("Inlay Hints".into(), error, Vec::new()),
-                    }
-                }
+                let tab = self.clone();
+                let send = create_ext_action(
+                    self.scope,
+                    move |result: Option<Result<(), String>>| {
+                        if let Some(result) = result {
+                            match result {
+                                Ok(()) => tab.reload_config(),
+                                Err(error) => tab.show_alert(
+                                    "Inlay Hints".into(),
+                                    error,
+                                    Vec::new(),
+                                ),
+                            }
+                        }
+                    },
+                );
+                std::thread::spawn(move || {
+                    let target = project
+                        .filter(|path| {
+                            std::fs::read_to_string(path)
+                                .ok()
+                                .and_then(|text| text.parse::<toml::Value>().ok())
+                                .is_some_and(|value| {
+                                    value
+                                        .get("editor")
+                                        .and_then(|editor| {
+                                            editor.get("enable-inlay-hints")
+                                        })
+                                        .is_some()
+                                })
+                        })
+                        .or_else(SparrowConfig::settings_file);
+                    let result = target.map(|target| {
+                        SparrowConfig::update_scoped_settings(vec![(
+                            target,
+                            vec![(
+                                "editor".into(),
+                                "enable-inlay-hints".into(),
+                                Some(enabled.into()),
+                            )],
+                        )])
+                        .map_err(|error| error.to_string())
+                    });
+                    send(result);
+                });
             }
 
             // ==== Window ====
@@ -1790,18 +1884,36 @@ impl WindowTabData {
             GitCommand => {let args=data.and_then(|d|serde_json::from_value::<Vec<String>>(d).ok()).unwrap_or_else(||vec!["status".into()]);self.git_actions.open("Command".into(),args);}
             FlutterProjectTask => {
                 if let Some(root) = self.workspace.path.as_deref() {
-                    if let Some(flutter) = crate::dart::sdk::find_flutter_binary(Some(root)) {
-                        let args = data.and_then(|data| serde_json::from_value::<Vec<String>>(data).ok())
-                            .unwrap_or_else(|| vec!["build".into()]);
-                        self.common.internal_command.send(InternalCommand::RunProjectTask {
-                            name: format!("Flutter {}", args.join(" ")),
-                            program: flutter.display().to_string(),
-                            args,
-                            cwd: Some(root.to_path_buf()),
-                        });
-                    } else {
-                        self.show_alert("Flutter SDK".into(), "Configure a Flutter SDK to run project tasks.".into(), Vec::new());
-                    }
+                    let root = root.to_path_buf();
+                    let args = data
+                        .and_then(|data| serde_json::from_value::<Vec<String>>(data).ok())
+                        .unwrap_or_else(|| vec!["build".into()]);
+                    let worker_root = root.clone();
+                    let tab = self.clone();
+                    let send = create_ext_action(
+                        self.scope,
+                        move |flutter: Option<PathBuf>| {
+                            if let Some(flutter) = flutter {
+                                tab.common.internal_command.send(
+                                    InternalCommand::RunProjectTask {
+                                        name: format!("Flutter {}", args.join(" ")),
+                                        program: flutter.display().to_string(),
+                                        args,
+                                        cwd: Some(root),
+                                    },
+                                );
+                            } else {
+                                tab.show_alert(
+                                    "Flutter SDK".into(),
+                                    "Configure a Flutter SDK to run project tasks.".into(),
+                                    Vec::new(),
+                                );
+                            }
+                        },
+                    );
+                    std::thread::spawn(move || {
+                        send(crate::dart::sdk::find_flutter_binary(Some(&worker_root)));
+                    });
                 }
             }
             SearchEverywhere => {
@@ -2433,20 +2545,98 @@ impl WindowTabData {
                     .or_else(|| self.main_split.active_editor.get_untracked()
                         .and_then(|editor| editor.doc().content.with_untracked(|content| content.path().cloned())));
                 if let Some(path) = path {
-                    let source=self.main_split.docs.with_untracked(|docs|docs.get(&path).map(|doc|doc.buffer.with_untracked(|b|b.to_string()))).or_else(||std::fs::read_to_string(&path).ok());
-                    if !source.as_deref().is_some_and(crate::dart::regex::has_entry_point){self.show_alert("Run configuration".into(),"This Dart file has no top-level main entrypoint.".into(),Vec::new());return;}
-                    if cmd==ProfileCurrentFile&&crate::dart::test_runner::is_test_file(&path){self.show_alert("Profile".into(),"Use Run or Debug for Dart test files.".into(),Vec::new());return;}
-                    if crate::dart::test_runner::is_test_file(&path)
-                        && crate::dart::test_runner::project_root(&path).is_some_and(|root| crate::dart::is_flutter_project(&root)) {
-                        self.prepare_flutter_tests(vec![(path, String::new())], cmd == DebugCurrentFile, false);
-                        return;
+                    enum Action {
+                        Run(sparrow_rpc::dap_types::RunDebugConfig, RunDebugMode),
+                        FlutterTests(PathBuf, bool),
+                        Error(String, String),
                     }
-                    match crate::dart::run_config::configuration_for_file(&path, self.workspace.path.as_deref()) {
-                        Ok(mut config) => {if cmd==ProfileCurrentFile {if !crate::dart::run_config::is_flutter_target(&config){self.show_alert("Profile".into(),"Profiling requires a Flutter entrypoint.".into(),Vec::new());return;}config.args.get_or_insert_with(Vec::new).push("--profile".into());} self.common.internal_command.send(InternalCommand::RunAndDebug {
-                            mode: if cmd == DebugCurrentFile { RunDebugMode::Debug } else { RunDebugMode::Run }, config,
-                        });},
-                        Err(message) => self.show_alert("Run configuration".into(), message, Vec::new()),
-                    }
+
+                    let source = self.main_split.docs.with_untracked(|docs| {
+                        docs.get(&path)
+                            .map(|doc| doc.buffer.with_untracked(|buffer| buffer.to_string()))
+                    });
+                    let workspace = self.workspace.path.clone();
+                    let debug = cmd == DebugCurrentFile;
+                    let profile = cmd == ProfileCurrentFile;
+                    let tab = self.clone();
+                    let send = create_ext_action(self.scope, move |action: Action| {
+                        match action {
+                            Action::Run(config, mode) => {
+                                tab.common.internal_command.send(
+                                    InternalCommand::RunAndDebug { mode, config },
+                                );
+                            }
+                            Action::FlutterTests(path, debug) => {
+                                tab.prepare_flutter_tests(
+                                    vec![(path, String::new())],
+                                    debug,
+                                    false,
+                                );
+                            }
+                            Action::Error(title, message) => {
+                                tab.show_alert(title, message, Vec::new());
+                            }
+                        }
+                    });
+                    std::thread::spawn(move || {
+                        let source = source.or_else(|| std::fs::read_to_string(&path).ok());
+                        if !source
+                            .as_deref()
+                            .is_some_and(crate::dart::regex::has_entry_point)
+                        {
+                            send(Action::Error(
+                                "Run configuration".into(),
+                                "This Dart file has no top-level main entrypoint.".into(),
+                            ));
+                            return;
+                        }
+                        if profile && crate::dart::test_runner::is_test_file(&path) {
+                            send(Action::Error(
+                                "Profile".into(),
+                                "Use Run or Debug for Dart test files.".into(),
+                            ));
+                            return;
+                        }
+                        if crate::dart::test_runner::is_test_file(&path)
+                            && crate::dart::test_runner::project_root(&path)
+                                .is_some_and(|root| crate::dart::is_flutter_project(&root))
+                        {
+                            send(Action::FlutterTests(path, debug));
+                            return;
+                        }
+                        match crate::dart::run_config::configuration_for_file(
+                            &path,
+                            workspace.as_deref(),
+                        ) {
+                            Ok(mut config) => {
+                                if profile {
+                                    if !crate::dart::run_config::is_flutter_target(&config) {
+                                        send(Action::Error(
+                                            "Profile".into(),
+                                            "Profiling requires a Flutter entrypoint.".into(),
+                                        ));
+                                        return;
+                                    }
+                                    config
+                                        .args
+                                        .get_or_insert_with(Vec::new)
+                                        .push("--profile".into());
+                                }
+                                send(Action::Run(
+                                    config,
+                                    if debug {
+                                        RunDebugMode::Debug
+                                    } else {
+                                        RunDebugMode::Run
+                                    },
+                                ));
+                            }
+                            Err(message) => send(Action::Error(
+                                "Run configuration".into(),
+                                message,
+                            )),
+                        }
+                    });
                 }
             }
             EditRunConfigurations => self.run_config_modal_visible.set(true),
@@ -2570,10 +2760,14 @@ impl WindowTabData {
                 if read_only {
                     let (doc, _) = self.main_split.get_doc(path.clone(), None);
                     doc.content.update(|content| {
-                        if let DocContent::File {read_only, ..} = content { *read_only = true; }
+                        if let DocContent::File { read_only, .. } = content {
+                            *read_only = true;
+                        }
                     });
                 }
-                self.run_internal_command(InternalCommand::OpenAndConfirmedFile { path });
+                self.run_internal_command(InternalCommand::OpenAndConfirmedFile {
+                    path,
+                });
             }
             InternalCommand::OpenAndConfirmedFile { path } => {
                 self.main_split.jump_to_location(
@@ -2620,7 +2814,6 @@ impl WindowTabData {
                 let diagnostics = self.main_split.diagnostics;
                 let dart_lsp = self.common.dart_lsp.clone();
 
-
                 let send = create_ext_action(
                     self.scope,
                     move |response: Result<ProxyResponse, RpcError>| match response {
@@ -2635,7 +2828,8 @@ impl WindowTabData {
                                     send_new_path
                                 };
                             let retarget = |path: &Path| {
-                                let suffix = path.strip_prefix(&send_current_path).ok()?;
+                                let suffix =
+                                    path.strip_prefix(&send_current_path).ok()?;
                                 Some(if suffix.as_os_str().is_empty() {
                                     new_path.clone()
                                 } else {
@@ -2682,7 +2876,12 @@ impl WindowTabData {
                             // Rekey caches as well as editor content. Otherwise reopening the
                             // old path can return the moved document under its stale key.
                             docs.update(|docs| {
-                                let paths = docs.keys().filter_map(|path| retarget(path).map(|new| (path.clone(), new))).collect::<Vec<_>>();
+                                let paths = docs
+                                    .keys()
+                                    .filter_map(|path| {
+                                        retarget(path).map(|new| (path.clone(), new))
+                                    })
+                                    .collect::<Vec<_>>();
                                 for (old, target) in paths {
                                     if let Some(doc) = docs.remove(&old) {
                                         dart_lsp.send_close(old);
@@ -2692,7 +2891,12 @@ impl WindowTabData {
                                 }
                             });
                             diagnostics.update(|diagnostics| {
-                                let paths = diagnostics.keys().filter_map(|path| retarget(path).map(|new| (path.clone(), new))).collect::<Vec<_>>();
+                                let paths = diagnostics
+                                    .keys()
+                                    .filter_map(|path| {
+                                        retarget(path).map(|new| (path.clone(), new))
+                                    })
+                                    .collect::<Vec<_>>();
                                 for (old, target) in paths {
                                     if let Some(data) = diagnostics.remove(&old) {
                                         diagnostics.insert(target, data);
@@ -2777,10 +2981,14 @@ impl WindowTabData {
                             file_explorer.refresh_created_path(&path);
                             file_explorer.naming.set(Naming::None);
                             if !is_dir {
-                                internal_command.send(InternalCommand::OpenAndConfirmedFile { path });
+                                internal_command.send(
+                                    InternalCommand::OpenAndConfirmedFile { path },
+                                );
                             }
                         }
-                        Err(err) => file_explorer.naming.update(|naming| naming.set_err(err.message)),
+                        Err(err) => file_explorer
+                            .naming
+                            .update(|naming| naming.set_err(err.message)),
                     },
                 );
                 if is_dir {
@@ -2815,7 +3023,11 @@ impl WindowTabData {
             InternalCommand::DebugJumpToLocation { location } => {
                 self.main_split.jump_to_location(location, None);
                 if !self.common.debugger_settings.get_untracked().preview_files {
-                    if let Some(editor) = self.main_split.active_editor.get_untracked() { editor.confirmed.set(true); }
+                    if let Some(editor) =
+                        self.main_split.active_editor.get_untracked()
+                    {
+                        editor.confirmed.set(true);
+                    }
                 }
             }
             InternalCommand::JumpToLocation { location } => {
@@ -2962,7 +3174,9 @@ impl WindowTabData {
                             actions.set(data);
                         },
                     );
-                editor.request_code_actions_with_kind(kind,move |result| send(result));
+                editor.request_code_actions_with_kind(kind, move |result| {
+                    send(result)
+                });
             }
 
             InternalCommand::ShowCodeActions {
@@ -2974,9 +3188,15 @@ impl WindowTabData {
                 self.common.hover.active.set(false);
                 let mut code_action = self.code_action.get_untracked();
                 code_action.show(plugin_id, code_actions, offset, mouse_click);
-                code_action.origin = self.main_split.active_editor.get_untracked().and_then(|editor| {
-                    let doc=editor.doc();doc.content.with_untracked(|c|c.path().cloned()).map(|path|(path,doc.rev()))
-                });
+                code_action.origin =
+                    self.main_split.active_editor.get_untracked().and_then(
+                        |editor| {
+                            let doc = editor.doc();
+                            doc.content
+                                .with_untracked(|c| c.path().cloned())
+                                .map(|path| (path, doc.rev()))
+                        },
+                    );
                 self.code_action.set(code_action);
             }
             InternalCommand::QuickFixAt { location } => {
@@ -2985,12 +3205,16 @@ impl WindowTabData {
                     let scope = self.scope.create_child();
                     let doc = editor.doc();
                     scope.create_effect(move |_| {
-                        if doc.loaded.get() { editor.show_code_actions(false); scope.dispose(); }
+                        if doc.loaded.get() {
+                            editor.show_code_actions(false);
+                            scope.dispose();
+                        }
                     });
                 }
             }
             InternalCommand::ApplyCodeActionPreview { prepared } => {
-                if let Err(error) = crate::code_action_preview::apply(self, prepared) {
+                if let Err(error) = crate::code_action_preview::apply(self, prepared)
+                {
                     self.show_alert("Quick Fix".into(), error, Vec::new());
                 }
             }
@@ -3273,44 +3497,79 @@ impl WindowTabData {
         let cx = self.scope;
         match rpc {
             CoreNotification::DapSessionEvent { dap_id, event } => {
-                crate::background_tasks::debug_event(&self.common.background_tasks.reporter(), dap_id, event);
+                crate::background_tasks::debug_event(
+                    &self.common.background_tasks.reporter(),
+                    dap_id,
+                    event,
+                );
                 self.handle_debug_action_event(*dap_id, event);
 
                 if event["type"] == "dart.debuggerUris"
                     && let Some(uri) = event["body"]["vmServiceUri"].as_str()
-                    && self.terminal.debug.adapter_sessions.with_untracked(|sessions| {
-                        sessions.get(dap_id).is_some_and(|(term, process)| {
-                            !process.stopped
-                                && self.flutter_hot_reload.active_term.get_untracked() == Some(*term)
-                                && crate::dart::run_config::is_flutter_target(&process.config)
-                        })
-                    })
+                    && self.terminal.debug.adapter_sessions.with_untracked(
+                        |sessions| {
+                            sessions.get(dap_id).is_some_and(|(term, process)| {
+                                !process.stopped
+                                    && self
+                                        .flutter_hot_reload
+                                        .active_term
+                                        .get_untracked()
+                                        == Some(*term)
+                                    && crate::dart::run_config::is_flutter_target(
+                                        &process.config,
+                                    )
+                            })
+                        },
+                    )
                 {
                     self.flutter_hot_reload.ws_uri.set(Some(uri.to_owned()));
                 }
 
                 if let Some(output) = event.get("output").and_then(|v| v.as_str()) {
-                    if self.terminal.debug.daps.with_untracked(|daps| daps.contains_key(dap_id)) {
+                    if self
+                        .terminal
+                        .debug
+                        .daps
+                        .with_untracked(|daps| daps.contains_key(dap_id))
+                    {
                         self.terminal.debug.console_output.update(|buffers| {
                             buffers.entry(*dap_id).or_default().append(output);
                         });
                     }
                 }
                 if event.get("type").and_then(|v| v.as_str()) == Some("terminated")
-                    && self.terminal.debug.adapter_sessions.with_untracked(|sessions| sessions.contains_key(dap_id))
+                    && self
+                        .terminal
+                        .debug
+                        .adapter_sessions
+                        .with_untracked(|sessions| sessions.contains_key(dap_id))
                 {
                     self.terminal.debug.adapter_sessions.update(|sessions| {
-                        if let Some((_, process)) = sessions.get_mut(&dap_id) { process.stopped = true; }
+                        if let Some((_, process)) = sessions.get_mut(&dap_id) {
+                            process.stopped = true;
+                        }
                     });
                     // A terminated adapter is no longer suspended. Clear the
                     // pause state so floating controls and execution hints disappear.
-                    if let Some(dap) = self.terminal.debug.daps.with_untracked(|daps|daps.get(dap_id).cloned()) {
+                    if let Some(dap) = self
+                        .terminal
+                        .debug
+                        .daps
+                        .with_untracked(|daps| daps.get(dap_id).cloned())
+                    {
                         dap.clear_pause();
                     }
-                    if self.common.debugger_settings.get_untracked().unmute_on_finish {
+                    if self
+                        .common
+                        .debugger_settings
+                        .get_untracked()
+                        .unmute_on_finish
+                    {
                         crate::debug_settings::set_muted(self, false);
                     }
-                    if self.terminal.debug.active_dap.get_untracked() == Some(*dap_id) {
+                    if self.terminal.debug.active_dap.get_untracked()
+                        == Some(*dap_id)
+                    {
                         self.terminal.debug.active_dap.set(None);
                     }
                     crate::debug_settings::refresh(&self.terminal);
@@ -3333,7 +3592,9 @@ impl WindowTabData {
                 self.common.proxy_status.set(Some(status.to_owned()));
             }
             CoreNotification::DiffInfo { diff } => {
-                self.source_control.untracked.set(diff.untracked.iter().cloned().collect());
+                self.source_control
+                    .untracked
+                    .set(diff.untracked.iter().cloned().collect());
                 self.source_control.branch.set(diff.head.clone());
                 self.source_control
                     .branches
@@ -3443,10 +3704,13 @@ impl WindowTabData {
             CoreNotification::TerminalLaunchFailed { term_id, error } => {
                 self.terminal.launch_failed(term_id, error);
                 tracing::error!("Terminal launch failed: {error}");
-                self.show_message("Terminal launch failed", &ShowMessageParams {
-                    typ: lsp_types::MessageType::ERROR,
-                    message: error.clone(),
-                });
+                self.show_message(
+                    "Terminal launch failed",
+                    &ShowMessageParams {
+                        typ: lsp_types::MessageType::ERROR,
+                        message: error.clone(),
+                    },
+                );
             }
             CoreNotification::RunInTerminal { config } => {
                 if self
@@ -3486,7 +3750,10 @@ impl WindowTabData {
                 stack_frames,
                 variables,
             } => {
-                crate::background_tasks::debug_ready(&self.common.background_tasks.reporter(), dap_id);
+                crate::background_tasks::debug_ready(
+                    &self.common.background_tasks.reporter(),
+                    dap_id,
+                );
                 self.show_panel(PanelKind::Debug);
                 self.terminal
                     .dap_stopped(dap_id, stopped, stack_frames, variables);
@@ -3546,7 +3813,9 @@ impl WindowTabData {
                             sparrow_rpc::proxy::ProxyNotification::SyncBuffer {
                                 path: path.clone(),
                                 rev: doc.rev(),
-                                content: doc.buffer.with_untracked(|buffer| buffer.to_string()),
+                                content: doc
+                                    .buffer
+                                    .with_untracked(|buffer| buffer.to_string()),
                             },
                         );
                     }
@@ -3628,8 +3897,10 @@ impl WindowTabData {
         // Toolbar selectors keep their anchor/search field focused. Handle
         // cancellation before dispatching Escape to the underlying editor.
         if let EventRef::Keyboard(key) = event.into() {
-            if key.key.logical_key == floem::keyboard::Key::Named(floem::keyboard::NamedKey::Tab)
-                && (key.modifiers.is_empty() || key.modifiers == floem::keyboard::Modifiers::SHIFT)
+            if key.key.logical_key
+                == floem::keyboard::Key::Named(floem::keyboard::NamedKey::Tab)
+                && (key.modifiers.is_empty()
+                    || key.modifiers == floem::keyboard::Modifiers::SHIFT)
                 && crate::widgets::native_button_has_focus(
                     self.common.window_common.app_view_id.get_untracked(),
                 )
@@ -3653,7 +3924,10 @@ impl WindowTabData {
                 return true;
             }
         }
-        if self.file_explorer.naming.with_untracked(|naming| naming.state().is_some())
+        if self
+            .file_explorer
+            .naming
+            .with_untracked(|naming| naming.state().is_some())
             || self.settings_modal_visible.get_untracked()
             || self.run_config_modal_visible.get_untracked()
             || self.flutter_project.active.get_untracked()
@@ -3667,10 +3941,19 @@ impl WindowTabData {
             return false;
         }
         if self.alert_data.active.get_untracked() {
-            if let EventRef::Keyboard(key)=event.into() {
-                if key.modifiers.is_empty() && key.key.logical_key==floem::keyboard::Key::Named(floem::keyboard::NamedKey::Escape) {
+            if let EventRef::Keyboard(key) = event.into() {
+                if key.modifiers.is_empty()
+                    && key.key.logical_key
+                        == floem::keyboard::Key::Named(
+                            floem::keyboard::NamedKey::Escape,
+                        )
+                {
                     self.alert_data.active.set(false);
-                    self.common.window_common.app_view_id.get_untracked().request_focus();
+                    self.common
+                        .window_common
+                        .app_view_id
+                        .get_untracked()
+                        .request_focus();
                     return true;
                 }
             }
@@ -3716,7 +3999,9 @@ impl WindowTabData {
             Focus::Panel(PanelKind::SourceControl) => {
                 if let EventRef::Keyboard(key) = event.into()
                     && key.key.logical_key
-                        == floem::keyboard::Key::Named(floem::keyboard::NamedKey::Tab)
+                        == floem::keyboard::Key::Named(
+                            floem::keyboard::NamedKey::Tab,
+                        )
                     && (key.modifiers.is_empty()
                         || key.modifiers == floem::keyboard::Modifiers::SHIFT)
                 {
@@ -3762,9 +4047,18 @@ impl WindowTabData {
             .get(&self.main_split.root_split)
             .cloned()?;
         Some(WorkspaceInfo {
-            commit_message: self.source_control.editor.doc().buffer.with_untracked(|buffer|buffer.to_string()),
+            commit_message: self
+                .source_control
+                .editor
+                .doc()
+                .buffer
+                .with_untracked(|buffer| buffer.to_string()),
             amend_commit: self.source_control.amend.get_untracked(),
-            selected_run_configuration: self.run_configs.with_untracked(|configs|configs.get(self.active_run_config_idx.get_untracked()).map(|config|config.name.clone())),
+            selected_run_configuration: self.run_configs.with_untracked(|configs| {
+                configs
+                    .get(self.active_run_config_idx.get_untracked())
+                    .map(|config| config.name.clone())
+            }),
             document_views: self.common.document_views.get_untracked(),
             bookmarks: self.common.bookmarks.get_untracked(),
             split: main_split_data.get_untracked().split_info(self)?,
@@ -4146,15 +4440,23 @@ impl WindowTabData {
 
     pub fn show_panel(&self, kind: PanelKind) {
         let kind = kind.canonical();
-        if matches!(kind, PanelKind::FlutterInspector | PanelKind::FlutterPerformance)
-            && (self.flutter_hot_reload.state.get_untracked()
-                != crate::dart::FlutterRunState::Running
-                || self.flutter_hot_reload.ws_uri.get_untracked().is_none())
+        if matches!(
+            kind,
+            PanelKind::FlutterInspector | PanelKind::FlutterPerformance
+        ) && (self.flutter_hot_reload.state.get_untracked()
+            != crate::dart::FlutterRunState::Running
+            || self.flutter_hot_reload.ws_uri.get_untracked().is_none())
         {
             return;
         }
-        if matches!(kind, PanelKind::FlutterInspector | PanelKind::FlutterPerformance) {
-            if let (Some(term), Some(uri)) = (self.flutter_hot_reload.active_term.get_untracked(), self.flutter_hot_reload.ws_uri.get_untracked()) {
+        if matches!(
+            kind,
+            PanelKind::FlutterInspector | PanelKind::FlutterPerformance
+        ) {
+            if let (Some(term), Some(uri)) = (
+                self.flutter_hot_reload.active_term.get_untracked(),
+                self.flutter_hot_reload.ws_uri.get_untracked(),
+            ) {
                 self.flutter_inspector.on_vm_url(term, uri);
             }
         }
@@ -4213,7 +4515,11 @@ impl WindowTabData {
         self.reload_after_saving(move || flutter.reload_run_session(id, restart));
     }
 
-    pub fn reload_debug_session_after_saving(&self, dap_id: sparrow_rpc::dap_types::DapId, restart: bool) {
+    pub fn reload_debug_session_after_saving(
+        &self,
+        dap_id: sparrow_rpc::dap_types::DapId,
+        restart: bool,
+    ) {
         let proxy = self.common.proxy.clone();
         self.reload_after_saving(move || proxy.dap_hot_reload(dap_id, restart));
     }
@@ -4225,8 +4531,13 @@ impl WindowTabData {
             for editor in editors.values() {
                 let doc = editor.doc();
                 if !doc.is_pristine() {
-                    if let Some(path) = doc.content.with_untracked(|content| content.path().cloned()) {
-                        if paths.insert(path) { dirty.push(editor.clone()); }
+                    if let Some(path) = doc
+                        .content
+                        .with_untracked(|content| content.path().cloned())
+                    {
+                        if paths.insert(path) {
+                            dirty.push(editor.clone());
+                        }
                     }
                 }
             }
@@ -4253,9 +4564,16 @@ impl WindowTabData {
         if let Some(editor) = self.main_split.active_editor.get_untracked() {
             let doc = editor.doc();
             let offset = editor.cursor().with_untracked(|cursor| cursor.offset());
-            let line = doc.buffer.with_untracked(|buffer|buffer.line_of_offset(offset));
-            crate::editor::view::toggle_gutter_breakpoint(line, editor.doc_signal(),
-                self.terminal.debug.daps, self.terminal.debug.breakpoints, self.common.clone());
+            let line = doc
+                .buffer
+                .with_untracked(|buffer| buffer.line_of_offset(offset));
+            crate::editor::view::toggle_gutter_breakpoint(
+                line,
+                editor.doc_signal(),
+                self.terminal.debug.daps,
+                self.terminal.debug.breakpoints,
+                self.common.clone(),
+            );
         }
     }
 
@@ -4301,26 +4619,78 @@ impl WindowTabData {
             return;
         }
         let device = self.flutter_hot_reload.selected_device.get_untracked();
-        let mut prepared = crate::dart::run_config::with_selected_device(config.clone(), device.as_ref().map(|device| device.id.as_str()));
+        let mut prepared = crate::dart::run_config::with_selected_device(
+            config.clone(),
+            device.as_ref().map(|device| device.id.as_str()),
+        );
         if let Some(workspace) = self.workspace.path.as_deref() {
-            prepared.cwd = Some(crate::dart::run_config::launch_directory(workspace, prepared.cwd.as_deref()).to_string_lossy().into_owned());
+            prepared.cwd = Some(
+                crate::dart::run_config::launch_directory(
+                    workspace,
+                    prepared.cwd.as_deref(),
+                )
+                .to_string_lossy()
+                .into_owned(),
+            );
         }
-        let root = prepared.cwd.as_deref().map(std::path::Path::new).or(self.workspace.path.as_deref());
+        let root = prepared
+            .cwd
+            .as_deref()
+            .map(std::path::Path::new)
+            .or(self.workspace.path.as_deref());
         let binary = match prepared.program.as_str() {
             "dart" => crate::dart::sdk::find_dart_binary(root),
             "flutter" => crate::dart::sdk::find_flutter_binary(root),
             _ => None,
         };
-        let resolve_task=|program:&str| match program {"dart"=>crate::dart::sdk::find_dart_binary(root),"flutter"=>crate::dart::sdk::find_flutter_binary(root),_=>None}.map(|p|p.to_string_lossy().into_owned());
-        let tasks=prepared.before_launch.iter().map(|task|resolve_task(&task.program)).collect::<Vec<_>>();
-        let legacy=prepared.prelaunch.as_ref().and_then(|task|resolve_task(&task.program));
-        if let Some(binary) = binary { prepared.program = binary.to_string_lossy().into_owned(); }
-        for(task,binary)in prepared.before_launch.iter_mut().zip(tasks){if let Some(binary)=binary{task.program=binary;}}
-        if let (Some(task),Some(binary))=(&mut prepared.prelaunch,legacy){task.program=binary;}
-        let attaching=prepared.args.as_ref().and_then(|args|args.first()).is_some_and(|a|a=="attach");
-        if attaching && crate::dart::run_config::is_flutter_target(&prepared){prepared.args.get_or_insert_with(Vec::new).extend(prepared.flutter_options.attach_args.clone());}
-        let remote_dart=attaching&&std::path::Path::new(&prepared.program).file_stem().is_some_and(|p|p=="dart");
-        let mode=if remote_dart{&RunDebugMode::Debug}else{mode};
+        let resolve_task = |program: &str| {
+            match program {
+                "dart" => crate::dart::sdk::find_dart_binary(root),
+                "flutter" => crate::dart::sdk::find_flutter_binary(root),
+                _ => None,
+            }
+            .map(|p| p.to_string_lossy().into_owned())
+        };
+        let tasks = prepared
+            .before_launch
+            .iter()
+            .map(|task| resolve_task(&task.program))
+            .collect::<Vec<_>>();
+        let legacy = prepared
+            .prelaunch
+            .as_ref()
+            .and_then(|task| resolve_task(&task.program));
+        if let Some(binary) = binary {
+            prepared.program = binary.to_string_lossy().into_owned();
+        }
+        for (task, binary) in prepared.before_launch.iter_mut().zip(tasks) {
+            if let Some(binary) = binary {
+                task.program = binary;
+            }
+        }
+        if let (Some(task), Some(binary)) = (&mut prepared.prelaunch, legacy) {
+            task.program = binary;
+        }
+        let attaching = prepared
+            .args
+            .as_ref()
+            .and_then(|args| args.first())
+            .is_some_and(|a| a == "attach");
+        if attaching && crate::dart::run_config::is_flutter_target(&prepared) {
+            prepared
+                .args
+                .get_or_insert_with(Vec::new)
+                .extend(prepared.flutter_options.attach_args.clone());
+        }
+        let remote_dart = attaching
+            && std::path::Path::new(&prepared.program)
+                .file_stem()
+                .is_some_and(|p| p == "dart");
+        let mode = if remote_dart {
+            &RunDebugMode::Debug
+        } else {
+            mode
+        };
         prepared.begin_before_launch();
         let config = &prepared;
         debug!("Starting Dart/Flutter target: {}", config.name);
@@ -4346,9 +4716,9 @@ impl WindowTabData {
                             })
                     })
                     .flatten();
-                if daemon_launch
-                    .is_some_and(|launch| self.flutter_hot_reload.start_daemon_run(launch))
-                {
+                if daemon_launch.is_some_and(|launch| {
+                    self.flutter_hot_reload.start_daemon_run(launch)
+                }) {
                     self.terminal.active_run.set(None);
                     if config.flutter_options.activate_tool_window
                         || config.flutter_options.focus_tool_window
@@ -4368,12 +4738,25 @@ impl WindowTabData {
                     self.start_process_console(cx, mode, config, false);
                 } else {
                     let id = sparrow_rpc::terminal::TermId::next();
-                    crate::background_tasks::debug_launch(&self.common.background_tasks.reporter(), config.dap_id, &config.name);
+                    crate::background_tasks::debug_launch(
+                        &self.common.background_tasks.reporter(),
+                        config.dap_id,
+                        &config.name,
+                    );
                     self.terminal.debug.adapter_sessions.update(|sessions| {
-                        sessions.insert(config.dap_id, (id, RunDebugProcess {
-                            mode: RunDebugMode::Debug, config: config.clone(), stopped: false,
-                            created: Instant::now(), is_prelaunch: false,
-                        }));
+                        sessions.insert(
+                            config.dap_id,
+                            (
+                                id,
+                                RunDebugProcess {
+                                    mode: RunDebugMode::Debug,
+                                    config: config.clone(),
+                                    stopped: false,
+                                    created: Instant::now(),
+                                    is_prelaunch: false,
+                                },
+                            ),
+                        );
                     });
                     self.terminal.debug.console_output.update(|logs| {
                         let mut console = crate::debug::DebugConsole::default();
@@ -4383,13 +4766,19 @@ impl WindowTabData {
                     self.terminal.debug.active_dap.set(Some(config.dap_id));
                     self.terminal.debug.active_term.set(Some(id));
                     self.terminal.debug.daps.update(|daps| {
-                        daps.insert(config.dap_id, DapData::new(cx, config.dap_id, id, self.common.clone()));
+                        daps.insert(
+                            config.dap_id,
+                            DapData::new(cx, config.dap_id, id, self.common.clone()),
+                        );
                     });
                     self.common.proxy.dap_start(
-                        config.clone(), self.terminal.debug.source_breakpoints(),
+                        config.clone(),
+                        self.terminal.debug.source_breakpoints(),
                     )
                 };
-                if config.flutter_options.activate_tool_window || config.flutter_options.focus_tool_window {
+                if config.flutter_options.activate_tool_window
+                    || config.flutter_options.focus_tool_window
+                {
                     self.panel.show_panel(&PanelKind::Debug);
                 }
                 if config.flutter_options.focus_tool_window {
@@ -4460,8 +4849,14 @@ impl WindowTabData {
         match self.common.focus.get_untracked() {
             Focus::Panel(PanelKind::FlutterRun) => run.or(debug),
             Focus::Panel(PanelKind::Debug) => debug.or(run),
-            _ => self.terminal.run_debug_process(false).into_iter().rev()
-                .find(|(id, process)| !process.stopped && (Some(*id) == run || Some(*id) == debug))
+            _ => self
+                .terminal
+                .run_debug_process(false)
+                .into_iter()
+                .rev()
+                .find(|(id, process)| {
+                    !process.stopped && (Some(*id) == run || Some(*id) == debug)
+                })
                 .map(|(id, _)| id)
                 .or(run)
                 .or(debug),
@@ -4470,7 +4865,10 @@ impl WindowTabData {
 
     pub fn open_paths(&self, paths: &[PathObject]) {
         if paths.iter().any(|path| path.is_dir) {
-            self.common.window_common.window_command.send(WindowCommand::OpenPaths(paths.to_vec()));
+            self.common
+                .window_common
+                .window_command
+                .send(WindowCommand::OpenPaths(paths.to_vec()));
             return;
         }
 
@@ -4524,8 +4922,12 @@ impl WindowTabData {
                 lsp_types::WorkDoneProgress::Report(report) => {
                     self.progresses.update(|p| {
                         if let Some(progress) = p.get_mut(&token) {
-                            if let Some(message) = &report.message { progress.message = Some(message.clone()); }
-                            if let Some(percentage) = report.percentage { progress.percentage = Some(percentage.min(100)); }
+                            if let Some(message) = &report.message {
+                                progress.message = Some(message.clone());
+                            }
+                            if let Some(percentage) = report.percentage {
+                                progress.percentage = Some(percentage.min(100));
+                            }
                         }
                     })
                 }
@@ -4538,7 +4940,10 @@ impl WindowTabData {
         }
     }
 
-    pub(crate) fn open_logs(&self, report: Option<crate::app::logging::CrashReport>) {
+    pub(crate) fn open_logs(
+        &self,
+        report: Option<crate::app::logging::CrashReport>,
+    ) {
         floem::reactive::batch(|| {
             self.log_viewer_report.set(report);
             self.log_viewer_visible.set(true);
@@ -4546,7 +4951,12 @@ impl WindowTabData {
     }
 
     fn show_message(&self, title: &str, message: &ShowMessageParams) {
-        crate::panel::workflow_tools::announce(self.notifications, self.messages, title, message);
+        crate::panel::workflow_tools::announce(
+            self.notifications,
+            self.messages,
+            title,
+            message,
+        );
     }
 
     pub fn update_code_lens_id(&self, view_id: Option<ViewId>) {
@@ -4636,7 +5046,8 @@ impl WindowTabData {
         );
     }
 
-    fn reference_appearance_values() -> Vec<(&'static str, &'static str, toml_edit::Value)> {
+    fn reference_appearance_values()
+    -> Vec<(&'static str, &'static str, toml_edit::Value)> {
         vec![
             ("core", "color-theme", "Islands Dark".into()),
             ("core", "icon-theme", "sparrow Modern".into()),
@@ -4650,14 +5061,14 @@ impl WindowTabData {
             ("ui", "scroll-width", 8.into()),
             ("ui", "open-editors-visible", false.into()),
             ("ui", "rounded-corners", true.into()),
+            ("editor", "font-family", "JetBrains Mono, monospace".into()),
+            ("editor", "font-size", 14.into()),
+            ("editor", "line-height", 1.5.into()),
             (
-                "editor",
+                "terminal",
                 "font-family",
                 "JetBrains Mono, monospace".into(),
             ),
-            ("editor", "font-size", 14.into()),
-            ("editor", "line-height", 1.5.into()),
-            ("terminal", "font-family", "JetBrains Mono, monospace".into()),
             ("terminal", "font-size", 13.into()),
             ("terminal", "line-height", 1.4.into()),
         ]
@@ -4810,18 +5221,23 @@ impl WindowTabData {
                     );
                     return;
                 }
-                let send =
-                    create_ext_action(scope, move |(id, result): (u64, Result<(), String>)| {
+                let send = create_ext_action(
+                    scope,
+                    move |(id, result): (u64, Result<(), String>)| {
                         crate::panel::workflow_tools::record_pub_get_result(
                             notifications,
                             id,
                             result,
                         );
-                    });
+                    },
+                );
                 let task = tasks.begin("Resolving package dependencies", None);
                 let request = crate::dart::bootstrap::run_pub_get_observed(
                     &root,
-                    Some(Box::new(move |id, result| { send((id, result)); drop(task); })),
+                    Some(Box::new(move |id, result| {
+                        send((id, result));
+                        drop(task);
+                    })),
                 );
                 crate::panel::workflow_tools::record(
                     notifications,

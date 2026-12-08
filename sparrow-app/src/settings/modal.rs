@@ -13,12 +13,14 @@ use crate::{
 use floem::{
     View,
     event::EventListener,
+    ext_event::create_ext_action,
     reactive::{
         RwSignal, Scope, SignalGet, SignalUpdate, SignalWith, batch, use_context,
     },
     views::{Decorators, container, dyn_stack, empty, label, stack},
 };
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
     sync::Arc,
@@ -310,10 +312,17 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     let debugger_pending = cx.create_rw_signal(Pending::new());
     let no_reset = cx.create_rw_signal(false);
     let scope_drafts = cx.create_rw_signal([Pending::new(), Pending::new()]);
-    let project_pages = cx.create_rw_signal(workspace_project_pages(
-        window.workspace.path.as_deref(),
-        can_project,
-    ));
+    let project_pages = cx.create_rw_signal(BTreeSet::new());
+    if can_project {
+        let workspace = window.workspace.path.clone();
+        let loaded_project_pages = project_pages;
+        let send = create_ext_action(cx, move |pages| {
+            loaded_project_pages.set(pages);
+        });
+        std::thread::spawn(move || {
+            send(workspace_project_pages(workspace.as_deref(), true));
+        });
+    }
     let settings_config = cx.create_rw_signal(config.get_untracked());
     let mut settings_common = (*window.common).clone();
     settings_common.config = settings_config.read_only();
@@ -336,10 +345,11 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         &project_pages.get_untracked(),
     );
     let page = cx.create_rw_signal(initial_page);
+    let settings_page_db = db.clone();
     cx.create_effect(move |previous: Option<Page>| {
         let selected = page.get();
         if previous.is_some_and(|previous| previous != selected)
-            && let Some(db) = &db
+            && let Some(db) = &settings_page_db
         {
             db.save_settings_page(selected.id());
         }
@@ -471,8 +481,12 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     let displayed_page = cx.create_memo(move |_| {
         matching.with(|matches| search_page(page.get(), matches.as_deref()))
     });
+    let settings_config_revision = Rc::new(Cell::new(0u64));
     cx.create_effect({
         let window = window.clone();
+        let revision = settings_config_revision.clone();
+        let settings_config = settings_config;
+        let db = db.clone();
         move |_| {
             let _ = config.get();
             if !visible.get() {
@@ -501,8 +515,38 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             if !project {
                 workspace.path = None;
             }
-            settings_config
-                .set(std::sync::Arc::new(window.config_for_workspace(&workspace)));
+            let current_revision = revision.get().wrapping_add(1);
+            revision.set(current_revision);
+            let active_revision = revision.clone();
+            let send = create_ext_action(
+                cx,
+                move |(result_revision, config): (u64, SparrowConfig)| {
+                    if active_revision.get() == result_revision {
+                        settings_config.set(Arc::new(config));
+                    }
+                },
+            );
+            let db = db.clone();
+            let plugin_paths =
+                window.common.window_common.extra_plugin_paths.clone();
+            std::thread::spawn(move || {
+                let disabled_volts = db
+                    .as_ref()
+                    .and_then(|db| db.get_disabled_volts().ok())
+                    .unwrap_or_default();
+                let workspace_disabled_volts = db
+                    .as_ref()
+                    .and_then(|db| db.get_workspace_disabled_volts(&workspace).ok())
+                    .unwrap_or_default();
+                let mut all_disabled_volts = disabled_volts;
+                all_disabled_volts.extend(workspace_disabled_volts);
+                let config = SparrowConfig::load(
+                    &workspace,
+                    &all_disabled_volts,
+                    &plugin_paths,
+                );
+                send((current_revision, config));
+            });
         }
     });
     let shown_pages = cx.create_memo(move |_| {
@@ -589,16 +633,24 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             || scope_drafts
                 .with(|drafts| !drafts[usize::from(!project_scope.get())].is_empty())
     });
-    let apply: Rc<dyn Fn() -> bool> = {
+    let saving = cx.create_rw_signal(false);
+    let close_after_apply = cx.create_rw_signal(false);
+    let apply: Rc<dyn Fn(bool)> = {
         let window = window.clone();
-        Rc::new(move || {
+        Rc::new(move |close_on_success| {
             if !dirty.get_untracked() {
                 error.set(String::new());
-                return true;
+                if close_on_success {
+                    close();
+                }
+                return;
+            }
+            if saving.get_untracked() {
+                return;
             }
             let mut drafts = scope_drafts.get_untracked();
             drafts[project_scope.get_untracked() as usize] = pending.get_untracked();
-            let result = (|| {
+            let files = (|| {
                 let mut files = drafts
                     .into_iter()
                     .enumerate()
@@ -626,6 +678,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                     })
                     .collect::<Result<Vec<_>, String>>()?;
                 let debugger = debugger_pending.get_untracked();
+                let debugger_changed = !debugger.is_empty();
                 if !debugger.is_empty() {
                     let path = window
                         .workspace
@@ -643,42 +696,74 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                         .collect::<Result<Vec<_>, String>>()?;
                     files.push((path, values));
                 }
-                SparrowConfig::update_scoped_settings(files)
+                Ok::<_, String>((files, debugger_changed))
             })();
-            match result {
-                Ok(()) => {
-                    if !debugger_pending.with_untracked(Pending::is_empty) {
-                        let settings = crate::debug_settings::load(
-                            window.workspace.path.as_deref(),
-                        );
-                        crate::debug_settings::apply_to_window(&window, settings);
-                        debugger_pending.set(Pending::new());
+            let (files, debugger_changed) = match files {
+                Ok(files) => files,
+                Err(message) => {
+                    close_after_apply.set(false);
+                    error.set(message);
+                    return;
+                }
+            };
+            saving.set(true);
+            close_after_apply.set(close_on_success);
+            let workspace = window.workspace.path.clone();
+            let window = window.clone();
+            let send = create_ext_action(
+                cx,
+                move |result: Result<
+                    (
+                        Option<sparrow_rpc::dap_types::DebuggerSettings>,
+                        BTreeSet<Page>,
+                    ),
+                    String,
+                >| {
+                    saving.set(false);
+                    match result {
+                        Ok((debugger, pages)) => {
+                            if let Some(settings) = debugger {
+                                crate::debug_settings::apply_to_window(&window, settings);
+                                debugger_pending.set(Pending::new());
+                            }
+                            pending.set(Pending::new());
+                            scope_drafts.set([Pending::new(), Pending::new()]);
+                            error.set(String::new());
+                            project_pages.set(pages);
+                            window.reload_config();
+                            epoch.update(|epoch| *epoch += 1);
+                            if close_after_apply.get_untracked() {
+                                close_after_apply.set(false);
+                                close();
+                            }
+                        }
+                        Err(message) => {
+                            close_after_apply.set(false);
+                            error.set(message);
+                        }
                     }
-                    pending.set(Pending::new());
-                    scope_drafts.set([Pending::new(), Pending::new()]);
-                    error.set(String::new());
-                    project_pages.set(workspace_project_pages(
-                        window.workspace.path.as_deref(),
-                        can_project,
-                    ));
-                    window.reload_config();
-                    epoch.update(|epoch| *epoch += 1);
-                    true
-                }
-                Err(e) => {
-                    error.set(e);
-                    false
-                }
-            }
+                },
+            );
+            std::thread::spawn(move || {
+                let result = SparrowConfig::update_scoped_settings(files)
+                    .map_err(|error| error.to_string())
+                    .map(|()| {
+                        let debugger = debugger_changed.then(|| {
+                            crate::debug_settings::load(workspace.as_deref())
+                        });
+                        let pages = workspace_project_pages(
+                            workspace.as_deref(),
+                            can_project,
+                        );
+                        (debugger, pages)
+                    });
+                send(result);
+            });
         })
     };
     let accept = {
         let apply = apply.clone();
-        move || {
-            if apply() {
-                close();
-            }
-        }
+        move || apply(true)
     };
     keyboard.set_submit(accept.clone());
     let save = apply;
@@ -1212,8 +1297,8 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             settings_action(tokens::text("footer", "ok_label")).on_click_stop(move |_| accept()),
             settings_action(tokens::text("footer", "cancel_label")).on_click_stop(move |_| close()),
             settings_action(tokens::text("footer", "apply_label"))
-                .on_click_stop(move |_| { save(); })
-                .disabled(move || !dirty.get()),
+                .on_click_stop(move |_| { save(false); })
+                .disabled(move || !dirty.get() || saving.get()),
         ))
         .style(layout::footer_buttons),
     ))
