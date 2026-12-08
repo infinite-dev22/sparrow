@@ -4,9 +4,7 @@ use crate::{
     listener::Listener,
     widgets::popup_menu::{Menu, MenuItem},
 };
-use floem::{
-    views::editor::{core::register::Clipboard, text::SystemClipboard},
-};
+use floem::views::editor::{core::register::Clipboard, text::SystemClipboard};
 use std::path::{Path, PathBuf};
 
 /// Snapshot rebuilt when a native menu opens (and when observed state changes).
@@ -57,11 +55,16 @@ impl MenuContext {
             can_stop,
             can_reload,
             dart_editor,
-            quick_actions: tab.common.config.with(|config| config.ui.quick_actions.clone()),
+            quick_actions: tab
+                .common
+                .config
+                .with(|config| config.ui.quick_actions.clone()),
             has_project: tab.workspace.path.is_some(),
-            recent_projects: floem::reactive::use_context::<std::sync::Arc<crate::db::SparrowDb>>()
-                .and_then(|db| db.recent_workspaces().ok())
-                .unwrap_or_default(),
+            recent_projects: floem::reactive::use_context::<
+                std::sync::Arc<crate::db::SparrowDb>,
+            >()
+            .and_then(|db| db.recent_workspaces().ok())
+            .unwrap_or_default(),
             window_command: tab.common.window_common.window_command,
         }
     }
@@ -81,8 +84,13 @@ pub(crate) const QUICK_ACTIONS: &[(&str, SparrowWorkbenchCommand)] = {
     ]
 };
 
-pub(crate) fn quick_action(id: &str) -> Option<(&'static str, SparrowWorkbenchCommand)> {
-    QUICK_ACTIONS.iter().find(|(_, command)| <&str>::from(command) == id).cloned()
+pub(crate) fn quick_action(
+    id: &str,
+) -> Option<(&'static str, SparrowWorkbenchCommand)> {
+    QUICK_ACTIONS
+        .iter()
+        .find(|(_, command)| <&str>::from(command) == id)
+        .cloned()
 }
 
 pub(crate) fn quick_actions_menu(
@@ -91,9 +99,13 @@ pub(crate) fn quick_actions_menu(
 ) -> Option<Menu> {
     let mut actions = ids.iter().filter_map(|id| quick_action(id)).peekable();
     actions.peek()?;
-    Some(actions.fold(Menu::new("Quick Actions"), |menu, (label, command)| {
-        menu.entry(MenuItem::new(label).action(move || listener.send(command.clone())))
-    }))
+    Some(
+        actions.fold(Menu::new("Quick Actions"), |menu, (label, command)| {
+            menu.entry(
+                MenuItem::new(label).action(move || listener.send(command.clone())),
+            )
+        }),
+    )
 }
 
 pub fn path_references(
@@ -175,4 +187,6 @@ mod tests {
     }
 }
 
-pub fn copy_text(value:&str) {SystemClipboard::new().put_string(value.to_string());}
+pub fn copy_text(value: &str) {
+    SystemClipboard::new().put_string(value.to_string());
+}

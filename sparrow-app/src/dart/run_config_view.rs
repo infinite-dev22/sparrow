@@ -1,7 +1,7 @@
-use crate::widgets::file_picker::FileDialogOptions;
 use super::run_config::{self, Draft, TaskDraft};
-use crate::widgets::modal_focus::{ModalChoice, ModalFocus};
 use crate::widgets::dialog_surface;
+use crate::widgets::file_picker::FileDialogOptions;
+use crate::widgets::modal_focus::{ModalChoice, ModalFocus};
 use crate::{
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
@@ -18,8 +18,8 @@ use floem::{
     views::{Decorators, container, empty, label, stack},
 };
 use std::rc::Rc;
-mod sidebar;
 mod popups;
+mod sidebar;
 mod task_list;
 
 use crate::widgets::sparrow_scroll;
@@ -422,9 +422,9 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                         .as_deref()
                         .unwrap_or(std::path::Path::new(".")),
                 )
-                    .into_iter()
-                    .map(Draft::from_config)
-                    .collect::<Vec<_>>();
+                .into_iter()
+                .map(Draft::from_config)
+                .collect::<Vec<_>>();
                 d.templates.set(templates.clone());
                 d.baseline_templates.set(templates);
                 d.error.set(String::new());
@@ -564,11 +564,14 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     let run_action = move |text: &'static str| {
         let draft = button_draft.clone();
         button_keyboard.control_if(
-            crate::widgets::M3Button::new(move || text).kind(if text == "OK" {
+            crate::widgets::M3Button::new(move || text)
+                .kind(if text == "OK" {
                     crate::widgets::ButtonKind::Primary
                 } else {
                     crate::widgets::ButtonKind::Outlined
-                }).colors(move || crate::widgets::m3_from_config(config)).into_view()
+                })
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .style(|s| s.min_width(72.0).height(24.0).padding_horiz(14.0)),
             move || match text {
                 "Apply" => draft.dirty(),
@@ -597,7 +600,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                 ModalChoice::new("Attach to Flutter App", move || {
                     attach.launch(RunDebugMode::Run, true)
                 })
-                    .enabled(is_flutter.get_untracked()),
+                .enabled(is_flutter.get_untracked()),
             ]
         },
     );
@@ -683,8 +686,31 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         || "Browse working directory",
         config,
     );
-    let env_edit = keyboard.control(label(||"…").on_click_stop(move |_|popups.env.set(true)).style(move |s|{let c=config.get();s.size(26.0,26.0).margin_left(6.0).items_center().justify_center().border(1.0).border_radius(4.0).border_color(c.color(SparrowColor::SPARROW_BORDER)).hover(|s|s.background(c.color(SparrowColor::PANEL_HOVERED_BACKGROUND)))}));
-    let add_new_task = keyboard.icon(||SparrowIcons::ADD,move ||popups.open_add(),||false,||false,||"Add new task",config);
+    let env_edit = keyboard.control(
+        label(|| "…")
+            .on_click_stop(move |_| popups.env.set(true))
+            .style(move |s| {
+                let c = config.get();
+                s.size(26.0, 26.0)
+                    .margin_left(6.0)
+                    .items_center()
+                    .justify_center()
+                    .border(1.0)
+                    .border_radius(4.0)
+                    .border_color(c.color(SparrowColor::SPARROW_BORDER))
+                    .hover(|s| {
+                        s.background(c.color(SparrowColor::PANEL_HOVERED_BACKGROUND))
+                    })
+            }),
+    );
+    let add_new_task = keyboard.icon(
+        || SparrowIcons::ADD,
+        move || popups.open_add(),
+        || false,
+        || false,
+        || "Add new task",
+        config,
+    );
     let env_overlay = env_dialog(d.clone(), popups, cx);
     let add_overlay = add_task_popup(d.clone(), popups, cx);
     let dialog = stack((container(stack((

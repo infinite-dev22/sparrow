@@ -84,7 +84,10 @@ pub(super) fn output_error(output: &Output) -> String {
     }
 }
 
-pub(super) fn git(workspace: &Path, args: &[impl AsRef<OsStr>]) -> Result<String, String> {
+pub(super) fn git(
+    workspace: &Path,
+    args: &[impl AsRef<OsStr>],
+) -> Result<String, String> {
     let output = git_output(workspace, args)?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())

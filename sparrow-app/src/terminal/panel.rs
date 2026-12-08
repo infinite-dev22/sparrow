@@ -16,8 +16,8 @@ use sparrow_rpc::{
 use super::{data::TerminalData, tab::TerminalTabData};
 use crate::{
     debug::{
-        DapData, DapVariable, RunDebugData, RunDebugMode,
-        RunDebugProcess, ScopeOrVar,
+        DapData, DapVariable, RunDebugData, RunDebugMode, RunDebugProcess,
+        ScopeOrVar,
     },
     id::TerminalTabId,
     keypress::{EventRef, KeyPressData, KeyPressFocus, KeyPressHandle},
@@ -116,22 +116,42 @@ impl TerminalPanelData {
             main_split,
         };
         let monitored = panel.clone();
-        floem::reactive::create_effect(move |previous: Option<(HashMap<std::path::PathBuf, Vec<dap_types::SourceBreakpoint>>, Vec<DapId>)>| {
-            monitored.debug.breakpoints.with(|_| ());
-            monitored.debug.muted.get();
-            let current = monitored.debug.source_breakpoints();
-            let mut adapters = monitored.run_debug_process(true).into_iter()
-                .filter(|(_, p)| p.mode == RunDebugMode::Debug && !p.stopped).map(|(_, p)|p.config.dap_id).collect::<Vec<_>>();
-            adapters.sort_by_key(|id|id.0);
-            if previous.as_ref() != Some(&(current.clone(), adapters.clone())) {
-                let mut paths = current.keys().cloned().collect::<std::collections::BTreeSet<_>>();
-                if let Some((old, _)) = &previous { paths.extend(old.keys().cloned()); }
-                for dap_id in &adapters {
-                    for path in &paths { monitored.common.proxy.dap_set_breakpoints(*dap_id, path.clone(), current.get(path).cloned().unwrap_or_default()); }
+        floem::reactive::create_effect(
+            move |previous: Option<(
+                HashMap<std::path::PathBuf, Vec<dap_types::SourceBreakpoint>>,
+                Vec<DapId>,
+            )>| {
+                monitored.debug.breakpoints.with(|_| ());
+                monitored.debug.muted.get();
+                let current = monitored.debug.source_breakpoints();
+                let mut adapters = monitored
+                    .run_debug_process(true)
+                    .into_iter()
+                    .filter(|(_, p)| p.mode == RunDebugMode::Debug && !p.stopped)
+                    .map(|(_, p)| p.config.dap_id)
+                    .collect::<Vec<_>>();
+                adapters.sort_by_key(|id| id.0);
+                if previous.as_ref() != Some(&(current.clone(), adapters.clone())) {
+                    let mut paths = current
+                        .keys()
+                        .cloned()
+                        .collect::<std::collections::BTreeSet<_>>();
+                    if let Some((old, _)) = &previous {
+                        paths.extend(old.keys().cloned());
+                    }
+                    for dap_id in &adapters {
+                        for path in &paths {
+                            monitored.common.proxy.dap_set_breakpoints(
+                                *dap_id,
+                                path.clone(),
+                                current.get(path).cloned().unwrap_or_default(),
+                            );
+                        }
+                    }
                 }
-            }
-            (current, adapters)
-        });
+                (current, adapters)
+            },
+        );
         panel
     }
 
@@ -501,7 +521,8 @@ impl TerminalPanelData {
                     .run_debug
                     .try_update(|run_debug| {
                         if let Some(run_debug) = run_debug.as_mut() {
-                            let prelaunch = run_debug.is_prelaunch && run_debug.config.prelaunch.is_some();
+                            let prelaunch = run_debug.is_prelaunch
+                                && run_debug.config.prelaunch.is_some();
                             run_debug.is_prelaunch = false;
                             run_debug.stopped = true;
                             Some(prelaunch)
@@ -523,11 +544,18 @@ impl TerminalPanelData {
                             // Keep one adapter-owned process alive even before
                             // the SDK requests an optional runInTerminal console.
                             self.debug.adapter_sessions.update(|sessions| {
-                                sessions.insert(run_debug.config.dap_id, (*term_id, run_debug.clone()));
+                                sessions.insert(
+                                    run_debug.config.dap_id,
+                                    (*term_id, run_debug.clone()),
+                                );
                             });
                             self.debug.active_term.set(Some(*term_id));
                             self.debug.active_dap.set(Some(run_debug.config.dap_id));
-                            crate::background_tasks::debug_launch(&self.common.background_tasks.reporter(), run_debug.config.dap_id, &run_debug.config.name);
+                            crate::background_tasks::debug_launch(
+                                &self.common.background_tasks.reporter(),
+                                run_debug.config.dap_id,
+                                &run_debug.config.name,
+                            );
                             self.common.proxy.dap_start(
                                 run_debug.config,
                                 self.debug.source_breakpoints(),
@@ -679,8 +707,12 @@ impl TerminalPanelData {
     }
 
     pub fn stop_run_debug(&self, term_id: TermId) -> Option<()> {
-        if let Some(id) = self.debug.adapter_sessions.with_untracked(|sessions| sessions.iter()
-            .find(|(_, (id, _))| *id == term_id).map(|(dap, _)| *dap)) {
+        if let Some(id) = self.debug.adapter_sessions.with_untracked(|sessions| {
+            sessions
+                .iter()
+                .find(|(_, (id, _))| *id == term_id)
+                .map(|(dap, _)| *dap)
+        }) {
             self.common.proxy.dap_stop(id);
             return Some(());
         }
@@ -691,7 +723,10 @@ impl TerminalPanelData {
             // Cancel the task before closing its PTY, so its exit notification
             // cannot start the application after the user pressed Stop.
             terminal.run_debug.update(|process| {
-                if let Some(process) = process { process.is_prelaunch = false; process.stopped = true; }
+                if let Some(process) = process {
+                    process.is_prelaunch = false;
+                    process.stopped = true;
+                }
             });
             self.common.proxy.terminal_close(term_id);
             return Some(());
@@ -867,7 +902,11 @@ impl TerminalPanelData {
     }
 
     pub fn get_dap(&self, term_id: TermId, tracked: bool) -> Option<DapData> {
-        let adapters = if tracked { self.debug.adapter_sessions.get() } else { self.debug.adapter_sessions.get_untracked() };
+        let adapters = if tracked {
+            self.debug.adapter_sessions.get()
+        } else {
+            self.debug.adapter_sessions.get_untracked()
+        };
         if let Some((id, _)) = adapters.iter().find(|(_, (id, _))| *id == term_id) {
             return self.debug.daps.with(|daps| daps.get(id).cloned());
         }
@@ -970,7 +1009,10 @@ fn dispose_after_view_update(scope: Scope) {
     floem::action::exec_after(std::time::Duration::ZERO, move |_| scope.dispose());
 }
 
-fn merge_processes(mut terminals: Vec<(TermId, RunDebugProcess)>, adapters: HashMap<DapId, (TermId, RunDebugProcess)>) -> Vec<(TermId, RunDebugProcess)> {
+fn merge_processes(
+    mut terminals: Vec<(TermId, RunDebugProcess)>,
+    adapters: HashMap<DapId, (TermId, RunDebugProcess)>,
+) -> Vec<(TermId, RunDebugProcess)> {
     // runInTerminal may reuse the task's PTY; the adapter owns that session.
     terminals.retain(|(_, process)| !adapters.contains_key(&process.config.dap_id));
     terminals.extend(adapters.into_values());
@@ -983,16 +1025,22 @@ mod session_tests {
     use super::*;
     #[test]
     fn completed_task_is_replaced_by_live_adapter_without_hiding_other_launches() {
-        let make = |mode, stopped| RunDebugProcess {
+        let make = |mode, stopped| {
+            RunDebugProcess {
             mode, stopped, created: std::time::Instant::now(), is_prelaunch: false,
             config: serde_json::from_value(serde_json::json!({"name":"app", "program":"flutter", "args":["run"]})).unwrap(),
+        }
         };
         let task_id = TermId::next();
         let task = make(RunDebugMode::Debug, true);
-        let mut adapter = task.clone(); adapter.stopped = false;
+        let mut adapter = task.clone();
+        adapter.stopped = false;
         let other_id = TermId::next();
         let other = make(RunDebugMode::Run, false);
-        let processes = merge_processes(vec![(task_id, task.clone()), (other_id, other)], HashMap::from([(task.config.dap_id, (task_id, adapter))]));
+        let processes = merge_processes(
+            vec![(task_id, task.clone()), (other_id, other)],
+            HashMap::from([(task.config.dap_id, (task_id, adapter))]),
+        );
         assert_eq!(processes.len(), 2);
         assert!(processes.iter().all(|(_, process)| !process.stopped));
         assert_eq!(processes.iter().filter(|(id, _)| *id == task_id).count(), 1);

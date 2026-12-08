@@ -589,7 +589,16 @@ const LANGUAGES: &[SyntaxProperties] = &[
         id: SparrowLanguage::Xml,
         indent: Indent::space(4),
         files: &[],
-        extensions: &["xml", "svg", "plist", "entitlements", "storyboard", "xib", "vcxproj", "iml"],
+        extensions: &[
+            "xml",
+            "svg",
+            "plist",
+            "entitlements",
+            "storyboard",
+            "xib",
+            "vcxproj",
+            "iml",
+        ],
         comment: comment_properties!("<!--", "-->"),
         tree_sitter: TreeSitterProperties::DEFAULT,
     },
@@ -613,7 +622,9 @@ impl SparrowLanguage {
 
     pub fn from_path_raw(path: &Path) -> Option<SparrowLanguage> {
         let filename = path.file_name().and_then(|s| s.to_str());
-        if filename.is_some_and(|name| name.starts_with(".env.")) { return Some(SparrowLanguage::Ini); }
+        if filename.is_some_and(|name| name.starts_with(".env.")) {
+            return Some(SparrowLanguage::Ini);
+        }
         let extension = path
             .extension()
             .and_then(|s| s.to_str().map(|s| s.to_lowercase()));
@@ -715,7 +726,11 @@ impl SparrowLanguage {
                 }
                 Err(err) => {
                     if self != &SparrowLanguage::PlainText {
-                        tracing::debug!("Using bundled highlighting for {:?}: {:?}", self, err);
+                        tracing::debug!(
+                            "Using bundled highlighting for {:?}: {:?}",
+                            self,
+                            err
+                        );
                     }
                 }
             }
@@ -1029,7 +1044,13 @@ mod tests {
             ("Runner.entitlements", SparrowLanguage::Xml),
             ("flutter.iml", SparrowLanguage::Xml),
             ("model.gltf", SparrowLanguage::Json),
-        ] { assert_eq!(SparrowLanguage::from_path(Path::new(file)), language, "{file}"); }
+        ] {
+            assert_eq!(
+                SparrowLanguage::from_path(Path::new(file)),
+                language,
+                "{file}"
+            );
+        }
     }
     #[test]
     fn test_language_from_path() {

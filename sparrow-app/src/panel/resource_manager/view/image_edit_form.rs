@@ -5,8 +5,8 @@ use crate::{
     config::color::SparrowColor,
     panel::resource_manager::image_edit::{Edit, ImagePlan, preview},
     widgets::{
-        ButtonKind, TextField, action_group, dropdown_with_label,
-        m3_from_config, sparrow_scroll,
+        ButtonKind, TextField, action_group, dropdown_with_label, m3_from_config,
+        sparrow_scroll,
     },
     window_tab::WindowTabData,
 };

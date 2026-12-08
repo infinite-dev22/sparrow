@@ -138,10 +138,12 @@ pub(crate) fn file_naming_popup(data: FileExplorerData) -> impl View {
                 .into_view()
                 .on_click_stop(move |_| cancel.cancel_naming())
                 .disabled(busy),
-            crate::widgets::M3Button::new(move || if busy() { "Working…" } else { action().1 })
-                .kind(ButtonKind::Primary)
-                .colors(move || crate::widgets::m3_from_config(config))
-                .into_view()
+            crate::widgets::M3Button::new(move || {
+                if busy() { "Working…" } else { action().1 }
+            })
+            .kind(ButtonKind::Primary)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .on_click_stop(move |_| submit.finish_naming())
             .disabled(busy),
         ))

@@ -1,9 +1,15 @@
 pub mod call_hierarchy_view;
+pub mod dart_outline;
 pub mod data;
-pub mod debug_view;
-mod debug_session;
-mod debug_inspector;
 mod debug_console;
+mod debug_inspector;
+mod debug_session;
+pub mod debug_view;
+pub mod device_manager_view;
+pub mod flutter_inspector;
+pub mod flutter_performance_view;
+pub mod flutter_run_view;
+pub mod flutter_test_view;
 pub mod global_search_view;
 pub mod implementation_view;
 pub mod kind;
@@ -16,20 +22,14 @@ pub mod style;
 pub mod terminal_view;
 pub mod view;
 pub mod widget_tree;
-pub mod dart_outline;
-pub mod flutter_inspector;
-pub mod flutter_run_view;
-pub mod device_manager_view;
-pub mod flutter_performance_view;
-pub mod flutter_test_view;
 
 pub mod chrome;
+pub mod dart_analysis_view;
 #[cfg(outline_lcd)]
 mod outline_text;
-pub mod dart_analysis_view;
 
-pub mod reference_tools;
 mod logcat;
+pub mod reference_tools;
 
 pub mod workflow_tools;
 

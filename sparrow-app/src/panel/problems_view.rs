@@ -382,10 +382,10 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         })
                         .style(|s| s.max_width(240.0).text_ellipsis()),
                         crate::widgets::tab_close_button(
-                        move || inspection.close(),
-                        "Close inspection",
-                        config,
-                    )
+                            move || inspection.close(),
+                            "Close inspection",
+                            config,
+                        )
                         .style(move |s| {
                             s.margin_left(6.0)
                                 .apply_if(item != Tab::Inspection, |s| s.hide())
@@ -779,9 +779,14 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
         config,
         crate::widgets::IconButtonStyle::default,
     )
-    .ide_popout_menu(move || options::panel_options(&header_window, options, excluded));
+    .ide_popout_menu(move || {
+        options::panel_options(&header_window, options, excluded)
+    });
     let header = panel_title_bar(
-        "Problems", None, tabs, Some(actions.into_any()),
+        "Problems",
+        None,
+        tabs,
+        Some(actions.into_any()),
         move || hide.hide_panel(&PanelKind::Problems),
         config,
     );
@@ -852,28 +857,28 @@ fn empty_state(
             .kind(crate::widgets::ButtonKind::Primary)
             .colors(move || crate::widgets::m3_from_config(config))
             .into_view()
-        .on_click_stop(move |_| inspection.start(&start))
-        .style(move |s| {
-            s.apply_if(
-                tab.get() == Tab::File || report.get() == Report::Running,
-                |s| s.hide(),
-            )
-        }),
+            .on_click_stop(move |_| inspection.start(&start))
+            .style(move |s| {
+                s.apply_if(
+                    tab.get() == Tab::File || report.get() == Report::Running,
+                    |s| s.hide(),
+                )
+            }),
         crate::widgets::M3Button::new(|| "Reset filters")
             .kind(crate::widgets::ButtonKind::Outlined)
             .colors(move || crate::widgets::m3_from_config(config))
             .into_view()
-        .on_click_stop(move |_| {
-            options.show.set([true; 4]);
-            excluded.set(Vec::new());
-        })
-        .style(move |s| {
-            s.apply_if(
-                options.show.get() == [true; 4]
-                    && excluded.with(|rows| rows.is_empty()),
-                |s| s.hide(),
-            )
-        }),
+            .on_click_stop(move |_| {
+                options.show.set([true; 4]);
+                excluded.set(Vec::new());
+            })
+            .style(move |s| {
+                s.apply_if(
+                    options.show.get() == [true; 4]
+                        && excluded.with(|rows| rows.is_empty()),
+                    |s| s.hide(),
+                )
+            }),
     ))
     .style(move |s| {
         s.absolute()

@@ -66,7 +66,8 @@ pub fn analyze_with_symbols(
             // Is this class a widget?
             if let Some(sc) = superclasses.get(&w.class_name) {
                 matches!(sc.as_deref(), Some(base) if WIDGET_BASES.contains(&base))
-                    || WidgetKind::from_class_name(&w.class_name) != WidgetKind::Other
+                    || WidgetKind::from_class_name(&w.class_name)
+                        != WidgetKind::Other
             } else {
                 // Not declared in this file — fall back to built-in names.
                 WidgetKind::from_class_name(&w.class_name) != WidgetKind::Other
@@ -130,12 +131,24 @@ mod tests {
             tags: None,
             deprecated: None,
             range: Range {
-                start: Position { line: start_line, character: 0 },
-                end: Position { line: start_line + 5, character: 0 },
+                start: Position {
+                    line: start_line,
+                    character: 0,
+                },
+                end: Position {
+                    line: start_line + 5,
+                    character: 0,
+                },
             },
             selection_range: Range {
-                start: Position { line: start_line, character: 0 },
-                end: Position { line: start_line, character: 20 },
+                start: Position {
+                    line: start_line,
+                    character: 0,
+                },
+                end: Position {
+                    line: start_line,
+                    character: 20,
+                },
             },
             children: None,
         }

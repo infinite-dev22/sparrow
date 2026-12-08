@@ -353,8 +353,14 @@ pub enum ProxyNotification {
         dap_id: DapId,
         thread_id: ThreadId,
     },
-    DapAdvanced { dap_id: DapId, action: dap_types::DebugAction },
-    DapHotReload { dap_id: DapId, restart: bool },
+    DapAdvanced {
+        dap_id: DapId,
+        action: dap_types::DebugAction,
+    },
+    DapHotReload {
+        dap_id: DapId,
+        restart: bool,
+    },
     DapStop {
         dap_id: DapId,
     },

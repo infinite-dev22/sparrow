@@ -3,10 +3,7 @@ mod view;
 
 pub use view::view;
 
-use crate::{
-    code_action::CodeActionStatus,
-    window_tab::WindowTabData,
-};
+use crate::{code_action::CodeActionStatus, window_tab::WindowTabData};
 use floem::{
     ext_event::create_ext_action,
     reactive::{
@@ -17,12 +14,7 @@ use lsp_types::{
     CodeActionOrCommand, DocumentChanges, OneOf, Position, TextEdit, WorkspaceEdit,
 };
 use sparrow_rpc::plugin::PluginId;
-use std::{
-    cell::RefCell,
-    collections::BTreeMap,
-    path::PathBuf,
-    rc::Rc,
-};
+use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc};
 
 #[derive(Clone, Debug)]
 pub struct PreviewFile {
@@ -344,7 +336,11 @@ fn install(window: Rc<WindowTabData>, request_scope: Rc<RefCell<Option<Scope>>>)
 }
 pub fn apply(window: &WindowTabData, prepared: Prepared) -> Result<(), String> {
     crate::doc::pubdev::solver::validate_action_buffers(&prepared.action, |path| {
-        window.main_split.docs.with_untracked(|docs| docs.get(path).filter(|doc| doc.loaded()).map(|doc| doc.buffer.with_untracked(|buffer| buffer.to_string())))
+        window.main_split.docs.with_untracked(|docs| {
+            docs.get(path)
+                .filter(|doc| doc.loaded())
+                .map(|doc| doc.buffer.with_untracked(|buffer| buffer.to_string()))
+        })
     })?;
     if let Some((path, rev)) = &prepared.origin {
         if window.main_split.docs.with_untracked(|docs| {
@@ -369,7 +365,9 @@ pub fn apply(window: &WindowTabData, prepared: Prepared) -> Result<(), String> {
             return Err("A previewed document changed or became read-only. No changes were applied.".into());
         }
     }
-    window.main_split.run_code_action(prepared.plugin_id, prepared.action);
+    window
+        .main_split
+        .run_code_action(prepared.plugin_id, prepared.action);
     Ok(())
 }
 #[cfg(test)]

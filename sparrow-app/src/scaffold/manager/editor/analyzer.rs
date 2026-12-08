@@ -665,7 +665,10 @@ impl Session {
                         let Some(p) = snapshot.files.get(&path) else {
                             return;
                         };
-                        target.raw_diagnostics.borrow_mut().insert(path.clone(), diagnostics.clone());
+                        target
+                            .raw_diagnostics
+                            .borrow_mut()
+                            .insert(path.clone(), diagnostics.clone());
                         let mapped = diagnostics
                             .into_iter()
                             .filter_map(|d| {

@@ -432,7 +432,11 @@ impl EditorData {
     }
 
     fn run_edit_command(&self, cmd: &EditCommand) -> CommandExecuted {
-        if matches!(cmd,EditCommand::Undo|EditCommand::Redo) && crate::workspace_undo::replay(self,*cmd==EditCommand::Redo) {return CommandExecuted::Yes;}
+        if matches!(cmd, EditCommand::Undo | EditCommand::Redo)
+            && crate::workspace_undo::replay(self, *cmd == EditCommand::Redo)
+        {
+            return CommandExecuted::Yes;
+        }
         let doc = self.doc();
         let text = self.editor.rope_text();
         let is_local = doc.content.with_untracked(|content| content.is_local());
@@ -1785,8 +1789,12 @@ impl EditorData {
             // Dart fast path — resolve first so we get the full edit
             // (textEdit, additionalTextEdits for auto-imports, detail,
             // documentation).
-            if item.item.data.as_ref().is_some_and(|v| v["sparrowAsset"] == true || v["sparrowYaml"] == true) {
-                if let Err(err) = self.apply_completion_item(&item.item) { tracing::error!("asset completion: {err}"); }
+            if item.item.data.as_ref().is_some_and(|v| {
+                v["sparrowAsset"] == true || v["sparrowYaml"] == true
+            }) {
+                if let Err(err) = self.apply_completion_item(&item.item) {
+                    tracing::error!("asset completion: {err}");
+                }
                 return;
             }
             if item.plugin_id == PluginId(0) {
@@ -1798,13 +1806,17 @@ impl EditorData {
                     move |resolved: Option<lsp_types::CompletionItem>| {
                         let item = resolved.unwrap_or(fallback);
                         if let Err(err) = editor.apply_completion_item(&item) {
-                            tracing::error!("completionItem/resolve then apply: {err:?}");
+                            tracing::error!(
+                                "completionItem/resolve then apply: {err:?}"
+                            );
                         }
                     },
                 );
                 self.common
                     .dart_lsp
-                    .resolve_completion(item.item, move |resolved| trigger(resolved));
+                    .resolve_completion(item.item, move |resolved| {
+                        trigger(resolved)
+                    });
 
                 // After completion, if the inserted text opened a call,
                 // signature help should show. Do it on a small delay so the
@@ -1892,25 +1904,22 @@ impl EditorData {
             Some(p) => p,
             None => return,
         };
-        if !crate::dart::is_dart_path(&path) || !self.common.dart_lsp.is_available() {
+        if !crate::dart::is_dart_path(&path) || !self.common.dart_lsp.is_available()
+        {
             return;
         }
 
         let offset = self.cursor().with_untracked(|c| c.offset());
-        let position: LspPosition = doc
-            .buffer
-            .with_untracked(|b| b.offset_to_position(offset));
+        let position: LspPosition =
+            doc.buffer.with_untracked(|b| b.offset_to_position(offset));
 
         let (trigger_kind, trigger_str) = match trigger_char {
             Some(ch) => (2u32, Some(ch.to_string())),
             None => (3u32, None),
         };
 
-        let request_id = self
-            .common
-            .signature_help
-            .with_untracked(|s| s.request_id)
-            + 1;
+        let request_id =
+            self.common.signature_help.with_untracked(|s| s.request_id) + 1;
         self.common.signature_help.update(|s| {
             s.request_id = request_id;
             s.editor_id = Some(self.id());
@@ -1924,12 +1933,9 @@ impl EditorData {
         let trigger = create_ext_action(
             self.scope,
             move |help: Option<lsp_types::SignatureHelp>| {
-                let current_offset = editor
-                    .cursor()
-                    .with_untracked(|c| c.offset());
+                let current_offset = editor.cursor().with_untracked(|c| c.offset());
                 // Reject stale responses if the cursor moved.
-                let req_offset =
-                    common.signature_help.with_untracked(|s| s.offset);
+                let req_offset = common.signature_help.with_untracked(|s| s.offset);
                 if current_offset < req_offset {
                     return;
                 }
@@ -1957,9 +1963,7 @@ impl EditorData {
     }
 
     fn signature_help_active(&self) -> bool {
-        self.common
-            .signature_help
-            .with_untracked(|s| s.is_active())
+        self.common.signature_help.with_untracked(|s| s.is_active())
     }
 
     /// Update the displayed autocompletion box
@@ -1983,9 +1987,12 @@ impl EditorData {
         let offset = self.cursor().with_untracked(|c| c.offset());
         if crate::doc::yaml_schema::supports(&path) {
             let source = doc.buffer.with_untracked(|b| b.to_string());
-            if let Some(request) = crate::doc::pubdev::completion_request(&path, &source, offset) {
+            if let Some(request) =
+                crate::doc::pubdev::completion_request(&path, &source, offset)
+            {
                 let revision = doc.rev();
-                let request_id = self.common.completion.with_untracked(|c| c.request_id) + 1;
+                let request_id =
+                    self.common.completion.with_untracked(|c| c.request_id) + 1;
                 self.common.completion.update(|c| {
                     c.request_id = request_id;
                     c.status = CompletionStatus::Started;
@@ -1998,24 +2005,59 @@ impl EditorData {
                     c.latest_editor_id = Some(self.id());
                 });
                 let editor = self.clone();
-                floem::action::exec_after(std::time::Duration::from_millis(200), move |_| {
-                    if editor.doc().rev() != revision
-                        || editor.cursor().with_untracked(|c| c.offset()) != offset
-                        || editor.common.completion.with_untracked(|c| c.request_id != request_id || c.status == CompletionStatus::Inactive) { return; }
-                    let deliver = create_ext_action(editor.scope, move |items: Vec<CompletionItem>| {
+                floem::action::exec_after(
+                    std::time::Duration::from_millis(200),
+                    move |_| {
                         if editor.doc().rev() != revision
-                            || editor.cursor().with_untracked(|c| c.offset()) != offset
-                            || editor.doc().content.with_untracked(|c| c.path().cloned()) != Some(path)
-                            || editor.common.completion.with_untracked(|c| c.request_id != request_id || c.status == CompletionStatus::Inactive) { return; }
-                        if items.is_empty() { editor.cancel_completion(); return; }
-                        editor.common.completion.update(|c| c.receive_direct(request_id, items, PluginId(0)));
-                        editor.common.completion.get_untracked().update_document_completion(&editor, offset);
-                    });
-                    rayon::spawn(move || deliver(request.complete()));
-                });
+                            || editor.cursor().with_untracked(|c| c.offset())
+                                != offset
+                            || editor.common.completion.with_untracked(|c| {
+                                c.request_id != request_id
+                                    || c.status == CompletionStatus::Inactive
+                            })
+                        {
+                            return;
+                        }
+                        let deliver = create_ext_action(
+                            editor.scope,
+                            move |items: Vec<CompletionItem>| {
+                                if editor.doc().rev() != revision
+                                    || editor.cursor().with_untracked(|c| c.offset())
+                                        != offset
+                                    || editor
+                                        .doc()
+                                        .content
+                                        .with_untracked(|c| c.path().cloned())
+                                        != Some(path)
+                                    || editor.common.completion.with_untracked(|c| {
+                                        c.request_id != request_id
+                                            || c.status == CompletionStatus::Inactive
+                                    })
+                                {
+                                    return;
+                                }
+                                if items.is_empty() {
+                                    editor.cancel_completion();
+                                    return;
+                                }
+                                editor.common.completion.update(|c| {
+                                    c.receive_direct(request_id, items, PluginId(0))
+                                });
+                                editor
+                                    .common
+                                    .completion
+                                    .get_untracked()
+                                    .update_document_completion(&editor, offset);
+                            },
+                        );
+                        rayon::spawn(move || deliver(request.complete()));
+                    },
+                );
                 return;
             }
-            if let Some((start, items)) = crate::doc::yaml_schema::completions(&path, &source, offset) {
+            if let Some((start, items)) =
+                crate::doc::yaml_schema::completions(&path, &source, offset)
+            {
                 self.common.completion.update(|c| {
                     c.request_id += 1;
                     c.status = CompletionStatus::Started;
@@ -2028,7 +2070,10 @@ impl EditorData {
                     c.latest_editor_id = Some(self.id());
                     c.receive_direct(c.request_id, items, PluginId(0));
                 });
-                self.common.completion.get_untracked().update_document_completion(self, offset);
+                self.common
+                    .completion
+                    .get_untracked()
+                    .update_document_completion(self, offset);
             } else {
                 self.cancel_completion();
             }
@@ -2043,9 +2088,9 @@ impl EditorData {
             if let Some(root) = &root {
                 crate::dart::assets::start(root.clone());
             }
-            if let Some((start, paths)) = root
-                .and_then(|root| crate::dart::assets::complete(&root, &source, offset))
-            {
+            if let Some((start, paths)) = root.and_then(|root| {
+                crate::dart::assets::complete(&root, &source, offset)
+            }) {
                 let items = doc.buffer.with_untracked(|b| {
                     paths
                         .into_iter()
@@ -2126,7 +2171,9 @@ impl EditorData {
         }
 
         // ── Dart fast path ─────────────────────────────────────────
-        if crate::dart::is_dart_path(&path) && (self.common.dart_lsp.is_available() || input.starts_with("st")) {
+        if crate::dart::is_dart_path(&path)
+            && (self.common.dart_lsp.is_available() || input.starts_with("st"))
+        {
             // `display_if_empty_input` is true only for explicit Ctrl+Space.
             self.update_completion_dart(
                 path,
@@ -2277,10 +2324,14 @@ impl EditorData {
             Vec::new()
         } else {
             self.doc().buffer.with_untracked(|buffer| {
-                let line_start = buffer.offset_of_line(buffer.line_of_offset(start_offset));
+                let line_start =
+                    buffer.offset_of_line(buffer.line_of_offset(start_offset));
                 let prefix = buffer.slice_to_cow(line_start..start_offset);
                 if prefix.chars().all(|c| c == ' ' || c == '\t') {
-                    crate::dart::widget_snippets::items(&self.common.completion.with_untracked(|c| c.input.clone()), &prefix)
+                    crate::dart::widget_snippets::items(
+                        &self.common.completion.with_untracked(|c| c.input.clone()),
+                        &prefix,
+                    )
                 } else {
                     Vec::new()
                 }
@@ -2304,16 +2355,20 @@ impl EditorData {
                     let labels: Vec<&str> =
                         items.iter().take(8).map(|i| i.label.as_str()).collect();
                     tracing::debug!(
-                    "dart completion: {} items, first 8: {:?}",
-                    items.len(),
-                    labels
-                );
+                        "dart completion: {} items, first 8: {:?}",
+                        items.len(),
+                        labels
+                    );
                 } else {
-                    tracing::debug!("dart completion: null result (server returned nothing)");
+                    tracing::debug!(
+                        "dart completion: null result (server returned nothing)"
+                    );
                 }
-                
+
                 let mut items = items.unwrap_or_default();
-                items.retain(|item| !snippets.iter().any(|snippet| snippet.label == item.label));
+                items.retain(|item| {
+                    !snippets.iter().any(|snippet| snippet.label == item.label)
+                });
                 items.extend(snippets);
                 let items = Some(items);
                 let mut completion_data = common.completion.get_untracked();
@@ -2371,19 +2426,22 @@ impl EditorData {
         let cursor = self.cursor().get_untracked();
 
         // Additional edits (auto-imports, additional locations).
-        let additional_edit_owned: Vec<(sparrow_core::selection::Selection, String)> =
-            item.additional_text_edits
-                .as_ref()
-                .into_iter()
-                .flatten()
-                .map(|edit| {
-                    let selection = sparrow_core::selection::Selection::region(
-                        buffer.offset_of_position(&edit.range.start),
-                        buffer.offset_of_position(&edit.range.end),
-                    );
-                    (selection, edit.new_text.clone())
-                })
-                .collect();
+        let additional_edit_owned: Vec<(
+            sparrow_core::selection::Selection,
+            String,
+        )> = item
+            .additional_text_edits
+            .as_ref()
+            .into_iter()
+            .flatten()
+            .map(|edit| {
+                let selection = sparrow_core::selection::Selection::region(
+                    buffer.offset_of_position(&edit.range.start),
+                    buffer.offset_of_position(&edit.range.end),
+                );
+                (selection, edit.new_text.clone())
+            })
+            .collect();
         let additional_edit: Vec<(sparrow_core::selection::Selection, &str)> =
             additional_edit_owned
                 .iter()
@@ -2427,11 +2485,11 @@ impl EditorData {
         // work even when the server sends bare `Row` (older Dart SDKs, or
         // when the server couldn't attach a snippet for some reason).
         let is_callable = matches!(
-        item.kind,
-        Some(CompletionItemKind::CONSTRUCTOR)
-            | Some(CompletionItemKind::FUNCTION)
-            | Some(CompletionItemKind::METHOD)
-    );
+            item.kind,
+            Some(CompletionItemKind::CONSTRUCTOR)
+                | Some(CompletionItemKind::FUNCTION)
+                | Some(CompletionItemKind::METHOD)
+        );
         let needs_parens = is_callable
             && !raw_insert.contains('(')
             && !raw_insert.contains(';')
@@ -2462,7 +2520,7 @@ impl EditorData {
                     &[(selection.clone(), final_text.as_str())][..],
                     &additional_edit[..],
                 ]
-                    .concat(),
+                .concat(),
             );
         }
 
@@ -2542,7 +2600,9 @@ impl EditorData {
     fn snippet_selection(tabs: &SnippetIndex, group: usize) -> Selection {
         let mut selection = Selection::new();
         for (_, (start, end)) in tabs.iter().filter(|(index, _)| *index == group) {
-            selection.add_region(sparrow_core::selection::SelRegion::new(*start, *end, None));
+            selection.add_region(sparrow_core::selection::SelRegion::new(
+                *start, *end, None,
+            ));
         }
         selection
     }
@@ -2551,12 +2611,29 @@ impl EditorData {
         self.snippet.update(|snippet| {
             let Some(tabs) = snippet.as_ref() else { return };
             let offset = self.cursor().with_untracked(|cursor| cursor.offset());
-            let Some((group, _)) = tabs.iter().find(|(_, (start, end))| *start <= offset && offset <= *end) else { return };
+            let Some((group, _)) = tabs
+                .iter()
+                .find(|(_, (start, end))| *start <= offset && offset <= *end)
+            else {
+                return;
+            };
             let mut seen = std::collections::HashSet::new();
-            let groups = tabs.iter().map(|(index, _)| *index).filter(|index| seen.insert(*index)).collect::<Vec<_>>();
-            let Some(index) = groups.iter().position(|index| index == group) else { return };
-            let next = if forward { Some(index + 1) } else { index.checked_sub(1) };
-            if let Some((next, group)) = next.and_then(|i| groups.get(i).map(|group| (i, *group))) {
+            let groups = tabs
+                .iter()
+                .map(|(index, _)| *index)
+                .filter(|index| seen.insert(*index))
+                .collect::<Vec<_>>();
+            let Some(index) = groups.iter().position(|index| index == group) else {
+                return;
+            };
+            let next = if forward {
+                Some(index + 1)
+            } else {
+                index.checked_sub(1)
+            };
+            if let Some((next, group)) =
+                next.and_then(|i| groups.get(i).map(|group| (i, *group)))
+            {
                 let selection = Self::snippet_selection(tabs, group);
                 self.cursor().update(|cursor| cursor.set_insert(selection));
                 if forward && next + 1 == groups.len() {
@@ -2591,17 +2668,24 @@ impl EditorData {
                 }
             }
 
-            let mut next_group = placeholders.iter().map(|(index, _)| *index).max().unwrap_or(0) + 1;
+            let mut next_group = placeholders
+                .iter()
+                .map(|(index, _)| *index)
+                .max()
+                .unwrap_or(0)
+                + 1;
             let mut remap = std::collections::HashMap::new();
             let remaining = placeholders.split_off(current);
-            placeholders.extend(new_placeholders.into_iter().map(|(index, span)| {
-                let mapped = *remap.entry(index).or_insert_with(|| {
-                    let group = next_group;
-                    next_group += 1;
-                    group
-                });
-                (mapped, span)
-            }));
+            placeholders.extend(new_placeholders.into_iter().map(
+                |(index, span)| {
+                    let mapped = *remap.entry(index).or_insert_with(|| {
+                        let group = next_group;
+                        next_group += 1;
+                        group
+                    });
+                    (mapped, span)
+                },
+            ));
             placeholders.extend_from_slice(&remaining[1..]);
         });
     }
@@ -2757,10 +2841,17 @@ impl EditorData {
     }
 
     /// Fetch once for a particular buffer location; results are delivered on the UI thread.
-    pub fn request_code_actions(&self,callback:impl FnOnce(Result<(PluginId,Vec<lsp_types::CodeActionOrCommand>),String>)+'static){self.request_code_actions_with_kind(None,callback);}
+    pub fn request_code_actions(
+        &self,
+        callback: impl FnOnce(
+            Result<(PluginId, Vec<lsp_types::CodeActionOrCommand>), String>,
+        ) + 'static,
+    ) {
+        self.request_code_actions_with_kind(None, callback);
+    }
     pub fn request_code_actions_with_kind(
         &self,
-        kind:Option<String>,
+        kind: Option<String>,
         callback: impl FnOnce(
             Result<(PluginId, Vec<lsp_types::CodeActionOrCommand>), String>,
         ) + 'static,
@@ -2773,7 +2864,9 @@ impl EditorData {
         &self,
         offset: usize,
         kind: Option<String>,
-        callback: impl FnOnce(Result<(PluginId, Vec<lsp_types::CodeActionOrCommand>), String>) + 'static,
+        callback: impl FnOnce(
+            Result<(PluginId, Vec<lsp_types::CodeActionOrCommand>), String>,
+        ) + 'static,
     ) {
         let doc = self.doc();
         let Some(path) = doc
@@ -2795,26 +2888,44 @@ impl EditorData {
             .collect();
         if crate::doc::yaml_schema::supports(&path) {
             let source = doc.buffer.with_untracked(|b| b.to_string());
-            let actions = if kind.as_deref().is_none_or(|k| "quickfix".starts_with(k)) {
-                let mut actions = crate::doc::yaml_schema::code_actions(&path, &source, position.line);
-                actions.extend(crate::doc::pubdev::code_actions(&path, &source, position.line));
-                actions
-            } else { Vec::new() };
+            let actions =
+                if kind.as_deref().is_none_or(|k| "quickfix".starts_with(k)) {
+                    let mut actions = crate::doc::yaml_schema::code_actions(
+                        &path,
+                        &source,
+                        position.line,
+                    );
+                    actions.extend(crate::doc::pubdev::code_actions(
+                        &path,
+                        &source,
+                        position.line,
+                    ));
+                    actions
+                } else {
+                    Vec::new()
+                };
             callback(Ok((PluginId(0), actions)));
             return;
         }
         if crate::dart::is_dart_path(&path) {
             if !self.common.dart_lsp.is_available() {
-                callback(Err(
-                    self.common.dart_lsp.unavailable_reason(),
-                ));
+                callback(Err(self.common.dart_lsp.unavailable_reason()));
                 return;
             }
             let content = doc.buffer.with_untracked(|b| b.to_string());
-            let request_kind=kind.clone();
-            let selection=self.cursor().with_untracked(|cursor|doc.buffer.with_untracked(|b|cursor.edit_selection(b)));
-            let range = if self.cursor().with_untracked(|cursor| cursor.offset()) == offset {
-                doc.buffer.with_untracked(|b| lsp_types::Range::new(b.offset_to_position(selection.min_offset()), b.offset_to_position(selection.max_offset())))
+            let request_kind = kind.clone();
+            let selection = self.cursor().with_untracked(|cursor| {
+                doc.buffer.with_untracked(|b| cursor.edit_selection(b))
+            });
+            let range = if self.cursor().with_untracked(|cursor| cursor.offset())
+                == offset
+            {
+                doc.buffer.with_untracked(|b| {
+                    lsp_types::Range::new(
+                        b.offset_to_position(selection.min_offset()),
+                        b.offset_to_position(selection.max_offset()),
+                    )
+                })
             } else {
                 lsp_types::Range::new(position, position)
             };
@@ -2849,7 +2960,22 @@ impl EditorData {
                                 combined.push(action);
                             }
                         }
-                        if let Some(kind)=&kind{combined.retain(|action|match action{lsp_types::CodeActionOrCommand::CodeAction(a)=>a.kind.as_ref().is_some_and(|k|k.as_str().starts_with(kind))||a.title.to_lowercase().contains(kind.rsplit('.').next().unwrap_or(kind)),lsp_types::CodeActionOrCommand::Command(a)=>a.title.to_lowercase().contains(kind.rsplit('.').next().unwrap_or(kind))});}
+                        if let Some(kind) = &kind {
+                            combined.retain(|action| match action {
+                                lsp_types::CodeActionOrCommand::CodeAction(a) => {
+                                    a.kind.as_ref().is_some_and(|k| {
+                                        k.as_str().starts_with(kind)
+                                    }) || a.title.to_lowercase().contains(
+                                        kind.rsplit('.').next().unwrap_or(kind),
+                                    )
+                                }
+                                lsp_types::CodeActionOrCommand::Command(a) => {
+                                    a.title.to_lowercase().contains(
+                                        kind.rsplit('.').next().unwrap_or(kind),
+                                    )
+                                }
+                            });
+                        }
                         (PluginId(0), combined)
                     }));
                 },
@@ -2918,7 +3044,7 @@ impl EditorData {
                 .send(InternalCommand::RequestCodeActions {
                     offset: self.cursor().with_untracked(|c| c.offset()),
                     mouse_click,
-                    kind:None,
+                    kind: None,
                 });
         }
     }
@@ -2935,7 +3061,9 @@ impl EditorData {
         let doc = self.doc();
         let is_pristine = doc.is_pristine();
         let content = doc.content.get_untracked();
-        if content.read_only() { return; }
+        if content.read_only() {
+            return;
+        }
 
         if let DocContent::Scratch { .. } = &content {
             self.common
@@ -3008,14 +3136,18 @@ impl EditorData {
                 .unwrap_or(4)
                 .max(1);
                 let editor = self.clone();
-                let send = create_ext_action(self.scope, move |edits: Vec<TextEdit>| {
-                    if editor.doc().rev() == rev {
-                        editor.do_text_edit(&edits);
-                    }
-                });
-                self.common
-                    .dart_lsp
-                    .formatting(&path, tab_size, true, move |edits| send(edits));
+                let send =
+                    create_ext_action(self.scope, move |edits: Vec<TextEdit>| {
+                        if editor.doc().rev() == rev {
+                            editor.do_text_edit(&edits);
+                        }
+                    });
+                self.common.dart_lsp.formatting(
+                    &path,
+                    tab_size,
+                    true,
+                    move |edits| send(edits),
+                );
                 return;
             }
 
@@ -3436,10 +3568,17 @@ impl EditorData {
             });
         }
         let hover = &self.common.hover;
-        let start_offset = self.doc().buffer.with_untracked(|b| b.prev_code_boundary(offset));
-        if hover.editor_id.get_untracked() != self.id() || hover.offset.get_untracked() != start_offset {
+        let start_offset = self
+            .doc()
+            .buffer
+            .with_untracked(|b| b.prev_code_boundary(offset));
+        if hover.editor_id.get_untracked() != self.id()
+            || hover.offset.get_untracked() != start_offset
+        {
             hover.active.set(false);
-            hover.request.update(|request| *request = request.wrapping_add(1));
+            hover
+                .request
+                .update(|request| *request = request.wrapping_add(1));
         }
         let hover_delay = self.common.config.get_untracked().editor.hover_delay;
         if hover_delay > 0 {
@@ -3580,11 +3719,36 @@ impl EditorData {
             )));
         }
         let sparrow_command = self.common.sparrow_command;
-        let executable=path.as_deref().is_some_and(crate::dart::is_dart_path)&&doc.buffer.with_untracked(|b|crate::dart::regex::has_entry_point(&b.to_string()));
+        let executable = path.as_deref().is_some_and(crate::dart::is_dart_path)
+            && doc.buffer.with_untracked(|b| {
+                crate::dart::regex::has_entry_point(&b.to_string())
+            });
         for cmd in cmds {
             if let Some(cmd) = cmd {
-                if matches!(&cmd,CommandKind::Workbench(SparrowWorkbenchCommand::RunCurrentFile|SparrowWorkbenchCommand::DebugCurrentFile|SparrowWorkbenchCommand::ProfileCurrentFile))&&!executable{continue;}
-                if matches!(&cmd,CommandKind::Workbench(SparrowWorkbenchCommand::ProfileCurrentFile))&&path.as_deref().is_none_or(|p|crate::dart::test_runner::is_test_file(p)||!crate::dart::test_runner::project_root(p).as_deref().is_some_and(crate::dart::is_flutter_project)){continue;}
+                if matches!(
+                    &cmd,
+                    CommandKind::Workbench(
+                        SparrowWorkbenchCommand::RunCurrentFile
+                            | SparrowWorkbenchCommand::DebugCurrentFile
+                            | SparrowWorkbenchCommand::ProfileCurrentFile
+                    )
+                ) && !executable
+                {
+                    continue;
+                }
+                if matches!(
+                    &cmd,
+                    CommandKind::Workbench(
+                        SparrowWorkbenchCommand::ProfileCurrentFile
+                    )
+                ) && path.as_deref().is_none_or(|p| {
+                    crate::dart::test_runner::is_test_file(p)
+                        || !crate::dart::test_runner::project_root(p)
+                            .as_deref()
+                            .is_some_and(crate::dart::is_flutter_project)
+                }) {
+                    continue;
+                }
                 let file_command = matches!(
                     &cmd,
                     CommandKind::Workbench(
@@ -3660,10 +3824,21 @@ impl EditorData {
         hover_data.editor_id.set(editor_id);
 
         let diagnostics = doc.diagnostics.diagnostics_span.with_untracked(|spans| {
-            spans.iter_chunks(offset..offset).filter(|(range, item)| {
-                range.start <= offset && offset <= range.end && matches!(item.severity,
-                    Some(lsp_types::DiagnosticSeverity::ERROR | lsp_types::DiagnosticSeverity::WARNING))
-            }).map(|(_, item)| item.message.clone()).collect::<Vec<_>>()
+            spans
+                .iter_chunks(offset..offset)
+                .filter(|(range, item)| {
+                    range.start <= offset
+                        && offset <= range.end
+                        && matches!(
+                            item.severity,
+                            Some(
+                                lsp_types::DiagnosticSeverity::ERROR
+                                    | lsp_types::DiagnosticSeverity::WARNING
+                            )
+                        )
+                })
+                .map(|(_, item)| item.message.clone())
+                .collect::<Vec<_>>()
         });
         let has_diagnostics = !diagnostics.is_empty();
         hover_data.diagnostics.set(diagnostics);
@@ -3675,19 +3850,33 @@ impl EditorData {
             hover_data.active.set(true);
             let hover = hover_data.clone();
             let source = doc.clone();
-            self.request_code_actions_at(offset, Some("quickfix".into()), move |result| {
-                if source.rev() != revision || hover.request.get_untracked() != request || !hover.active.get_untracked()
-                    || hover.offset.get_untracked() != offset || hover.editor_id.get_untracked() != editor_id {
-                    return;
-                }
-                if let Ok((_, items)) = result {
-                    hover.suggestion.set(items.into_iter().find_map(|item| match item {
-                        lsp_types::CodeActionOrCommand::CodeAction(action) if action.disabled.is_none() => Some(action.title),
-                        lsp_types::CodeActionOrCommand::Command(command) => Some(command.title),
-                        _ => None,
-                    }));
-                }
-            });
+            self.request_code_actions_at(
+                offset,
+                Some("quickfix".into()),
+                move |result| {
+                    if source.rev() != revision
+                        || hover.request.get_untracked() != request
+                        || !hover.active.get_untracked()
+                        || hover.offset.get_untracked() != offset
+                        || hover.editor_id.get_untracked() != editor_id
+                    {
+                        return;
+                    }
+                    if let Ok((_, items)) = result {
+                        hover.suggestion.set(items.into_iter().find_map(|item| {
+                            match item {
+                                lsp_types::CodeActionOrCommand::CodeAction(
+                                    action,
+                                ) if action.disabled.is_none() => Some(action.title),
+                                lsp_types::CodeActionOrCommand::Command(command) => {
+                                    Some(command.title)
+                                }
+                                _ => None,
+                            }
+                        }));
+                    }
+                },
+            );
         }
 
         // ── Dart fast path ─────────────────────────────────────────
@@ -3701,7 +3890,12 @@ impl EditorData {
             let trigger = create_ext_action(
                 self.scope,
                 move |hover: Option<lsp_types::Hover>| {
-                    if doc.rev() != revision || hover_data_cb.request.get_untracked() != request || hover_focus.get_untracked() == Focus::CodeAction { return; }
+                    if doc.rev() != revision
+                        || hover_data_cb.request.get_untracked() != request
+                        || hover_focus.get_untracked() == Focus::CodeAction
+                    {
+                        return;
+                    }
                     let Some(hover) = hover else { return };
                     let content = parse_hover_resp(hover, &config.get_untracked());
                     hover_data_cb.content.set(content);
@@ -3720,7 +3914,12 @@ impl EditorData {
         }
 
         let send = create_ext_action(self.scope, move |resp| {
-            if doc.rev() != revision || hover_data.request.get_untracked() != request || hover_focus.get_untracked() == Focus::CodeAction { return; }
+            if doc.rev() != revision
+                || hover_data.request.get_untracked() != request
+                || hover_focus.get_untracked() == Focus::CodeAction
+            {
+                return;
+            }
             if let Ok(ProxyResponse::HoverResponse { hover, .. }) = resp {
                 let content = parse_hover_resp(hover, &config.get_untracked());
                 hover_data.content.set(content);
@@ -4193,7 +4392,7 @@ impl DocSignal {
     }
 
     pub fn try_get_untracked(&self) -> Option<Rc<Doc>> {
-        let doc=self.inner.try_get_untracked()?;
+        let doc = self.inner.try_get_untracked()?;
         (doc as Rc<dyn ::std::any::Any>).downcast().ok()
     }
 

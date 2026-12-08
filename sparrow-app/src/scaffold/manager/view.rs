@@ -1,10 +1,11 @@
 //! Template library, operations, and transaction preview.
 
-use crate::widgets::{ButtonKind, action_group};
 use super::{
     catalog, create, duplicate, editable, editor, export, import, remove, stage,
     toggle,
 };
+use crate::widgets::sparrow_scroll;
+use crate::widgets::{ButtonKind, action_group};
 use crate::{
     command::InternalCommand, config::color::SparrowColor, window_tab::WindowTabData,
 };
@@ -16,21 +17,30 @@ use floem::{
     views::{Decorators, container, dyn_stack, label, stack},
 };
 use std::rc::Rc;
-use crate::widgets::sparrow_scroll;
 
 pub(in crate::scaffold) fn view(window: Rc<WindowTabData>) -> impl View {
     let editing = window.scaffold.manager.editor.open;
-    floem::views::dyn_container(move || editing.get(), move |editing| -> Box<dyn View> {
-        if editing { Box::new(editor::view(window.clone())) }
-        else { Box::new(manager_view(window.clone())) }
-    }).style(|s|s.absolute().size_full())
+    floem::views::dyn_container(
+        move || editing.get(),
+        move |editing| -> Box<dyn View> {
+            if editing {
+                Box::new(editor::view(window.clone()))
+            } else {
+                Box::new(manager_view(window.clone()))
+            }
+        },
+    )
+    .style(|s| s.absolute().size_full())
 }
 fn manager_view(window: Rc<WindowTabData>) -> impl View {
     let state = window.scaffold.clone();
     let manager = state.manager.clone();
     let config = window.common.config;
     let active = state.active;
-    crate::widgets::modal_focus::restore_workbench_on_close(active, window.common.clone());
+    crate::widgets::modal_focus::restore_workbench_on_close(
+        active,
+        window.common.clone(),
+    );
     let entries = manager.entries;
     let selected = manager.selected;
     let query = manager.query;

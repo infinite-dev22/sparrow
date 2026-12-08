@@ -1,7 +1,7 @@
 //! Dependency-aware scaffolds, previewed and applied as one reversible plan.
 mod catalog;
-mod manager;
 pub mod engine;
+mod manager;
 mod registration;
 #[cfg(test)]
 mod tests;
@@ -11,9 +11,7 @@ pub use view::view;
 
 use crate::window_tab::WindowTabData;
 pub use catalog::Entry as Template;
-use floem::{
-    reactive::{RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
-};
+use floem::reactive::{RwSignal, Scope, SignalGet, SignalUpdate, SignalWith};
 use std::path::{Path, PathBuf};
 pub fn catalog(root: &Path) -> Vec<Template> {
     catalog::discover(root)
@@ -227,7 +225,10 @@ impl State {
                             }
                         },
                     );
-                    let task = window.common.background_tasks.begin("Resolving scaffold registrations", None);
+                    let task = window
+                        .common
+                        .background_tasks
+                        .begin("Resolving scaffold registrations", None);
                     std::thread::spawn(move || {
                         let _task = task;
                         send(registration::augment(plan, &ctx, &name))

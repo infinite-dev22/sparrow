@@ -1,6 +1,6 @@
+pub(crate) mod pubdev;
 mod yaml;
 pub(crate) mod yaml_schema;
-pub(crate) mod pubdev;
 use std::{
     borrow::Cow,
     cell::RefCell,
@@ -43,8 +43,8 @@ use lapce_xi_rope::{
     spans::{Spans, SpansBuilder},
 };
 use lsp_types::{
-    CodeActionOrCommand, CodeLens, Diagnostic, DiagnosticSeverity,
-    InlayHint, InlayHintLabel, TextEdit,
+    CodeActionOrCommand, CodeLens, Diagnostic, DiagnosticSeverity, InlayHint,
+    InlayHintLabel, TextEdit,
 };
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
@@ -98,15 +98,35 @@ pub struct DiagnosticData {
 
 impl DiagnosticData {
     /// A language server update must not erase local YAML parser diagnostics.
-    pub(crate) fn set_external(&self, external: impl IntoIterator<Item = Diagnostic>) {
-        let builtin = self.diagnostics.get_untracked().into_iter().filter(yaml::is_builtin);
-        self.diagnostics.set(external.into_iter().chain(builtin)
-            .sorted_by_key(|diagnostic| diagnostic.range.start).collect());
+    pub(crate) fn set_external(
+        &self,
+        external: impl IntoIterator<Item = Diagnostic>,
+    ) {
+        let builtin = self
+            .diagnostics
+            .get_untracked()
+            .into_iter()
+            .filter(yaml::is_builtin);
+        self.diagnostics.set(
+            external
+                .into_iter()
+                .chain(builtin)
+                .sorted_by_key(|diagnostic| diagnostic.range.start)
+                .collect(),
+        );
     }
     fn set_yaml(&self, diagnostics: Vec<Diagnostic>) {
-        let external = self.diagnostics.get_untracked().into_iter().filter(|d| !yaml::is_builtin(d));
-        self.diagnostics.set(external.chain(diagnostics)
-            .sorted_by_key(|diagnostic| diagnostic.range.start).collect());
+        let external = self
+            .diagnostics
+            .get_untracked()
+            .into_iter()
+            .filter(|d| !yaml::is_builtin(d));
+        self.diagnostics.set(
+            external
+                .chain(diagnostics)
+                .sorted_by_key(|diagnostic| diagnostic.range.start)
+                .collect(),
+        );
     }
 }
 
@@ -291,8 +311,13 @@ impl Doc {
     ) -> Self {
         let syntax = Syntax::init(&path);
         let config = common.config.get_untracked();
-        let read_only = matches!(common.workspace.kind, crate::workspace::SparrowWorkspaceType::Local)
-            && crate::dart::library_access::read_only(&path, common.workspace.path.as_deref());
+        let read_only = matches!(
+            common.workspace.kind,
+            crate::workspace::SparrowWorkspaceType::Local
+        ) && crate::dart::library_access::read_only(
+            &path,
+            common.workspace.path.as_deref(),
+        );
         Doc {
             scope: cx,
             buffer_id: BufferId::next(),
@@ -313,10 +338,7 @@ impl Doc {
             inline_completion: cx.create_rw_signal(None),
             inline_completion_pos: cx.create_rw_signal((0, 0)),
             cache_rev: cx.create_rw_signal(0),
-            content: cx.create_rw_signal(DocContent::File {
-                path,
-                read_only,
-            }),
+            content: cx.create_rw_signal(DocContent::File { path, read_only }),
             loaded: cx.create_rw_signal(false),
             histories: cx.create_rw_signal(im::HashMap::new()),
             head_changes: cx.create_rw_signal(im::Vector::new()),
@@ -574,12 +596,15 @@ impl Doc {
     }
 
     pub fn handle_file_changed(&self, content: Rope) {
-        let changed = self.is_pristine() && self.buffer.with_untracked(|buffer| {
-            let current = buffer.text();
-            current.len() != content.len()
-                || current.iter_chunks(..).flat_map(str::bytes)
-                    .ne(content.iter_chunks(..).flat_map(str::bytes))
-        });
+        let changed = self.is_pristine()
+            && self.buffer.with_untracked(|buffer| {
+                let current = buffer.text();
+                current.len() != content.len()
+                    || current
+                        .iter_chunks(..)
+                        .flat_map(str::bytes)
+                        .ne(content.iter_chunks(..).flat_map(str::bytes))
+            });
         if changed {
             self.reload(content, true);
         }
@@ -617,7 +642,10 @@ impl Doc {
             buffer.set_cursor_before(old_cursor);
             buffer.set_cursor_after(cursor.mode.clone());
         });
-        self.apply_deltas_with_kind(&deltas,crate::workspace_undo::ChangeKind::Insert);
+        self.apply_deltas_with_kind(
+            &deltas,
+            crate::workspace_undo::ChangeKind::Insert,
+        );
         deltas
     }
 
@@ -630,13 +658,24 @@ impl Doc {
             return None;
         }
 
-        let unchanged=self.buffer.with_untracked(|buffer|edits.iter().all(|(selection,text)|selection.as_ref().regions().iter().all(|region|buffer.slice_to_cow(region.min()..region.max()).as_ref()==*text)));
-        if unchanged {return None;}
+        let unchanged = self.buffer.with_untracked(|buffer| {
+            edits.iter().all(|(selection, text)| {
+                selection.as_ref().regions().iter().all(|region| {
+                    buffer.slice_to_cow(region.min()..region.max()).as_ref() == *text
+                })
+            })
+        });
+        if unchanged {
+            return None;
+        }
         let (text, delta, inval_lines) = self
             .buffer
             .try_update(|buffer| buffer.edit(edits, edit_type))
             .unwrap();
-        self.apply_deltas_with_kind(&[(text.clone(), delta.clone(), inval_lines.clone())],crate::workspace_undo::ChangeKind::from_edit_type(edit_type));
+        self.apply_deltas_with_kind(
+            &[(text.clone(), delta.clone(), inval_lines.clone())],
+            crate::workspace_undo::ChangeKind::from_edit_type(edit_type),
+        );
         Some((text, delta, inval_lines))
     }
 
@@ -655,7 +694,7 @@ impl Doc {
         }
 
         let mut clipboard = SystemClipboard::new();
-        let kind=crate::workspace_undo::ChangeKind::command(cmd,cursor);
+        let kind = crate::workspace_undo::ChangeKind::command(cmd, cursor);
         let old_cursor = cursor.mode.clone();
         let deltas = self.syntax.with_untracked(|syntax| {
             self.buffer
@@ -688,19 +727,31 @@ impl Doc {
                 buffer.set_cursor_before(old_cursor);
                 buffer.set_cursor_after(cursor.mode.clone());
             });
-            self.apply_deltas_with_kind(&deltas,kind);
+            self.apply_deltas_with_kind(&deltas, kind);
         }
 
         deltas
     }
 
     pub fn apply_deltas(&self, deltas: &[(Rope, RopeDelta, InvalLines)]) {
-        self.apply_deltas_with_kind(deltas,crate::workspace_undo::ChangeKind::Other);
+        self.apply_deltas_with_kind(
+            deltas,
+            crate::workspace_undo::ChangeKind::Other,
+        );
     }
 
-    pub(crate) fn apply_deltas_with_kind(&self,deltas:&[(Rope,RopeDelta,InvalLines)],kind:crate::workspace_undo::ChangeKind) {
-        if self.content.with_untracked(|c|c.is_file()) {
-            self.common.workspace_undo.borrow_mut().observe(self.buffer_id,kind,deltas.len(),self.rev());
+    pub(crate) fn apply_deltas_with_kind(
+        &self,
+        deltas: &[(Rope, RopeDelta, InvalLines)],
+        kind: crate::workspace_undo::ChangeKind,
+    ) {
+        if self.content.with_untracked(|c| c.is_file()) {
+            self.common.workspace_undo.borrow_mut().observe(
+                self.buffer_id,
+                kind,
+                deltas.len(),
+                self.rev(),
+            );
         }
         let rev = self.rev() - deltas.len() as u64;
         batch(|| {
@@ -738,7 +789,6 @@ impl Doc {
             && self.buffer.with_untracked(|b| b.is_pristine())
     }
 
-
     /// Get the buffer's current revision. This is used to track whether the buffer has changed.
     pub fn rev(&self) -> u64 {
         self.buffer.with_untracked(|b| b.rev())
@@ -770,27 +820,47 @@ impl Doc {
 
     fn queue_yaml_lint(&self) {
         if self.syntax.with_untracked(|s| s.language) != SparrowLanguage::Yaml {
-            if self.diagnostics.diagnostics.with_untracked(|d| d.iter().any(yaml::is_builtin)) {
+            if self
+                .diagnostics
+                .diagnostics
+                .with_untracked(|d| d.iter().any(yaml::is_builtin))
+            {
                 self.diagnostics.set_yaml(vec![]);
                 self.init_diagnostics();
             }
             return;
         }
-        if !self.loaded() { return; }
+        if !self.loaded() {
+            return;
+        }
         let revision = self.rev();
         let doc = self.clone();
         exec_after(Duration::from_millis(150), move |_| {
-            if doc.buffer.try_with_untracked(|b| b.as_ref().map(|b| b.rev())) != Some(revision)
-                || doc.syntax.try_with_untracked(|s| s.as_ref().map(|s| s.language)) != Some(SparrowLanguage::Yaml)
-            { return; }
+            if doc
+                .buffer
+                .try_with_untracked(|b| b.as_ref().map(|b| b.rev()))
+                != Some(revision)
+                || doc
+                    .syntax
+                    .try_with_untracked(|s| s.as_ref().map(|s| s.language))
+                    != Some(SparrowLanguage::Yaml)
+            {
+                return;
+            }
             let text = doc.buffer.with_untracked(|b| b.to_string());
             let path = doc.content.with_untracked(|c| c.path().cloned());
             let scope = doc.scope;
             let package_doc = doc.clone();
             let atomic_revision = doc.buffer.with_untracked(|b| b.atomic_rev());
             let publish_packages = create_ext_action(scope, move |diagnostics| {
-                if package_doc.buffer.try_with_untracked(|b| b.as_ref().map(|b| b.rev())) == Some(revision)
-                    && package_doc.syntax.try_with_untracked(|s| s.as_ref().map(|s| s.language)) == Some(SparrowLanguage::Yaml)
+                if package_doc
+                    .buffer
+                    .try_with_untracked(|b| b.as_ref().map(|b| b.rev()))
+                    == Some(revision)
+                    && package_doc
+                        .syntax
+                        .try_with_untracked(|s| s.as_ref().map(|s| s.language))
+                        == Some(SparrowLanguage::Yaml)
                 {
                     package_doc.diagnostics.set_yaml(diagnostics);
                     package_doc.init_diagnostics();
@@ -799,15 +869,22 @@ impl Doc {
             });
             let progress = doc.common.background_tasks.reporter();
             let publish = create_ext_action(scope, move |diagnostics| {
-                if doc.buffer.try_with_untracked(|b| b.as_ref().map(|b| b.rev())) == Some(revision)
-                    && doc.syntax.try_with_untracked(|s| s.as_ref().map(|s| s.language)) == Some(SparrowLanguage::Yaml)
+                if doc
+                    .buffer
+                    .try_with_untracked(|b| b.as_ref().map(|b| b.rev()))
+                    == Some(revision)
+                    && doc
+                        .syntax
+                        .try_with_untracked(|s| s.as_ref().map(|s| s.language))
+                        == Some(SparrowLanguage::Yaml)
                 {
                     doc.diagnostics.set_yaml(diagnostics);
                     doc.init_diagnostics();
                 }
             });
             rayon::spawn(move || {
-                let task = progress.begin("Validating YAML and dependency compatibility");
+                let task =
+                    progress.begin("Validating YAML and dependency compatibility");
                 let mut diagnostics = yaml::diagnostics(&text);
                 let syntax_valid = diagnostics.is_empty();
                 if syntax_valid {
@@ -816,14 +893,32 @@ impl Doc {
                     }
                 }
                 let mut immediate = diagnostics.clone();
-                if syntax_valid && path.as_ref().is_some_and(|p| p.file_name().is_some_and(|n| n == "pubspec.yaml")) {
-                    immediate.push(Diagnostic { range: Default::default(), severity: Some(lsp_types::DiagnosticSeverity::HINT), source: Some(yaml::SOURCE.into()), message: "Pub is checking the complete dependency graph…".into(), ..Default::default() });
+                if syntax_valid
+                    && path.as_ref().is_some_and(|p| {
+                        p.file_name().is_some_and(|n| n == "pubspec.yaml")
+                    })
+                {
+                    immediate.push(Diagnostic {
+                        range: Default::default(),
+                        severity: Some(lsp_types::DiagnosticSeverity::HINT),
+                        source: Some(yaml::SOURCE.into()),
+                        message: "Pub is checking the complete dependency graph…"
+                            .into(),
+                        ..Default::default()
+                    });
                 }
                 publish(immediate);
                 if syntax_valid {
                     if let Some(path) = path {
                         task.report("Checking Pub dependency compatibility", None);
-                        diagnostics.extend(pubdev::diagnostics(&path, &text, || atomic_revision.load(atomic::Ordering::Acquire) != revision));
+                        diagnostics.extend(pubdev::diagnostics(
+                            &path,
+                            &text,
+                            || {
+                                atomic_revision.load(atomic::Ordering::Acquire)
+                                    != revision
+                            },
+                        ));
                     }
                 }
                 publish_packages(diagnostics);
@@ -873,7 +968,11 @@ impl Doc {
             self.autosave_timer.set(None);
         }
         let delay = self.common.config.get_untracked().editor.autosave_interval;
-        let DocContent::File { path, read_only: false } = self.content.get_untracked() else {
+        let DocContent::File {
+            path,
+            read_only: false,
+        } = self.content.get_untracked()
+        else {
             return;
         };
         if delay == 0 || !self.loaded() || self.is_pristine() {
@@ -918,7 +1017,8 @@ impl Doc {
             if config.editor.format_on_save
                 && config.editor.format_on_autosave
                 && doc.preedit.preedit.with_untracked(Option::is_none)
-                && let Ok(Ok(ProxyResponse::GetDocumentFormatting { edits })) = result
+                && let Ok(Ok(ProxyResponse::GetDocumentFormatting { edits })) =
+                    result
             {
                 doc.do_text_edit(&edits);
             }
@@ -1055,7 +1155,10 @@ impl Doc {
             } else {
                 return;
             };
-        if !crate::dart::is_dart_path(&path) || !self.common.dart_lsp.is_available() { return; }
+        if !crate::dart::is_dart_path(&path) || !self.common.dart_lsp.is_available()
+        {
+            return;
+        }
         let (atomic_rev, rev, len) = self
             .buffer
             .with_untracked(|b| (b.atomic_rev(), b.rev(), b.len()));
@@ -1086,8 +1189,9 @@ impl Doc {
                         return;
                     };
                     let source = doc.buffer.with_untracked(|b| b.text().clone());
-                    let line_styles =
-                        crate::dart::semantic_tokens::decode(&tokens, &source, &legend);
+                    let line_styles = crate::dart::semantic_tokens::decode(
+                        &tokens, &source, &legend,
+                    );
                     let mut styles_span = SpansBuilder::new(len);
                     for style in line_styles {
                         styles_span.add_span(
@@ -1150,7 +1254,13 @@ impl Doc {
     }
 
     pub fn get_code_lens(&self) {
-        if !self.loaded() || !self.content.with_untracked(|c|c.path().is_some_and(|path|crate::dart::is_dart_path(path))) {return;}
+        if !self.loaded()
+            || !self.content.with_untracked(|c| {
+                c.path().is_some_and(|path| crate::dart::is_dart_path(path))
+            })
+        {
+            return;
+        }
         let cx = self.scope;
         let doc = self.clone();
         self.code_lens.update(|code_lens| {
@@ -1209,7 +1319,10 @@ impl Doc {
             } else {
                 return;
             };
-        if !crate::dart::is_dart_path(&path) || !self.common.dart_lsp.is_available() { return; }
+        if !crate::dart::is_dart_path(&path) || !self.common.dart_lsp.is_available()
+        {
+            return;
+        }
 
         let (buffer, rev, len) = self
             .buffer
@@ -1356,15 +1469,25 @@ impl Doc {
             // markers outside the actual changed text instead of collapsing them.
             reload_delta = minimal_marker_delta(old_text, &new_text);
             &reload_delta
-        } else { delta };
-        if self.common.bookmarks.with_untracked(|items| items.contains_key(path)) {
+        } else {
+            delta
+        };
+        if self
+            .common
+            .bookmarks
+            .with_untracked(|items| items.contains_key(path))
+        {
             self.common.bookmarks.update(|items| {
                 if let Some(lines) = items.get_mut(path) {
                     let mut transform = Transformer::new(delta);
-                    *lines = lines.iter().map(|line| {
-                        let offset = transform.transform(old_text.offset_of_line(*line), false);
-                        new_text.line_of_offset(offset)
-                    }).collect();
+                    *lines = lines
+                        .iter()
+                        .map(|line| {
+                            let offset = transform
+                                .transform(old_text.offset_of_line(*line), false);
+                            new_text.line_of_offset(offset)
+                        })
+                        .collect();
                 }
             });
         }
@@ -1537,13 +1660,17 @@ impl Doc {
 
     pub(crate) fn head_text(&self) -> Option<Rope> {
         self.histories.with_untracked(|histories| {
-            histories.get("head").map(|history| history.buffer.text().clone())
+            histories
+                .get("head")
+                .map(|history| history.buffer.text().clone())
         })
     }
 
     pub(crate) fn head_commit_id(&self) -> Option<String> {
         self.histories.with_untracked(|histories| {
-            histories.get("head").and_then(|history| history.commit_id.clone())
+            histories
+                .get("head")
+                .and_then(|history| history.commit_id.clone())
         })
     }
 
@@ -1557,7 +1684,9 @@ impl Doc {
                 let doc = self.clone();
                 create_ext_action(self.scope, move |result| {
                     if let Ok(ProxyResponse::BufferHeadResponse {
-                        content, commit_id, ..
+                        content,
+                        commit_id,
+                        ..
                     }) = result
                     {
                         let history = DocumentHistory::new(
@@ -1638,7 +1767,10 @@ impl Doc {
 
     /// Save the current revision and report failures to workflows that must wait
     /// for disk contents, such as package resolution.
-    pub fn save_with_result(&self, after_action: impl FnOnce(Result<(), String>) + 'static) {
+    pub fn save_with_result(
+        &self,
+        after_action: impl FnOnce(Result<(), String>) + 'static,
+    ) {
         let content = self.content.get_untracked();
         if content.read_only() {
             after_action(Err("The document is read-only.".into()));
@@ -1657,7 +1789,9 @@ impl Doc {
             if !doc.content.try_with_untracked(|content| {
                 content.and_then(DocContent::path) == Some(&saved_path)
             }) {
-                after_action(Err(format!("{display_path}: The document moved while saving.")));
+                after_action(Err(format!(
+                    "{display_path}: The document moved while saving."
+                )));
                 return;
             }
             let current_rev = buffer.with_untracked(|buffer| buffer.rev());
@@ -1671,7 +1805,8 @@ impl Doc {
                 }
             }
             let result = saved_revision_result(rev, current_rev, result);
-            let retry_auto_save = result.is_err() && current_rev == rev && !doc.is_pristine();
+            let retry_auto_save =
+                result.is_err() && current_rev == rev && !doc.is_pristine();
             if result.is_ok() {
                 batch(|| {
                     buffer.update(|buffer| buffer.set_pristine());
@@ -1692,9 +1827,9 @@ impl Doc {
         &self,
         after_action: impl FnOnce(Result<(), String>) + 'static,
     ) {
-        self.save_until_pristine_with_callback(Rc::new(RefCell::new(Some(Box::new(
-            after_action,
-        )))));
+        self.save_until_pristine_with_callback(Rc::new(RefCell::new(Some(
+            Box::new(after_action),
+        ))));
     }
 
     fn save_until_pristine_with_callback(
@@ -2006,7 +2141,10 @@ impl Document for Doc {
             .buffer
             .try_update(|buffer| buffer.edit(iter, edit_type))
             .unwrap();
-        self.apply_deltas_with_kind(&[delta],crate::workspace_undo::ChangeKind::from_edit_type(edit_type));
+        self.apply_deltas_with_kind(
+            &[delta],
+            crate::workspace_undo::ChangeKind::from_edit_type(edit_type),
+        );
     }
 }
 
@@ -2101,15 +2239,26 @@ impl DocumentPhantom for Doc {
         // overall.
         let mut text: SmallVec<[PhantomText; 6]> = hints.collect();
         if let Some(values) = self.common.debug_inline_values.get_untracked() {
-            if values.line == line && self.content.with_untracked(|c|c.path() == Some(&values.path)) {
-                let col = self.buffer.with_untracked(|b| b.line_content(line).trim_end_matches(['\r','\n']).len());
-                text.push(PhantomText { kind: PhantomTextKind::InlayHint, col,
-                    text:format!("  {}", values.text), affinity:Some(CursorAffinity::Forward),
-                    fg:Some(config.color(SparrowColor::INLAY_HINT_FOREGROUND)),
-                    font_size:Some(config.editor.inlay_hint_font_size()), bg:None, under_line:None });
+            if values.line == line
+                && self
+                    .content
+                    .with_untracked(|c| c.path() == Some(&values.path))
+            {
+                let col = self.buffer.with_untracked(|b| {
+                    b.line_content(line).trim_end_matches(['\r', '\n']).len()
+                });
+                text.push(PhantomText {
+                    kind: PhantomTextKind::InlayHint,
+                    col,
+                    text: format!("  {}", values.text),
+                    affinity: Some(CursorAffinity::Forward),
+                    fg: Some(config.color(SparrowColor::INLAY_HINT_FOREGROUND)),
+                    font_size: Some(config.editor.inlay_hint_font_size()),
+                    bg: None,
+                    under_line: None,
+                });
             }
         }
-
 
         // If error lens is enabled, and the diagnostics field is filled, then get the diagnostics
         // that end on this line which have a severity worse than HINT and convert them into
@@ -2187,14 +2336,22 @@ impl DocumentPhantom for Doc {
         text.append(&mut diag_text);
 
         // ── Flutter / Dart Closing Labels ─────────────────────────────
-        if let Some(labels) = self.closing_labels.get_untracked().filter(|_| config.editor.enable_inlay_hints) {
+        if let Some(labels) = self
+            .closing_labels
+            .get_untracked()
+            .filter(|_| config.editor.enable_inlay_hints)
+        {
             for label in labels {
                 if label.range.end.line as usize == line {
                     let source_line = self.buffer.with_untracked(|buffer| {
-                        buffer.text().slice_to_cow(start_offset..end_offset).into_owned()
+                        buffer
+                            .text()
+                            .slice_to_cow(start_offset..end_offset)
+                            .into_owned()
                     });
                     let col = crate::dart::closing_labels::inlay_column(
-                        &source_line, label.range.end.character as usize,
+                        &source_line,
+                        label.range.end.character as usize,
                     );
                     // Existing source comments already identify the widget.
                     if source_line.get(col..).is_some_and(|tail| {
@@ -2760,7 +2917,10 @@ mod save_result_tests {
     #[test]
     fn normalizing_matching_line_endings_preserves_redo() {
         let mut buffer = Buffer::new("original\n");
-        buffer.edit(&[(Selection::caret(0), "// suppression\n")], EditType::Other);
+        buffer.edit(
+            &[(Selection::caret(0), "// suppression\n")],
+            EditType::Other,
+        );
         buffer.do_undo().unwrap();
 
         assert!(!needs_line_ending_normalization(&buffer));
@@ -2774,7 +2934,9 @@ mod save_result_tests {
 
     #[test]
     fn workflow_save_requires_matching_revision_and_propagates_disk_errors() {
-        assert!(saved_revision_result(4, 4, Ok(ProxyResponse::SaveResponse {})).is_ok());
+        assert!(
+            saved_revision_result(4, 4, Ok(ProxyResponse::SaveResponse {})).is_ok()
+        );
         assert!(
             saved_revision_result(4, 5, Ok(ProxyResponse::SaveResponse {}))
                 .unwrap_err()
@@ -2792,27 +2954,44 @@ mod save_result_tests {
     }
 }
 
-
 fn minimal_marker_delta(old: &Rope, new: &Rope) -> RopeDelta {
-    let old_text=old.to_string(); let new_text=new.to_string();
-    let prefix=old_text.chars().zip(new_text.chars()).take_while(|(a,b)|a==b).map(|(c,_)|c.len_utf8()).sum::<usize>();
-    let suffix=old_text[prefix..].chars().rev().zip(new_text[prefix..].chars().rev()).take_while(|(a,b)|a==b).map(|(c,_)|c.len_utf8()).sum::<usize>();
-    RopeDelta::simple_edit(Interval::new(prefix, old.len()-suffix), Rope::from(&new_text[prefix..new.len()-suffix]),old.len())
+    let old_text = old.to_string();
+    let new_text = new.to_string();
+    let prefix = old_text
+        .chars()
+        .zip(new_text.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(c, _)| c.len_utf8())
+        .sum::<usize>();
+    let suffix = old_text[prefix..]
+        .chars()
+        .rev()
+        .zip(new_text[prefix..].chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(c, _)| c.len_utf8())
+        .sum::<usize>();
+    RopeDelta::simple_edit(
+        Interval::new(prefix, old.len() - suffix),
+        Rope::from(&new_text[prefix..new.len() - suffix]),
+        old.len(),
+    )
 }
 #[cfg(test)]
 mod gutter_reload_tests {
     use super::*;
     #[test]
     fn reload_preserves_markers_and_tracks_inserted_lines_with_unicode() {
-        let old=Rope::from("// café\nfirst\nsecond\nlast\n");
-        let same_line_edit=Rope::from("// café\nfirst changed\nsecond\nlast\n");
-        let delta=minimal_marker_delta(&old,&same_line_edit);
-        let offset=Transformer::new(&delta).transform(old.offset_of_line(2),false);
-        assert_eq!(same_line_edit.line_of_offset(offset),2);
-        let inserted=Rope::from("// café\ninserted\nfirst\nsecond\nlast\n");
-        let delta=minimal_marker_delta(&old,&inserted);
-        let offset=Transformer::new(&delta).transform(old.offset_of_line(2),false);
-        assert_eq!(inserted.line_of_offset(offset),3);
-        assert_eq!(delta.apply(&old).to_string(),inserted.to_string());
+        let old = Rope::from("// café\nfirst\nsecond\nlast\n");
+        let same_line_edit = Rope::from("// café\nfirst changed\nsecond\nlast\n");
+        let delta = minimal_marker_delta(&old, &same_line_edit);
+        let offset =
+            Transformer::new(&delta).transform(old.offset_of_line(2), false);
+        assert_eq!(same_line_edit.line_of_offset(offset), 2);
+        let inserted = Rope::from("// café\ninserted\nfirst\nsecond\nlast\n");
+        let delta = minimal_marker_delta(&old, &inserted);
+        let offset =
+            Transformer::new(&delta).transform(old.offset_of_line(2), false);
+        assert_eq!(inserted.line_of_offset(offset), 3);
+        assert_eq!(delta.apply(&old).to_string(), inserted.to_string());
     }
 }

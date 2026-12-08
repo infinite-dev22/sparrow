@@ -861,7 +861,6 @@ impl ImportForm {
                 .z_index(50)
                 .apply_if(!import_open.get(), |s| s.hide())
         })
-
     }
 }
 

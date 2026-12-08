@@ -5,8 +5,7 @@ use floem::{
     reactive::{RwSignal, Scope, SignalGet, SignalUpdate},
     style::CursorStyle,
     views::{
-        Decorators, VirtualVector, container, label, stack, svg,
-        virtual_stack,
+        Decorators, VirtualVector, container, label, stack, svg, virtual_stack,
     },
 };
 use im::HashMap;
@@ -15,13 +14,13 @@ use lsp_types::{Location, SymbolKind, request::GotoImplementationResponse};
 use sparrow_rpc::file_line::FileLine;
 
 use super::position::PanelPosition;
+use crate::widgets::sparrow_scroll;
 use crate::{
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
     editor::location::EditorLocation,
     window_tab::WindowTabData,
 };
-use crate::widgets::sparrow_scroll;
 
 pub fn implementation_panel(
     window_tab_data: Rc<WindowTabData>,

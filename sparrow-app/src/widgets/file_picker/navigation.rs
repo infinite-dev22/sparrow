@@ -20,8 +20,8 @@ use super::{Browser, Complete, Config, FileDialogOptions};
 use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
     widgets::{
-        ButtonKind, TextField, breadcrumb_item, clickable_icon,
-        dropdown::Dropdown, horizontal_scroll, m3_from_config, tooltip_label,
+        ButtonKind, TextField, breadcrumb_item, clickable_icon, dropdown::Dropdown,
+        horizontal_scroll, m3_from_config, tooltip_label,
     },
 };
 
@@ -178,7 +178,10 @@ fn action_menu(
                     .border_radius(6)
                     .class(ListItemClass, |s| {
                         s.selected(|s| {
-                            s.background(config.color(SparrowColor::PANEL_SELECTION_BACKGROUND))
+                            s.background(
+                                config
+                                    .color(SparrowColor::PANEL_SELECTION_BACKGROUND),
+                            )
                         })
                     })
                     .class(Handle, |s| {

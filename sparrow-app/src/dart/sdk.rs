@@ -42,19 +42,35 @@ pub struct DartSdk {
 
 /// Read explicit SDK selection without recursively loading the IDE configuration.
 fn configured_sdk_root(workspace: Option<&Path>, key: &str) -> Option<PathBuf> {
-    let files = [workspace.map(|root| root.join(".sparrow/settings.toml")), crate::config::SparrowConfig::settings_file()];
+    let files = [
+        workspace.map(|root| root.join(".sparrow/settings.toml")),
+        crate::config::SparrowConfig::settings_file(),
+    ];
     files.into_iter().flatten().find_map(|path| {
-        let document = std::fs::read_to_string(path).ok()?.parse::<toml::Value>().ok()?;
+        let document = std::fs::read_to_string(path)
+            .ok()?
+            .parse::<toml::Value>()
+            .ok()?;
         let path = document.get("core")?.get(key)?.as_str()?.trim();
         (!path.is_empty()).then(|| PathBuf::from(path))
     })
 }
 
 pub fn validate_sdk_root(root: &Path, flutter: bool) -> Result<(), String> {
-    if resolve_binary(&root.join("bin"), if flutter { "flutter" } else { "dart" }).is_none() {
-        return Err(format!("Choose a {} SDK directory containing bin/{}.", if flutter { "Flutter" } else { "Dart" }, if flutter { "flutter" } else { "dart" }));
+    if resolve_binary(&root.join("bin"), if flutter { "flutter" } else { "dart" })
+        .is_none()
+    {
+        return Err(format!(
+            "Choose a {} SDK directory containing bin/{}.",
+            if flutter { "Flutter" } else { "Dart" },
+            if flutter { "flutter" } else { "dart" }
+        ));
     }
-    if flutter && resolve_dart_from_flutter_root(root).or_else(|| resolve_binary(&root.join("bin"), "dart")).is_none() {
+    if flutter
+        && resolve_dart_from_flutter_root(root)
+            .or_else(|| resolve_binary(&root.join("bin"), "dart"))
+            .is_none()
+    {
         return Err("The Flutter SDK must also contain its Dart SDK.".into());
     }
     Ok(())
@@ -95,7 +111,12 @@ pub fn find_dart_sdk(workspace_root: Option<&Path>) -> Option<DartSdk> {
     if !flutter_project {
         if let Some(root) = configured_sdk_root(workspace_root, "dart-sdk-path") {
             let dart_bin = resolve_binary(&root.join("bin"), "dart")?;
-            return Some(DartSdk { version: query_dart_version(&dart_bin), dart_bin, root: Some(root), is_from_flutter: false });
+            return Some(DartSdk {
+                version: query_dart_version(&dart_bin),
+                dart_bin,
+                root: Some(root),
+                is_from_flutter: false,
+            });
         }
     }
     // If a Flutter SDK is found, prefer its bundled Dart SDK for Flutter consistency
@@ -103,7 +124,12 @@ pub fn find_dart_sdk(workspace_root: Option<&Path>) -> Option<DartSdk> {
         let version = query_dart_version(&flutter_sdk.dart_bin);
         return Some(DartSdk {
             dart_bin: flutter_sdk.dart_bin.clone(),
-            root: flutter_sdk.root.join("bin").join("cache").join("dart-sdk").into(),
+            root: flutter_sdk
+                .root
+                .join("bin")
+                .join("cache")
+                .join("dart-sdk")
+                .into(),
             version,
             is_from_flutter: true,
         });
@@ -136,18 +162,29 @@ pub fn find_dart_sdk(workspace_root: Option<&Path>) -> Option<DartSdk> {
 pub fn find_dart_binary(workspace_root: Option<&Path>) -> Option<PathBuf> {
     // Executing a tool does not require optional version/channel metadata.
     if !workspace_root.is_some_and(super::is_flutter_project) {
-        if let Some(root)=configured_sdk_root(workspace_root,"dart-sdk-path") {return resolve_binary(&root.join("bin"),"dart");}
+        if let Some(root) = configured_sdk_root(workspace_root, "dart-sdk-path") {
+            return resolve_binary(&root.join("bin"), "dart");
+        }
     }
-    if let Some(root)=configured_sdk_root(workspace_root,"flutter-sdk-path") {
-        if let Some(dart)=resolve_dart_from_flutter_root(&root).or_else(||resolve_binary(&root.join("bin"),"dart")){return Some(dart);}
+    if let Some(root) = configured_sdk_root(workspace_root, "flutter-sdk-path") {
+        if let Some(dart) = resolve_dart_from_flutter_root(&root)
+            .or_else(|| resolve_binary(&root.join("bin"), "dart"))
+        {
+            return Some(dart);
+        }
     }
     find_dart_sdk(workspace_root).map(|sdk| sdk.dart_bin)
 }
 
 /// Find the `flutter` executable path for a workspace.
 pub fn find_flutter_binary(workspace_root: Option<&Path>) -> Option<PathBuf> {
-    if let Some(root)=configured_sdk_root(workspace_root,"flutter-sdk-path") {
-        if resolve_dart_from_flutter_root(&root).or_else(||resolve_binary(&root.join("bin"),"dart")).is_some(){return resolve_binary(&root.join("bin"),"flutter");}
+    if let Some(root) = configured_sdk_root(workspace_root, "flutter-sdk-path") {
+        if resolve_dart_from_flutter_root(&root)
+            .or_else(|| resolve_binary(&root.join("bin"), "dart"))
+            .is_some()
+        {
+            return resolve_binary(&root.join("bin"), "flutter");
+        }
     }
     find_flutter_sdk(workspace_root).map(|sdk| sdk.flutter_bin)
 }
@@ -205,7 +242,9 @@ fn check_dart_env_vars() -> Option<DartSdk> {
 //  Tier 2: Version Managers (FVM, asdf, mise, pub-cache)
 // ─────────────────────────────────────────────────────────────────────
 
-fn check_flutter_version_managers(workspace_root: Option<&Path>) -> Option<FlutterSdk> {
+fn check_flutter_version_managers(
+    workspace_root: Option<&Path>,
+) -> Option<FlutterSdk> {
     // 2a. Workspace-local FVM: `.fvm/flutter_sdk`
     if let Some(root) = workspace_root {
         let local_fvm_sdk = root.join(".fvm").join("flutter_sdk");
@@ -238,7 +277,10 @@ fn check_flutter_version_managers(workspace_root: Option<&Path>) -> Option<Flutt
                         .unwrap_or(&dir)
                         .to_path_buf();
                     let dart_bin = resolve_dart_from_flutter_root(&root)
-                        .unwrap_or_else(|| resolve_binary(&dir, "dart").unwrap_or_else(|| flutter_bin.clone()));
+                        .unwrap_or_else(|| {
+                            resolve_binary(&dir, "dart")
+                                .unwrap_or_else(|| flutter_bin.clone())
+                        });
                     let (version, channel) = query_flutter_info(&flutter_bin);
                     return Some(FlutterSdk {
                         flutter_bin,
@@ -266,7 +308,10 @@ fn check_dart_version_managers(_workspace_root: Option<&Path>) -> Option<DartSdk
             if let Some(dart_bin) = resolve_binary(&dir, "dart") {
                 if verify_executable(&dart_bin, &["--version"]) {
                     let version = query_dart_version(&dart_bin);
-                    let root = dart_bin.parent().and_then(|p| p.parent()).map(|p| p.to_path_buf());
+                    let root = dart_bin
+                        .parent()
+                        .and_then(|p| p.parent())
+                        .map(|p| p.to_path_buf());
                     return Some(DartSdk {
                         dart_bin,
                         root,
@@ -294,7 +339,12 @@ fn check_flutter_standard_paths() -> Option<FlutterSdk> {
         candidate_roots.push(home.join(".local").join("share").join("flutter"));
         candidate_roots.push(home.join("lib").join("flutter"));
         candidate_roots.push(home.join("src").join("flutter"));
-        candidate_roots.push(home.join("scoop").join("apps").join("flutter").join("current"));
+        candidate_roots.push(
+            home.join("scoop")
+                .join("apps")
+                .join("flutter")
+                .join("current"),
+        );
     }
 
     // Linux & Unix paths
@@ -304,8 +354,11 @@ fn check_flutter_standard_paths() -> Option<FlutterSdk> {
     candidate_roots.push(PathBuf::from("/snap/flutter/current"));
 
     // macOS Homebrew paths
-    candidate_roots.push(PathBuf::from("/opt/homebrew/Caskroom/flutter/current/flutter"));
-    candidate_roots.push(PathBuf::from("/usr/local/Caskroom/flutter/current/flutter"));
+    candidate_roots.push(PathBuf::from(
+        "/opt/homebrew/Caskroom/flutter/current/flutter",
+    ));
+    candidate_roots
+        .push(PathBuf::from("/usr/local/Caskroom/flutter/current/flutter"));
 
     // Windows paths
     if cfg!(windows) {
@@ -338,7 +391,12 @@ fn check_dart_standard_paths() -> Option<DartSdk> {
     if let Some(home) = home_directory() {
         candidate_roots.push(home.join("dart-sdk"));
         candidate_roots.push(home.join(".dart-sdk"));
-        candidate_roots.push(home.join("scoop").join("apps").join("dart-sdk").join("current"));
+        candidate_roots.push(
+            home.join("scoop")
+                .join("apps")
+                .join("dart-sdk")
+                .join("current"),
+        );
     }
 
     // Unix / macOS paths
@@ -382,7 +440,8 @@ fn check_dart_standard_paths() -> Option<DartSdk> {
 fn check_flutter_from_path() -> Option<FlutterSdk> {
     let flutter_bin = find_in_path("flutter")?;
     // Resolve symlinks if any
-    let real_flutter_bin = std::fs::canonicalize(&flutter_bin).unwrap_or(flutter_bin);
+    let real_flutter_bin =
+        std::fs::canonicalize(&flutter_bin).unwrap_or(flutter_bin);
 
     // If binary is in `<root>/bin/flutter`, root is `<root>`
     let root = real_flutter_bin
@@ -528,14 +587,25 @@ fn verify_executable(bin: &Path, args: &[&str]) -> bool {
 /// Query Dart SDK version string from `dart --version`.
 /// Metadata is optional: a locked or updating SDK must not block tool launches.
 fn version_output(program: &Path, args: &[&str]) -> Option<std::process::Output> {
-    let mut child = Command::new(program).args(args).stdin(Stdio::null())
-        .stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .ok()?;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
     loop {
         match child.try_wait() {
             Ok(Some(_)) => return child.wait_with_output().ok(),
-            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(20)),
-            _ => { let _ = child.kill(); let _ = child.wait(); return None; }
+            Ok(None) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
         }
     }
 }
@@ -566,11 +636,15 @@ fn query_flutter_info(flutter_bin: &Path) -> (Option<String>, Option<String>) {
 
     if let Some(out) = output {
         if out.status.success() {
-            if let Ok(json) = serde_json::from_slice::<serde_json::Value>(&out.stdout) {
-                let version = json.get("frameworkVersion")
+            if let Ok(json) =
+                serde_json::from_slice::<serde_json::Value>(&out.stdout)
+            {
+                let version = json
+                    .get("frameworkVersion")
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string());
-                let channel = json.get("channel")
+                let channel = json
+                    .get("channel")
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string());
                 return (version, channel);
@@ -596,7 +670,11 @@ mod tests {
         let cache_dart_dir = bin_dir.join("cache").join("dart-sdk").join("bin");
         fs::create_dir_all(&cache_dart_dir).unwrap();
 
-        let flutter_file = if cfg!(windows) { "flutter.bat" } else { "flutter" };
+        let flutter_file = if cfg!(windows) {
+            "flutter.bat"
+        } else {
+            "flutter"
+        };
         let dart_file = if cfg!(windows) { "dart.exe" } else { "dart" };
 
         File::create(bin_dir.join(flutter_file)).unwrap();
@@ -627,7 +705,11 @@ mod tests {
         let cache_dart_dir = bin_dir.join("cache").join("dart-sdk").join("bin");
         fs::create_dir_all(&cache_dart_dir).unwrap();
 
-        let flutter_file = if cfg!(windows) { "flutter.bat" } else { "flutter" };
+        let flutter_file = if cfg!(windows) {
+            "flutter.bat"
+        } else {
+            "flutter"
+        };
         let dart_file = if cfg!(windows) { "dart.exe" } else { "dart" };
 
         File::create(bin_dir.join(flutter_file)).unwrap();
@@ -650,7 +732,11 @@ mod tests {
     #[test]
     fn test_resolve_binary() {
         let dir = tempdir().unwrap();
-        let bin_name = if cfg!(windows) { "test_bin.bat" } else { "test_bin" };
+        let bin_name = if cfg!(windows) {
+            "test_bin.bat"
+        } else {
+            "test_bin"
+        };
         let file_path = dir.path().join(bin_name);
         File::create(&file_path).unwrap();
 
@@ -671,17 +757,40 @@ mod selection_tests {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir(root.path().join(".sparrow")).unwrap();
         std::fs::write(root.path().join(".sparrow/settings.toml"), "[core]\nflutter-sdk-path = '/chosen/flutter'\ndart-sdk-path = '/chosen/dart'\n").unwrap();
-        assert_eq!(configured_sdk_root(Some(root.path()), "flutter-sdk-path"), Some(PathBuf::from("/chosen/flutter")));
-        assert_eq!(configured_sdk_root(Some(root.path()), "dart-sdk-path"), Some(PathBuf::from("/chosen/dart")));
+        assert_eq!(
+            configured_sdk_root(Some(root.path()), "flutter-sdk-path"),
+            Some(PathBuf::from("/chosen/flutter"))
+        );
+        assert_eq!(
+            configured_sdk_root(Some(root.path()), "dart-sdk-path"),
+            Some(PathBuf::from("/chosen/dart"))
+        );
     }
     #[test]
-    fn sdk_validation_checks_both_flutter_and_dart_binaries_without_executing_them() {
+    fn sdk_validation_checks_both_flutter_and_dart_binaries_without_executing_them()
+    {
         let root = tempfile::tempdir().unwrap();
         assert!(validate_sdk_root(root.path(), true).is_err());
         std::fs::create_dir(root.path().join("bin")).unwrap();
-        std::fs::write(root.path().join(if cfg!(windows) {"bin/flutter.bat"} else {"bin/flutter"}), "").unwrap();
+        std::fs::write(
+            root.path().join(if cfg!(windows) {
+                "bin/flutter.bat"
+            } else {
+                "bin/flutter"
+            }),
+            "",
+        )
+        .unwrap();
         assert!(validate_sdk_root(root.path(), true).is_err());
-        std::fs::write(root.path().join(if cfg!(windows) {"bin/dart.bat"} else {"bin/dart"}), "").unwrap();
+        std::fs::write(
+            root.path().join(if cfg!(windows) {
+                "bin/dart.bat"
+            } else {
+                "bin/dart"
+            }),
+            "",
+        )
+        .unwrap();
         assert!(validate_sdk_root(root.path(), true).is_ok());
         assert!(validate_sdk_root(root.path(), false).is_ok());
     }

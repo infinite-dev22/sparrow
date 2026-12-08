@@ -9,6 +9,7 @@ use floem::{
     views::{Decorators, container, dyn_stack, stack, text},
 };
 
+use crate::widgets::sparrow_scroll;
 use crate::{
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
@@ -16,7 +17,6 @@ use crate::{
     widgets::clickable_icon,
     window_tab::WindowTabData,
 };
-use crate::widgets::sparrow_scroll;
 
 pub(in crate::panel) fn breakpoints_view(
     window_tab_data: Rc<WindowTabData>,

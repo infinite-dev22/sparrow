@@ -195,9 +195,10 @@ impl Provider {
 
     pub(crate) fn accepts_model(&self, model: &str) -> bool {
         !matches!(self, Self::Gemini)
-            || model.trim().strip_prefix("gemini-").is_some_and(|name| {
-                !name.is_empty() && !name.contains(['/', ':'])
-            })
+            || model
+                .trim()
+                .strip_prefix("gemini-")
+                .is_some_and(|name| !name.is_empty() && !name.contains(['/', ':']))
     }
 
     pub(crate) fn discover_models(
@@ -300,8 +301,9 @@ mod tests {
         let mut config: AiCommitConfig = toml::from_str(
             "provider = 'gemini'
 cloud-model = 'google/gemini-old-router-id'
-"
-        ).unwrap();
+",
+        )
+        .unwrap();
         let gemini = Provider::configured(&config).unwrap();
         assert_eq!(gemini.cloud_endpoint().unwrap().label(), GEMINI_BASE);
         assert!(!gemini.accepts_model(&config.cloud_model));
@@ -327,10 +329,7 @@ cloud-model = 'google/gemini-old-router-id'
             "https://example.org/v1/chat/completions"
         );
         assert_eq!(
-            CloudEndpoint::gemini()
-                .completion_url()
-                .unwrap()
-                .as_str(),
+            CloudEndpoint::gemini().completion_url().unwrap().as_str(),
             "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
         );
     }

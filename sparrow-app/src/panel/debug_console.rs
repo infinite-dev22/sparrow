@@ -48,7 +48,14 @@ fn severity(line: &str) -> Severity {
     {
         Severity::Error
     } else if line.starts_with('⚠')
-        || ["warning:", "warning ", "warn:", "warn ", "[warning]", "[warn]"]
+        || [
+            "warning:",
+            "warning ",
+            "warn:",
+            "warn ",
+            "[warning]",
+            "[warn]",
+        ]
         .iter()
         .any(|marker| lower.starts_with(marker))
     {
@@ -159,19 +166,22 @@ pub(super) fn row(line: String, window: Rc<WindowTabData>) -> impl View {
                         match severity {
                             Severity::Error => c.color(SparrowColor::SPARROW_ERROR),
                             Severity::Warning => c.color(SparrowColor::SPARROW_WARN),
-                            Severity::Normal => c.color(SparrowColor::PANEL_FOREGROUND),
+                            Severity::Normal => {
+                                c.color(SparrowColor::PANEL_FOREGROUND)
+                            }
                         }
                     };
                     s.selectable(true)
                         .flex_shrink(0.0_f32)
                         .color(foreground)
                         .apply_if(linked, |s| {
-                            s.cursor(CursorStyle::Pointer)
-                                .hover(|s| {
-                                    s.background(config.get().color(
+                            s.cursor(CursorStyle::Pointer).hover(|s| {
+                                s.background(
+                                    config.get().color(
                                         SparrowColor::PANEL_HOVERED_BACKGROUND,
-                                    ))
-                                })
+                                    ),
+                                )
+                            })
                         })
                 })
                 .into_any()
@@ -187,7 +197,10 @@ mod tests {
     fn classifies_error_and_warning_output_separately() {
         assert_eq!(severity("Error: build failed"), Severity::Error);
         assert_eq!(severity("❌ Application stopped"), Severity::Error);
-        assert_eq!(severity("Unhandled exception: missing plugin"), Severity::Error);
+        assert_eq!(
+            severity("Unhandled exception: missing plugin"),
+            Severity::Error
+        );
         assert_eq!(severity("WARNING: deprecated option"), Severity::Warning);
         assert_eq!(severity("warning • deprecated option"), Severity::Warning);
         assert_eq!(severity("⚠ device is slow"), Severity::Warning);

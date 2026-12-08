@@ -12,20 +12,19 @@ use floem::{
     style::CursorStyle,
     text::{Attrs, AttrsList, FamilyOwned, TextLayout},
     views::{
-        Decorators, VirtualVector, container, empty, stack, text,
-        virtual_stack,
+        Decorators, VirtualVector, container, empty, stack, text, virtual_stack,
     },
 };
 use lapce_xi_rope::Rope;
 use sparrow_core::buffer::rope_text::RopeText;
 
+use crate::widgets::sparrow_scroll;
 use crate::{
     config::{SparrowConfig, color::SparrowColor},
     main_split::Editors,
     widgets::text_input::TextInputBuilder,
     window_tab::CommonData,
 };
-use crate::widgets::sparrow_scroll;
 
 struct BTreeMapVirtualList(BTreeMap<String, String>);
 

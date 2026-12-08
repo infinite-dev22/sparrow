@@ -137,10 +137,14 @@ pub fn role(path: &Path, root: Option<&Path>) -> Option<&'static str> {
     let relative = path.strip_prefix(root?).ok()?;
     let first = relative.components().next()?.as_os_str().to_str()?;
     match first {
-        ".dart_tool" | ".sparrow" | "build" | "target" | ".gradle" | "out" => Some("excluded"),
+        ".dart_tool" | ".sparrow" | "build" | "target" | ".gradle" | "out" => {
+            Some("excluded")
+        }
         "lib" => Some("source"),
         "test" | "integration_test" => Some("test"),
-        "android" | "ios" | "macos" | "linux" | "windows" | "web" => Some("platform"),
+        "android" | "ios" | "macos" | "linux" | "windows" | "web" => {
+            Some("platform")
+        }
         _ => None,
     }
 }
@@ -159,7 +163,7 @@ pub fn external_libraries(
     let selected = create_rw_signal(None::<PathBuf>);
     let id = create_rw_signal(None::<floem::ViewId>);
     let errors = create_rw_signal(None::<String>);
-    let pub_get=common.workbench_command;
+    let pub_get = common.workbench_command;
     floem::reactive::create_effect(move |_| {
         library_watch.set_directories(expanded.get().into_iter().collect());
     });
@@ -408,7 +412,9 @@ pub fn external_libraries(
                 .unwrap_or_default()
         })
         .on_click_stop(move |_| {
-            if errors.get_untracked().is_none() && info.with_untracked(|v|v.error.is_some()) {
+            if errors.get_untracked().is_none()
+                && info.with_untracked(|v| v.error.is_some())
+            {
                 pub_get.send(crate::command::SparrowWorkbenchCommand::DartPubGet);
             }
         })
@@ -578,17 +584,32 @@ mod tests {
             role(Path::new("/p/build"), Some(Path::new("/p"))),
             Some("excluded")
         );
-        assert_eq!(role(Path::new("/p/lib/build"), Some(Path::new("/p"))), Some("source"));
+        assert_eq!(
+            role(Path::new("/p/lib/build"), Some(Path::new("/p"))),
+            Some("source")
+        );
     }
 }
 
-#[cfg(test)] mod inherited_role_tests {
+#[cfg(test)]
+mod inherited_role_tests {
     use super::*;
-    #[test] fn roles_propagate_by_path_component_without_leaking_to_similar_names() {
+    #[test]
+    fn roles_propagate_by_path_component_without_leaking_to_similar_names() {
         let root = Path::new("/project");
-        for (path, expected) in [("build/cache/deep/output.bin",Some("excluded")),(".sparrow/caches/index",Some("excluded")),("test/features/widget_test.dart",Some("test")),("lib/features/model.dart",Some("source")),("test_helpers/file.dart",None),("buildable/file.dart",None)] {
+        for (path, expected) in [
+            ("build/cache/deep/output.bin", Some("excluded")),
+            (".sparrow/caches/index", Some("excluded")),
+            ("test/features/widget_test.dart", Some("test")),
+            ("lib/features/model.dart", Some("source")),
+            ("test_helpers/file.dart", None),
+            ("buildable/file.dart", None),
+        ] {
             assert_eq!(role(&root.join(path), Some(root)), expected);
         }
-        assert_eq!(role(Path::new("/elsewhere/test/file.dart"),Some(root)),None);
+        assert_eq!(
+            role(Path::new("/elsewhere/test/file.dart"), Some(root)),
+            None
+        );
     }
 }

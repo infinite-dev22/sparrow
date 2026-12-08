@@ -9,12 +9,12 @@ use floem::{
     views::{Decorators, container, stack, svg, text, virtual_stack},
 };
 
+use crate::widgets::sparrow_scroll;
 use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
     debug::DapVariable,
     window_tab::WindowTabData,
 };
-use crate::widgets::sparrow_scroll;
 
 pub(in crate::panel) fn variables_view(
     window_tab_data: Rc<WindowTabData>,

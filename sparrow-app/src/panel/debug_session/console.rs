@@ -101,13 +101,28 @@ pub(super) fn console_view(
             .style(|s| s.flex_col().width(30.0).flex_shrink(0.0_f32));
             let row_window = body_window.clone();
             let text = floem::views::virtual_stack(
-                move || logs.with(|logs| logs.get(&dap_id).map(|log|log.rows()).unwrap_or_default()).into_iter().enumerate().collect::<im::Vector<_>>(),
+                move || {
+                    logs.with(|logs| {
+                        logs.get(&dap_id).map(|log| log.rows()).unwrap_or_default()
+                    })
+                    .into_iter()
+                    .enumerate()
+                    .collect::<im::Vector<_>>()
+                },
                 |(index, line)| (*index, line.clone()),
-                move |(_, line)| crate::panel::debug_console::row(line, row_window.clone()),
-            ).item_size_fixed(move || config.get().terminal_font_size() as f64 * 1.6)
-            .style(move |s| s.flex_col().min_width_full()
-                .font_family(config.get().terminal_font_family().to_owned())
-                .font_size(config.get().terminal_font_size() as f32).line_height(1.6).padding(8.0));
+                move |(_, line)| {
+                    crate::panel::debug_console::row(line, row_window.clone())
+                },
+            )
+            .item_size_fixed(move || config.get().terminal_font_size() as f64 * 1.6)
+            .style(move |s| {
+                s.flex_col()
+                    .min_width_full()
+                    .font_family(config.get().terminal_font_family().to_owned())
+                    .font_size(config.get().terminal_font_size() as f32)
+                    .line_height(1.6)
+                    .padding(8.0)
+            });
             let output = sparrow_scroll(text)
                 .scroll_to(move || {
                     if follow.get() {

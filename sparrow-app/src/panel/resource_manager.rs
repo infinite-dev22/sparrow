@@ -1068,12 +1068,15 @@ fn edit_pubspec_asset(
             if let Some(new_path) = new_path {
                 let mut updated =
                     String::with_capacity(source.len() + new_path.len());
-                let old_scalar = &source[line.start + scalar_start..line.start + scalar_end];
+                let old_scalar =
+                    &source[line.start + scalar_start..line.start + scalar_end];
                 let new_scalar = if old_scalar.starts_with('"') {
                     serde_json::to_string(new_path).map_err(|err| err.to_string())?
                 } else if !old_scalar.starts_with('\'')
-                    && serde_yaml::from_str::<Vec<String>>(&format!("- {new_path}\n"))
-                        .is_ok_and(|values| values == [new_path])
+                    && serde_yaml::from_str::<Vec<String>>(&format!(
+                        "- {new_path}\n"
+                    ))
+                    .is_ok_and(|values| values == [new_path])
                 {
                     new_path.to_owned()
                 } else {
@@ -1992,9 +1995,13 @@ impl AssetDeletePlan {
             self.changes_pubspec(),
             || {
                 self.group.verify(&self.root)?;
-                let manifest =
-                    project_changes::safe_project_path(&self.root, Path::new("pubspec.yaml"))?;
-                if std::fs::read_to_string(manifest).ok().as_deref() != Some(&self.manifest_before) {
+                let manifest = project_changes::safe_project_path(
+                    &self.root,
+                    Path::new("pubspec.yaml"),
+                )?;
+                if std::fs::read_to_string(manifest).ok().as_deref()
+                    != Some(&self.manifest_before)
+                {
                     return Err("pubspec.yaml changed after preview. Preview the deletion again.".into());
                 }
                 Ok(())
@@ -2022,22 +2029,31 @@ pub(super) fn preview_asset_delete(
         });
     }
     let asset_paths = group.logical_paths().map(manifest_path).collect::<Vec<_>>();
-    let (reference_count, references) = find_dart_asset_references(&root, &asset_paths);
-    let pubspec_path = project_changes::safe_project_path(&root, Path::new("pubspec.yaml"))?;
+    let (reference_count, references) =
+        find_dart_asset_references(&root, &asset_paths);
+    let pubspec_path =
+        project_changes::safe_project_path(&root, Path::new("pubspec.yaml"))?;
     let original_manifest = std::fs::read_to_string(&pubspec_path)
         .map_err(|error| format!("Could not read pubspec.yaml: {error}"))?;
     let mut details = vec![
         format!("Delete {}", group.base.display()),
         "Dart scan checks literal path matches only; files over 1 MiB may be skipped, and at most 8 lines of up to 300 characters are shown.".into(),
     ];
-    details.extend(group.files.iter().map(|path| format!("Remove {}", path.display())));
+    details.extend(
+        group
+            .files
+            .iter()
+            .map(|path| format!("Remove {}", path.display())),
+    );
     let updated_manifest = match edit_manifest(
         &original_manifest,
         asset_paths.into_iter().map(|path| (path, None)),
     ) {
         Ok(updated) => updated,
         Err(error) if !remove_manifest_entry => {
-            details.push(format!("pubspec.yaml entries require manual review. {error}"));
+            details.push(format!(
+                "pubspec.yaml entries require manual review. {error}"
+            ));
             None
         }
         Err(error) => return Err(error),
@@ -2579,19 +2595,26 @@ pub(super) fn preview_asset_group_duplicate(
     }
     let (root, group) = AssetGroup::from_source(root, &source.path)?;
     for variant in variants {
-        let absolute = variant
-            .path
-            .canonicalize()
-            .map_err(|_| "The selected asset group changed. Refresh and preview again.")?;
+        let absolute = variant.path.canonicalize().map_err(
+            |_| "The selected asset group changed. Refresh and preview again.",
+        )?;
         if !absolute
             .strip_prefix(&root)
             .is_ok_and(|path| group.files.iter().any(|file| file == path))
         {
-            return Err("The selected files do not belong to one resolution group.".into());
+            return Err(
+                "The selected files do not belong to one resolution group.".into()
+            );
         }
     }
-    let base_parent = group.base.parent().ok_or("The base asset has no parent directory.")?;
-    let stem = group.base.file_stem().ok_or("The base asset has no filename stem.")?;
+    let base_parent = group
+        .base
+        .parent()
+        .ok_or("The base asset has no parent directory.")?;
+    let stem = group
+        .base
+        .file_stem()
+        .ok_or("The base asset has no filename stem.")?;
     let extension = group.base.extension();
 
     let mut base_target = None;
@@ -2608,8 +2631,8 @@ pub(super) fn preview_asset_group_duplicate(
             break;
         }
     }
-    let base_target =
-        base_target.ok_or("No available filename suffix was found for this asset group.")?;
+    let base_target = base_target
+        .ok_or("No available filename suffix was found for this asset group.")?;
     let pubspec =
         project_changes::safe_project_path(&root, Path::new("pubspec.yaml"))?;
     let original = std::fs::read_to_string(pubspec)
@@ -2622,10 +2645,13 @@ pub(super) fn preview_asset_group_duplicate(
         group.files.len(),
         manifest_path
     )];
-    let name = base_target.file_name().ok_or("The duplicate has no filename.")?;
+    let name = base_target
+        .file_name()
+        .ok_or("The duplicate has no filename.")?;
     let mut entries = Vec::with_capacity(group.files.len());
     for file in &group.files {
-        let relative = file.strip_prefix(base_parent)
+        let relative = file
+            .strip_prefix(base_parent)
             .map_err(|_| "A variant is outside the base asset directory.")?;
         let source = project_changes::safe_project_path(&root, file)?;
         let snapshot = project_changes::read_regular_file_or_missing(&source)?
@@ -3872,17 +3898,25 @@ mod tests {
         std::fs::write(two.join("icon.png"), b"2x").unwrap();
         let variants = scan(root).unwrap().remove(0).variants;
 
-        let stale = preview_asset_group_duplicate(root, &variants, Path::new("assets")).unwrap();
+        let stale =
+            preview_asset_group_duplicate(root, &variants, Path::new("assets"))
+                .unwrap();
         std::fs::write(three.join("icon.png"), b"3x").unwrap();
         assert!(stale.apply().is_err());
         assert!(!two.join("icon_2.png").exists());
 
-        let plan = preview_asset_group_duplicate(root, &variants, Path::new("assets")).unwrap();
+        let plan =
+            preview_asset_group_duplicate(root, &variants, Path::new("assets"))
+                .unwrap();
         let undo = plan.apply().unwrap().unwrap();
         assert!(!root.join("assets/icon_2.png").exists());
         assert_eq!(std::fs::read(two.join("icon_2.png")).unwrap(), b"2x");
         assert_eq!(std::fs::read(three.join("icon_2.png")).unwrap(), b"3x");
-        assert!(std::fs::read_to_string(&pubspec).unwrap().contains("assets/icon_2.png"));
+        assert!(
+            std::fs::read_to_string(&pubspec)
+                .unwrap()
+                .contains("assets/icon_2.png")
+        );
 
         undo.revert().unwrap();
         assert!(!two.join("icon_2.png").exists());
@@ -3983,10 +4017,17 @@ mod tests {
         }
         std::fs::write(&variant, b"2x").unwrap();
         std::fs::write(&sibling, b"3x").unwrap();
-        std::fs::write(root.join("app.dart"), "const a = 'assets/icon.png';\nconst b = 'assets/3.0x/icon.png';").unwrap();
+        std::fs::write(
+            root.join("app.dart"),
+            "const a = 'assets/icon.png';\nconst b = 'assets/3.0x/icon.png';",
+        )
+        .unwrap();
         let plan = preview_asset_delete(root, &variant, true).unwrap();
         assert_eq!(plan.file_paths().count(), 2);
-        assert!(plan.details().contains("2 possible literal Dart path match"));
+        assert!(
+            plan.details()
+                .contains("2 possible literal Dart path match")
+        );
         assert_eq!(std::fs::read_to_string(&pubspec).unwrap(), manifest);
 
         let undo = plan.apply().unwrap();

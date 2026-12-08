@@ -117,11 +117,9 @@ impl RunDebugConfig {
                     matches!(s.to_ascii_lowercase().as_str(), "dart" | "flutter")
                 })
         };
-        if self
-            .ty
-            .as_deref()
-            .is_some_and(|ty| !matches!(ty, "dart" | "flutter" | "flutter-test" | "dart-test"))
-        {
+        if self.ty.as_deref().is_some_and(|ty| {
+            !matches!(ty, "dart" | "flutter" | "flutter-test" | "dart-test")
+        }) {
             return false;
         }
         if self
@@ -138,7 +136,9 @@ impl RunDebugConfig {
                     .is_some_and(|e| e == "dart")
                 && self.debug_adapter.is_some())
     }
-    pub fn is_test(&self)->bool{matches!(self.ty.as_deref(),Some("flutter-test"|"dart-test"))}
+    pub fn is_test(&self) -> bool {
+        matches!(self.ty.as_deref(), Some("flutter-test" | "dart-test"))
+    }
     pub fn dart_debug_adapter(&self) -> Option<RunDebugProgram> {
         if !self.is_dart_flutter() {
             return None;
@@ -146,7 +146,23 @@ impl RunDebugConfig {
         self.debug_adapter.clone().or_else(|| {
             Some(RunDebugProgram {
                 program: self.program.clone(),
-                args: Some({let mut args=vec![if std::path::Path::new(&self.program).file_stem().is_some_and(|p|p=="flutter"){"debug-adapter"}else{"debug_adapter"}.into()];if self.is_test(){args.push("--test".into());}args}),
+                args: Some({
+                    let mut args = vec![
+                        if std::path::Path::new(&self.program)
+                            .file_stem()
+                            .is_some_and(|p| p == "flutter")
+                        {
+                            "debug-adapter"
+                        } else {
+                            "debug_adapter"
+                        }
+                        .into(),
+                    ];
+                    if self.is_test() {
+                        args.push("--test".into());
+                    }
+                    args
+                }),
             })
         })
     }
@@ -616,7 +632,11 @@ impl Request for FlutterHotRestart {
 }
 
 pub enum Attach {}
-impl Request for Attach {type Arguments=Value;type Result=Value;const COMMAND:&'static str="attach";}
+impl Request for Attach {
+    type Arguments = Value;
+    type Result = Value;
+    const COMMAND: &'static str = "attach";
+}
 pub enum Launch {}
 
 impl Request for Launch {
@@ -1100,7 +1120,24 @@ mod ordered_task_tests {
     }
 }
 
-#[cfg(test)]mod preset_adapter_tests {use super::*;#[test]fn test_adapters_use_the_sdk_test_mode(){for (kind,program,command)in[("flutter-test","flutter","debug-adapter"),("dart-test","dart","debug_adapter")]{let config:RunDebugConfig=serde_json::from_value(serde_json::json!({"type":kind,"name":"Tests","program":program,"args":["test"]})).unwrap();assert!(config.is_dart_flutter());assert_eq!(config.dart_debug_adapter().unwrap().args.unwrap(),vec![command.to_string(),"--test".to_string()]);}}}
+#[cfg(test)]
+mod preset_adapter_tests {
+    use super::*;
+    #[test]
+    fn test_adapters_use_the_sdk_test_mode() {
+        for (kind, program, command) in [
+            ("flutter-test", "flutter", "debug-adapter"),
+            ("dart-test", "dart", "debug_adapter"),
+        ] {
+            let config:RunDebugConfig=serde_json::from_value(serde_json::json!({"type":kind,"name":"Tests","program":program,"args":["test"]})).unwrap();
+            assert!(config.is_dart_flutter());
+            assert_eq!(
+                config.dart_debug_adapter().unwrap().args.unwrap(),
+                vec![command.to_string(), "--test".to_string()]
+            );
+        }
+    }
+}
 
 /// Per-project debugger preferences shared by the UI and SDK adapter launcher.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1115,17 +1152,42 @@ pub struct DebuggerSettings {
     pub debug_external: bool,
 }
 impl Default for DebuggerSettings {
-    fn default() -> Self { Self { preview_files: true, inline_values: true,
-        sort_variables: false, unmute_on_finish: true, value_renderers: true,
-        debug_sdk: false, debug_external: false } }
+    fn default() -> Self {
+        Self {
+            preview_files: true,
+            inline_values: true,
+            sort_variables: false,
+            unmute_on_finish: true,
+            value_renderers: true,
+            debug_sdk: false,
+            debug_external: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum DebugAction {
-    Evaluate { expression: String, frame_id: usize, request_id: u64, watch: bool },
-    ForceStep { thread_id: ThreadId, into: bool },
-    StepTargets { frame_id: usize, generation: u64 },
-    StepIntoTarget { thread_id: ThreadId, target_id: usize },
-    UpdateOptions { debug_sdk: bool, debug_external: bool },
+    Evaluate {
+        expression: String,
+        frame_id: usize,
+        request_id: u64,
+        watch: bool,
+    },
+    ForceStep {
+        thread_id: ThreadId,
+        into: bool,
+    },
+    StepTargets {
+        frame_id: usize,
+        generation: u64,
+    },
+    StepIntoTarget {
+        thread_id: ThreadId,
+        target_id: usize,
+    },
+    UpdateOptions {
+        debug_sdk: bool,
+        debug_external: bool,
+    },
 }

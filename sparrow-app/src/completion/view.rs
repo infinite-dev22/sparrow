@@ -2,6 +2,7 @@
 
 use std::{ops::Range, rc::Rc};
 
+use crate::widgets::sparrow_scroll;
 use crate::{
     config::color::SparrowColor, widgets::focus_text::focus_text,
     window_tab::WindowTabData,
@@ -14,12 +15,10 @@ use floem::{
     style::{AlignItems, CursorStyle, JustifyContent, Position},
     text::Weight,
     views::{
-        Decorators, VirtualVector, container, label, stack, text,
-        virtual_stack,
+        Decorators, VirtualVector, container, label, stack, text, virtual_stack,
     },
 };
 use lsp_types::CompletionItemKind;
-use crate::widgets::sparrow_scroll;
 
 struct VectorItems<V>(im::Vector<V>);
 

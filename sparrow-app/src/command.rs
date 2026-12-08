@@ -22,13 +22,13 @@ use strum::{EnumMessage, IntoEnumIterator};
 use strum_macros::{Display, EnumIter, EnumString, IntoStaticStr};
 
 use crate::{
-    widgets::alert::AlertButton,
     debug::RunDebugMode,
     doc::Doc,
     editor::location::EditorLocation,
     editor_tab::EditorTabChild,
     id::EditorTabId,
     main_split::{SplitDirection, SplitMoveDirection, TabCloseKind},
+    widgets::alert::AlertButton,
     workspace::SparrowWorkspace,
 };
 
@@ -813,11 +813,21 @@ pub enum SparrowWorkbenchCommand {
 
 #[derive(Clone, Debug)]
 pub enum InternalCommand {
-    GitAction {title:String,args:Vec<String>},
-    NewScaffold { base: PathBuf, template: crate::scaffold::Template },
+    GitAction {
+        title: String,
+        args: Vec<String>,
+    },
+    NewScaffold {
+        base: PathBuf,
+        template: crate::scaffold::Template,
+    },
     ReloadConfig,
-    ApplyCodeActionPreview { prepared: crate::code_action_preview::Prepared },
-    QuickFixAt { location: EditorLocation },
+    ApplyCodeActionPreview {
+        prepared: crate::code_action_preview::Prepared,
+    },
+    QuickFixAt {
+        location: EditorLocation,
+    },
     OpenFile {
         path: PathBuf,
     },
@@ -851,7 +861,9 @@ pub enum InternalCommand {
     GoToLocation {
         location: EditorLocation,
     },
-    DebugJumpToLocation { location: EditorLocation },
+    DebugJumpToLocation {
+        location: EditorLocation,
+    },
     JumpToLocation {
         location: EditorLocation,
     },
@@ -909,7 +921,7 @@ pub enum InternalCommand {
     RequestCodeActions {
         offset: usize,
         mouse_click: bool,
-        kind:Option<String>,
+        kind: Option<String>,
     },
     ShowCodeActions {
         offset: usize,
@@ -938,10 +950,15 @@ pub enum InternalCommand {
         name: String,
         cwd: Option<PathBuf>,
     },
-    RequestSymbolRename { token:u64, preview:bool },
+    RequestSymbolRename {
+        token: u64,
+        preview: bool,
+    },
     PreparedRename {
-        path:PathBuf, revision:u64, offset:usize,
-        response:Result<Option<lsp_types::PrepareRenameResponse>,String>,
+        path: PathBuf,
+        revision: u64,
+        offset: usize,
+        response: Result<Option<lsp_types::PrepareRenameResponse>, String>,
     },
     Search {
         pattern: Option<String>,
@@ -1050,7 +1067,9 @@ pub enum WindowCommand {
         workspace: SparrowWorkspace,
         end: bool,
     },
-    OpenProjectTab { workspace: SparrowWorkspace },
+    OpenProjectTab {
+        workspace: SparrowWorkspace,
+    },
     NextWorkspaceTab,
     PreviousWorkspaceTab,
     CloseWindow,

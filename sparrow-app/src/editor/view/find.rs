@@ -90,7 +90,9 @@ fn search_editor_view(
     ))
     .style(move |s| {
         let config = config.get();
-        s.flex_grow(1.0_f32).flex_basis(0.0).min_width(0.0)
+        s.flex_grow(1.0_f32)
+            .flex_basis(0.0)
+            .min_width(0.0)
             .items_center()
             .border(1.0)
             .border_radius(6.0)
@@ -132,7 +134,9 @@ fn replace_editor_view(
     ))
     .style(move |s| {
         let config = config.get();
-        s.flex_grow(1.0_f32).flex_basis(0.0).min_width(0.0)
+        s.flex_grow(1.0_f32)
+            .flex_basis(0.0)
+            .min_width(0.0)
             .items_center()
             .border(1.0)
             .border_radius(6.0)
@@ -297,7 +301,8 @@ pub(super) fn find_view(
         ))
         .style(move |s| {
             let config = config.get();
-            s.width_full().padding_horiz(6.0)
+            s.width_full()
+                .padding_horiz(6.0)
                 .background(config.color(SparrowColor::PANEL_BACKGROUND))
                 .border_radius(0.0)
                 .border_bottom(1.0)
@@ -330,7 +335,8 @@ pub(super) fn find_view(
         }),
     )
     .style(move |s| {
-        s.width_full().flex_shrink(0.0_f32)
+        s.width_full()
+            .flex_shrink(0.0_f32)
             .apply_if(!find_visual.get(), |s| s.hide())
     })
 }

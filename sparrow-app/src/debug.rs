@@ -73,26 +73,35 @@ impl DebugConsole {
         for segment in output.split_inclusive('\n') {
             self.partial.push_str(segment);
             if self.partial.ends_with('\n') {
-                self.lines.push_back(std::mem::take(&mut self.partial)
-                    .trim_end_matches(['\r', '\n']).to_owned());
+                self.lines.push_back(
+                    std::mem::take(&mut self.partial)
+                        .trim_end_matches(['\r', '\n'])
+                        .to_owned(),
+                );
             }
         }
         // Bound both completed lines and output without line breaks.
         if self.partial.len() > 64 * 1024 {
             self.lines.push_back(std::mem::take(&mut self.partial));
         }
-        while self.lines.len() > 5000 { self.lines.pop_front(); }
+        while self.lines.len() > 5000 {
+            self.lines.pop_front();
+        }
     }
 
     pub fn rows(&self) -> im::Vector<String> {
         let mut rows = self.lines.clone();
-        if !self.partial.is_empty() { rows.push_back(self.partial.clone()); }
+        if !self.partial.is_empty() {
+            rows.push_back(self.partial.clone());
+        }
         rows
     }
 
     pub fn text(&self) -> String {
         let mut lines = self.lines.iter().cloned().collect::<Vec<_>>();
-        if !self.partial.is_empty() { lines.push(self.partial.clone()); }
+        if !self.partial.is_empty() {
+            lines.push(self.partial.clone());
+        }
         lines.join("\n")
     }
 }
@@ -278,7 +287,9 @@ impl DapData {
             cx.create_rw_signal(BTreeMap::new());
         let breakline = cx.create_memo(move |_| {
             if let Some(frame) = selected_frame.get() {
-                return frame.source.and_then(|source| source.path)
+                return frame
+                    .source
+                    .and_then(|source| source.path)
                     .map(|path| (frame.line.saturating_sub(1), path));
             }
             let thread_id = thread_id.get();
@@ -336,7 +347,8 @@ impl DapData {
     ) {
         self.variable_requests.invalidate();
         self.selected_frame.set(None);
-        self.pause_generation.update(|value| *value = value.wrapping_add(1));
+        self.pause_generation
+            .update(|value| *value = value.wrapping_add(1));
         self.stopped.set(true);
         self.thread_id.update(|thread_id| {
             *thread_id = Some(stopped.thread_id.unwrap_or_default());
@@ -644,7 +656,6 @@ mod tests {
         assert!(second_reply());
     }
 
-
     #[test]
     fn test_update_count() {
         let variables = [
@@ -765,7 +776,9 @@ mod tests {
     }
 }
 
-pub fn run_config_modal(window: Rc<crate::window_tab::WindowTabData>) -> impl floem::View {
+pub fn run_config_modal(
+    window: Rc<crate::window_tab::WindowTabData>,
+) -> impl floem::View {
     crate::dart::run_config_view::view(window)
 }
 
@@ -786,7 +799,9 @@ mod console_tests {
     fn output_is_bounded_and_sessions_are_independent() {
         let mut first = DebugConsole::default();
         let mut second = DebugConsole::default();
-        for i in 0..5010 { first.append(&format!("{i}\n")); }
+        for i in 0..5010 {
+            first.append(&format!("{i}\n"));
+        }
         second.append("other session\n");
         assert_eq!(first.lines.len(), 5000);
         assert_eq!(first.lines.front().map(String::as_str), Some("10"));

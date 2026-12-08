@@ -1,11 +1,7 @@
 //! Signature help state — "which overload, which parameter" for the
 //! current function call.
 
-use floem::{
-    peniko::kurbo::Rect,
-    reactive::Scope,
-    views::editor::id::EditorId,
-};
+use floem::{peniko::kurbo::Rect, reactive::Scope, views::editor::id::EditorId};
 use lsp_types::{SignatureHelp, SignatureInformation};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,11 +40,7 @@ impl SignatureHelpData {
         }
     }
 
-    pub fn receive(
-        &mut self,
-        request_id: usize,
-        help: Option<SignatureHelp>,
-    ) {
+    pub fn receive(&mut self, request_id: usize, help: Option<SignatureHelp>) {
         if self.request_id != request_id {
             return; // stale
         }

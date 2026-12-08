@@ -12,8 +12,8 @@ use floem::{
 };
 use std::collections::BTreeSet;
 
-use floem::reactive::RwSignal;
 use crate::widgets::sparrow_scroll;
+use floem::reactive::RwSignal;
 
 pub(super) fn test_tree(
     data: &WindowTabData,
@@ -25,17 +25,29 @@ pub(super) fn test_tree(
     sparrow_scroll(
         dyn_stack(
             move || run.with(|r| rows(r, &collapsed.get())),
-            |r| (r.key.clone(), r.text.clone(), r.status.map(TestStatus::symbol)),
+            |r| {
+                (
+                    r.key.clone(),
+                    r.text.clone(),
+                    r.status.map(TestStatus::symbol),
+                )
+            },
             move |row| {
                 let key = row.key;
                 let chevron_key = key.clone();
                 let test = row.test;
                 let status = row.status;
                 stack((
-                    crate::widgets::tree_chevron(config, move || !collapsed.with(|rows| rows.contains(&chevron_key)), move || test.is_none()),
+                    crate::widgets::tree_chevron(
+                        config,
+                        move || !collapsed.with(|rows| rows.contains(&chevron_key)),
+                        move || test.is_none(),
+                    ),
                     dyn_container(
-                        move || status == Some(TestStatus::Running)
-                            && !crate::system_motion::workbench_reduces_motion(),
+                        move || {
+                            status == Some(TestStatus::Running)
+                                && !crate::system_motion::workbench_reduces_motion()
+                        },
                         move |spin| {
                             let icon = label(move || {
                                 status.map(TestStatus::symbol).unwrap_or_default()
@@ -44,7 +56,9 @@ pub(super) fn test_tree(
                                 icon.animation(|a| {
                                     a.duration(std::time::Duration::from_secs(1))
                                         .keyframe(0, |f| f.style(|s| s.rotate(0.0)))
-                                        .keyframe(100, |f| f.style(|s| s.rotate(360.0)))
+                                        .keyframe(100, |f| {
+                                            f.style(|s| s.rotate(360.0))
+                                        })
                                         .repeat(true)
                                 })
                                 .into_any()
@@ -119,7 +133,11 @@ fn rows(run: &TestRun, collapsed: &BTreeSet<String>) -> Vec<Row> {
         let closed = collapsed.contains(&key);
         result.push(Row {
             key,
-            text: run.suites.get(&suite).cloned().unwrap_or_else(|| "Loading tests".into()),
+            text: run
+                .suites
+                .get(&suite)
+                .cloned()
+                .unwrap_or_else(|| "Loading tests".into()),
             depth: 0,
             test: None,
             status: None,

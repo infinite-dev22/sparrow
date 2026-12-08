@@ -11,6 +11,7 @@ use floem::{
     views::{Decorators, container, dyn_stack, label, stack, svg},
 };
 
+use crate::widgets::sparrow_scroll;
 use crate::{
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
@@ -19,7 +20,6 @@ use crate::{
     widgets::clickable_icon,
     window_tab::WindowTabData,
 };
-use crate::widgets::sparrow_scroll;
 
 pub(super) fn open_editors_view(window_tab_data: Rc<WindowTabData>) -> impl View {
     let diff_editors = window_tab_data.main_split.diff_editors;

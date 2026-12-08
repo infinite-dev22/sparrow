@@ -10,19 +10,19 @@ use floem::{
 use lapce_xi_rope::find::CaseMatching;
 
 use super::{kind::PanelKind, position::PanelPosition};
+use crate::widgets::sparrow_scroll;
 use crate::{
-    widgets::clickable_icon,
     command::InternalCommand,
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     editor::location::{EditorLocation, EditorPosition},
-    widgets::focus_text::focus_text,
     global_search::{GlobalSearchData, SearchMatchData},
     listener::Listener,
+    widgets::clickable_icon,
+    widgets::focus_text::focus_text,
     widgets::text_input::TextInputBuilder,
     window_tab::{Focus, WindowTabData},
     workspace::SparrowWorkspace,
 };
-use crate::widgets::sparrow_scroll;
 
 pub fn global_search_panel(
     window_tab_data: Rc<WindowTabData>,

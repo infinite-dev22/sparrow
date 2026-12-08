@@ -59,9 +59,16 @@ impl ChangeTask {
         }
     }
 
-    pub(crate) fn messages(self, context: &PromptContext, config: &AiCommitConfig) -> [String; 2] {
-        let [subject_prompt, diff] =
-            prompt_messages(context, self.context_style(&config.style), &config.language);
+    pub(crate) fn messages(
+        self,
+        context: &PromptContext,
+        config: &AiCommitConfig,
+    ) -> [String; 2] {
+        let [subject_prompt, diff] = prompt_messages(
+            context,
+            self.context_style(&config.style),
+            &config.language,
+        );
         let system = match self {
             Self::CommitMessage => subject_prompt,
             Self::Review => format!(
@@ -615,8 +622,14 @@ pub(crate) fn complete_changes(
         .build()
         .map_err(|_| "Unable to start the AI request runtime.".to_owned())?;
     match endpoint {
-        Some(endpoint) => runtime.block_on(send_chat(&endpoint, request, cancellation)),
-        None => runtime.block_on(send_chat(&LocalChat(&config.base_url), request, cancellation)),
+        Some(endpoint) => {
+            runtime.block_on(send_chat(&endpoint, request, cancellation))
+        }
+        None => runtime.block_on(send_chat(
+            &LocalChat(&config.base_url),
+            request,
+            cancellation,
+        )),
     }
 }
 
@@ -661,8 +674,7 @@ async fn generate_message_async(
 ) -> Result<String, String> {
     if model.trim().is_empty() {
         return Err(
-            "Choose a model in Settings → Tools → AI → AI Commit Messages."
-                .into(),
+            "Choose a model in Settings → Tools → AI → AI Commit Messages.".into(),
         );
     }
     let request = chat_request(model, prompt_messages(context, style, language));
@@ -743,7 +755,11 @@ async fn send_chat(
             }
             response_bytes.extend_from_slice(&chunk);
         }
-        parse_completion(&response_bytes, key.as_deref().map(String::as_str), payload.task)
+        parse_completion(
+            &response_bytes,
+            key.as_deref().map(String::as_str),
+            payload.task,
+        )
     };
     tokio::select! {
         biased;
@@ -778,7 +794,11 @@ fn completion_request(
         .map_err(|_| "Could not build the AI completion request.".to_owned())
 }
 
-fn parse_completion(bytes: &[u8], key: Option<&str>, task: ChangeTask) -> Result<String, String> {
+fn parse_completion(
+    bytes: &[u8],
+    key: Option<&str>,
+    task: ChangeTask,
+) -> Result<String, String> {
     let response: ChatResponse = serde_json::from_slice(bytes)
         .map_err(|_| "The provider returned an unreadable completion.".to_owned())?;
     let generated = response
@@ -911,7 +931,8 @@ mod tests {
             &serde_json::to_vec(&response).unwrap(),
             None,
             ChangeTask::Review,
-        ).unwrap();
+        )
+        .unwrap();
         assert!(result.lines().nth(1).unwrap().starts_with("Finding 2"));
         assert!(result.ends_with("[REDACTED]"));
     }
@@ -962,12 +983,25 @@ mod tests {
         assert!(text.contains("[REDACTED]"));
 
         let reply = serde_json::json!({"choices": [{"message": {"content": format!("Add fixture {key}")}}]});
-        let output =
-            parse_completion(&serde_json::to_vec(&reply).unwrap(), Some(key), ChangeTask::CommitMessage)
-                .unwrap();
+        let output = parse_completion(
+            &serde_json::to_vec(&reply).unwrap(),
+            Some(key),
+            ChangeTask::CommitMessage,
+        )
+        .unwrap();
         assert!(!output.contains(key));
-        assert!(parse_completion(b"not JSON", Some(key), ChangeTask::CommitMessage).is_err());
-        assert!(parse_completion(br#"{"choices":[]}"#, Some(key), ChangeTask::CommitMessage).is_err());
+        assert!(
+            parse_completion(b"not JSON", Some(key), ChangeTask::CommitMessage)
+                .is_err()
+        );
+        assert!(
+            parse_completion(
+                br#"{"choices":[]}"#,
+                Some(key),
+                ChangeTask::CommitMessage
+            )
+            .is_err()
+        );
     }
 
     #[test]

@@ -33,7 +33,9 @@ use crate::{
     command::{CommandKind, SparrowCommand, SparrowWorkbenchCommand},
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     listener::Listener,
-    widgets::{divider::Divider, sparrow_scroll_with_callback, text_input::TextInputBuilder},
+    widgets::{
+        divider::Divider, sparrow_scroll_with_callback, text_input::TextInputBuilder,
+    },
     window_tab::WindowTabData,
 };
 
@@ -57,8 +59,10 @@ mod ic {
     pub const STAR: &str = r#"<polygon fill="currentColor" points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>"#;
     pub const TAG: &str = r#"<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>"#;
     pub const COMMIT: &str = r#"<circle cx="12" cy="12" r="3"/><line x1="3" x2="9" y1="12" y2="12"/><line x1="15" x2="21" y1="12" y2="12"/>"#;
-    pub const ARROW_UP_RIGHT: &str = r#"<path d="M7 7h10v10"/><path d="M7 17 17 7"/>"#;
-    pub const ARROW_DOWN_LEFT: &str = r#"<path d="M17 7 7 17"/><path d="M17 17H7V7"/>"#;
+    pub const ARROW_UP_RIGHT: &str =
+        r#"<path d="M7 7h10v10"/><path d="M7 17 17 7"/>"#;
+    pub const ARROW_DOWN_LEFT: &str =
+        r#"<path d="M17 7 7 17"/><path d="M17 17H7V7"/>"#;
     pub const FORK: &str = r#"<circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/>"#;
     pub const CHECK: &str = r#"<path d="M20 6 9 17l-5-5"/>"#;
     pub const PLUS: &str = r#"<path d="M5 12h14"/><path d="M12 5v14"/>"#;
@@ -76,7 +80,10 @@ fn raw_icon(
     color: impl Fn() -> Color + 'static,
 ) -> impl View {
     svg(move || lucide(body)).style(move |s| {
-        s.size(size, size).min_width(size).flex_shrink(0.0_f32).color(color())
+        s.size(size, size)
+            .min_width(size)
+            .flex_shrink(0.0_f32)
+            .color(color())
     })
 }
 
@@ -376,8 +383,8 @@ impl Ctx {
     }
 
     fn select(&self, idx: usize, target: Target) {
-        let row_top =
-            TREE_TOP + TREE_PAD + ROW_H as f64 * idx as f64 - self.scroll_y.get_untracked();
+        let row_top = TREE_TOP + TREE_PAD + ROW_H as f64 * idx as f64
+            - self.scroll_y.get_untracked();
         // first menu item lines up with the hovered row
         self.l2_top.set(row_top - MENU_PAD as f64 - 1.0);
         self.l3_open.set(false);
@@ -604,10 +611,7 @@ fn ref_menu(ctx: Ctx, t: &Target) -> Vec<Entry> {
                     ],
                 );
                 m.git("Show Diff with Working Tree", sv!["diff", &name]);
-                m.git(
-                    format!("New Worktree from '{name}'…"),
-                    worktree_args(&name),
-                );
+                m.git(format!("New Worktree from '{name}'…"), worktree_args(&name));
                 m.sep();
                 m.git(
                     format!("Rebase '{cur}' onto '{name}'"),
@@ -623,10 +627,7 @@ fn ref_menu(ctx: Ctx, t: &Target) -> Vec<Entry> {
                     sv!["switch", "-c", "new-branch"],
                 );
                 m.git("Show Diff with Working Tree", sv!["diff", "HEAD"]);
-                m.git(
-                    format!("New Worktree from '{name}'…"),
-                    worktree_args(&name),
-                );
+                m.git(format!("New Worktree from '{name}'…"), worktree_args(&name));
             }
             m.sep();
 
@@ -636,14 +637,11 @@ fn ref_menu(ctx: Ctx, t: &Target) -> Vec<Entry> {
                 (_, true) => m.git("Update", sv!["pull", "--ff-only"]),
                 (Some(up), false) => {
                     let (remote, branch) = split_remote(up);
-                    m.git(
-                        "Update",
-                        sv!["fetch", remote, format!("{branch}:{name}")],
-                    )
+                    m.git("Update", sv!["fetch", remote, format!("{branch}:{name}")])
                 }
-                (None, false) => {
-                    m.push(Entry::item("Update", move || ctx_u.close()).enabled(false))
-                }
+                (None, false) => m.push(
+                    Entry::item("Update", move || ctx_u.close()).enabled(false),
+                ),
             }
 
             // Push
@@ -655,7 +653,8 @@ fn ref_menu(ctx: Ctx, t: &Target) -> Vec<Entry> {
             };
             let push_label = "Push…";
             let ctx_p = ctx;
-            let mut push = Entry::item(push_label, move || ctx_p.git(push_args.clone()));
+            let mut push =
+                Entry::item(push_label, move || ctx_p.git(push_args.clone()));
             if t.is_current {
                 push = push.shortcut("Ctrl+Shift+K");
             }
@@ -665,10 +664,7 @@ fn ref_menu(ctx: Ctx, t: &Target) -> Vec<Entry> {
                 m.push(Entry::item(format!("Tracked Branch '{up}'"), || {}).arrow());
             }
             m.sep();
-            m.git(
-                "Rename…",
-                sv!["branch", "-m", &name, "new-name"],
-            );
+            m.git("Rename…", sv!["branch", "-m", &name, "new-name"]);
             if let Some(last) = m.out.last_mut() {
                 last.shortcut = "F2";
             }
@@ -681,10 +677,7 @@ fn ref_menu(ctx: Ctx, t: &Target) -> Vec<Entry> {
         }
         RefKind::Remote => {
             let (remote, branch) = split_remote(&name);
-            m.git(
-                "Checkout",
-                sv!["switch", "--track", &name],
-            );
+            m.git("Checkout", sv!["switch", "--track", &name]);
             m.git(
                 format!("New Branch from '{name}'…"),
                 sv!["switch", "-c", "new-branch", &name],
@@ -701,10 +694,7 @@ fn ref_menu(ctx: Ctx, t: &Target) -> Vec<Entry> {
                 ],
             );
             m.git("Show Diff with Working Tree", sv!["diff", &name]);
-            m.git(
-                format!("New Worktree from '{name}'…"),
-                worktree_args(&name),
-            );
+            m.git(format!("New Worktree from '{name}'…"), worktree_args(&name));
             m.sep();
             m.git(
                 format!("Rebase '{cur}' onto '{name}'"),
@@ -794,10 +784,7 @@ fn tracked_menu(ctx: Ctx, t: &Target) -> Vec<Entry> {
     m.git("Show Diff with Working Tree", sv!["diff", &up]);
     m.sep();
     if t.is_current {
-        m.git(
-            format!("Rebase '{name}' onto '{up}'"),
-            sv!["rebase", &up],
-        );
+        m.git(format!("Rebase '{name}' onto '{up}'"), sv!["rebase", &up]);
         m.git(
             format!("Merge '{up}' into '{name}'"),
             sv!["merge", "--no-edit", &up],
@@ -809,15 +796,14 @@ fn tracked_menu(ctx: Ctx, t: &Target) -> Vec<Entry> {
         );
         let ctx_c = ctx;
         m.push(
-            Entry::item(format!("Merge '{up}' into '{name}'"), move || ctx_c.close())
-                .enabled(false),
+            Entry::item(format!("Merge '{up}' into '{name}'"), move || {
+                ctx_c.close()
+            })
+            .enabled(false),
         );
     }
     m.sep();
-    m.git(
-        format!("New Worktree from '{name}'…"),
-        worktree_args(&name),
-    );
+    m.git(format!("New Worktree from '{name}'…"), worktree_args(&name));
     m.sep();
     let ctx_c = ctx;
     if t.is_current {
@@ -834,13 +820,13 @@ fn tracked_menu(ctx: Ctx, t: &Target) -> Vec<Entry> {
             Entry::item(format!("Pull into '{name}' Using Rebase"), move || {
                 ctx_c.close()
             })
-                .enabled(false),
+            .enabled(false),
         );
         m.push(
             Entry::item(format!("Pull into '{name}' Using Merge"), move || {
                 ctx_c.close()
             })
-                .enabled(false),
+            .enabled(false),
         );
     }
     m.sep();
@@ -849,7 +835,7 @@ fn tracked_menu(ctx: Ctx, t: &Target) -> Vec<Entry> {
         let args = sv!["push", &remote, "--delete", &branch];
         move || ctx.git(args.clone())
     })
-        .shortcut("Delete");
+    .shortcut("Delete");
     delete = delete.enabled(!t.is_current);
     m.push(delete);
     m.finish()
@@ -861,15 +847,15 @@ fn top_actions(ctx: Ctx) -> Vec<Entry> {
         Entry::item("Update Project...", move || {
             ctx.git(sv!["pull", "--ff-only"])
         })
-            .icon(Icon::Raw(ic::ARROW_DOWN_LEFT))
-            .shortcut("Ctrl+T"),
+        .icon(Icon::Raw(ic::ARROW_DOWN_LEFT))
+        .shortcut("Ctrl+T"),
     );
     m.push(
         Entry::item("Commit...", move || {
             ctx.workbench(SparrowWorkbenchCommand::SourceControlCommit)
         })
-            .icon(Icon::Raw(ic::COMMIT))
-            .shortcut("Ctrl+K"),
+        .icon(Icon::Raw(ic::COMMIT))
+        .shortcut("Ctrl+K"),
     );
     m.push(
         Entry::item("Push...", move || ctx.git(sv!["push"]))
@@ -885,20 +871,20 @@ fn new_actions(ctx: Ctx) -> Vec<Entry> {
         Entry::item("New Branch...", move || {
             ctx.git(sv!["switch", "-c", "new-branch"])
         })
-            .icon(Icon::Raw(ic::PLUS))
-            .shortcut("Ctrl+Alt+N"),
+        .icon(Icon::Raw(ic::PLUS))
+        .shortcut("Ctrl+Alt+N"),
     );
     m.push(
         Entry::item("New Worktree...", move || {
             ctx.git(sv!["worktree", "add", "../new-worktree"])
         })
-            .icon(Icon::Raw(ic::FORK)),
+        .icon(Icon::Raw(ic::FORK)),
     );
     m.push(
         Entry::item("Checkout Tag or Revision...", move || {
             ctx.workbench(SparrowWorkbenchCommand::PaletteSCMReferences)
         })
-            .slot(),
+        .slot(),
     );
     m.finish()
 }
@@ -928,7 +914,7 @@ fn entry_view(config: ReadSignal<Arc<SparrowConfig>>, e: Entry) -> AnyView {
                 .margin_horiz(6.0)
                 .background(config.get().color(SparrowColor::SPARROW_BORDER))
         }))
-            .into_any();
+        .into_any();
     }
 
     let Entry {
@@ -956,7 +942,7 @@ fn entry_view(config: ReadSignal<Arc<SparrowConfig>>, e: Entry) -> AnyView {
                 Color::TRANSPARENT
             }
         })
-            .into_any(),
+        .into_any(),
         (None, Some(Icon::Raw(body))) => {
             raw_icon(body, 14.0, move || text_color(&config.get())).into_any()
         }
@@ -979,38 +965,42 @@ fn entry_view(config: ReadSignal<Arc<SparrowConfig>>, e: Entry) -> AnyView {
         }),
         empty().style(|s| s.flex_grow(1.0_f32).min_width(16.0)),
         label(move || shortcut.to_string()).style(move |s| {
-            s.color(dim(&config.get())).font_size(13.0).selectable(false)
+            s.color(dim(&config.get()))
+                .font_size(13.0)
+                .selectable(false)
         }),
-        theme_icon(config, SparrowIcons::ITEM_CLOSED, 12.0, move |c| text_color(c))
-            .style(move |s| s.margin_left(8.0).apply_if(!arrow, |s| s.hide())),
+        theme_icon(config, SparrowIcons::ITEM_CLOSED, 12.0, move |c| {
+            text_color(c)
+        })
+        .style(move |s| s.margin_left(8.0).apply_if(!arrow, |s| s.hide())),
     ))
-        .on_click_stop(move |_| {
-            if enabled {
-                if let Some(a) = &action {
-                    a();
-                }
+    .on_click_stop(move |_| {
+        if enabled {
+            if let Some(a) = &action {
+                a();
             }
-        })
-        .on_event_stop(EventListener::PointerEnter, move |_| {
-            if let Some(h) = &on_hover {
-                h();
-            }
-        })
-        .style(move |s| {
-            let c = config.get();
-            let is_active = active.as_ref().is_some_and(|f| f());
-            let sel = selected_bg(&c);
-            s.height(ROW_H)
-                .flex_shrink(0.0_f32)
-                .items_center()
-                .padding_horiz(8.0)
-                .border_radius(4.0)
-                .apply_if(is_active, |s| s.background(sel))
-                .apply_if(enabled, |s| {
-                    s.hover(|s| s.background(sel).cursor(CursorStyle::Pointer))
-                })
-        })
-        .into_any()
+        }
+    })
+    .on_event_stop(EventListener::PointerEnter, move |_| {
+        if let Some(h) = &on_hover {
+            h();
+        }
+    })
+    .style(move |s| {
+        let c = config.get();
+        let is_active = active.as_ref().is_some_and(|f| f());
+        let sel = selected_bg(&c);
+        s.height(ROW_H)
+            .flex_shrink(0.0_f32)
+            .items_center()
+            .padding_horiz(8.0)
+            .border_radius(4.0)
+            .apply_if(is_active, |s| s.background(sel))
+            .apply_if(enabled, |s| {
+                s.hover(|s| s.background(sel).cursor(CursorStyle::Pointer))
+            })
+    })
+    .into_any()
 }
 
 fn entry_list(
@@ -1022,7 +1012,7 @@ fn entry_list(
         |(i, e)| format!("{}|{i}|{}|{}|{:?}", e.key, e.label, e.enabled, e.checked),
         move |(_, e)| entry_view(config, e),
     )
-        .style(|s| s.flex_col().width_full())
+    .style(|s| s.flex_col().width_full())
 }
 
 /// Floating menu chrome (2nd/3rd level and settings menus).
@@ -1071,37 +1061,43 @@ fn header_row(ctx: Ctx, section: Section) -> AnyView {
                 SparrowIcons::ITEM_CLOSED
             })
         })
-            .style(move |s| {
-                s.size(12.0, 12.0)
-                    .margin_right(8.0)
-                    .flex_shrink(0.0_f32)
-                    .color(dim(&config.get()))
-            }),
+        .style(move |s| {
+            s.size(12.0, 12.0)
+                .margin_right(8.0)
+                .flex_shrink(0.0_f32)
+                .color(dim(&config.get()))
+        }),
         label(move || section.title().to_string()).style(move |s| {
             s.font_size(13.0).color(fg(&config.get())).selectable(false)
         }),
     ))
-        .on_click_stop(move |_| {
-            if search.get_untracked().is_empty() {
-                toggle.update(|v| *v = !*v);
-            }
-        })
-        .on_event_stop(EventListener::PointerEnter, move |_| {
-            ctx.dismiss_submenus();
-        })
-        .style(move |s| {
-            s.height(ROW_H)
-                .margin_horiz(12.0)
-                .padding_left(10.0)
-                .padding_right(8.0)
-                .items_center()
-                .border_radius(4.0)
-                .hover(|s| s.cursor(CursorStyle::Pointer))
-        })
-        .into_any()
+    .on_click_stop(move |_| {
+        if search.get_untracked().is_empty() {
+            toggle.update(|v| *v = !*v);
+        }
+    })
+    .on_event_stop(EventListener::PointerEnter, move |_| {
+        ctx.dismiss_submenus();
+    })
+    .style(move |s| {
+        s.height(ROW_H)
+            .margin_horiz(12.0)
+            .padding_left(10.0)
+            .padding_right(8.0)
+            .items_center()
+            .border_radius(4.0)
+            .hover(|s| s.cursor(CursorStyle::Pointer))
+    })
+    .into_any()
 }
 
-fn ref_row(ctx: Ctx, target: Target, ahead: u32, behind: u32, idx: usize) -> AnyView {
+fn ref_row(
+    ctx: Ctx,
+    target: Target,
+    ahead: u32,
+    behind: u32,
+    idx: usize,
+) -> AnyView {
     let config = ctx.config;
     let kind = target.kind;
     let is_current = target.is_current;
@@ -1124,8 +1120,10 @@ fn ref_row(ctx: Ctx, target: Target, ahead: u32, behind: u32, idx: usize) -> Any
         theme_icon(config, SparrowIcons::SCM_BRANCH, 14.0, dim).into_any()
     };
 
-    let is_selected =
-        move || ctx.selected.with(|s| matches!(s, Some((i, _)) if *i == idx));
+    let is_selected = move || {
+        ctx.selected
+            .with(|s| matches!(s, Some((i, _)) if *i == idx))
+    };
 
     let enter_target = target.clone();
     let click_target = target;
@@ -1151,25 +1149,25 @@ fn ref_row(ctx: Ctx, target: Target, ahead: u32, behind: u32, idx: usize) -> Any
             label(move || ahead.to_string())
                 .style(|s| s.font_size(12.0).color(green()).selectable(false)),
         ))
-            .style(move |s| {
-                s.items_center()
-                    .gap(2.0)
-                    .margin_left(8.0)
-                    .flex_shrink(0.0_f32)
-                    .apply_if(ahead == 0, |s| s.hide())
-            }),
+        .style(move |s| {
+            s.items_center()
+                .gap(2.0)
+                .margin_left(8.0)
+                .flex_shrink(0.0_f32)
+                .apply_if(ahead == 0, |s| s.hide())
+        }),
         stack((
             raw_icon(ic::ARROW_DOWN_LEFT, 11.0, blue),
             label(move || behind.to_string())
                 .style(|s| s.font_size(12.0).color(blue()).selectable(false)),
         ))
-            .style(move |s| {
-                s.items_center()
-                    .gap(2.0)
-                    .margin_left(6.0)
-                    .flex_shrink(0.0_f32)
-                    .apply_if(behind == 0, |s| s.hide())
-            }),
+        .style(move |s| {
+            s.items_center()
+                .gap(2.0)
+                .margin_left(6.0)
+                .flex_shrink(0.0_f32)
+                .apply_if(behind == 0, |s| s.hide())
+        }),
         empty().style(|s| s.flex_grow(1.0_f32).min_width(8.0)),
         label(move || upstream_text.clone()).style(move |s| {
             s.font_size(13.0)
@@ -1179,33 +1177,33 @@ fn ref_row(ctx: Ctx, target: Target, ahead: u32, behind: u32, idx: usize) -> Any
         }),
         theme_icon(config, SparrowIcons::ITEM_CLOSED, 12.0, dim),
     ))
-        .on_event_stop(EventListener::PointerEnter, move |_| {
-            ctx.select(idx, enter_target.clone());
-        })
-        .on_click_stop(move |_| match click_target.kind {
-            RefKind::Local => {
-                if click_target.is_current {
-                    ctx.close();
-                } else {
-                    ctx.checkout(&click_target.name);
-                }
+    .on_event_stop(EventListener::PointerEnter, move |_| {
+        ctx.select(idx, enter_target.clone());
+    })
+    .on_click_stop(move |_| match click_target.kind {
+        RefKind::Local => {
+            if click_target.is_current {
+                ctx.close();
+            } else {
+                ctx.checkout(&click_target.name);
             }
-            RefKind::Remote => ctx.git(sv!["switch", "--track", &click_target.name]),
-            RefKind::Tag => ctx.checkout(&click_target.name),
-        })
-        .style(move |s| {
-            let c = config.get();
-            let sel = selected_bg(&c);
-            s.height(ROW_H)
-                .margin_horiz(12.0)
-                .padding_left(48.0)
-                .padding_right(8.0)
-                .items_center()
-                .border_radius(4.0)
-                .apply_if(is_selected(), |s| s.background(sel))
-                .hover(|s| s.cursor(CursorStyle::Pointer))
-        })
-        .into_any()
+        }
+        RefKind::Remote => ctx.git(sv!["switch", "--track", &click_target.name]),
+        RefKind::Tag => ctx.checkout(&click_target.name),
+    })
+    .style(move |s| {
+        let c = config.get();
+        let sel = selected_bg(&c);
+        s.height(ROW_H)
+            .margin_horiz(12.0)
+            .padding_left(48.0)
+            .padding_right(8.0)
+            .items_center()
+            .border_radius(4.0)
+            .apply_if(is_selected(), |s| s.background(sel))
+            .hover(|s| s.cursor(CursorStyle::Pointer))
+    })
+    .into_any()
 }
 
 // ───────────────────────────── small widgets ─────────────────────────────
@@ -1301,9 +1299,10 @@ pub fn branch_switcher(
                 ctx.scroll_y.set(0.0);
                 if workspace_is_local {
                     if let Some(root) = workspace_root.clone() {
-                        let send = create_ext_action(scope, move |snap: Snapshot| {
-                            snapshot.set(Some(snap));
-                        });
+                        let send =
+                            create_ext_action(scope, move |snap: Snapshot| {
+                                snapshot.set(Some(snap));
+                            });
                         std::thread::spawn(move || send(load_snapshot(&root)));
                     }
                 }
@@ -1377,24 +1376,26 @@ pub fn branch_switcher(
         };
 
         let mut out: Vec<Row> = Vec::new();
-        let section = |out: &mut Vec<Row>,
-                       sec: Section,
-                       items: Vec<(Target, u32, u32)>| {
-            if items.is_empty() {
-                return;
-            }
-            out.push(Row::Header { section: sec, idx: 0 });
-            if searching || sections.signal(sec).get() {
-                for (target, ahead, behind) in items {
-                    out.push(Row::Ref {
-                        target,
-                        ahead,
-                        behind,
-                        idx: 0,
-                    });
+        let section =
+            |out: &mut Vec<Row>, sec: Section, items: Vec<(Target, u32, u32)>| {
+                if items.is_empty() {
+                    return;
                 }
-            }
-        };
+                out.push(Row::Header {
+                    section: sec,
+                    idx: 0,
+                });
+                if searching || sections.signal(sec).get() {
+                    for (target, ahead, behind) in items {
+                        out.push(Row::Ref {
+                            target,
+                            ahead,
+                            behind,
+                            idx: 0,
+                        });
+                    }
+                }
+            };
 
         if !searching && show.recent.get() {
             let items = recent_names
@@ -1497,34 +1498,36 @@ pub fn branch_switcher(
 
     // ── search row ──
     let search_row = stack((
-        container(stack((
-            theme_icon(config, SparrowIcons::SEARCH, 14.0, dim)
-                .style(|s| s.margin_right(8.0)),
-            TextInputBuilder::new()
-                .build_editor(search_editor)
-                .placeholder(|| "Search for branches and actions".to_string())
-                .style(|s| {
-                    s.flex_grow(1.0_f32)
-                        .min_width(0.0)
-                        .height(24.0)
-                        .padding_horiz(0.0)
-                        .border(0.0)
-                        .background(Color::TRANSPARENT)
-                }),
-        ))
-            .style(|s| s.items_center().width_full()))
-            .style(move |s| {
-                let c = config.get();
-                s.flex_grow(1.0_f32)
-                    .min_width(0.0)
-                    .height(28.0)
-                    .padding_horiz(8.0)
-                    .items_center()
-                    .border(1.0)
-                    .border_radius(5.0)
-                    .border_color(c.color(SparrowColor::SPARROW_BORDER))
-                    .background(c.color(SparrowColor::EDITOR_BACKGROUND))
-            }),
+        container(
+            stack((
+                theme_icon(config, SparrowIcons::SEARCH, 14.0, dim)
+                    .style(|s| s.margin_right(8.0)),
+                TextInputBuilder::new()
+                    .build_editor(search_editor)
+                    .placeholder(|| "Search for branches and actions".to_string())
+                    .style(|s| {
+                        s.flex_grow(1.0_f32)
+                            .min_width(0.0)
+                            .height(24.0)
+                            .padding_horiz(0.0)
+                            .border(0.0)
+                            .background(Color::TRANSPARENT)
+                    }),
+            ))
+            .style(|s| s.items_center().width_full()),
+        )
+        .style(move |s| {
+            let c = config.get();
+            s.flex_grow(1.0_f32)
+                .min_width(0.0)
+                .height(28.0)
+                .padding_horiz(8.0)
+                .items_center()
+                .border(1.0)
+                .border_radius(5.0)
+                .border_color(c.color(SparrowColor::SPARROW_BORDER))
+                .background(c.color(SparrowColor::EDITOR_BACKGROUND))
+        }),
         icon_button(
             config,
             raw_icon(ic::ARROW_DOWN_LEFT, 15.0, move || fg(&config.get())),
@@ -1539,20 +1542,15 @@ pub fn branch_switcher(
             },
         ),
     ))
-        .style(|s| {
-            s.height(SEARCH_H as f32)
-                .flex_shrink(0.0_f32)
-                .padding_horiz(12.0)
-                .items_center()
-                .gap(6.0)
-        });
+    .style(|s| {
+        s.height(SEARCH_H as f32)
+            .flex_shrink(0.0_f32)
+            .padding_horiz(12.0)
+            .items_center()
+            .gap(6.0)
+    });
 
-    let divider = move || {
-        Divider::new(config)
-            .spacing(4.0)
-            .indent(0.0)
-            .into_view()
-    };
+    let divider = move || Divider::new(config).spacing(4.0).indent(0.0).into_view();
 
     // ── tree ──
     let tree = dyn_stack(
@@ -1568,7 +1566,7 @@ pub fn branch_switcher(
             } => ref_row(ctx, target, ahead, behind, idx),
         },
     )
-        .style(|s| s.flex_col().width_full().padding_vert(TREE_PAD as f32));
+    .style(|s| s.flex_col().width_full().padding_vert(TREE_PAD as f32));
 
     let tree_scroll = sparrow_scroll_with_callback(tree, move |rect| {
         if (rect.y0 - ctx.scroll_y.get_untracked()).abs() > f64::EPSILON {
@@ -1584,40 +1582,46 @@ pub fn branch_switcher(
             search_row,
             divider(),
             entry_list(config, move || top_actions(ctx)).style(|s| {
-                s.flex_col().width_full().padding_horiz(12.0).flex_shrink(0.0_f32)
+                s.flex_col()
+                    .width_full()
+                    .padding_horiz(12.0)
+                    .flex_shrink(0.0_f32)
             }),
             divider(),
             entry_list(config, move || new_actions(ctx)).style(|s| {
-                s.flex_col().width_full().padding_horiz(12.0).flex_shrink(0.0_f32)
+                s.flex_col()
+                    .width_full()
+                    .padding_horiz(12.0)
+                    .flex_shrink(0.0_f32)
             }),
             divider(),
             tree_scroll,
         ))
-            .style(|s| s.flex_col().width_full()),
+        .style(|s| s.flex_col().width_full()),
     )
-        .keyboard_navigable()
-        .on_key_down(
-            Key::Named(NamedKey::Escape),
-            |m| m.is_empty(),
-            move |_| ctx.close(),
-        )
-        .on_click_stop(|_| {})
-        .style(move |s| {
-            let c = config.get();
-            let (px, py) = panel_pos();
-            s.absolute()
-                .margin_left(px as f32)
-                .margin_top(py as f32)
-                .width(PANEL_W as f32)
-                .padding(0.0)
-                .background(c.color(SparrowColor::PANEL_BACKGROUND))
-                .border(1.0)
-                .border_radius(10.0)
-                .border_color(c.color(SparrowColor::SPARROW_BORDER))
-                .box_shadow_blur(16.0)
-                .box_shadow_v_offset(4.0)
-                .box_shadow_color(c.color(SparrowColor::SPARROW_DROPDOWN_SHADOW))
-        });
+    .keyboard_navigable()
+    .on_key_down(
+        Key::Named(NamedKey::Escape),
+        |m| m.is_empty(),
+        move |_| ctx.close(),
+    )
+    .on_click_stop(|_| {})
+    .style(move |s| {
+        let c = config.get();
+        let (px, py) = panel_pos();
+        s.absolute()
+            .margin_left(px as f32)
+            .margin_top(py as f32)
+            .width(PANEL_W as f32)
+            .padding(0.0)
+            .background(c.color(SparrowColor::PANEL_BACKGROUND))
+            .border(1.0)
+            .border_radius(10.0)
+            .border_color(c.color(SparrowColor::SPARROW_BORDER))
+            .box_shadow_blur(16.0)
+            .box_shadow_v_offset(4.0)
+            .box_shadow_color(c.color(SparrowColor::SPARROW_DROPDOWN_SHADOW))
+    });
 
     // ── floating menus ──
     let l2_menu = floating_menu(
@@ -1658,16 +1662,16 @@ pub fn branch_switcher(
         l3_menu,
         settings_menu_view,
     ))
-        .style(move |s| {
-            s.absolute()
-                .size_full()
-                .display(if visible.get() {
-                    Display::Flex
-                } else {
-                    Display::None
-                })
-                .z_index(100)
-        })
+    .style(move |s| {
+        s.absolute()
+            .size_full()
+            .display(if visible.get() {
+                Display::Flex
+            } else {
+                Display::None
+            })
+            .z_index(100)
+    })
 }
 
 // ───────────────────────────── tests ─────────────────────────────

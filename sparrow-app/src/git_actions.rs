@@ -127,21 +127,23 @@ fn default_remote(root: &Path, push: bool, remotes: &[String]) -> String {
     if let Some(branch) = branch {
         keys.push(format!("branch.{branch}.remote"));
     }
-    keys.into_iter().find_map(|key| {
-        let output = std::process::Command::new("git")
-            .args(["config", "--get", &key])
-            .current_dir(root)
-            .output()
-            .ok()?;
-        if !output.status.success() {
-            return None;
-        }
-        let remote = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        (!remote.is_empty()).then_some(remote)
-    }).unwrap_or_else(|| match remotes {
-        [only] => only.clone(),
-        _ => "origin".into(),
-    })
+    keys.into_iter()
+        .find_map(|key| {
+            let output = std::process::Command::new("git")
+                .args(["config", "--get", &key])
+                .current_dir(root)
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let remote = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            (!remote.is_empty()).then_some(remote)
+        })
+        .unwrap_or_else(|| match remotes {
+            [only] => only.clone(),
+            _ => "origin".into(),
+        })
 }
 
 fn remote_urls(root: &Path, args: &[String]) -> Result<Vec<String>, String> {
@@ -184,7 +186,11 @@ fn remote_urls(root: &Path, args: &[String]) -> Result<Vec<String>, String> {
     }) {
         return Ok(Some(remote.clone()).into_iter().collect());
     }
-    Ok(resolved_remote_urls(root, &default_remote(root, push, &remotes), push))
+    Ok(resolved_remote_urls(
+        root,
+        &default_remote(root, push, &remotes),
+        push,
+    ))
 }
 
 fn configure_git_auth(
@@ -540,27 +546,71 @@ mod tests {
         let repo = tempfile::tempdir().unwrap();
         let git = |args: &[&str]| {
             let output = std::process::Command::new("git")
-                .args(args).current_dir(repo.path()).output().unwrap();
-            assert!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+                .args(args)
+                .current_dir(repo.path())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
         };
         git(&["init", "-q", "-b", "main"]);
         git(&["remote", "add", "origin", "https://fetch.example/main.git"]);
-        git(&["remote", "add", "publish", "https://pull-publish.example/main.git"]);
-        git(&["remote", "add", "branch-publish", "https://branch.example/main.git"]);
-        git(&["remote", "set-url", "--push", "publish", "https://push-one.example/main.git"]);
-        git(&["remote", "set-url", "--add", "--push", "publish", "https://push-two.example/main.git"]);
+        git(&[
+            "remote",
+            "add",
+            "publish",
+            "https://pull-publish.example/main.git",
+        ]);
+        git(&[
+            "remote",
+            "add",
+            "branch-publish",
+            "https://branch.example/main.git",
+        ]);
+        git(&[
+            "remote",
+            "set-url",
+            "--push",
+            "publish",
+            "https://push-one.example/main.git",
+        ]);
+        git(&[
+            "remote",
+            "set-url",
+            "--add",
+            "--push",
+            "publish",
+            "https://push-two.example/main.git",
+        ]);
         git(&["config", "branch.main.remote", "origin"]);
         git(&["config", "remote.pushDefault", "publish"]);
         let push = vec!["push".into()];
-        assert_eq!(remote_urls(repo.path(), &push).unwrap(), [
-            "https://push-one.example/main.git", "https://push-two.example/main.git"
-        ]);
+        assert_eq!(
+            remote_urls(repo.path(), &push).unwrap(),
+            [
+                "https://push-one.example/main.git",
+                "https://push-two.example/main.git"
+            ]
+        );
         git(&["config", "branch.main.pushRemote", "branch-publish"]);
-        assert_eq!(remote_urls(repo.path(), &push).unwrap(), ["https://branch.example/main.git"]);
-        assert_eq!(remote_urls(repo.path(), &["pull".into()]).unwrap(), ["https://fetch.example/main.git"]);
-        assert_eq!(remote_urls(repo.path(), &["push".into(), "publish".into()]).unwrap(), [
-            "https://push-one.example/main.git", "https://push-two.example/main.git"
-        ]);
+        assert_eq!(
+            remote_urls(repo.path(), &push).unwrap(),
+            ["https://branch.example/main.git"]
+        );
+        assert_eq!(
+            remote_urls(repo.path(), &["pull".into()]).unwrap(),
+            ["https://fetch.example/main.git"]
+        );
+        assert_eq!(
+            remote_urls(repo.path(), &["push".into(), "publish".into()]).unwrap(),
+            [
+                "https://push-one.example/main.git",
+                "https://push-two.example/main.git"
+            ]
+        );
     }
 
     #[test]

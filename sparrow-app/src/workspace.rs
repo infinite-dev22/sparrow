@@ -164,7 +164,8 @@ pub struct WorkspaceInfo {
     #[serde(default)]
     pub document_views: std::collections::BTreeMap<PathBuf, String>,
     #[serde(default)]
-    pub bookmarks: std::collections::BTreeMap<PathBuf, std::collections::BTreeSet<usize>>,
+    pub bookmarks:
+        std::collections::BTreeMap<PathBuf, std::collections::BTreeSet<usize>>,
     pub split: SplitInfo,
     pub panel: PanelInfo,
     pub breakpoints: HashMap<PathBuf, Vec<SparrowBreakpoint>>,

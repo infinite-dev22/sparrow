@@ -19,9 +19,8 @@ use floem::{
     style::{AlignItems, CursorStyle, Display, Position},
     unit::PxPctAuto,
     views::{
-        Decorators, VirtualVector, container,
-        scroll::PropagatePointerWheel,
-        stack, text, virtual_stack,
+        Decorators, VirtualVector, container, scroll::PropagatePointerWheel, stack,
+        text, virtual_stack,
     },
 };
 
@@ -29,10 +28,10 @@ mod input;
 mod item;
 mod preview;
 
+use crate::widgets::sparrow_scroll;
 use input::palette_input;
 use item::palette_item;
 use preview::palette_preview;
-use crate::widgets::sparrow_scroll;
 
 struct PaletteItems(im::Vector<PaletteItem>);
 

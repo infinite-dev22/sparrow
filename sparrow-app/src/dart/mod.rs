@@ -16,27 +16,27 @@ pub mod vm_service;
 pub mod widget_guides;
 pub mod widget_lsp;
 
-pub use assists::{generate_flutter_code_actions, WidgetAssistTarget};
+pub use assists::{WidgetAssistTarget, generate_flutter_code_actions};
 pub use bootstrap::{
-    bootstrap_workspace, classify_project, is_dart_or_flutter_project,
-    is_flutter_project, is_package_resolution_needed, run_pub_get, ProjectType,
+    ProjectType, bootstrap_workspace, classify_project, is_dart_or_flutter_project,
+    is_flutter_project, is_package_resolution_needed, run_pub_get,
 };
-pub use closing_labels::{extract_closing_labels_from_source, ClosingLabel};
+pub use closing_labels::{ClosingLabel, extract_closing_labels_from_source};
 pub use daemon::{DaemonCommand, DaemonNotification, FlutterDaemonService};
 pub use hot_reload::{FlutterHotReloadData, FlutterRunState};
 pub use lsp::{DartLspService, Notification as DartNotification};
-pub use regex::{analyze_dart_file, ClassInfo, DartAnalysis};
-pub use swatches::{extract_swatches, ColorSwatch, IconSwatch};
-pub use widget_guides::{extract_widget_guides, WidgetGuide};
+pub use regex::{ClassInfo, DartAnalysis, analyze_dart_file};
 pub use sdk::{
-    find_dart_binary, find_dart_sdk, find_flutter_binary, find_flutter_sdk,
-    is_dart_available, is_flutter_available, DartSdk, FlutterSdk,
+    DartSdk, FlutterSdk, find_dart_binary, find_dart_sdk, find_flutter_binary,
+    find_flutter_sdk, is_dart_available, is_flutter_available,
 };
 pub use signature_help::{SignatureHelpData, SignatureStatus};
+pub use swatches::{ColorSwatch, IconSwatch, extract_swatches};
 pub use vm_service::{
     FlutterInspectorData, InspectorNode, InspectorState,
     Notification as VmServiceNotification,
 };
+pub use widget_guides::{WidgetGuide, extract_widget_guides};
 
 pub(crate) fn is_dart_path(path: &std::path::Path) -> bool {
     path.extension()

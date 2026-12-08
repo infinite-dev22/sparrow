@@ -5,10 +5,7 @@ use crate::panel::resource_manager::{
     AssetImportUndo, AssetRenamePlan, preview_asset_rename,
 };
 use crate::{
-    widgets::{
-        ButtonKind, TextField, m3_from_config, sparrow_scroll,
-        toggle_row,
-    },
+    widgets::{ButtonKind, TextField, m3_from_config, sparrow_scroll, toggle_row},
     window_tab::WindowTabData,
 };
 use floem::{
@@ -338,7 +335,10 @@ fn update_open_documents(window: &WindowTabData, plan: &AssetRenamePlan) {
             items
                 .values()
                 .filter(|editor| {
-                    editor.doc().content.with_untracked(|content| content.path() == Some(&old_path))
+                    editor
+                        .doc()
+                        .content
+                        .with_untracked(|content| content.path() == Some(&old_path))
                 })
                 .cloned()
                 .collect::<Vec<_>>()

@@ -101,8 +101,10 @@ pub(super) fn log_row(
     };
     let tag_color = tag_color(&e.tag);
     let message = row.message;
-    let source =
-        crate::panel::logcat::source::java_location(&message, window.workspace.path.as_deref());
+    let source = crate::panel::logcat::source::java_location(
+        &message,
+        window.workspace.path.as_deref(),
+    );
     let jump_source = source.clone();
     let command = window.common.internal_command;
     let raw = e.raw.clone();

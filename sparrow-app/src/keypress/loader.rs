@@ -25,7 +25,9 @@ impl KeyMapLoader {
     ) -> Result<&'a mut Self> {
         let toml_keymaps: toml_edit::Document = s.parse()?;
         // An empty personal keymap file means there are no overrides.
-        if toml_keymaps.as_table().is_empty() { return Ok(self); }
+        if toml_keymaps.as_table().is_empty() {
+            return Ok(self);
+        }
         let toml_keymaps = toml_keymaps
             .get("keymaps")
             .and_then(|v| v.as_array_of_tables())
@@ -261,7 +263,15 @@ mod optional_overrides_tests {
         for source in ["", "# Personal keymap overrides\n"] {
             assert!(KeyMapLoader::new().load_from_str(source, false).is_ok());
         }
-        assert!(KeyMapLoader::new().load_from_str("[[keymaps]", false).is_err());
-        assert!(KeyMapLoader::new().load_from_str("unrelated = true", false).is_err());
+        assert!(
+            KeyMapLoader::new()
+                .load_from_str("[[keymaps]", false)
+                .is_err()
+        );
+        assert!(
+            KeyMapLoader::new()
+                .load_from_str("unrelated = true", false)
+                .is_err()
+        );
     }
 }

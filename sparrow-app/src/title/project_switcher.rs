@@ -108,7 +108,9 @@ impl Ctx {
         match item {
             Item::Action { kind, .. } => {
                 let cmd = match kind {
-                    Action::NewProject => Some(SparrowWorkbenchCommand::FlutterNewProject),
+                    Action::NewProject => {
+                        Some(SparrowWorkbenchCommand::FlutterNewProject)
+                    }
                     Action::Open => Some(SparrowWorkbenchCommand::OpenFile),
                     Action::Clone => Some(SparrowWorkbenchCommand::CloneRepository),
                     Action::ImportSample => import_sample_command(),
@@ -242,7 +244,7 @@ pub fn project_switcher(
         |(i, item)| item.key(*i),
         move |(_, item)| item_view(ctx, item),
     )
-        .style(|s| s.flex_col().width_full());
+    .style(|s| s.flex_col().width_full());
 
     let step = move |delta: isize| {
         let n = selectable.get_untracked();
@@ -252,39 +254,38 @@ pub fn project_switcher(
         }
     };
 
-    let panel = container(
-        sparrow_scroll(list).style(|s| s.max_height(520.0).width_full()),
-    )
-        .keyboard_navigable()
-        .on_key_down(
-            Key::Named(NamedKey::ArrowDown),
-            |m| m.is_empty(),
-            move |_| step(1),
-        )
-        .on_key_down(
-            Key::Named(NamedKey::ArrowUp),
-            |m| m.is_empty(),
-            move |_| step(-1),
-        )
-        .on_key_down(
-            Key::Named(NamedKey::Enter),
-            |m| m.is_empty(),
-            move |_| {
-                let cur = ctx.sel.get_untracked();
-                let item = items.with_untracked(|v| {
-                    v.iter().find(|i| i.sel() == Some(cur)).cloned()
-                });
-                if let Some(item) = item {
-                    ctx.activate(&item);
-                }
-            },
-        )
-        .on_key_down(
-            Key::Named(NamedKey::Escape),
-            |m| m.is_empty(),
-            move |_| ctx.close(),
-        )
-        .on_click_stop(|_| {}); // clicks inside don't close it
+    let panel =
+        container(sparrow_scroll(list).style(|s| s.max_height(520.0).width_full()))
+            .keyboard_navigable()
+            .on_key_down(
+                Key::Named(NamedKey::ArrowDown),
+                |m| m.is_empty(),
+                move |_| step(1),
+            )
+            .on_key_down(
+                Key::Named(NamedKey::ArrowUp),
+                |m| m.is_empty(),
+                move |_| step(-1),
+            )
+            .on_key_down(
+                Key::Named(NamedKey::Enter),
+                |m| m.is_empty(),
+                move |_| {
+                    let cur = ctx.sel.get_untracked();
+                    let item = items.with_untracked(|v| {
+                        v.iter().find(|i| i.sel() == Some(cur)).cloned()
+                    });
+                    if let Some(item) = item {
+                        ctx.activate(&item);
+                    }
+                },
+            )
+            .on_key_down(
+                Key::Named(NamedKey::Escape),
+                |m| m.is_empty(),
+                move |_| ctx.close(),
+            )
+            .on_click_stop(|_| {}); // clicks inside don't close it
 
     let panel_id = panel.id();
     create_effect(move |_| {
@@ -317,16 +318,16 @@ pub fn project_switcher(
             .style(|s| s.absolute().size_full()),
         panel,
     ))
-        .style(move |s| {
-            s.absolute()
-                .size_full()
-                .display(if visible.get() {
-                    Display::Flex
-                } else {
-                    Display::None
-                })
-                .z_index(100)
-        })
+    .style(move |s| {
+        s.absolute()
+            .size_full()
+            .display(if visible.get() {
+                Display::Flex
+            } else {
+                Display::None
+            })
+            .z_index(100)
+    })
 }
 
 // ───────────────────────────── rows ─────────────────────────────
@@ -357,23 +358,17 @@ fn item_view(ctx: Ctx, item: Item) -> AnyView {
                     svg(move || {
                         icon.map(|i| config.get().ui_svg(i)).unwrap_or_default()
                     })
-                        .style(move |s| {
-                            s.size(15.0, 15.0).color(fg(&config.get()))
-                        }),
+                    .style(move |s| s.size(15.0, 15.0).color(fg(&config.get()))),
                 )
-                    .style(|s| {
-                        s.width(20.0)
-                            .flex_shrink(0.0_f32)
-                            .items_center()
-                    }),
+                .style(|s| s.width(20.0).flex_shrink(0.0_f32).items_center()),
                 label(move || text.to_string()).style(move |s| {
                     s.font_size(13.0).color(fg(&config.get())).selectable(false)
                 }),
             ))
-                .on_event_stop(EventListener::PointerEnter, move |_| ctx.sel.set(sel))
-                .on_click_stop(move |_| ctx.activate(&item))
-                .style(move |s| row_style(ctx, s, sel).height(ROW_H).items_center())
-                .into_any()
+            .on_event_stop(EventListener::PointerEnter, move |_| ctx.sel.set(sel))
+            .on_click_stop(move |_| ctx.activate(&item))
+            .style(move |s| row_style(ctx, s, sel).height(ROW_H).items_center())
+            .into_any()
         }
         Item::Project {
             workspace,
@@ -396,15 +391,15 @@ fn item_view(ctx: Ctx, item: Item) -> AnyView {
                         .color(Color::WHITE)
                         .selectable(false)
                 }))
-                    .style(move |s| {
-                        s.size(AVATAR, AVATAR)
-                            .flex_shrink(0.0_f32)
-                            .border_radius(5.0)
-                            .items_center()
-                            .justify_center()
-                            .background(color)
-                            .margin_right(8.0)
-                    }),
+                .style(move |s| {
+                    s.size(AVATAR, AVATAR)
+                        .flex_shrink(0.0_f32)
+                        .border_radius(5.0)
+                        .items_center()
+                        .justify_center()
+                        .background(color)
+                        .margin_right(8.0)
+                }),
                 stack((
                     container(label(move || name.clone()).style(move |s| {
                         s.font_size(13.0)
@@ -413,7 +408,7 @@ fn item_view(ctx: Ctx, item: Item) -> AnyView {
                             .color(fg(&config.get()))
                             .selectable(false)
                     }))
-                        .style(|s| s.height(AVATAR).min_width(0.0).items_center()),
+                    .style(|s| s.height(AVATAR).min_width(0.0).items_center()),
                     label(move || path_str.clone()).style(move |s| {
                         s.font_size(12.0)
                             .text_ellipsis()
@@ -421,16 +416,12 @@ fn item_view(ctx: Ctx, item: Item) -> AnyView {
                             .selectable(false)
                     }),
                 ))
-                    .style(|s| s.flex_col().flex_grow(1.0_f32).min_width(0.0)),
+                .style(|s| s.flex_col().flex_grow(1.0_f32).min_width(0.0)),
             ))
-                .on_event_stop(EventListener::PointerEnter, move |_| ctx.sel.set(sel))
-                .on_click_stop(move |_| ctx.activate(&item))
-                .style(move |s| {
-                    row_style(ctx, s, sel)
-                        .items_start()
-                        .padding_vert(4.0)
-                })
-                .into_any()
+            .on_event_stop(EventListener::PointerEnter, move |_| ctx.sel.set(sel))
+            .on_click_stop(move |_| ctx.activate(&item))
+            .style(move |s| row_style(ctx, s, sel).items_start().padding_vert(4.0))
+            .into_any()
         }
     }
 }
@@ -459,7 +450,11 @@ fn initials(name: &str) -> String {
     match parts.as_slice() {
         [] => "?".to_string(),
         [one] => first(one).unwrap_or_default(),
-        [a, .., z] => format!("{}{}", first(a).unwrap_or_default(), first(z).unwrap_or_default()),
+        [a, .., z] => format!(
+            "{}{}",
+            first(a).unwrap_or_default(),
+            first(z).unwrap_or_default()
+        ),
     }
 }
 

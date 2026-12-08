@@ -1,5 +1,6 @@
 //! Debug variables, watches and expression evaluation.
 
+use crate::widgets::sparrow_scroll;
 use crate::widgets::tooltip::TooltipExt;
 use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
@@ -14,7 +15,6 @@ use floem::{
     views::{Decorators, dyn_container, dyn_stack, label, stack},
 };
 use std::rc::Rc;
-use crate::widgets::sparrow_scroll;
 
 pub(super) fn variables_workspace(window: Rc<WindowTabData>) -> impl View {
     let config = window.common.config;
@@ -28,9 +28,7 @@ pub(super) fn variables_workspace(window: Rc<WindowTabData>) -> impl View {
     let key_submit = submit.clone();
     let field = crate::widgets::TextField::new(input)
         .colors(move || crate::widgets::m3_from_config(config))
-        .placeholder(
-            "Evaluate expression (Enter) or add a watch (Ctrl+Shift+Enter)",
-        )
+        .placeholder("Evaluate expression (Enter) or add a watch (Ctrl+Shift+Enter)")
         .on_input_event(EventListener::KeyUp, move |event| {
             if let Event::KeyUp(key) = event {
                 if key.key.logical_key == Key::Named(NamedKey::Enter) {
@@ -166,9 +164,11 @@ pub(super) fn variables_workspace(window: Rc<WindowTabData>) -> impl View {
         },
         move |available| {
             if available {
-                crate::panel::debug_view::variables_view(body_window.clone()).into_any()
+                crate::panel::debug_view::variables_view(body_window.clone())
+                    .into_any()
             } else {
-                crate::widgets::empty_state(|| "Variables are not available", config).into_any()
+                crate::widgets::empty_state(|| "Variables are not available", config)
+                    .into_any()
             }
         },
     )

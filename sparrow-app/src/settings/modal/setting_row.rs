@@ -2,7 +2,8 @@
 
 use super::{Edit, HighlightMatcher, Pending, Type, initial};
 use crate::config::{
-    SparrowConfig, ai_commit::AiCommitConfig, color::SparrowColor, icon::SparrowIcons,
+    SparrowConfig, ai_commit::AiCommitConfig, color::SparrowColor,
+    icon::SparrowIcons,
 };
 use crate::settings::{SettingsItem, SettingsValue};
 use crate::widgets::{focus_text::focus_text, modal_focus::ModalFocus};
@@ -58,9 +59,10 @@ pub(super) fn setting_row(
     let checkbox_name = name.clone();
     let control = match item.value {
         SettingsValue::Bool(_) => keyboard
-            .control(crate::widgets::M3Checkbox::new(move || {
-                value.with(|value| value == "true")
-            })
+            .control(
+                crate::widgets::M3Checkbox::new(move || {
+                    value.with(|value| value == "true")
+                })
                 .label(move || {
                     if highlight.with(Option::is_some) {
                         if value.with(|value| value == "true") {
@@ -75,10 +77,12 @@ pub(super) fn setting_row(
                 .config(config)
                 .colors(move || crate::widgets::m3_from_config(config))
                 .on_change(move |checked| value.set(checked.to_string()))
-                .into_view())
+                .into_view(),
+            )
             .into_any(),
         SettingsValue::Dropdown(info) => {
-            let is_ai_provider = item.kind == "ai-commit" && item.field == "provider";
+            let is_ai_provider =
+                item.kind == "ai-commit" && item.field == "provider";
             keyboard
                 .control(
                     crate::widgets::dropdown_with_label(
@@ -113,9 +117,10 @@ pub(super) fn setting_row(
                 keyboard.icon(
                     || SparrowIcons::DIRECTORY,
                     move || {
-                        let mut options = crate::widgets::file_picker::FileDialogOptions::new()
-                            .title("Choose SDK directory")
-                            .select_directories();
+                        let mut options =
+                            crate::widgets::file_picker::FileDialogOptions::new()
+                                .title("Choose SDK directory")
+                                .select_directories();
                         let current =
                             std::path::PathBuf::from(value.get_untracked());
                         if current.is_dir() {

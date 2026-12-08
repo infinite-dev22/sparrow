@@ -14,8 +14,8 @@ use floem::{
 use std::rc::Rc;
 
 use super::Dialog;
-use floem::reactive::Memo;
 use crate::widgets::sparrow_scroll;
+use floem::reactive::Memo;
 
 pub(super) fn configuration_sidebar(
     d: Rc<Dialog>,
@@ -191,23 +191,32 @@ pub(super) fn configuration_sidebar(
             ),
         ))
         .style(|s| s.height(26.0).items_center()),
-        stack((crate::widgets::tree_chevron(config, || true, || true), label({
-            let drafts = d.drafts;
-            move || {
-                drafts.with(|drafts| {
-                    if drafts.is_empty() {
-                        "Run configurations"
-                    } else if drafts.iter().all(Draft::flutter) {
-                        "Flutter"
-                    } else if drafts.iter().all(|draft| !draft.flutter()) {
-                        "Dart"
-                    } else {
-                        "Run configurations"
-                    }
-                })
-            }
-        })))
-        .style(|s| s.padding_left(10.0).height(24.0).font_bold().items_center().gap(5)),
+        stack((
+            crate::widgets::tree_chevron(config, || true, || true),
+            label({
+                let drafts = d.drafts;
+                move || {
+                    drafts.with(|drafts| {
+                        if drafts.is_empty() {
+                            "Run configurations"
+                        } else if drafts.iter().all(Draft::flutter) {
+                            "Flutter"
+                        } else if drafts.iter().all(|draft| !draft.flutter()) {
+                            "Dart"
+                        } else {
+                            "Run configurations"
+                        }
+                    })
+                }
+            }),
+        ))
+        .style(|s| {
+            s.padding_left(10.0)
+                .height(24.0)
+                .font_bold()
+                .items_center()
+                .gap(5)
+        }),
         configuration_list,
         keyboard.control(
             label(|| "Edit configuration templates…")

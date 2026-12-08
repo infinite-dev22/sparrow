@@ -107,7 +107,8 @@ impl SparrowColor {
 
     pub const SOURCE_CONTROL_UNTRACKED: &'static str = "source_control.untracked";
     pub const SOURCE_CONTROL_WHITESPACE: &'static str = "source_control.whitespace";
-    pub const SOURCE_CONTROL_DELETION_MARKER: &'static str = "source_control.deletion_marker";
+    pub const SOURCE_CONTROL_DELETION_MARKER: &'static str =
+        "source_control.deletion_marker";
     pub const SOURCE_CONTROL_ADDED: &'static str = "source_control.added";
     pub const SOURCE_CONTROL_REMOVED: &'static str = "source_control.removed";
     pub const SOURCE_CONTROL_MODIFIED: &'static str = "source_control.modified";
@@ -157,7 +158,8 @@ impl SparrowColor {
     pub const PANEL_BACKGROUND: &'static str = "panel.background";
     pub const PANEL_FOREGROUND: &'static str = "panel.foreground";
     pub const PANEL_FOREGROUND_DIM: &'static str = "panel.foreground.dim";
-    pub const PANEL_SELECTION_BACKGROUND: &'static str = "panel.selection.background";
+    pub const PANEL_SELECTION_BACKGROUND: &'static str =
+        "panel.selection.background";
     pub const PANEL_CURRENT_BACKGROUND: &'static str = "panel.current.background";
     pub const PANEL_CURRENT_FOREGROUND: &'static str = "panel.current.foreground";
     pub const PANEL_CURRENT_FOREGROUND_DIM: &'static str =

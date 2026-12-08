@@ -1,5 +1,6 @@
 //! Test console output and expected versus actual assertions.
 
+use crate::widgets::sparrow_scroll;
 use crate::{
     config::color::SparrowColor, dart::test_runner::TestRun,
     window_tab::WindowTabData,
@@ -9,7 +10,6 @@ use floem::{
     reactive::{SignalGet, SignalWith},
     views::{Decorators, dyn_stack, label, stack},
 };
-use crate::widgets::sparrow_scroll;
 
 pub(super) fn test_output(data: &WindowTabData) -> impl View + use<> {
     let run = data.flutter_test.run;

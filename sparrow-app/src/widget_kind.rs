@@ -12,9 +12,23 @@ use strum_macros::{
 use crate::config::icon::SparrowIcons;
 
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default,
-    Serialize, Deserialize,
-    Display, AsRefStr, IntoStaticStr, EnumString, EnumIter, EnumMessage,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Default,
+    Serialize,
+    Deserialize,
+    Display,
+    AsRefStr,
+    IntoStaticStr,
+    EnumString,
+    EnumIter,
+    EnumMessage,
 )]
 #[serde(rename_all = "kebab-case")]
 #[strum(ascii_case_insensitive)]
@@ -264,10 +278,9 @@ impl WidgetKind {
     /// Coarse grouping used by the widget-tree outline.
     pub fn category(self) -> &'static str {
         match self {
-            Self::Stateless
-            | Self::Stateful
-            | Self::Inherited
-            | Self::Builder => "lifecycle",
+            Self::Stateless | Self::Stateful | Self::Inherited | Self::Builder => {
+                "lifecycle"
+            }
             Self::Layout
             | Self::Padding
             | Self::Expanded
@@ -305,14 +318,35 @@ impl WidgetKind {
             | "InheritedTheme" => Inherited,
 
             // ── Layout ──
-            "Row" | "Column" | "Stack" | "Wrap" | "Flex" | "Container"
-            | "Center" | "Align" | "Baseline" | "IntrinsicHeight"
-            | "IntrinsicWidth" | "AspectRatio" | "FractionallySizedBox"
-            | "Offstage" | "Opacity" | "Transform" | "RotatedBox"
-            | "ClipRect" | "ClipRRect" | "ClipOval" | "ClipPath"
-            | "DecoratedBox" | "ColoredBox" | "SizedOverflowBox"
-            | "ConstrainedBox" | "OverflowBox" | "UnconstrainedBox"
-            | "IndexedStack" | "Positioned" => Layout,
+            "Row"
+            | "Column"
+            | "Stack"
+            | "Wrap"
+            | "Flex"
+            | "Container"
+            | "Center"
+            | "Align"
+            | "Baseline"
+            | "IntrinsicHeight"
+            | "IntrinsicWidth"
+            | "AspectRatio"
+            | "FractionallySizedBox"
+            | "Offstage"
+            | "Opacity"
+            | "Transform"
+            | "RotatedBox"
+            | "ClipRect"
+            | "ClipRRect"
+            | "ClipOval"
+            | "ClipPath"
+            | "DecoratedBox"
+            | "ColoredBox"
+            | "SizedOverflowBox"
+            | "ConstrainedBox"
+            | "OverflowBox"
+            | "UnconstrainedBox"
+            | "IndexedStack"
+            | "Positioned" => Layout,
 
             // ── Padding / sizing ──
             "Padding" | "SizedBox" | "Gap" | "LimitedBox" | "FittedBox"
@@ -328,13 +362,23 @@ impl WidgetKind {
             "GridView" => Grid,
 
             // ── Scrollable ──
-            "SingleChildScrollView" | "CustomScrollView" | "PageView"
-            | "Scrollable" | "Scrollbar" | "NestedScrollView" | "TabBarView"
+            "SingleChildScrollView"
+            | "CustomScrollView"
+            | "PageView"
+            | "Scrollable"
+            | "Scrollbar"
+            | "NestedScrollView"
+            | "TabBarView"
             | "ScrollView" => Scrollable,
 
             // ── Viewport / environment ──
-            "SafeArea" | "MediaQuery" | "Directionality" | "Viewport"
-            | "Overlay" | "FocusScope" | "DefaultFocusTraversal" => Viewport,
+            "SafeArea"
+            | "MediaQuery"
+            | "Directionality"
+            | "Viewport"
+            | "Overlay"
+            | "FocusScope"
+            | "DefaultFocusTraversal" => Viewport,
 
             // ── Content ──
             "Text" | "RichText" | "SelectableText" | "DefaultTextStyle"
@@ -347,48 +391,92 @@ impl WidgetKind {
             | "InputDecoration" | "BoxShadow" | "Border" => Decoration,
 
             // ── Input ──
-            "TextField" | "TextFormField" | "EditableText" | "TextInput"
-            | "CupertinoTextField" | "CupertinoTextFormFieldRow" => Input,
+            "TextField"
+            | "TextFormField"
+            | "EditableText"
+            | "TextInput"
+            | "CupertinoTextField"
+            | "CupertinoTextFormFieldRow" => Input,
 
-            "ElevatedButton" | "TextButton" | "OutlinedButton"
-            | "FilledButton" | "IconButton" | "FloatingActionButton"
-            | "CupertinoButton" | "SegmentedButton" | "DropdownButton"
-            | "PopupMenuButton" | "BackButton" | "CloseButton"
+            "ElevatedButton"
+            | "TextButton"
+            | "OutlinedButton"
+            | "FilledButton"
+            | "IconButton"
+            | "FloatingActionButton"
+            | "CupertinoButton"
+            | "SegmentedButton"
+            | "DropdownButton"
+            | "PopupMenuButton"
+            | "BackButton"
+            | "CloseButton"
             | "MenuAnchor" => Button,
 
             "Checkbox" | "Radio" | "Switch" | "SwitchListTile"
             | "CheckboxListTile" | "RadioListTile" | "ToggleButtons"
             | "CupertinoSwitch" | "CupertinoCheckbox" => Toggle,
 
-            "Slider" | "RangeSlider" | "CupertinoSlider" | "SliderTheme" => {
-                Slider
-            }
+            "Slider" | "RangeSlider" | "CupertinoSlider" | "SliderTheme" => Slider,
 
             // ── Navigation ──
-            "Navigator" | "MaterialPageRoute" | "CupertinoPageRoute"
-            | "PageRouteBuilder" | "Router" | "RouterDelegate" | "Route"
-            | "RouteInformationParser" | "HeroControllerScope" => Navigation,
+            "Navigator"
+            | "MaterialPageRoute"
+            | "CupertinoPageRoute"
+            | "PageRouteBuilder"
+            | "Router"
+            | "RouterDelegate"
+            | "Route"
+            | "RouteInformationParser"
+            | "HeroControllerScope" => Navigation,
 
-            "AppBar" | "NavigationBar" | "NavigationRail"
-            | "BottomNavigationBar" | "BottomAppBar" | "TabBar"
-            | "TabPageSelector" | "CupertinoNavigationBar" => AppBar,
+            "AppBar"
+            | "NavigationBar"
+            | "NavigationRail"
+            | "BottomNavigationBar"
+            | "BottomAppBar"
+            | "TabBar"
+            | "TabPageSelector"
+            | "CupertinoNavigationBar" => AppBar,
 
-            "Scaffold" | "Drawer" | "EndDrawer" | "BottomSheet"
-            | "CupertinoPageScaffold" | "CupertinoTabScaffold" => Scaffold,
+            "Scaffold"
+            | "Drawer"
+            | "EndDrawer"
+            | "BottomSheet"
+            | "CupertinoPageScaffold"
+            | "CupertinoTabScaffold" => Scaffold,
 
             "MaterialApp" | "WidgetsApp" | "CupertinoApp" => App,
 
             // ── Material ──
-            "Material" | "Card" | "ListTile" | "ListTileTheme" | "Divider"
-            | "VerticalDivider" | "ExpansionTile" | "Ink" | "Stepper"
-            | "SnackBar" | "SnackBarAction" | "Dialog" | "AlertDialog"
-            | "SimpleDialog" | "DrawerHeader" | "UserAccountsDrawerHeader"
-            | "Chip" | "InputChip" | "ActionChip" | "ChoiceChip"
+            "Material"
+            | "Card"
+            | "ListTile"
+            | "ListTileTheme"
+            | "Divider"
+            | "VerticalDivider"
+            | "ExpansionTile"
+            | "Ink"
+            | "Stepper"
+            | "SnackBar"
+            | "SnackBarAction"
+            | "Dialog"
+            | "AlertDialog"
+            | "SimpleDialog"
+            | "DrawerHeader"
+            | "UserAccountsDrawerHeader"
+            | "Chip"
+            | "InputChip"
+            | "ActionChip"
+            | "ChoiceChip"
             | "FilterChip" => Material,
 
             // ── Animation ──
-            "Hero" | "HeroController" | "AnimationController" | "Tween"
-            | "CurveTween" | "Curves" => Animated,
+            "Hero"
+            | "HeroController"
+            | "AnimationController"
+            | "Tween"
+            | "CurveTween"
+            | "Curves" => Animated,
 
             // ── Gesture / interaction ──
             "GestureDetector" | "InkWell" | "InkResponse" | "Dismissible"
@@ -397,27 +485,35 @@ impl WidgetKind {
             | "IgnorePointer" => Gesture,
 
             // ── Painting ──
-            "CustomPaint" | "CustomPainter" | "CustomMultiChildLayout"
-            | "RepaintBoundary" | "Flow" | "ShaderMask" | "BackdropFilter"
-            | "ImageFiltered" | "ColorFiltered" | "PhysicalModel"
+            "CustomPaint"
+            | "CustomPainter"
+            | "CustomMultiChildLayout"
+            | "RepaintBoundary"
+            | "Flow"
+            | "ShaderMask"
+            | "BackdropFilter"
+            | "ImageFiltered"
+            | "ColorFiltered"
+            | "PhysicalModel"
             | "PhysicalShape" => Painting,
 
             // ── Async ──
-            "FutureBuilder" | "StreamBuilder" | "ValueListenableBuilder"
+            "FutureBuilder"
+            | "StreamBuilder"
+            | "ValueListenableBuilder"
             | "StreamBuilderBase" => Async,
 
             // ── State management ──
-            "ChangeNotifier" | "ChangeNotifierProvider" | "Provider"
-            | "MultiProvider" | "ProxyProvider" | "Consumer" | "Selector" => {
-                Provider
-            }
+            "ChangeNotifier"
+            | "ChangeNotifierProvider"
+            | "Provider"
+            | "MultiProvider"
+            | "ProxyProvider"
+            | "Consumer"
+            | "Selector" => Provider,
             "BlocProvider" | "BlocBuilder" | "BlocListener" | "BlocConsumer"
-            | "BlocSelector" | "RepositoryProvider" | "MultiBlocProvider" => {
-                Bloc
-            }
-            "ProviderScope" | "ConsumerWidget" | "HookConsumerWidget" => {
-                Riverpod
-            }
+            | "BlocSelector" | "RepositoryProvider" | "MultiBlocProvider" => Bloc,
+            "ProviderScope" | "ConsumerWidget" | "HookConsumerWidget" => Riverpod,
             "GetMaterialApp" | "Obx" | "GetBuilder" => GetX,
 
             _ => return None,
@@ -475,12 +571,18 @@ mod tests {
         assert_eq!(WidgetKind::from_class_name("CupertinoSwitch"), Toggle);
 
         // …and the prefix catches ones we haven't catalogued yet.
-        assert_eq!(WidgetKind::from_class_name("CupertinoAlertDialog"), Cupertino);
+        assert_eq!(
+            WidgetKind::from_class_name("CupertinoAlertDialog"),
+            Cupertino
+        );
         assert_eq!(
             WidgetKind::from_class_name("CupertinoSegmentedControl"),
             Cupertino
         );
-        assert_eq!(WidgetKind::from_class_name("CupertinoActivityIndicator"), Cupertino);
+        assert_eq!(
+            WidgetKind::from_class_name("CupertinoActivityIndicator"),
+            Cupertino
+        );
 
         // Bloc* — exact match wins for BlocBuilder, prefix is a safety net.
         assert_eq!(WidgetKind::from_class_name("BlocBuilder"), Bloc);
@@ -527,8 +629,8 @@ mod tests {
     #[test]
     fn strum_round_trip() {
         let variants = [
-            Stateless, Stateful, Layout, Button, Async, Material, Cupertino,
-            Other, List, Grid,
+            Stateless, Stateful, Layout, Button, Async, Material, Cupertino, Other,
+            List, Grid,
         ];
         for kind in variants {
             let s: &'static str = kind.into();
@@ -540,18 +642,11 @@ mod tests {
     #[test]
     fn labels_and_categories_are_populated() {
         let all = [
-            Stateless, Stateful, Inherited, Builder,
-            Layout, Padding, Expanded, Scrollable, List, Grid, Sliver, Viewport,
-            Text, Icon, Decoration,
-            Input, Button, Toggle, Slider,
-            Navigation, AppBar, Scaffold, App,
-            Material, Cupertino,
-            Animated,
-            Gesture,
-            Painting,
-            Async,
-            Provider, Bloc, Riverpod, GetX,
-            Other,
+            Stateless, Stateful, Inherited, Builder, Layout, Padding, Expanded,
+            Scrollable, List, Grid, Sliver, Viewport, Text, Icon, Decoration, Input,
+            Button, Toggle, Slider, Navigation, AppBar, Scaffold, App, Material,
+            Cupertino, Animated, Gesture, Painting, Async, Provider, Bloc, Riverpod,
+            GetX, Other,
         ];
         for kind in all {
             assert!(!kind.label().is_empty(), "{kind:?} has empty label");

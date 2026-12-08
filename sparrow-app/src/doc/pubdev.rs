@@ -166,7 +166,12 @@ impl Registry {
         reply
     }
     fn fetch(&self, endpoint: &str) -> Reply {
-        if self.retry_after.lock().unwrap().is_some_and(|until| Instant::now() < until) {
+        if self
+            .retry_after
+            .lock()
+            .unwrap()
+            .is_some_and(|until| Instant::now() < until)
+        {
             return Reply::Failed;
         }
         let result = (|| -> Result<Vec<u8>, String> {
@@ -214,11 +219,14 @@ impl Registry {
             Ok(bytes) => {
                 *self.retry_after.lock().unwrap() = None;
                 Reply::Data(Arc::new(bytes))
-            },
+            }
             Err(e) if e == "404" => Reply::Missing,
             Err(e) => {
-                *self.retry_after.lock().unwrap() = Some(Instant::now() + Duration::from_secs(60));
-                tracing::debug!("pub.dev temporarily unavailable; using cached metadata and pausing registry requests for 60s: {e}");
+                *self.retry_after.lock().unwrap() =
+                    Some(Instant::now() + Duration::from_secs(60));
+                tracing::debug!(
+                    "pub.dev temporarily unavailable; using cached metadata and pausing registry requests for 60s: {e}"
+                );
                 Reply::Failed
             }
         }
@@ -826,15 +834,29 @@ pub(crate) fn diagnostics(
     let Ok(doc) = serde_yaml::from_str::<Yaml>(text) else {
         return vec![];
     };
-    if cancelled() { return vec![]; }
-    let mut diagnostics = if dependencies(&doc).is_empty() { vec![] } else {
+    if cancelled() {
+        return vec![];
+    }
+    let mut diagnostics = if dependencies(&doc).is_empty() {
+        vec![]
+    } else {
         let env = environment(&doc, path.parent().unwrap_or(Path::new(".")));
         reports(&doc, text, &env, |name| {
-            if cancelled() { Err(()) } else { REGISTRY.package(name) }
-        }).into_iter().map(|r| Diagnostic {
-            range: r.range, message: r.message, severity: Some(r.severity),
-            source: Some(super::yaml::SOURCE.into()), ..Default::default()
-        }).collect::<Vec<_>>()
+            if cancelled() {
+                Err(())
+            } else {
+                REGISTRY.package(name)
+            }
+        })
+        .into_iter()
+        .map(|r| Diagnostic {
+            range: r.range,
+            message: r.message,
+            severity: Some(r.severity),
+            source: Some(super::yaml::SOURCE.into()),
+            ..Default::default()
+        })
+        .collect::<Vec<_>>()
     };
     diagnostics.extend(solver::diagnostics(path, text, &cancelled));
     diagnostics
@@ -847,7 +869,9 @@ pub(crate) fn code_actions(
     if !is_pubspec(path) {
         return vec![];
     }
-    if let Some(actions) = solver::code_actions(path, text) { return actions; }
+    if let Some(actions) = solver::code_actions(path, text) {
+        return actions;
+    }
     let Ok(doc) = serde_yaml::from_str::<Yaml>(text) else {
         return vec![];
     };
@@ -1042,13 +1066,26 @@ mod tests {
             stream.write_all(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
         });
         let cache = tempfile::tempdir().unwrap();
-        std::fs::write(cache.path().join("old.json"), b"{\"name\":\"old\"}").unwrap();
-        let registry = Registry::new(format!("http://{address}"), Some(cache.path().to_path_buf()));
-        assert!(matches!(registry.get("old", "/old", Duration::ZERO), Reply::Data(_)));
+        std::fs::write(cache.path().join("old.json"), b"{\"name\":\"old\"}")
+            .unwrap();
+        let registry = Registry::new(
+            format!("http://{address}"),
+            Some(cache.path().to_path_buf()),
+        );
+        assert!(matches!(
+            registry.get("old", "/old", Duration::ZERO),
+            Reply::Data(_)
+        ));
         worker.join().unwrap();
-        assert!(matches!(registry.get("other", "/other", PACKAGE_TTL), Reply::Failed));
+        assert!(matches!(
+            registry.get("other", "/other", PACKAGE_TTL),
+            Reply::Failed
+        ));
         listener.set_nonblocking(true).unwrap();
-        assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
         assert!(cache.path().join("old.json").is_file());
     }
     #[test]

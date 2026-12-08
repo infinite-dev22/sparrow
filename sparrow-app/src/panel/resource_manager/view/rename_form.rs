@@ -1,6 +1,7 @@
 //! Resource rename preview and application dialog.
 
 use crate::panel::{resource_manager::Resource, resource_rename::Plan};
+use crate::widgets::sparrow_scroll;
 use crate::{
     config::color::SparrowColor,
     widgets::{TextField, m3_from_config},
@@ -15,7 +16,6 @@ use floem::{
     views::{Decorators, label, stack},
 };
 use std::rc::Rc;
-use crate::widgets::sparrow_scroll;
 
 #[derive(Clone, Copy)]
 pub(super) struct RenameForm {

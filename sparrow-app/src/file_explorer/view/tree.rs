@@ -16,9 +16,7 @@ use floem::{
     text::{Attrs, AttrsList, TextLayout, Weight},
     views::{Decorators, container, label, stack, svg, virtual_stack},
 };
-use sparrow_rpc::{
-    file::{FileNodeItem, FileNodeViewData, FileNodeViewKind},
-};
+use sparrow_rpc::file::{FileNodeItem, FileNodeViewData, FileNodeViewKind};
 
 use crate::file_explorer::{
     data::FileExplorerData, node::FileNodeVirtualList, project,
@@ -118,14 +116,26 @@ fn file_node_text_color(
     source_control: SourceControlData,
     main_split: &crate::main_split::MainSplitData,
 ) -> Color {
-    let color = node.kind.path().and_then(|path| {
-        if node.is_dir { None } else {
-            crate::widgets::file_decoration::git_color(path, &source_control, main_split)
-        }
-    }).unwrap_or(SparrowColor::PANEL_FOREGROUND);
-    if color == SparrowColor::PANEL_FOREGROUND && node.kind.path().and_then(|path| {
-        project::role(path, source_control.common.workspace.path.as_deref())
-    }) == Some("excluded") {
+    let color = node
+        .kind
+        .path()
+        .and_then(|path| {
+            if node.is_dir {
+                None
+            } else {
+                crate::widgets::file_decoration::git_color(
+                    path,
+                    &source_control,
+                    main_split,
+                )
+            }
+        })
+        .unwrap_or(SparrowColor::PANEL_FOREGROUND);
+    if color == SparrowColor::PANEL_FOREGROUND
+        && node.kind.path().and_then(|path| {
+            project::role(path, source_control.common.workspace.path.as_deref())
+        }) == Some("excluded")
+    {
         return Color::from_rgb8(184, 133, 88);
     }
     config.get().color(color)
@@ -148,19 +158,29 @@ fn file_node_text_view(
                 let root_path = path.clone();
                 let diagnostics = main_split.clone();
                 container((
-                    crate::widgets::file_decoration::error_underline(label(move || root_name(&file)).style(move |s| {
-                        s.height(ui_line_height.get())
-                            .items_center()
-                            .font_weight(EMPHASIZED)
-                            .color(file_node_text_color(
-                                config,
-                                node.clone(),
-                                source_control.clone(),
-                                &main_split,
-                            ))
-                            .padding_right(ROOT_LABEL_GAP)
-                            .selectable(false)
-                    }), config, move || crate::widgets::file_decoration::has_error(&root_path, &diagnostics, true)),
+                    crate::widgets::file_decoration::error_underline(
+                        label(move || root_name(&file)).style(move |s| {
+                            s.height(ui_line_height.get())
+                                .items_center()
+                                .font_weight(EMPHASIZED)
+                                .color(file_node_text_color(
+                                    config,
+                                    node.clone(),
+                                    source_control.clone(),
+                                    &main_split,
+                                ))
+                                .padding_right(ROOT_LABEL_GAP)
+                                .selectable(false)
+                        }),
+                        config,
+                        move || {
+                            crate::widgets::file_decoration::has_error(
+                                &root_path,
+                                &diagnostics,
+                                true,
+                            )
+                        },
+                    ),
                     crate::widgets::tooltip::tooltip(
                         {
                             let path = path.clone();
@@ -168,8 +188,14 @@ fn file_node_text_view(
                                 s.height(ui_line_height.get())
                                     .min_width(0)
                                     .max_width(ROOT_LOCATION_WIDTH)
-                                    .text_overflow(floem::style::TextOverflow::Ellipsis)
-                                    .color(config.get().color(SparrowColor::PANEL_FOREGROUND_DIM))
+                                    .text_overflow(
+                                        floem::style::TextOverflow::Ellipsis,
+                                    )
+                                    .color(
+                                        config.get().color(
+                                            SparrowColor::PANEL_FOREGROUND_DIM,
+                                        ),
+                                    )
                                     .selectable(false)
                             })
                         },
@@ -206,7 +232,15 @@ fn file_node_text_view(
                                 &main_split,
                             ))
                             .selectable(false)
-                    }), config, move || crate::widgets::file_decoration::has_error(&diagnostic_path, &diagnostics, is_dir),
+                    }),
+                    config,
+                    move || {
+                        crate::widgets::file_decoration::has_error(
+                            &diagnostic_path,
+                            &diagnostics,
+                            is_dir,
+                        )
+                    },
                 ))
             }
         }
@@ -248,238 +282,284 @@ pub(super) fn file_explorer_view(
         })
     });
     let content_id;
-    sparrow_scroll_with_callback({
-        let content = stack((
-            container(
-                virtual_stack(
-                    move || FileNodeVirtualList::new(root.get()),
-                    move |node| (node.kind.clone(), node.is_dir, node.level),
-                    move |node| {
-                        let level = node.level;
-                        let data = data.clone();
-                        let click_data = data.clone();
-                        let double_click_data = data.clone();
-                        let secondary_click_data = data.clone();
-                        let aux_click_data = data.clone();
-                        let kind = node.kind.clone();
-                        let open = node.open;
-                        let is_dir = node.is_dir;
-                        let is_root = node.is_root;
-                        let directory = kind.path().filter(|_| is_dir).map(Path::to_path_buf);
-                        let role = kind.path().and_then(|path| {
-                            project::role(path, workspace_root.as_deref())
-                        });
+    sparrow_scroll_with_callback(
+        {
+            let content = stack((
+                container(
+                    virtual_stack(
+                        move || FileNodeVirtualList::new(root.get()),
+                        move |node| (node.kind.clone(), node.is_dir, node.level),
+                        move |node| {
+                            let level = node.level;
+                            let data = data.clone();
+                            let click_data = data.clone();
+                            let double_click_data = data.clone();
+                            let secondary_click_data = data.clone();
+                            let aux_click_data = data.clone();
+                            let kind = node.kind.clone();
+                            let open = node.open;
+                            let is_dir = node.is_dir;
+                            let is_root = node.is_root;
+                            let directory = kind
+                                .path()
+                                .filter(|_| is_dir)
+                                .map(Path::to_path_buf);
+                            let role = kind.path().and_then(|path| {
+                                project::role(path, workspace_root.as_deref())
+                            });
 
-                        let view = stack((
-                            crate::widgets::tree_chevron(
-                                config,
-                                move || directory.as_deref().map_or(open, |path| {
-                                    root.with(|tree| tree.get_file_node(path).is_some_and(|node| node.open))
-                                }),
-                                move || is_dir,
-                            )
-                            .style(move |s| {
-                                let config = config.get();
-                                let size = config.ui.icon_size().min(13) as f32;
-                                s.size(config.ui.icon_size() as f32, size)
-                                    .flex_shrink(0.0f32)
-                                    .margin_left(CHEVRON_MARGIN)
-                            }),
-                            {
-                                let kind = kind.clone();
-                                let kind_for_style = kind.clone();
-                                // TODO: use the current naming input as the path for the file svg
-                                svg(move || {
-                                    let config = config.get();
-                                    if is_root && project_info.with(|p| p.flutter) {
-                                        config.ui_svg(SparrowIcons::FLUTTER)
-                                    } else if is_dir {
-                                        kind.path()
-                                            .map(|path| config.folder_svg(path).0)
-                                            .unwrap_or_else(|| {
-                                                config.ui_svg(SparrowIcons::DIRECTORY)
+                            let view = stack((
+                                crate::widgets::tree_chevron(
+                                    config,
+                                    move || {
+                                        directory.as_deref().map_or(open, |path| {
+                                            root.with(|tree| {
+                                                tree.get_file_node(path)
+                                                    .is_some_and(|node| node.open)
                                             })
-                                    } else if let Some(path) = kind.path() {
-                                        config.file_svg(path).0
-                                    } else {
-                                        config.ui_svg(SparrowIcons::FILE)
-                                    }
-                                })
+                                        })
+                                    },
+                                    move || is_dir,
+                                )
                                 .style(move |s| {
                                     let config = config.get();
-                                    let size = config.ui.icon_size() as f32;
-
-                                    s.size(size, size)
+                                    let size = config.ui.icon_size().min(13) as f32;
+                                    s.size(config.ui.icon_size() as f32, size)
                                         .flex_shrink(0.0f32)
-                                        .margin_horiz(ICON_MARGIN)
-                                        .apply_opt(
-                                            kind_for_style.path().and_then(|path| {
-                                                if is_root
-                                                    && project_info.with(|p| p.flutter)
-                                                {
-                                                    None
-                                                } else if is_dir
-                                                    && role == Some("source")
-                                                {
-                                                    Some(config.color(
+                                        .margin_left(CHEVRON_MARGIN)
+                                }),
+                                {
+                                    let kind = kind.clone();
+                                    let kind_for_style = kind.clone();
+                                    // TODO: use the current naming input as the path for the file svg
+                                    svg(move || {
+                                        let config = config.get();
+                                        if is_root
+                                            && project_info.with(|p| p.flutter)
+                                        {
+                                            config.ui_svg(SparrowIcons::FLUTTER)
+                                        } else if is_dir {
+                                            kind.path()
+                                                .map(|path| {
+                                                    config.folder_svg(path).0
+                                                })
+                                                .unwrap_or_else(|| {
+                                                    config.ui_svg(
+                                                        SparrowIcons::DIRECTORY,
+                                                    )
+                                                })
+                                        } else if let Some(path) = kind.path() {
+                                            config.file_svg(path).0
+                                        } else {
+                                            config.ui_svg(SparrowIcons::FILE)
+                                        }
+                                    })
+                                    .style(
+                                        move |s| {
+                                            let config = config.get();
+                                            let size = config.ui.icon_size() as f32;
+
+                                            s.size(size, size)
+                                                .flex_shrink(0.0f32)
+                                                .margin_horiz(ICON_MARGIN)
+                                                .apply_opt(
+                                                    kind_for_style.path().and_then(
+                                                        |path| {
+                                                            if is_root
+                                                                && project_info.with(
+                                                                    |p| p.flutter,
+                                                                )
+                                                            {
+                                                                None
+                                                            } else if is_dir
+                                                                && role
+                                                                    == Some("source")
+                                                            {
+                                                                Some(config.color(
                                                         SparrowColor::EDITOR_LINK,
                                                     ))
-                                                } else if is_dir && role == Some("test")
-                                                {
-                                                    Some(Color::from_rgb8(109, 161, 107))
-                                                } else if is_dir
-                                                    && role == Some("excluded")
-                                                {
-                                                    Some(Color::from_rgb8(184, 133, 88))
-                                                } else if is_dir {
-                                                    config.folder_svg(path).1
-                                                } else {
-                                                    config.file_svg(path).1
-                                                }
-                                            }),
-                                            Style::color,
-                                        )
-                                })
-                            },
-                            file_node_text_view(
-                                data,
-                                node,
-                                source_control.clone(),
-                                project_info,
-                                main_split.clone(),
-                            ),
-                        ))
-                        .style({
-                            let kind = kind.clone();
-                            move |s| {
-                                let row = s
-                                    .padding_right(ROW_END_PADDING)
-                                    .border_radius(4.0)
-                                    .min_width_full()
-                                    .padding_left(level as f64 * TREE_INDENT)
-                                    .align_items(AlignItems::Center)
-                                    .apply_if(role == Some("excluded"), |s| {
-                                        s.background(Color::from_rgba8(
-                                            122, 79, 40, 35,
-                                        ))
-                                    })
-                                    .apply_if(role == Some("test"), |s| {
-                                        s.background(Color::from_rgba8(
-                                            58, 103, 48, 30,
-                                        ))
-                                    });
-                                crate::widgets::selectable_row_style(
-                                    row,
-                                    &config.get(),
-                                    select
-                                        .get()
-                                        .is_some_and(|selected| selected == kind),
-                                )
-                            }
-                        })
-                        .debug_name("file item");
-
-                        // Only handle click events if we are not naming the file node
-                        if let FileNodeViewKind::Path(path) = &kind {
-                            let click_path = path.clone();
-                            let double_click_path = path.clone();
-                            let secondary_click_path = path.clone();
-                            let aux_click_path = path.clone();
-                            view.on_click_stop({
-                                let kind = kind.clone();
-                                move |_| {
-                                    click_data.click(&click_path, config);
-                                    select.update(|x| *x = Some(kind.clone()));
-                                    focus.set(Focus::Panel(PanelKind::FileExplorer));
-                                }
-                            })
-                            .on_double_click({
-                                move |_| {
-                                    double_click_data
-                                        .double_click(&double_click_path, config)
-                                }
-                            })
-                            .on_secondary_click_stop(move |_| {
-                                secondary_click_data
-                                    .secondary_click(&secondary_click_path);
-                            })
-                            .on_event_stop(
-                                EventListener::PointerDown,
-                                move |event| {
-                                    if let Event::PointerDown(pointer_event) = event {
-                                        if pointer_event.button.is_auxiliary() {
-                                            aux_click_data.middle_click(&aux_click_path);
-                                        }
-                                    }
+                                                            } else if is_dir
+                                                                && role
+                                                                    == Some("test")
+                                                            {
+                                                                Some(
+                                                                    Color::from_rgb8(
+                                                                        109, 161,
+                                                                        107,
+                                                                    ),
+                                                                )
+                                                            } else if is_dir
+                                                                && role
+                                                                    == Some(
+                                                                        "excluded",
+                                                                    )
+                                                            {
+                                                                Some(
+                                                                    Color::from_rgb8(
+                                                                        184, 133, 88,
+                                                                    ),
+                                                                )
+                                                            } else if is_dir {
+                                                                config
+                                                                    .folder_svg(path)
+                                                                    .1
+                                                            } else {
+                                                                config
+                                                                    .file_svg(path)
+                                                                    .1
+                                                            }
+                                                        },
+                                                    ),
+                                                    Style::color,
+                                                )
+                                        },
+                                    )
                                 },
-                            )
-                        } else {
-                            view
-                        }
-                    },
+                                file_node_text_view(
+                                    data,
+                                    node,
+                                    source_control.clone(),
+                                    project_info,
+                                    main_split.clone(),
+                                ),
+                            ))
+                            .style({
+                                let kind = kind.clone();
+                                move |s| {
+                                    let row = s
+                                        .padding_right(ROW_END_PADDING)
+                                        .border_radius(4.0)
+                                        .min_width_full()
+                                        .padding_left(level as f64 * TREE_INDENT)
+                                        .align_items(AlignItems::Center)
+                                        .apply_if(role == Some("excluded"), |s| {
+                                            s.background(Color::from_rgba8(
+                                                122, 79, 40, 35,
+                                            ))
+                                        })
+                                        .apply_if(role == Some("test"), |s| {
+                                            s.background(Color::from_rgba8(
+                                                58, 103, 48, 30,
+                                            ))
+                                        });
+                                    crate::widgets::selectable_row_style(
+                                        row,
+                                        &config.get(),
+                                        select.get().is_some_and(|selected| {
+                                            selected == kind
+                                        }),
+                                    )
+                                }
+                            })
+                            .debug_name("file item");
+
+                            // Only handle click events if we are not naming the file node
+                            if let FileNodeViewKind::Path(path) = &kind {
+                                let click_path = path.clone();
+                                let double_click_path = path.clone();
+                                let secondary_click_path = path.clone();
+                                let aux_click_path = path.clone();
+                                view.on_click_stop({
+                                    let kind = kind.clone();
+                                    move |_| {
+                                        click_data.click(&click_path, config);
+                                        select.update(|x| *x = Some(kind.clone()));
+                                        focus.set(Focus::Panel(
+                                            PanelKind::FileExplorer,
+                                        ));
+                                    }
+                                })
+                                .on_double_click({
+                                    move |_| {
+                                        double_click_data
+                                            .double_click(&double_click_path, config)
+                                    }
+                                })
+                                .on_secondary_click_stop(move |_| {
+                                    secondary_click_data
+                                        .secondary_click(&secondary_click_path);
+                                })
+                                .on_event_stop(
+                                    EventListener::PointerDown,
+                                    move |event| {
+                                        if let Event::PointerDown(pointer_event) =
+                                            event
+                                        {
+                                            if pointer_event.button.is_auxiliary() {
+                                                aux_click_data
+                                                    .middle_click(&aux_click_path);
+                                            }
+                                        }
+                                    },
+                                )
+                            } else {
+                                view
+                            }
+                        },
+                    )
+                    .item_size_fixed(move || ui_line_height.get())
+                    .style(|s| s.absolute().flex_col().min_width_full()),
                 )
-                .item_size_fixed(move || ui_line_height.get())
-                .style(|s| s.absolute().flex_col().min_width_full()),
-            )
+                .style(move |s| {
+                    s.height(
+                        (root.with(|r| r.children_open_count + 1) as f64
+                            * ui_line_height.get()) as f32,
+                    )
+                    .min_width_full()
+                }),
+                external,
+            ))
             .style(move |s| {
-                s.height(
-                    (root.with(|r| r.children_open_count + 1) as f64
-                        * ui_line_height.get()) as f32,
-                )
-                .min_width_full()
-            }),
-            external,
-        ))
-        .style(move |s| {
-            s.flex_col()
-                .min_width(tree_width.get().max(scroll_width.get()))
-        });
-        content_id = content.id();
-        content
-    }, move |rect| {
-        scroll_rect.set(rect);
-        if scroll_width.get_untracked() != rect.width() {
-            scroll_width.set(rect.width());
+                s.flex_col()
+                    .min_width(tree_width.get().max(scroll_width.get()))
+            });
+            content_id = content.id();
+            content
+        },
+        move |rect| {
+            scroll_rect.set(rect);
+            if scroll_width.get_untracked() != rect.width() {
+                scroll_width.set(rect.width());
+            }
+        },
+    )
+    .style(|s| s.absolute().size_full().line_height(1.0))
+    .on_secondary_click_stop(move |_| {
+        if naming.with_untracked(|naming| naming.state().is_none()) {
+            if let Some(path) = &secondary_click_data.common.workspace.path {
+                secondary_click_data.secondary_click(path);
+            }
         }
     })
-        .style(|s| s.absolute().size_full().line_height(1.0))
-        .on_secondary_click_stop(move |_| {
-            if naming.with_untracked(|naming| naming.state().is_none()) {
-                if let Some(path) = &secondary_click_data.common.workspace.path {
-                    secondary_click_data.secondary_click(path);
-                }
-            }
-        })
-        .on_event(EventListener::PointerWheel, move |event| {
-            let Event::PointerWheel(pointer) = event else {
-                return EventPropagation::Continue;
-            };
-            if pointer.modifiers.contains(Modifiers::SHIFT)
-                && pointer.delta.x == 0.0
-                && pointer.delta.y != 0.0
-                && content_id
-                    .get_size()
-                    .is_some_and(|size| size.width > scroll_width.get_untracked())
-            {
-                horizontal_delta.set(Vec2::new(pointer.delta.y, 0.0));
-                return EventPropagation::Stop;
-            }
-            EventPropagation::Continue
-        })
-        .scroll_delta(move || horizontal_delta.get())
-        .scroll_to(move || {
-            if let Some(line) = scroll_to_line.get() {
-                let line_height = ui_line_height.get_untracked();
-                Some(
-                    (
-                        scroll_rect.get_untracked().x0,
-                        line * line_height
-                            - scroll_rect.get_untracked().height() / 2.0,
-                    )
-                        .into(),
+    .on_event(EventListener::PointerWheel, move |event| {
+        let Event::PointerWheel(pointer) = event else {
+            return EventPropagation::Continue;
+        };
+        if pointer.modifiers.contains(Modifiers::SHIFT)
+            && pointer.delta.x == 0.0
+            && pointer.delta.y != 0.0
+            && content_id
+                .get_size()
+                .is_some_and(|size| size.width > scroll_width.get_untracked())
+        {
+            horizontal_delta.set(Vec2::new(pointer.delta.y, 0.0));
+            return EventPropagation::Stop;
+        }
+        EventPropagation::Continue
+    })
+    .scroll_delta(move || horizontal_delta.get())
+    .scroll_to(move || {
+        if let Some(line) = scroll_to_line.get() {
+            let line_height = ui_line_height.get_untracked();
+            Some(
+                (
+                    scroll_rect.get_untracked().x0,
+                    line * line_height - scroll_rect.get_untracked().height() / 2.0,
                 )
-            } else {
-                None
-            }
-        })
+                    .into(),
+            )
+        } else {
+            None
+        }
+    })
 }

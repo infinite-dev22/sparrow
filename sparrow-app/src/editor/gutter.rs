@@ -52,11 +52,19 @@ pub(crate) fn editor_gutter_view(
 }
 
 impl EditorGutterView {
-    fn paint_head_changes(&self, cx: &mut PaintCx, viewport: Rect, config: &SparrowConfig) {
+    fn paint_head_changes(
+        &self,
+        cx: &mut PaintCx,
+        viewport: Rect,
+        config: &SparrowConfig,
+    ) {
         use super::view::diff_markers::{gutter_span, hunks};
         let doc = self.editor.doc();
         let right = (self.width - GUTTER_LEFT_PADDING).max(0.0);
-        for hunk in doc.head_changes().with_untracked(|changes| hunks(&doc, changes)) {
+        for hunk in doc
+            .head_changes()
+            .with_untracked(|changes| hunks(&doc, changes))
+        {
             let (top, bottom) = gutter_span(&self.editor, &hunk);
             let marker = Rect::new(
                 (right - CHANGE_MARKER_WIDTH).max(0.0),
@@ -65,7 +73,11 @@ impl EditorGutterView {
                 (bottom - viewport.y0 - 1.0).min(viewport.height()),
             );
             if marker.height() > 0.0 {
-                cx.fill(&marker.to_rounded_rect(CHANGE_MARKER_WIDTH / 2.0), config.color(hunk.color), 0.0);
+                cx.fill(
+                    &marker.to_rounded_rect(CHANGE_MARKER_WIDTH / 2.0),
+                    config.color(hunk.color),
+                    0.0,
+                );
             }
         }
     }
@@ -151,7 +163,11 @@ impl EditorGutterView {
                 {
                     let rect = Rect::from_origin_size(
                         (
-                            (origin + lanes.colors as f64 + slot as f64 * 14.0 + 1.0).round(),
+                            (origin
+                                + lanes.colors as f64
+                                + slot as f64 * 14.0
+                                + 1.0)
+                                .round(),
                             (top + (line_height - 12.0) / 2.0).round(),
                         ),
                         (12.0, 12.0),
@@ -253,8 +269,17 @@ impl View for EditorGutterView {
                 if line > last_line {
                     break;
                 }
-                let marked=self.editor.doc().content.with_untracked(|c|c.path().is_some_and(|path|self.editor.common.breakpoints.with_untracked(|all|all.get(path).is_some_and(|points|points.contains_key(&line)))));
-                if marked {continue;}
+                let marked = self.editor.doc().content.with_untracked(|c| {
+                    c.path().is_some_and(|path| {
+                        self.editor.common.breakpoints.with_untracked(|all| {
+                            all.get(path)
+                                .is_some_and(|points| points.contains_key(&line))
+                        })
+                    })
+                });
+                if marked {
+                    continue;
+                }
 
                 let text = if show_relative {
                     if line == current_line {
@@ -517,7 +542,7 @@ impl GutterLanes {
         let icons_x = 4.0;
         let colors_x = icons_x + icons as f32 * 16.0;
         let bookmark = colors_x + colors as f32 * 14.0;
-        let run_x = bookmark + if bookmarks {14.0} else {0.0};
+        let run_x = bookmark + if bookmarks { 14.0 } else { 0.0 };
         let padding = run_x
             + if run { 24.0 } else { 0.0 }
             + if tests { 48.0 } else { 0.0 }

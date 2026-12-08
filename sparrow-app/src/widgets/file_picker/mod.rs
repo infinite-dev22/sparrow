@@ -28,9 +28,7 @@ use floem::{
 
 use crate::{
     config::{SparrowConfig, color::SparrowColor},
-    widgets::{
-        ButtonKind, Divider, DividerVariant, TextField, m3_from_config,
-    },
+    widgets::{ButtonKind, Divider, DividerVariant, TextField, m3_from_config},
 };
 
 pub(crate) type Config = ReadSignal<Arc<SparrowConfig>>;
@@ -725,7 +723,8 @@ fn dialog(
                             .count()
                     });
                     match count {
-                        0 => "Ctrl-click or Ctrl+arrow and Space to select files".into(),
+                        0 => "Ctrl-click or Ctrl+arrow and Space to select files"
+                            .into(),
                         1 => "1 file selected · Ctrl-click to select more".into(),
                         _ => format!("{count} files selected"),
                     }
@@ -739,14 +738,17 @@ fn dialog(
                     .color(config.get().color(SparrowColor::PANEL_FOREGROUND_DIM))
             }),
             crate::widgets::M3Button::new(move || {
-                    if overwrite.get().is_some() {
-                        "Replace"
-                    } else if save {
-                        "Save"
-                    } else {
-                        "Open"
-                    }
-                }).kind(ButtonKind::Primary).colors(move || crate::widgets::m3_from_config(config)).into_view()
+                if overwrite.get().is_some() {
+                    "Replace"
+                } else if save {
+                    "Save"
+                } else {
+                    "Open"
+                }
+            })
+            .kind(ButtonKind::Primary)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .on_click_stop(move |_| submit.submit(&options, &confirm))
             .style(move |s| {
                 s.padding_horiz(16).height(30).color(
@@ -775,7 +777,9 @@ fn dialog(
     .style(move |s| {
         let config = config.get();
         let s = crate::widgets::dialog_surface(
-            s.size_full().flex_col().font_size(config.ui.font_size() as f32),
+            s.size_full()
+                .flex_col()
+                .font_size(config.ui.font_size() as f32),
             &config,
         )
         .border_radius(crate::widgets::dialog_frame::DIALOG_RADIUS);

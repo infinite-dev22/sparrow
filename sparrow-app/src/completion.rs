@@ -153,9 +153,9 @@ impl CompletionData {
         items.sort_by(|a, b| {
             let a_sort = a.sort_text.as_deref().unwrap_or(&a.label);
             let b_sort = b.sort_text.as_deref().unwrap_or(&b.label);
-            a_sort
-                .cmp(b_sort)
-                .then_with(|| Self::kind_priority(a.kind).cmp(&Self::kind_priority(b.kind)))
+            a_sort.cmp(b_sort).then_with(|| {
+                Self::kind_priority(a.kind).cmp(&Self::kind_priority(b.kind))
+            })
         });
 
         self.filtered_items = items

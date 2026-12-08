@@ -57,7 +57,8 @@ pub fn status(
         }
         (errors, warnings)
     });
-    let background_progress = crate::background_tasks::status(window_tab_data.clone());
+    let background_progress =
+        crate::background_tasks::status(window_tab_data.clone());
     let tab_data = window_tab_data.mode().clone();
     let mode = create_memo(move |_| tab_data);
 
@@ -238,19 +239,22 @@ pub fn status(
             })
             .ide_popout_menu(move || {
                 crate::widgets::popup_menu::Menu::new("").entry(
-                    crate::widgets::popup_menu::MenuItem::new("Editor Settings...").action(
-                        move || {
+                    crate::widgets::popup_menu::MenuItem::new("Editor Settings...")
+                        .action(move || {
                             workbench_command
                                 .send(SparrowWorkbenchCommand::OpenSettings)
-                        },
-                    ),
+                        }),
                 )
             });
             let file_access = tooltip_label(
                 config,
                 svg(move || {
                     let read_only = editor.get().is_some_and(|editor| {
-                        editor.doc_signal().get().content.with(|content| content.read_only())
+                        editor
+                            .doc_signal()
+                            .get()
+                            .content
+                            .with(|content| content.read_only())
                     });
                     config.get().ui_svg(if read_only {
                         "status.read-only"
@@ -266,7 +270,11 @@ pub fn status(
                 }),
                 move || {
                     if editor.get().is_some_and(|editor| {
-                        editor.doc_signal().get().content.with(|content| content.read_only())
+                        editor
+                            .doc_signal()
+                            .get()
+                            .content
+                            .with(|content| content.read_only())
                     }) {
                         "Read-only"
                     } else {

@@ -365,8 +365,10 @@ pub(super) fn editor_tab_header(
             let active = editor_tab_active.get() == i.get();
             let progress = selected.get() as f32;
             let border = config.color(SparrowColor::SPARROW_TAB_ACTIVE_BORDER);
-            let inactive = config.color(SparrowColor::SPARROW_TAB_INACTIVE_BACKGROUND);
-            let selected_background = config.color(SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND);
+            let inactive =
+                config.color(SparrowColor::SPARROW_TAB_INACTIVE_BACKGROUND);
+            let selected_background =
+                config.color(SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND);
 
             let edge = config.color(SparrowColor::SPARROW_TAB_ACTIVE_UNDERLINE);
             s.height((config.ui.header_height() as f32 - 8.0).max(24.0))
@@ -380,9 +382,12 @@ pub(super) fn editor_tab_header(
                 .background(inactive.lerp_rect(selected_background, progress))
                 .apply_if(active, |s| {
                     let focus_alpha = if is_focused() { 1.0 } else { 0.55 };
-                    s.border(1.0).border_color(border.multiply_alpha(progress * 0.55))
+                    s.border(1.0)
+                        .border_color(border.multiply_alpha(progress * 0.55))
                         .border_bottom(2.0)
-                        .border_bottom_color(edge.multiply_alpha(progress * focus_alpha))
+                        .border_bottom_color(
+                            edge.multiply_alpha(progress * focus_alpha),
+                        )
                 })
                 .hover(|s| {
                     s.background(
@@ -459,19 +464,22 @@ pub(super) fn editor_tab_header(
         })
         .style(|s| s.flex_shrink(0f32)),
         container(
-            tab_strip_with_callback(|strip| {
-                dyn_stack(items, key, move |item| view_fn(strip, item))
-                    .on_resize(move |rect| {
-                        let size = rect.size();
-                        if content_size.get_untracked() != size {
-                            content_size.set(size);
-                        }
-                    })
-                    .debug_name("Horizontal Tab Stack")
-                    .style(|s| s.height_full().items_center())
-            }, move |rect| {
-                scroll_offset.set(rect);
-            })
+            tab_strip_with_callback(
+                |strip| {
+                    dyn_stack(items, key, move |item| view_fn(strip, item))
+                        .on_resize(move |rect| {
+                            let size = rect.size();
+                            if content_size.get_untracked() != size {
+                                content_size.set(size);
+                            }
+                        })
+                        .debug_name("Horizontal Tab Stack")
+                        .style(|s| s.height_full().items_center())
+                },
+                move |rect| {
+                    scroll_offset.set(rect);
+                },
+            )
             .style(|s| s.absolute().size_full()),
         )
         .style(|s| {

@@ -12,13 +12,13 @@ use floem::{
 use lsp_types::{CallHierarchyItem, Range};
 
 use super::position::PanelPosition;
+use crate::widgets::sparrow_scroll;
 use crate::{
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
     editor::location::EditorLocation,
     window_tab::{CommonData, WindowTabData},
 };
-use crate::widgets::sparrow_scroll;
 
 #[derive(Clone, Debug)]
 pub struct CallHierarchyData {

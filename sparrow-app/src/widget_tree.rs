@@ -1,18 +1,17 @@
 //! Reactive state for the widget-tree panel.
 
-use std::{collections::HashMap, path::PathBuf, rc::Rc};
-use std::sync::{Arc, Mutex};
-use floem::reactive::{ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith};
-
-use crate::{
-    config::SparrowConfig,
-    dart::analyze_dart_file,
-    editor::EditorData,
-    widget_kind::FlutterWidgetInfo,
-    window_tab::CommonData,
+use floem::reactive::{
+    ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith,
 };
+use std::sync::{Arc, Mutex};
+use std::{collections::HashMap, path::PathBuf, rc::Rc};
+
 use crate::dart::DartLspService;
 use crate::dart::widget_lsp::analyze_with_symbols;
+use crate::{
+    config::SparrowConfig, dart::analyze_dart_file, editor::EditorData,
+    widget_kind::FlutterWidgetInfo, window_tab::CommonData,
+};
 
 /// One node in the widget tree. Wraps [`FlutterWidgetInfo`] with the UI state
 /// the panel needs (expand/collapse, parent-child links).
@@ -117,10 +116,8 @@ impl WidgetTreeData {
         let tree = self.clone();
         let token = floem::action::exec_after(DEBOUNCE, move |_| {
             timer.set(None);
-            let Some(editor) = main_split
-                .active_editor
-                .try_get_untracked()
-                .flatten()
+            let Some(editor) =
+                main_split.active_editor.try_get_untracked().flatten()
             else {
                 return;
             };
@@ -154,7 +151,9 @@ impl WidgetTreeData {
         }
     }
 
-    pub fn config(&self) -> floem::reactive::ReadSignal<std::sync::Arc<SparrowConfig>> {
+    pub fn config(
+        &self,
+    ) -> floem::reactive::ReadSignal<std::sync::Arc<SparrowConfig>> {
         self.common.config
     }
 }

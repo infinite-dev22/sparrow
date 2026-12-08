@@ -108,16 +108,15 @@ pub(super) fn details(
                 crate::widgets::M3Button::new(|| "Suppress…")
                     .kind(ButtonKind::Outlined)
                     .colors(move || crate::widgets::m3_from_config(config))
-                    .into_view().on_click_stop(
-                    move |_| {
+                    .into_view()
+                    .on_click_stop(move |_| {
                         show_actions(
                             suppress.clone(),
                             suppress_issue.clone(),
                             selection,
                             true,
                         )
-                    },
-                ),
+                    }),
             ))
             .style(|s| {
                 s.items_center()
@@ -164,11 +163,11 @@ pub(super) fn details(
                         .kind(ButtonKind::Outlined)
                         .colors(move || crate::widgets::m3_from_config(config))
                         .into_view()
-                    .on_click_stop(move |_| {
-                        commands.send(InternalCommand::OpenWebUri {
-                            uri: url.to_string(),
+                        .on_click_stop(move |_| {
+                            commands.send(InternalCommand::OpenWebUri {
+                                uri: url.to_string(),
+                            })
                         })
-                    })
                 },
             ),
             dyn_stack(

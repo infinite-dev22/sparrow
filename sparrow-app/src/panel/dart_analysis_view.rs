@@ -1,11 +1,12 @@
 //! Flat, navigable diagnostic table matching the Dart Analysis tool window.
 use super::kind::PanelKind;
 use crate::widgets::popup_menu::{Menu, MenuItem, PopupMenuExt};
+use crate::widgets::sparrow_scroll;
 use crate::{
-    widgets::clickable_icon,
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
     editor::location::{EditorLocation, EditorPosition},
+    widgets::clickable_icon,
     window_tab::WindowTabData,
 };
 use floem::{
@@ -15,7 +16,6 @@ use floem::{
 };
 use lsp_types::{Diagnostic, DiagnosticSeverity};
 use std::{path::PathBuf, rc::Rc};
-use crate::widgets::sparrow_scroll;
 
 #[derive(Clone, PartialEq)]
 struct Row {

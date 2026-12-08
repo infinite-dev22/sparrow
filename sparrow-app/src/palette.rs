@@ -773,7 +773,8 @@ impl PaletteData {
         let requested_run = current_run.get_untracked();
         let send = create_ext_action(self.common.scope, move |symbols| {
             if status.get_untracked() == PaletteStatus::Started
-                && current_run.get_untracked() == requested_run {
+                && current_run.get_untracked() == requested_run
+            {
                 set_items.set(Self::format_document_symbol_resp(
                     DocumentSymbolResponse::Nested(symbols),
                 ));
@@ -1966,10 +1967,17 @@ mod dart_symbol_tests {
                 "range": {"start": {"line": 2, "character": 2}, "end": {"line": 4, "character": 3}},
                 "selectionRange": {"start": {"line": 2, "character": 7}, "end": {"line": 2, "character": 16}}}]
         })).unwrap();
-        let items = PaletteData::format_document_symbol_resp(DocumentSymbolResponse::Nested(vec![symbol]));
+        let items = PaletteData::format_document_symbol_resp(
+            DocumentSymbolResponse::Nested(vec![symbol]),
+        );
         assert_eq!(items.len(), 2);
         match &items[1].content {
-            PaletteItemContent::DocumentSymbol { name, range, container_name, .. } => {
+            PaletteItemContent::DocumentSymbol {
+                name,
+                range,
+                container_name,
+                ..
+            } => {
                 assert_eq!(name, "increment");
                 assert_eq!(container_name.as_deref(), Some("Counter"));
                 assert_eq!(range.start, lsp_types::Position::new(2, 7));

@@ -14,7 +14,10 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     let state = window.file_refactor.clone();
     let config = window.common.config;
     let active = state.active;
-    crate::widgets::modal_focus::restore_workbench_on_close(active, window.common.clone());
+    crate::widgets::modal_focus::restore_workbench_on_close(
+        active,
+        window.common.clone(),
+    );
     let name = state.name;
     let busy = state.busy;
     let comments = state.comments;
@@ -59,13 +62,20 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         plan.set(None);
     });
     let refactor_button = focus.control(
-        crate::widgets::M3Button::new(move || if deleting.get() { "Delete" } else { "Refactor" })
-            .kind(crate::widgets::ButtonKind::Primary)
-            .colors(move || crate::widgets::m3_from_config(config))
-            .into_view()
+        crate::widgets::M3Button::new(move || {
+            if deleting.get() { "Delete" } else { "Refactor" }
+        })
+        .kind(crate::widgets::ButtonKind::Primary)
+        .colors(move || crate::widgets::m3_from_config(config))
+        .into_view()
         .on_click_stop(move |_| apply.run(w1.clone(), false))
         .disabled(move || busy.get())
-        .style(|s| s.padding_horiz(12.0).height(26.0).border_radius(3.0).border(0.0)),
+        .style(|s| {
+            s.padding_horiz(12.0)
+                .height(26.0)
+                .border_radius(3.0)
+                .border(0.0)
+        }),
     );
     let preview_button = focus.control(
         crate::widgets::M3Button::new(|| "Preview")
@@ -140,18 +150,20 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             })
             .ide_popout_menu(move || {
                 crate::widgets::popup_menu::Menu::new("")
-                    .entry(crate::widgets::popup_menu::MenuItem::new("Project Files").action(
-                        move || {
-                            scope.set(false);
-                            plan.set(None);
-                        },
-                    ))
-                    .entry(crate::widgets::popup_menu::MenuItem::new("Directory").action(
-                        move || {
-                            scope.set(true);
-                            plan.set(None);
-                        },
-                    ))
+                    .entry(
+                        crate::widgets::popup_menu::MenuItem::new("Project Files")
+                            .action(move || {
+                                scope.set(false);
+                                plan.set(None);
+                            }),
+                    )
+                    .entry(
+                        crate::widgets::popup_menu::MenuItem::new("Directory")
+                            .action(move || {
+                                scope.set(true);
+                                plan.set(None);
+                            }),
+                    )
             })
             .style(move |s| {
                 s.width_full()

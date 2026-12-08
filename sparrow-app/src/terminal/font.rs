@@ -131,7 +131,7 @@ mod tests {
                 include_bytes!(
                     "../../../extra/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf"
                 )
-                    .to_vec(),
+                .to_vec(),
             );
         }
         let mut config = SparrowConfig::default();

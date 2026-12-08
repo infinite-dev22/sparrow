@@ -5,7 +5,9 @@ use std::rc::Rc;
 use floem::{
     IntoView, View,
     event::{EventListener, EventPropagation},
-    reactive::{Memo, SignalGet, SignalUpdate, SignalWith, create_memo, create_rw_signal},
+    reactive::{
+        Memo, SignalGet, SignalUpdate, SignalWith, create_memo, create_rw_signal,
+    },
     views::{Decorators, container, empty, stack, tab},
 };
 
@@ -103,9 +105,15 @@ pub fn panel_container_view(
     );
     let extent = create_memo(move |_| {
         panel_size.with(|size| match position {
-            PanelContainerPosition::Left => size.left.max(0.0) * dock_width_scale.get(),
-            PanelContainerPosition::Right => size.right.max(0.0) * dock_width_scale.get(),
-            PanelContainerPosition::Bottom => size.bottom.clamp(0.0, (available.get().height - 103.0).max(0.0)),
+            PanelContainerPosition::Left => {
+                size.left.max(0.0) * dock_width_scale.get()
+            }
+            PanelContainerPosition::Right => {
+                size.right.max(0.0) * dock_width_scale.get()
+            }
+            PanelContainerPosition::Bottom => size
+                .bottom
+                .clamp(0.0, (available.get().height - 103.0).max(0.0)),
         })
     });
 

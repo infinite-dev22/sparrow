@@ -112,7 +112,11 @@ fn load(path: &Path, step: u32) -> Result<Content, String> {
     }
 }
 
-pub(crate) fn render_media(path: &Path, step: u32, media: Media) -> Result<Image, String> {
+pub(crate) fn render_media(
+    path: &Path,
+    step: u32,
+    media: Media,
+) -> Result<Image, String> {
     let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
     let mut command = match media {
         Media::Pdf => {
@@ -163,7 +167,10 @@ pub(crate) fn render_media(path: &Path, step: u32, media: Media) -> Result<Image
     decode_raster(&scratch.path().join("page.png"))
 }
 
-pub(crate) fn run_preview_command(command: &mut Command, timeout: Duration) -> Result<(), String> {
+pub(crate) fn run_preview_command(
+    command: &mut Command,
+    timeout: Duration,
+) -> Result<(), String> {
     let executable = command.get_program().to_string_lossy().into_owned();
     let mut child = command
         .stdin(Stdio::null())

@@ -109,14 +109,16 @@ pub fn alert_box(alert_data: AlertBoxData) -> impl View {
                             .kind(crate::widgets::ButtonKind::Outlined)
                             .colors(move || crate::widgets::m3_from_config(config))
                             .into_view()
-                        .on_click_stop(move |_| (button.action)())
-                        .style(move |s| {
-                            s.margin_top(10.0)
-                                .width_full()
-                                .font_size((config.get().ui.font_size() + 1) as f32)
-                                .line_height(1.6)
-                                .border_radius(6.0)
-                        })
+                            .on_click_stop(move |_| (button.action)())
+                            .style(move |s| {
+                                s.margin_top(10.0)
+                                    .width_full()
+                                    .font_size(
+                                        (config.get().ui.font_size() + 1) as f32,
+                                    )
+                                    .line_height(1.6)
+                                    .border_radius(6.0)
+                            })
                     },
                 )
                 .style(|s| s.flex_col().width_pct(100.0).margin_top(10.0)),
@@ -124,14 +126,14 @@ pub fn alert_box(alert_data: AlertBoxData) -> impl View {
                     .kind(crate::widgets::ButtonKind::Outlined)
                     .colors(move || crate::widgets::m3_from_config(config))
                     .into_view()
-                .on_click_stop(move |_| active.set(false))
-                .style(move |s| {
-                    s.margin_top(20.0)
-                        .width_full()
-                        .font_size((config.get().ui.font_size() + 1) as f32)
-                        .line_height(1.5)
-                        .border_radius(6.0)
-                }),
+                    .on_click_stop(move |_| active.set(false))
+                    .style(move |s| {
+                        s.margin_top(20.0)
+                            .width_full()
+                            .font_size((config.get().ui.font_size() + 1) as f32)
+                            .line_height(1.5)
+                            .border_radius(6.0)
+                    }),
             ))
             .style(|s| s.flex_col().items_center().width_pct(100.0))
         })
@@ -145,22 +147,22 @@ pub fn alert_box(alert_data: AlertBoxData) -> impl View {
         })
     })
     .on_event_stop(EventListener::PointerDown, move |_| {})
-    .style(move |s| {
-        s.apply_if(project_open.get().is_some(), |s| s.hide())
-    });
+    .style(move |s| s.apply_if(project_open.get().is_some(), |s| s.hide()));
 
     let open_project_dialog = dyn_container(
         move || project_open.get(),
         move |prompt| match prompt {
-            Some(prompt) => project_open_dialog(prompt, project_open, active, config)
-                .into_any(),
+            Some(prompt) => {
+                project_open_dialog(prompt, project_open, active, config).into_any()
+            }
             None => empty().into_any(),
         },
     );
 
-    container(stack((standard_dialog, open_project_dialog)).style(|s| {
-        s.size_pct(100.0, 100.0).items_center().justify_center()
-    }))
+    container(
+        stack((standard_dialog, open_project_dialog))
+            .style(|s| s.size_pct(100.0, 100.0).items_center().justify_center()),
+    )
     .on_event_stop(EventListener::PointerDown, move |_| {})
     .style(move |s| {
         s.absolute()
@@ -193,20 +195,25 @@ fn project_open_dialog(
     });
     let title = label(|| "Open Project").style(|s| s.font_size(14.0).font_bold());
     let question_icon = container(label(|| "?").style(|s| {
-        s.font_size(15.0).font_bold().color(floem::peniko::Color::WHITE)
+        s.font_size(15.0)
+            .font_bold()
+            .color(floem::peniko::Color::WHITE)
     }))
     .style(move |s| {
         s.size(24.0, 24.0)
             .items_center()
             .justify_center()
             .border_radius(12.0)
-            .background(config.get().color(SparrowColor::SPARROW_BUTTON_PRIMARY_BACKGROUND))
+            .background(
+                config
+                    .get()
+                    .color(SparrowColor::SPARROW_BUTTON_PRIMARY_BACKGROUND),
+            )
     });
     let heading = h_stack((
         question_icon,
-        stack((title, description)).style(|s| {
-            s.flex_col().flex_grow(1.0_f32).gap(4.0)
-        }),
+        stack((title, description))
+            .style(|s| s.flex_col().flex_grow(1.0_f32).gap(4.0)),
     ))
     .style(|s| s.width_full().items_start().gap(14.0));
 
@@ -217,8 +224,8 @@ fn project_open_dialog(
                 .color(config.get().color(SparrowColor::EDITOR_DIM))
         });
     let unsaved_changes = prompt.unsaved_changes;
-    let unsaved_note = label(|| "Open files will be saved before switching.")
-        .style(move |s| {
+    let unsaved_note =
+        label(|| "Open files will be saved before switching.").style(move |s| {
             s.margin_top(4.0)
                 .font_size(11.0)
                 .color(config.get().color(SparrowColor::EDITOR_DIM))
@@ -285,9 +292,10 @@ fn project_open_dialog(
             .gap(10.0)
     });
 
-    container(stack((heading, question, unsaved_note, checkbox, actions)).style(|s| {
-        s.flex_col().width_full()
-    }))
+    container(
+        stack((heading, question, unsaved_note, checkbox, actions))
+            .style(|s| s.flex_col().width_full()),
+    )
     .on_event_stop(EventListener::PointerDown, |_| {})
     .style(move |s| {
         let current = config.get();

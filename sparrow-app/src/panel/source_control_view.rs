@@ -3,7 +3,10 @@ use std::{rc::Rc, sync::Arc};
 use floem::{
     View,
     event::{Event, EventListener, EventPropagation},
-    reactive::{ReadSignal, SignalGet, SignalUpdate, SignalWith, create_effect, create_memo, create_rw_signal},
+    reactive::{
+        ReadSignal, SignalGet, SignalUpdate, SignalWith, create_effect, create_memo,
+        create_rw_signal,
+    },
     style::{Style, TextOverflow},
     taffy::FlexWrap,
     views::{Decorators, container, label, stack},
@@ -22,15 +25,16 @@ use crate::{
 
 mod file_list;
 
-use crate::widgets::{sparrow_scroll, sparrow_scroll_with_callback};
 use crate::widgets::motion::{MotionToken, motion_progress, surface_border};
+use crate::widgets::{sparrow_scroll, sparrow_scroll_with_callback};
 use file_list::file_diffs_view;
 
 fn commit_colors(config: ReadSignal<Arc<SparrowConfig>>) -> M3Colors {
     let mut colors = m3_from_config(config);
     let config = config.get();
     colors.primary = config.color(SparrowColor::SPARROW_BUTTON_PRIMARY_BACKGROUND);
-    colors.on_primary = config.color(SparrowColor::SPARROW_BUTTON_PRIMARY_FOREGROUND);
+    colors.on_primary =
+        config.color(SparrowColor::SPARROW_BUTTON_PRIMARY_FOREGROUND);
     colors
 }
 
@@ -92,7 +96,9 @@ pub fn source_control_panel(
     let ai_window = window.clone();
     let ai_context = create_rw_signal(None::<crate::ai_commit::PromptContext>);
     let cloud_consent = create_rw_signal(false);
-    let approved_cloud = create_rw_signal(None::<(crate::ai_commit::providers::CloudEndpoint, String)>);
+    let approved_cloud = create_rw_signal(
+        None::<(crate::ai_commit::providers::CloudEndpoint, String)>,
+    );
     let ai_files = source.file_diffs;
     let ai_checked_files = create_memo(move |_| {
         ai_files.with(|items| {
@@ -108,8 +114,9 @@ pub fn source_control_panel(
         ai_checked_files.with(|checked| {
             docs.with(|docs| {
                 checked.iter().any(|diff| {
-                    docs.get(diff.path())
-                        .is_some_and(|doc| doc.buffer.with(|buffer| !buffer.is_pristine()))
+                    docs.get(diff.path()).is_some_and(|doc| {
+                        doc.buffer.with(|buffer| !buffer.is_pristine())
+                    })
                 })
             })
         })
@@ -121,7 +128,8 @@ pub fn source_control_panel(
     const SAVE_CHECKED_FILES_MESSAGE: &str =
         "Save the checked files before using AI.";
     let use_cloud = move || config.get().ai_commit.provider != "ollama";
-    let cloud_model = create_memo(move |_| config.get().ai_commit.cloud_model.clone());
+    let cloud_model =
+        create_memo(move |_| config.get().ai_commit.cloud_model.clone());
     create_effect(move |_| {
         let _ = config.get();
         let _ = cloud_model.get();
@@ -130,7 +138,9 @@ pub fn source_control_panel(
         let dirty = ai_checked_files_dirty.get();
         ai_checked_files.with(|checked| {
             if ai_reviewed_files.with_untracked(|reviewed| {
-                reviewed.as_ref().is_some_and(|reviewed| dirty || reviewed != checked)
+                reviewed
+                    .as_ref()
+                    .is_some_and(|reviewed| dirty || reviewed != checked)
             }) {
                 ai_reviewed_files.set(None);
             }
@@ -144,8 +154,9 @@ pub fn source_control_panel(
     let ai_loading = create_rw_signal(false);
     let ai_generating = create_rw_signal(false);
     let ai_repository_enabled = source.repository_ai_enabled;
-    let ai_available =
-        create_memo(move |_| config.get().ai_commit.enabled && ai_repository_enabled.get());
+    let ai_available = create_memo(move |_| {
+        config.get().ai_commit.enabled && ai_repository_enabled.get()
+    });
     let ai_cancellation =
         Arc::new(Mutex::new(None::<tokio::sync::oneshot::Sender<()>>));
     let ai_result = create_rw_signal(String::new());
@@ -172,11 +183,16 @@ pub fn source_control_panel(
         .into_view()
         .on_click_stop(move |_| {
             settings_window.settings_modal_visible.set(true);
-            settings_window.settings_search_query.set("ai commit messages".into());
+            settings_window
+                .settings_search_query
+                .set("ai commit messages".into());
         })
         .style(compact_action)
         .style(move |s| {
-            s.apply_if(!ai_setup_required.get() && ai_repository_enabled.get(), |s| s.hide())
+            s.apply_if(
+                !ai_setup_required.get() && ai_repository_enabled.get(),
+                |s| s.hide(),
+            )
         });
     let preview_settings = config;
     let ai_preview = sparrow_scroll(
@@ -216,13 +232,18 @@ pub fn source_control_panel(
     let cloud_destination_label = move || {
         let config = config.get();
         match Provider::configured(&config.ai_commit) {
-            Ok(provider) => provider.cloud_endpoint().map_or_else(String::new, |endpoint| {
-                let model = cloud_model.get();
-                if model.trim().is_empty() || !provider.accepts_model(&model) {
-                    return "Choose a model in AI settings.".into();
-                }
-                format!("Destination {} · Model {model}", endpoint.label())
-            }),
+            Ok(provider) => {
+                provider
+                    .cloud_endpoint()
+                    .map_or_else(String::new, |endpoint| {
+                        let model = cloud_model.get();
+                        if model.trim().is_empty() || !provider.accepts_model(&model)
+                        {
+                            return "Choose a model in AI settings.".into();
+                        }
+                        format!("Destination {} · Model {model}", endpoint.label())
+                    })
+            }
             Err(error) => error,
         }
     };
@@ -267,8 +288,8 @@ pub fn source_control_panel(
             return;
         }
         let checked = ai_checked_files.get_untracked();
-        let matches_review =
-            ai_reviewed_files.with_untracked(|reviewed| reviewed.as_ref() == Some(&checked));
+        let matches_review = ai_reviewed_files
+            .with_untracked(|reviewed| reviewed.as_ref() == Some(&checked));
         if !matches_review || ai_checked_files_dirty.get_untracked() {
             ai_status.set(STALE_PREVIEW_MESSAGE.into());
             return;
@@ -288,8 +309,11 @@ pub fn source_control_panel(
             ai_config.model.clone()
         };
         let approval = if cloud_consent.get_untracked() {
-            approved_cloud.get_untracked()
-                .filter(|(target, approved_model)| Some(target) == endpoint.as_ref() && approved_model == &model)
+            approved_cloud
+                .get_untracked()
+                .filter(|(target, approved_model)| {
+                    Some(target) == endpoint.as_ref() && approved_model == &model
+                })
                 .map(|(target, _)| target)
         } else {
             None
@@ -303,7 +327,9 @@ pub fn source_control_panel(
             return;
         }
         if endpoint.is_some() && approval.is_none() {
-            ai_status.set("Review and approve sending the prompt to this provider.".into());
+            ai_status.set(
+                "Review and approve sending the prompt to this provider.".into(),
+            );
             return;
         }
         cloud_consent.set(false);
@@ -311,8 +337,12 @@ pub fn source_control_panel(
         ai_generating.set(true);
         ai_status.set(endpoint.as_ref().map_or_else(
             || match task {
-                ChangeTask::CommitMessage => "Generating on local Ollama…".to_owned(),
-                ChangeTask::Review => "Reviewing changes with local Ollama…".to_owned(),
+                ChangeTask::CommitMessage => {
+                    "Generating on local Ollama…".to_owned()
+                }
+                ChangeTask::Review => {
+                    "Reviewing changes with local Ollama…".to_owned()
+                }
             },
             |target| format!("Sending the reviewed prompt to {}…", target.label()),
         ));
@@ -321,21 +351,31 @@ pub fn source_control_panel(
         let completion_cancellation = generate_cancellation.clone();
         let message_doc = doc.get_untracked();
         let message_revision = message_doc.rev();
-        let can_fill_draft = message_doc.buffer.with_untracked(|buffer| buffer.is_empty());
+        let can_fill_draft = message_doc
+            .buffer
+            .with_untracked(|buffer| buffer.is_empty());
         let send = floem::ext_event::create_ext_action(
             generate_window.scope,
             move |result: Result<Option<String>, String>| {
                 ai_generating.set(false);
                 let request_active = completion_cancellation.lock().take().is_some();
                 if !ai_available.get_untracked()
-                    || (!request_active && ai_reviewed_files.with_untracked(Option::is_none))
+                    || (!request_active
+                        && ai_reviewed_files.with_untracked(Option::is_none))
                 {
                     return;
                 }
                 match result {
-                    Ok(Some(message)) if request_active && ai_reviewed_files.with_untracked(Option::is_some) => {
-                        if task == ChangeTask::CommitMessage && can_fill_draft && message_doc.rev() == message_revision {
-                            message_doc.reload(lapce_xi_rope::Rope::from(message), false);
+                    Ok(Some(message))
+                        if request_active
+                            && ai_reviewed_files.with_untracked(Option::is_some) =>
+                    {
+                        if task == ChangeTask::CommitMessage
+                            && can_fill_draft
+                            && message_doc.rev() == message_revision
+                        {
+                            message_doc
+                                .reload(lapce_xi_rope::Rope::from(message), false);
                             ai_status.set(String::new());
                             ai_open.set(false);
                         } else {
@@ -356,7 +396,9 @@ pub fn source_control_panel(
         std::thread::spawn(move || {
             let result = (|| {
                 if !crate::ai_commit::repository_ai_enabled(&root)? {
-                    return Err("AI features are disabled for this repository.".into());
+                    return Err(
+                        "AI features are disabled for this repository.".into()
+                    );
                 }
                 if endpoint.is_some() {
                     // A content edit can leave Git's file selection and status unchanged.
@@ -372,8 +414,14 @@ pub fn source_control_panel(
                     }
                 }
                 crate::ai_commit::complete_changes(
-                    &provider, approval.as_ref(), &ai_config, &context, task, cancel_receiver,
-                ).map(Some)
+                    &provider,
+                    approval.as_ref(),
+                    &ai_config,
+                    &context,
+                    task,
+                    cancel_receiver,
+                )
+                .map(Some)
             })();
             send(result);
         });
@@ -386,10 +434,14 @@ pub fn source_control_panel(
         .into_view()
         .on_click_stop(move |_| generate_from_review())
         .style(compact_action)
-        .style(move |s| s.apply_if(
-            ai_generating.get() || !use_cloud() || ai_result.with(|text| !text.is_empty()),
-            |s| s.hide(),
-        ));
+        .style(move |s| {
+            s.apply_if(
+                ai_generating.get()
+                    || !use_cloud()
+                    || ai_result.with(|text| !text.is_empty()),
+                |s| s.hide(),
+            )
+        });
     let start_ai_window = ai_window.clone();
     let start_preview = Rc::new(move |task: ChangeTask| {
         if ai_loading.get_untracked()
@@ -414,14 +466,19 @@ pub fn source_control_panel(
         };
         let selected = ai_checked_files.get_untracked();
         if selected.is_empty() {
-            ai_status.set("Select files to include before building the preview.".into());
+            ai_status
+                .set("Select files to include before building the preview.".into());
             return;
         }
         if ai_checked_files_dirty.get_untracked() {
             ai_status.set(SAVE_CHECKED_FILES_MESSAGE.into());
             return;
         }
-        let configured_model = if use_cloud() { &ai_config.cloud_model } else { &ai_config.model };
+        let configured_model = if use_cloud() {
+            &ai_config.cloud_model
+        } else {
+            &ai_config.model
+        };
         let needs_configuration = ai_config.needs_provider_choice()
             || configured_model.trim().is_empty()
             || Provider::configured(&ai_config)
@@ -445,7 +502,10 @@ pub fn source_control_panel(
         let generate = generate.clone();
         let send = floem::ext_event::create_ext_action(
             start_ai_window.scope,
-            move |result: Result<(bool, Option<crate::ai_commit::PromptContext>), String>| {
+            move |result: Result<
+                (bool, Option<crate::ai_commit::PromptContext>),
+                String,
+            >| {
                 ai_loading.set(false);
                 if !config.get_untracked().ai_commit.enabled {
                     return;
@@ -458,10 +518,16 @@ pub fn source_control_panel(
                                 "{} selected · {} redacted{}",
                                 context.paths.len(),
                                 context.redacted_values,
-                                if context.truncated { " · Diff truncated" } else { "" },
+                                if context.truncated {
+                                    " · Diff truncated"
+                                } else {
+                                    ""
+                                },
                             ));
                             ai_context.set(Some(context));
-                            if generate_now && ai_reviewed_files.with_untracked(Option::is_some) {
+                            if generate_now
+                                && ai_reviewed_files.with_untracked(Option::is_some)
+                            {
                                 generate();
                             }
                         }
@@ -471,20 +537,21 @@ pub fn source_control_panel(
             },
         );
         std::thread::spawn(move || {
-            let result = crate::ai_commit::repository_ai_enabled(&root).and_then(|enabled| {
-                let context = if enabled {
-                    Some(crate::ai_commit::build_context_for_style(
-                        &root,
-                        &selected,
-                        ai_config.max_diff_chars,
-                        &ai_config.exclude_globs,
-                        task.context_style(&ai_config.style),
-                    )?)
-                } else {
-                    None
-                };
-                Ok((enabled, context))
-            });
+            let result =
+                crate::ai_commit::repository_ai_enabled(&root).and_then(|enabled| {
+                    let context = if enabled {
+                        Some(crate::ai_commit::build_context_for_style(
+                            &root,
+                            &selected,
+                            ai_config.max_diff_chars,
+                            &ai_config.exclude_globs,
+                            task.context_style(&ai_config.style),
+                        )?)
+                    } else {
+                        None
+                    };
+                    Ok((enabled, context))
+                });
             send(result);
         });
     });
@@ -519,7 +586,9 @@ pub fn source_control_panel(
                     .map_or_else(
                         || "Suggest commit message".to_owned(),
                         |map| {
-                            let shortcut = map.key.iter()
+                            let shortcut = map
+                                .key
+                                .iter()
                                 .map(|press| press.label())
                                 .collect::<Vec<_>>()
                                 .join(" ");
@@ -548,14 +617,14 @@ pub fn source_control_panel(
         .kind(crate::widgets::ButtonKind::Outlined)
         .colors(move || crate::widgets::m3_from_config(config))
         .into_view()
-    .on_click_stop(move |_| {
-        if let Some(cancel) = cancel_request.lock().take() {
-            let _ = cancel.send(());
-            ai_status.set("Cancelling generation…".into());
-        }
-    })
-    .style(compact_action)
-    .style(move |s| s.apply_if(!ai_generating.get(), |s| s.hide()));
+        .on_click_stop(move |_| {
+            if let Some(cancel) = cancel_request.lock().take() {
+                let _ = cancel.send(());
+                ai_status.set("Cancelling generation…".into());
+            }
+        })
+        .style(compact_action)
+        .style(move |s| s.apply_if(!ai_generating.get(), |s| s.hide()));
 
     let message_view = stack((
         editor_view(editor.get_untracked(), debug, active)
@@ -606,56 +675,55 @@ pub fn source_control_panel(
         .kind(crate::widgets::ButtonKind::Outlined)
         .colors(move || crate::widgets::m3_from_config(config))
         .into_view()
-    .on_click_stop(move |_| {
-        let message = ai_result.get_untracked();
-        if message.trim().is_empty() {
-            return;
-        }
-        replace_source
-            .editor
-            .doc()
-            .reload(lapce_xi_rope::Rope::from(message), false);
-        ai_status
-            .set("Suggestion applied. Review the message before committing.".into());
-        ai_open.set(false);
-        message_id.request_focus();
-    })
-    .style(move |s| s.apply_if(ai_result.get().trim().is_empty(), |s| s.hide()));
+        .on_click_stop(move |_| {
+            let message = ai_result.get_untracked();
+            if message.trim().is_empty() {
+                return;
+            }
+            replace_source
+                .editor
+                .doc()
+                .reload(lapce_xi_rope::Rope::from(message), false);
+            ai_status.set(
+                "Suggestion applied. Review the message before committing.".into(),
+            );
+            ai_open.set(false);
+            message_id.request_focus();
+        })
+        .style(move |s| s.apply_if(ai_result.get().trim().is_empty(), |s| s.hide()));
     let append_source = source.clone();
     let apply_append = crate::widgets::M3Button::new(|| "Append message")
         .kind(crate::widgets::ButtonKind::Outlined)
         .colors(move || crate::widgets::m3_from_config(config))
         .into_view()
-    .on_click_stop(move |_| {
-        let suggestion = ai_result.get_untracked();
-        if suggestion.trim().is_empty() {
-            return;
-        }
-        let existing = append_source
-            .editor
-            .doc()
-            .buffer
-            .with_untracked(|buffer| buffer.to_string());
-        let message = if existing.trim().is_empty() {
-            suggestion
-        } else {
-            format!("{}\n\n{}", existing.trim_end(), suggestion)
-        };
-        append_source
-            .editor
-            .doc()
-            .reload(lapce_xi_rope::Rope::from(message), false);
-        ai_status.set(
-            "Suggestion appended. Review the message before committing.".into(),
-        );
-        ai_open.set(false);
-        message_id.request_focus();
-    })
-    .style(move |s| s.apply_if(ai_result.get().trim().is_empty(), |s| s.hide()));
+        .on_click_stop(move |_| {
+            let suggestion = ai_result.get_untracked();
+            if suggestion.trim().is_empty() {
+                return;
+            }
+            let existing = append_source
+                .editor
+                .doc()
+                .buffer
+                .with_untracked(|buffer| buffer.to_string());
+            let message = if existing.trim().is_empty() {
+                suggestion
+            } else {
+                format!("{}\n\n{}", existing.trim_end(), suggestion)
+            };
+            append_source
+                .editor
+                .doc()
+                .reload(lapce_xi_rope::Rope::from(message), false);
+            ai_status.set(
+                "Suggestion appended. Review the message before committing.".into(),
+            );
+            ai_open.set(false);
+            message_id.request_focus();
+        })
+        .style(move |s| s.apply_if(ai_result.get().trim().is_empty(), |s| s.hide()));
     let close_cancellation = ai_cancellation.clone();
-    let show_cloud_review = move || {
-        use_cloud() && ai_result.with(String::is_empty)
-    };
+    let show_cloud_review = move || use_cloud() && ai_result.with(String::is_empty);
     let cloud_actions = stack((
         crate::widgets::toggle_row(
             "Approve sending the diff",
@@ -664,7 +732,8 @@ pub fn source_control_panel(
             move |approved| {
                 let settings = config.get_untracked();
                 let target = if approved {
-                    Provider::configured(&settings.ai_commit).ok()
+                    Provider::configured(&settings.ai_commit)
+                        .ok()
                         .and_then(|provider| provider.cloud_endpoint())
                         .map(|target| (target, cloud_model.get_untracked()))
                 } else {
@@ -674,7 +743,9 @@ pub fn source_control_panel(
             },
             config,
         )
-        .disabled(move || ai_context.get().is_none() || ai_preview_stale() || ai_generating.get()),
+        .disabled(move || {
+            ai_context.get().is_none() || ai_preview_stale() || ai_generating.get()
+        }),
         stack((generate_button,)).style(action_row),
     ))
     .style(move |s| {
@@ -685,14 +756,18 @@ pub fn source_control_panel(
             .flex_shrink(0.0_f32)
             .apply_if(!show_cloud_review(), |s| s.hide())
     });
-    let ai_panel_reveal = motion_progress(MotionToken::Standard, move || ai_open.get(), false);
-    let ai_busy = motion_progress(MotionToken::Micro, move || ai_generating.get(), false);
+    let ai_panel_reveal =
+        motion_progress(MotionToken::Standard, move || ai_open.get(), false);
+    let ai_busy =
+        motion_progress(MotionToken::Micro, move || ai_generating.get(), false);
     let ai_panel = stack((
         stack((
             label(move || {
                 if ai_result.with(String::is_empty) {
                     match ai_task.get() {
-                        ChangeTask::CommitMessage => "Review diff for commit suggestion",
+                        ChangeTask::CommitMessage => {
+                            "Review diff for commit suggestion"
+                        }
                         ChangeTask::Review => "Review selected changes with AI",
                     }
                 } else {
@@ -702,7 +777,12 @@ pub fn source_control_panel(
                     }
                 }
             })
-            .style(|s| s.font_bold().flex_grow(1.0_f32).min_width(0.0).text_ellipsis()),
+            .style(|s| {
+                s.font_bold()
+                    .flex_grow(1.0_f32)
+                    .min_width(0.0)
+                    .text_ellipsis()
+            }),
             crate::widgets::clickable_icon(
                 || SparrowIcons::CLOSE,
                 move || {
@@ -724,36 +804,74 @@ pub fn source_control_panel(
         sparrow_scroll(
             stack((
                 stack((
-                    label(cloud_destination_label)
-                        .style(move |s| s.width_full().min_width(0.0).font_size(11.0)
+                    label(cloud_destination_label).style(move |s| {
+                        s.width_full()
+                            .min_width(0.0)
+                            .font_size(11.0)
                             .text_overflow(TextOverflow::Wrap)
-                            .color(config.get().color(SparrowColor::PANEL_FOREGROUND_DIM))),
+                            .color(
+                                config
+                                    .get()
+                                    .color(SparrowColor::PANEL_FOREGROUND_DIM),
+                            )
+                    }),
                     ai_preview,
                     label(|| "Provider charges and retention policies apply.")
-                        .style(move |s| s.font_size(11.0).width_full().min_width(0.0)
-                            .text_overflow(TextOverflow::Wrap)
-                            .color(config.get().color(SparrowColor::PANEL_FOREGROUND_DIM))),
+                        .style(move |s| {
+                            s.font_size(11.0)
+                                .width_full()
+                                .min_width(0.0)
+                                .text_overflow(TextOverflow::Wrap)
+                                .color(
+                                    config
+                                        .get()
+                                        .color(SparrowColor::PANEL_FOREGROUND_DIM),
+                                )
+                        }),
                 ))
-                .style(move |s| s.flex_col().width_full().min_width(0.0).gap(4.0)
-                    .apply_if(!show_cloud_review(), |s| s.hide())),
+                .style(move |s| {
+                    s.flex_col()
+                        .width_full()
+                        .min_width(0.0)
+                        .gap(4.0)
+                        .apply_if(!show_cloud_review(), |s| s.hide())
+                }),
                 stack((
                     label(move || ai_result.get()).style(move |s| {
                         s.width_full()
                             .min_width(0.0)
                             .text_overflow(TextOverflow::Wrap)
-                            .color(config.get().color(SparrowColor::EDITOR_FOREGROUND))
+                            .color(
+                                config.get().color(SparrowColor::EDITOR_FOREGROUND),
+                            )
                     }),
-                    stack((apply_replace.style(compact_action), apply_append.style(compact_action)))
-                        .style(action_row)
-                        .style(move |s| s.apply_if(ai_task.get() == ChangeTask::Review, |s| s.hide())),
+                    stack((
+                        apply_replace.style(compact_action),
+                        apply_append.style(compact_action),
+                    ))
+                    .style(action_row)
+                    .style(move |s| {
+                        s.apply_if(ai_task.get() == ChangeTask::Review, |s| s.hide())
+                    }),
                 ))
-                .style(move |s| s.flex_col().width_full().min_width(0.0).gap(6.0)
-                    .apply_if(ai_result.with(String::is_empty), |s| s.hide())),
+                .style(move |s| {
+                    s.flex_col()
+                        .width_full()
+                        .min_width(0.0)
+                        .gap(6.0)
+                        .apply_if(ai_result.with(String::is_empty), |s| s.hide())
+                }),
             ))
             .style(|s| s.flex_col().width_full().min_width(0.0).padding_right(6.0)),
         )
-        .style(move |s| s.width_full().min_width(0.0).min_height(0.0)
-            .apply_if(show_cloud_review(), |s| s.flex_basis(0.0).flex_grow(1.0_f32))),
+        .style(move |s| {
+            s.width_full()
+                .min_width(0.0)
+                .min_height(0.0)
+                .apply_if(show_cloud_review(), |s| {
+                    s.flex_basis(0.0).flex_grow(1.0_f32)
+                })
+        }),
         cloud_actions,
     ))
     .style(move |s| {
@@ -781,7 +899,10 @@ pub fn source_control_panel(
     let ai_status_text = move || {
         if !ai_repository_enabled.get() {
             "AI is disabled for this repository.".into()
-        } else if ai_preview_stale() && ai_context.with(Option::is_some) && !ai_generating.get() {
+        } else if ai_preview_stale()
+            && ai_context.with(Option::is_some)
+            && !ai_generating.get()
+        {
             if ai_checked_files_dirty.get() {
                 SAVE_CHECKED_FILES_MESSAGE.into()
             } else {
@@ -809,7 +930,9 @@ pub fn source_control_panel(
             .flex_shrink(0.0_f32)
             .gap(4.0)
             .padding_horiz(8.0)
-            .apply_if(ai_status_text().is_empty() && !ai_generating.get(), |s| s.hide())
+            .apply_if(ai_status_text().is_empty() && !ai_generating.get(), |s| {
+                s.hide()
+            })
     });
     let group = move |unversioned: bool, open: floem::reactive::RwSignal<bool>| {
         let selection = create_memo(move |_| {
@@ -1058,24 +1181,22 @@ pub fn source_control_panel(
                 .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
         }),
         container(
-            sparrow_scroll_with_callback(message_view, move |rect| viewport.set(rect))
-                .on_move(move |point| origin.set(point + (8.0, 8.0)))
-                .style(|s| s.absolute().size_full()),
+            sparrow_scroll_with_callback(message_view, move |rect| {
+                viewport.set(rect)
+            })
+            .on_move(move |point| origin.set(point + (8.0, 8.0)))
+            .style(|s| s.absolute().size_full()),
         )
         .on_resize(move |rect| message_width.set((rect.width() - 18.0).max(40.0)))
         .style(move |s| {
             let config = config.get();
-            s.height_pct(if ai_open.get() {
-                28.0
-            } else {
-                41.0
-            })
-            .min_height(64.0)
-            .flex_shrink(0.0_f32)
-            .margin_horiz(7.0)
-            .border(1.0)
-            .border_radius(4.0)
-            .border_color(config.color(SparrowColor::SPARROW_BORDER))
+            s.height_pct(if ai_open.get() { 28.0 } else { 41.0 })
+                .min_height(64.0)
+                .flex_shrink(0.0_f32)
+                .margin_horiz(7.0)
+                .border(1.0)
+                .border_radius(4.0)
+                .border_color(config.color(SparrowColor::SPARROW_BORDER))
         }),
         ai_panel,
         ai_feedback,
@@ -1099,7 +1220,9 @@ pub fn source_control_panel(
             commit_action.set(None);
         }
         if suggest_action.with_untracked(|current| {
-            current.as_ref().is_some_and(|current| Rc::ptr_eq(current, &suggest))
+            current
+                .as_ref()
+                .is_some_and(|current| Rc::ptr_eq(current, &suggest))
         }) {
             suggest_action.set(None);
         }

@@ -15,9 +15,7 @@ use super::{kind::PanelKind, position::PanelPosition};
 use crate::{
     config::{SparrowConfig, color::SparrowColor},
     dart::{InspectorState, performance::Sample},
-    widgets::{
-        sparrow_scroll, tab_strip, toggle_row,
-    },
+    widgets::{sparrow_scroll, tab_strip, toggle_row},
     window_tab::WindowTabData,
 };
 
@@ -46,7 +44,12 @@ pub fn flutter_performance_panel(
     let data = inspector.performance;
     poll(window.clone(), page);
 
-    let header = super::chrome::header(window.clone(), PanelKind::FlutterPerformance, "Flutter Performance", floem::views::empty());
+    let header = super::chrome::header(
+        window.clone(),
+        PanelKind::FlutterPerformance,
+        "Flutter Performance",
+        floem::views::empty(),
+    );
 
     let status = stack((
         floem::views::empty().style(move |s| {
@@ -266,8 +269,8 @@ fn diagnostics(
                 .kind(crate::widgets::ButtonKind::Outlined)
                 .colors(move || crate::widgets::m3_from_config(config))
                 .into_view()
-            .on_click_stop(move |_| reassemble.reassemble(None))
-            .disabled(disabled),
+                .on_click_stop(move |_| reassemble.reassemble(None))
+                .disabled(disabled),
         ))
         .style(|s| s.flex_col().gap(3.0)),
         config,

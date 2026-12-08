@@ -1,6 +1,7 @@
 //! Live Markdown document rendering and synchronized scrolling.
 
 use super::{is_markdown, mode};
+use crate::widgets::sparrow_scroll_with_callback;
 use crate::{
     command::InternalCommand,
     config::color::SparrowColor,
@@ -19,7 +20,6 @@ use floem::{
 };
 use sparrow_core::buffer::rope_text::RopeText;
 use std::{path::Path, rc::Rc};
-use crate::widgets::sparrow_scroll_with_callback;
 
 pub fn preview(
     window: Rc<WindowTabData>,
@@ -197,9 +197,10 @@ pub fn preview(
             if mode(&data) == "split" {
                 let viewport = data.viewport().get_untracked();
                 let doc = data.doc();
-                let total = doc.buffer.with_untracked(|buffer| buffer.last_line() + 1)
-                    as f64
-                    * config.get_untracked().editor.line_height() as f64;
+                let total =
+                    doc.buffer.with_untracked(|buffer| buffer.last_line() + 1)
+                        as f64
+                        * config.get_untracked().editor.line_height() as f64;
                 data.scroll_to().set(Some(floem::kurbo::Vec2::new(
                     viewport.x0,
                     ratio * (total - viewport.height()).max(0.0),

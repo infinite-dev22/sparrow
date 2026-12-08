@@ -14,9 +14,8 @@ use crate::{
     editor_tab::EditorTabChild,
     panel::kind::PanelKind,
     widgets::{
-        ButtonKind, Divider, empty_state,
+        ButtonKind, Divider, M3Checkbox, empty_state,
         floating_search::{floating_search, search_field},
-        M3Checkbox,
         modal_focus::{ModalChoice, ModalFocus, restore_workbench_on_close},
         search_match_options::search_match_options,
         search_result_row::{search_result_bounds, search_result_row},
@@ -33,8 +32,7 @@ use floem::{
         SignalGet, SignalUpdate, SignalWith, create_effect, create_rw_signal,
     },
     views::{
-        Decorators, dyn_container, dyn_stack, label, stack, stack_from_iter,
-        svg,
+        Decorators, dyn_container, dyn_stack, label, stack, stack_from_iter, svg,
     },
 };
 
@@ -253,8 +251,8 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             crate::widgets::M3Button::new(|| "Browse…")
                 .kind(ButtonKind::Plain)
                 .colors(move || crate::widgets::m3_from_config(config))
-                .into_view().on_click_stop(
-                move |_| {
+                .into_view()
+                .on_click_stop(move |_| {
                     let mut options =
                         crate::widgets::file_picker::FileDialogOptions::new()
                             .title("Search directory")
@@ -269,8 +267,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                             directory.set(path.display().to_string());
                         }
                     });
-                },
-            ),
+                }),
         ),
     ))
     .style(move |s| {
@@ -283,16 +280,23 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     let module_menu = focus
         .menu(
             crate::widgets::M3Button::new(move || {
-                    if module.with(|p| p.as_os_str().is_empty()) {
-                        "Root module".into()
-                    } else {
-                        module.with(|p| p.display().to_string())
-                    }
-                }).kind(ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view(),
+                if module.with(|p| p.as_os_str().is_empty()) {
+                    "Root module".into()
+                } else {
+                    module.with(|p| p.display().to_string())
+                }
+            })
+            .kind(ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view(),
             move || {
                 let mut choices = vec![
-                    ModalChoice::new("Root module", move || module.set(PathBuf::new()))
-                        .selected(module.with_untracked(|path| path.as_os_str().is_empty())),
+                    ModalChoice::new("Root module", move || {
+                        module.set(PathBuf::new())
+                    })
+                    .selected(
+                        module.with_untracked(|path| path.as_os_str().is_empty()),
+                    ),
                 ];
                 if let Some(root) = &root {
                     for path in modules(root) {
@@ -311,12 +315,15 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     let scope_menu = focus
         .menu(
             crate::widgets::M3Button::new(move || {
-                    if open_only.get() {
-                        "Open Files"
-                    } else {
-                        "Project Files"
-                    }
-                }).kind(ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view(),
+                if open_only.get() {
+                    "Open Files"
+                } else {
+                    "Project Files"
+                }
+            })
+            .kind(ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view(),
             move || {
                 [("Project Files", false), ("Open Files", true)]
                     .into_iter()
@@ -455,16 +462,17 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             enabled,
         ),
         replace_buttons,
-        focus.control(crate::widgets::M3Button::new(|| "Close")
-            .kind(ButtonKind::Plain)
-            .colors(move || crate::widgets::m3_from_config(config))
-            .into_view().on_click_stop(
-            move |_| {
-                if !busy.get_untracked() {
-                    active.set(false);
-                }
-            },
-        )),
+        focus.control(
+            crate::widgets::M3Button::new(|| "Close")
+                .kind(ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
+                .on_click_stop(move |_| {
+                    if !busy.get_untracked() {
+                        active.set(false);
+                    }
+                }),
+        ),
     ))
     .style(|s| {
         s.width_full()

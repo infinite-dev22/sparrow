@@ -278,7 +278,9 @@ pub(crate) fn bootstrap_workspace_with_progress(
     }
 
     if is_package_resolution_needed(workspace_root) {
-        if let Some(start) = on_start { start(); }
+        if let Some(start) = on_start {
+            start();
+        }
         tracing::info!(
             "Dependencies outdated or missing for {}; running background pub get...",
             workspace_root.display()

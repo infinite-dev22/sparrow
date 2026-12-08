@@ -1,5 +1,7 @@
 //! Analyzer code action review, diff and apply controls.
 
+use super::{Preview, PreviewFile, install};
+use crate::widgets::sparrow_scroll;
 use crate::{
     code_action::CodeActionStatus, config::color::SparrowColor,
     window_tab::WindowTabData,
@@ -18,8 +20,6 @@ use std::{
     rc::Rc,
     sync::{Arc, atomic::AtomicU64},
 };
-use crate::widgets::sparrow_scroll;
-use super::{Preview, PreviewFile, install};
 
 #[derive(Clone)]
 struct DiffRow {

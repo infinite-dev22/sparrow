@@ -72,7 +72,10 @@ impl DapClient {
             disconnected: false,
             restarted: false,
             forced_step: None,
-            debug_options: { let settings = debugger_settings(&config); (settings.debug_sdk, settings.debug_external) },
+            debug_options: {
+                let settings = debugger_settings(&config);
+                (settings.debug_sdk, settings.debug_external)
+            },
         })
     }
 
@@ -87,12 +90,23 @@ impl DapClient {
             let mut errors = Vec::new();
             for (path, points) in &self.breakpoints {
                 match self.dap_rpc.set_breakpoints(path.clone(), points.clone()) {
-                    Ok(response) => self.plugin_rpc.core_rpc.dap_breakpoints_resp(self.config.dap_id, path.clone(), response.breakpoints.unwrap_or_default()),
+                    Ok(response) => self.plugin_rpc.core_rpc.dap_breakpoints_resp(
+                        self.config.dap_id,
+                        path.clone(),
+                        response.breakpoints.unwrap_or_default(),
+                    ),
                     Err(error) => errors.push(error.to_string()),
                 }
             }
-            if let Err(error) = self.update_options(options) { errors.push(error.to_string()); }
-            if !errors.is_empty() { return Err(anyhow!("Unable to restore debugger state: {}", errors.join("; "))); }
+            if let Err(error) = self.update_options(options) {
+                errors.push(error.to_string());
+            }
+            if !errors.is_empty() {
+                return Err(anyhow!(
+                    "Unable to restore debugger state: {}",
+                    errors.join("; ")
+                ));
+            }
             self.forced_step = None;
         }
         Ok(())
@@ -100,38 +114,76 @@ impl DapClient {
     fn advanced_action(&mut self, action: dap_types::DebugAction) -> Result<Value> {
         use dap_types::DebugAction;
         match action {
-            DebugAction::Evaluate { expression, frame_id, request_id: _, watch } => {
-                self.dap_rpc.request_raw("evaluate", serde_json::json!({
+            DebugAction::Evaluate {
+                expression,
+                frame_id,
+                request_id: _,
+                watch,
+            } => self.dap_rpc.request_raw(
+                "evaluate",
+                serde_json::json!({
                     "expression": expression, "frameId": frame_id,
                     "context": if watch { "watch" } else { "repl" }
-                }))
-            }
-            DebugAction::UpdateOptions { debug_sdk, debug_external } => {
+                }),
+            ),
+            DebugAction::UpdateOptions {
+                debug_sdk,
+                debug_external,
+            } => {
                 let options = (debug_sdk, debug_external);
-                if let Some(restore) = &mut self.forced_step { *restore = options; }
-                else { self.update_options(options)?; }
+                if let Some(restore) = &mut self.forced_step {
+                    *restore = options;
+                } else {
+                    self.update_options(options)?;
+                }
                 Ok(Value::Null)
             }
-            DebugAction::StepTargets { frame_id, generation } => {
-                if !self.capabilities.as_ref().is_some_and(|c| c.supports_step_in_targets_request == Some(true)) {
-                    return Ok(serde_json::json!({"targets":[], "supported":false, "frameId":frame_id, "generation":generation}));
+            DebugAction::StepTargets {
+                frame_id,
+                generation,
+            } => {
+                if !self.capabilities.as_ref().is_some_and(|c| {
+                    c.supports_step_in_targets_request == Some(true)
+                }) {
+                    return Ok(
+                        serde_json::json!({"targets":[], "supported":false, "frameId":frame_id, "generation":generation}),
+                    );
                 }
-                let mut result = self.dap_rpc.request_raw("stepInTargets", serde_json::json!({"frameId":frame_id}))?;
+                let mut result = self.dap_rpc.request_raw(
+                    "stepInTargets",
+                    serde_json::json!({"frameId":frame_id}),
+                )?;
                 result["frameId"] = serde_json::json!(frame_id);
                 result["generation"] = serde_json::json!(generation);
                 Ok(result)
             }
-            DebugAction::StepIntoTarget { thread_id, target_id } => self.dap_rpc.request_raw("stepIn",
-                serde_json::json!({"threadId":thread_id,"targetId":target_id})),
+            DebugAction::StepIntoTarget {
+                thread_id,
+                target_id,
+            } => self.dap_rpc.request_raw(
+                "stepIn",
+                serde_json::json!({"threadId":thread_id,"targetId":target_id}),
+            ),
             DebugAction::ForceStep { thread_id, into } => {
-                if self.forced_step.is_some() { return Err(anyhow!("A forced step is already in progress")); }
+                if self.forced_step.is_some() {
+                    return Err(anyhow!("A forced step is already in progress"));
+                }
                 self.forced_step = Some(self.debug_options);
                 let result = (|| {
-                    for path in self.breakpoints.keys() { self.dap_rpc.set_breakpoints(path.clone(), Vec::new())?; }
-                    if into { self.update_options((true, true))?; }
-                    self.dap_rpc.request_raw(if into { "stepIn" } else { "next" }, serde_json::json!({"threadId":thread_id}))
+                    for path in self.breakpoints.keys() {
+                        self.dap_rpc.set_breakpoints(path.clone(), Vec::new())?;
+                    }
+                    if into {
+                        self.update_options((true, true))?;
+                    }
+                    self.dap_rpc.request_raw(
+                        if into { "stepIn" } else { "next" },
+                        serde_json::json!({"threadId":thread_id}),
+                    )
                 })();
-                if result.is_err() { self.restore_forced_step()?; }
+                if result.is_err() {
+                    self.restore_forced_step()?;
+                }
                 result
             }
         }
@@ -307,7 +359,9 @@ impl DapClient {
                 }
                 // The SDK emits a transient entry pause while wiring the VM,
                 // then resumes automatically. No stop-on-entry option is exposed.
-                if stopped.reason == "entry" { return Ok(()); }
+                if stopped.reason == "entry" {
+                    return Ok(());
+                }
                 let all_threads_stopped =
                     stopped.all_threads_stopped.unwrap_or_default();
                 let mut stack_frames = HashMap::new();
@@ -377,14 +431,20 @@ impl DapClient {
                 self.plugin_rpc.core_rpc.dap_continued(self.dap_rpc.dap_id);
             }
             DapEvent::Exited(exited) => {
-                self.plugin_rpc.core_rpc.dap_session_event(self.config.dap_id, serde_json::json!({"type":"exited"}));
+                self.plugin_rpc.core_rpc.dap_session_event(
+                    self.config.dap_id,
+                    serde_json::json!({"type":"exited"}),
+                );
                 if self.config.is_test() {
                     self.plugin_rpc.core_rpc.flutter_test_event(self.config.dap_id,
                         serde_json::json!({"type": "sparrow.exit", "success": exited.exit_code == 0}));
                 }
             }
             DapEvent::Terminated(_) => {
-                self.plugin_rpc.core_rpc.dap_session_event(self.config.dap_id, serde_json::json!({"type":"terminated"}));
+                self.plugin_rpc.core_rpc.dap_session_event(
+                    self.config.dap_id,
+                    serde_json::json!({"type":"terminated"}),
+                );
                 self.terminated = true;
                 if self.config.is_test() {
                     self.plugin_rpc.core_rpc.flutter_test_event(
@@ -407,7 +467,10 @@ impl DapClient {
                     .flutter_test_event(self.config.dap_id, event.clone());
             }
             DapEvent::Output(output) => {
-                self.plugin_rpc.core_rpc.dap_session_event(self.config.dap_id, serde_json::json!({"type":"output", "output":output.output}));
+                self.plugin_rpc.core_rpc.dap_session_event(
+                    self.config.dap_id,
+                    serde_json::json!({"type":"output", "output":output.output}),
+                );
                 if self.config.is_test() {
                     self.plugin_rpc.core_rpc.flutter_test_event(self.config.dap_id,
                         serde_json::json!({"type": "sparrow.output", "output": output.output}));
@@ -418,9 +481,16 @@ impl DapClient {
             DapEvent::LoadedSource { .. } => {}
             DapEvent::Process(_) => {}
             DapEvent::Capabilities(change) => {
-                let mut merged = self.capabilities.as_ref().map(serde_json::to_value).transpose()?.unwrap_or_else(||serde_json::json!({}));
+                let mut merged = self
+                    .capabilities
+                    .as_ref()
+                    .map(serde_json::to_value)
+                    .transpose()?
+                    .unwrap_or_else(|| serde_json::json!({}));
                 let delta = serde_json::to_value(&change.capabilities)?;
-                if let Some(current) = merged.as_object_mut() { current.extend(delta.as_object().cloned().unwrap_or_default()); }
+                if let Some(current) = merged.as_object_mut() {
+                    current.extend(delta.as_object().cloned().unwrap_or_default());
+                }
                 self.capabilities = Some(serde_json::from_value(merged)?);
             }
             DapEvent::Memory(_) => {}
@@ -449,8 +519,10 @@ impl DapClient {
             .dap_rpc
             .request::<Initialize>(params)
             .map_err(|e| anyhow!(e.message))?;
-        self.plugin_rpc.core_rpc.dap_session_event(self.config.dap_id,
-            serde_json::json!({"type":"capabilities", "body":resp}));
+        self.plugin_rpc.core_rpc.dap_session_event(
+            self.config.dap_id,
+            serde_json::json!({"type":"capabilities", "body":resp}),
+        );
         self.capabilities = Some(resp);
 
         Ok(())
@@ -591,25 +663,44 @@ impl DapRpcHandler {
                 }
                 DapRpc::Advanced(action) => {
                     let evaluation_id = match &action {
-                        dap_types::DebugAction::Evaluate { request_id, .. } => Some(*request_id),
+                        dap_types::DebugAction::Evaluate { request_id, .. } => {
+                            Some(*request_id)
+                        }
                         _ => None,
                     };
-                    let target_request = matches!(action, dap_types::DebugAction::StepTargets { .. });
+                    let target_request =
+                        matches!(action, dap_types::DebugAction::StepTargets { .. });
                     let result = dap_client.advanced_action(action);
                     dap_client.plugin_rpc.core_rpc.dap_session_event(self.dap_id,
                         serde_json::json!({"type": if evaluation_id.is_some() { "sparrow.evaluation" } else if target_request { "sparrow.stepTargets" } else { "sparrow.debugAction" },
                             "requestId": evaluation_id, "body": result.as_ref().ok(), "error": result.err().map(|e|e.to_string())}));
                 }
                 DapRpc::UpdateBreakpoints(path, breakpoints) => {
-                    dap_client.breakpoints.insert(path.clone(), breakpoints.clone());
+                    dap_client
+                        .breakpoints
+                        .insert(path.clone(), breakpoints.clone());
                     if dap_client.forced_step.is_none() {
-                        match dap_client.dap_rpc.set_breakpoints(path.clone(), breakpoints) {
-                            Ok(response) => dap_client.plugin_rpc.core_rpc.dap_breakpoints_resp(self.dap_id, path, response.breakpoints.unwrap_or_default()),
+                        match dap_client
+                            .dap_rpc
+                            .set_breakpoints(path.clone(), breakpoints)
+                        {
+                            Ok(response) => {
+                                dap_client.plugin_rpc.core_rpc.dap_breakpoints_resp(
+                                    self.dap_id,
+                                    path,
+                                    response.breakpoints.unwrap_or_default(),
+                                )
+                            }
                             Err(error) => tracing::error!("{error}"),
                         }
                     }
                 }
-                DapRpc::UiEvent(event) => { dap_client.plugin_rpc.core_rpc.dap_session_event(self.dap_id, event); }
+                DapRpc::UiEvent(event) => {
+                    dap_client
+                        .plugin_rpc
+                        .core_rpc
+                        .dap_session_event(self.dap_id, event);
+                }
                 DapRpc::HostEvent(event) => {
                     if let Err(err) = dap_client.handle_host_event(&event) {
                         tracing::error!("{:?}", err);
@@ -628,7 +719,10 @@ impl DapRpcHandler {
                     return;
                 }
                 DapRpc::Disconnected => {
-                    dap_client.plugin_rpc.core_rpc.dap_session_event(self.dap_id, serde_json::json!({"type":"terminated"}));
+                    dap_client.plugin_rpc.core_rpc.dap_session_event(
+                        self.dap_id,
+                        serde_json::json!({"type":"terminated"}),
+                    );
                     dap_client.disconnected = true;
                     if dap_client.config.is_test() {
                         dap_client.plugin_rpc.core_rpc.flutter_test_event(
@@ -740,8 +834,20 @@ impl DapRpcHandler {
         if let Ok(value) = serde_json::from_str::<serde_json::Value>(message_str) {
             if value["type"] == "event" {
                 if let Some(kind) = value["event"].as_str() {
-                    if matches!(kind, "progressStart" | "progressUpdate" | "progressEnd" | "dart.progressStart" | "dart.progressUpdate" | "dart.progressEnd" | "flutter.appStarted" | "dart.debuggerUris") {
-                        let _ = self.rpc_tx.send(DapRpc::UiEvent(serde_json::json!({"type":kind,"body":value["body"]})));
+                    if matches!(
+                        kind,
+                        "progressStart"
+                            | "progressUpdate"
+                            | "progressEnd"
+                            | "dart.progressStart"
+                            | "dart.progressUpdate"
+                            | "dart.progressEnd"
+                            | "flutter.appStarted"
+                            | "dart.debuggerUris"
+                    ) {
+                        let _ = self.rpc_tx.send(DapRpc::UiEvent(
+                            serde_json::json!({"type":kind,"body":value["body"]}),
+                        ));
                         return;
                     }
                 }
@@ -768,24 +874,51 @@ impl DapRpcHandler {
 
     pub fn launch(&self, config: &RunDebugConfig) -> Result<()> {
         let params = dart_launch_arguments(config)?;
-        let attaching=config.args.as_ref().and_then(|args|args.first()).is_some_and(|a|a=="attach");
-        if attaching{self.request::<dap_types::Attach>(params).map_err(|e|anyhow!(e.message))?;}else{self.request::<Launch>(params).map_err(|e|anyhow!(e.message))?;}
+        let attaching = config
+            .args
+            .as_ref()
+            .and_then(|args| args.first())
+            .is_some_and(|a| a == "attach");
+        if attaching {
+            self.request::<dap_types::Attach>(params)
+                .map_err(|e| anyhow!(e.message))?;
+        } else {
+            self.request::<Launch>(params)
+                .map_err(|e| anyhow!(e.message))?;
+        }
         Ok(())
     }
 
     pub fn advanced(&self, action: dap_types::DebugAction) {
         let _ = self.rpc_tx.send(DapRpc::Advanced(action));
     }
-    pub fn update_breakpoints(&self, path: PathBuf, breakpoints: Vec<SourceBreakpoint>) {
-        let _ = self.rpc_tx.send(DapRpc::UpdateBreakpoints(path, breakpoints));
+    pub fn update_breakpoints(
+        &self,
+        path: PathBuf,
+        breakpoints: Vec<SourceBreakpoint>,
+    ) {
+        let _ = self
+            .rpc_tx
+            .send(DapRpc::UpdateBreakpoints(path, breakpoints));
     }
     fn request_raw(&self, command: &'static str, args: Value) -> Result<Value> {
         let (tx, rx) = crossbeam_channel::bounded(1);
-        self.request_common::<RawDebugRequest>(command, args, ResponseHandler::Chan(tx));
-        let response = rx.recv_timeout(std::time::Duration::from_secs(10))
+        self.request_common::<RawDebugRequest>(
+            command,
+            args,
+            ResponseHandler::Chan(tx),
+        );
+        let response = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
             .map_err(|_| anyhow!("Debugger request timed out: {command}"))?
             .map_err(|error| anyhow!(error.message))?;
-        if !response.success { return Err(anyhow!(response.message.unwrap_or_else(|| format!("{command} failed")))); }
+        if !response.success {
+            return Err(anyhow!(
+                response
+                    .message
+                    .unwrap_or_else(|| format!("{command} failed"))
+            ));
+        }
         Ok(response.body.unwrap_or(Value::Null))
     }
 
@@ -796,7 +929,9 @@ impl DapRpcHandler {
         } else {
             self.request::<dap_types::FlutterHotReload>(args)
         };
-        if let Err(err) = result { tracing::error!("Flutter reload failed: {}", err.message); }
+        if let Err(err) = result {
+            tracing::error!("Flutter reload failed: {}", err.message);
+        }
     }
 
     pub fn stop(&self) {
@@ -887,9 +1022,17 @@ impl DapRpcHandler {
 
     pub fn pause_thread(&self, thread_id: ThreadId) -> Result<()> {
         let thread_ids = if thread_id == ThreadId::default() {
-            self.threads()?.threads.into_iter().map(|thread| thread.id).collect::<Vec<_>>()
-        } else { vec![thread_id] };
-        if thread_ids.is_empty() { return Err(anyhow!("No running Dart isolates to pause")); }
+            self.threads()?
+                .threads
+                .into_iter()
+                .map(|thread| thread.id)
+                .collect::<Vec<_>>()
+        } else {
+            vec![thread_id]
+        };
+        if thread_ids.is_empty() {
+            return Err(anyhow!("No running Dart isolates to pause"));
+        }
         for thread_id in thread_ids {
             self.request::<Pause>(PauseArguments { thread_id })
                 .map_err(|error| anyhow!(error.message))?;
@@ -995,9 +1138,16 @@ impl DapRpcHandler {
 }
 
 fn debugger_settings(config: &RunDebugConfig) -> dap_types::DebuggerSettings {
-    config.cwd.as_deref().and_then(|cwd| std::path::Path::new(cwd).ancestors()
-        .find_map(|root| std::fs::read_to_string(root.join(".sparrow/debugger.toml")).ok()))
-        .and_then(|text| toml::from_str(&text).ok()).unwrap_or_default()
+    config
+        .cwd
+        .as_deref()
+        .and_then(|cwd| {
+            std::path::Path::new(cwd).ancestors().find_map(|root| {
+                std::fs::read_to_string(root.join(".sparrow/debugger.toml")).ok()
+            })
+        })
+        .and_then(|text| toml::from_str(&text).ok())
+        .unwrap_or_default()
 }
 
 /// Translate SDK CLI configurations into the Dart DAP launch schema. The
@@ -1011,15 +1161,33 @@ fn dart_launch_arguments(config: &RunDebugConfig) -> Result<Value> {
     let attaching = args.first().is_some_and(|arg| arg == "attach");
     let mut tool_args = Vec::new();
     let settings = debugger_settings(config);
-    if config.is_test() && std::path::Path::new(&program).file_stem().is_some_and(|p|p=="flutter"||p=="dart") {
-        if args.first().is_some_and(|a|a=="test"){args.remove(0);}program=if args.first().is_some_and(|a|!a.starts_with('-')){args.remove(0)}else{"test".into()};
+    if config.is_test()
+        && std::path::Path::new(&program)
+            .file_stem()
+            .is_some_and(|p| p == "flutter" || p == "dart")
+    {
+        if args.first().is_some_and(|a| a == "test") {
+            args.remove(0);
+        }
+        program = if args.first().is_some_and(|a| !a.starts_with('-')) {
+            args.remove(0)
+        } else {
+            "test".into()
+        };
     } else if !config.is_test() {
         let flutter = std::path::Path::new(&program)
             .file_stem()
             .is_some_and(|s| s == "flutter");
-        if !flutter&&args.first().is_some_and(|s|s=="attach") {let uri=args.get(1).ok_or_else(||anyhow!("Set a VM service URI for remote debugging"))?;return Ok(serde_json::json!({"vmServiceUri":uri,"cwd":config.cwd,"env":config.env.clone().unwrap_or_default(),
-            "debugSdkLibraries":settings.debug_sdk,"debugExternalPackageLibraries":settings.debug_external,"evaluateToStringInDebugViews":settings.value_renderers}));}
-        if args.first().is_some_and(|s| s == "run" || s=="attach") {
+        if !flutter && args.first().is_some_and(|s| s == "attach") {
+            let uri = args.get(1).ok_or_else(|| {
+                anyhow!("Set a VM service URI for remote debugging")
+            })?;
+            return Ok(
+                serde_json::json!({"vmServiceUri":uri,"cwd":config.cwd,"env":config.env.clone().unwrap_or_default(),
+            "debugSdkLibraries":settings.debug_sdk,"debugExternalPackageLibraries":settings.debug_external,"evaluateToStringInDebugViews":settings.value_renderers}),
+            );
+        }
+        if args.first().is_some_and(|s| s == "run" || s == "attach") {
             args.remove(0);
         }
         if flutter {
@@ -1045,9 +1213,8 @@ fn dart_launch_arguments(config: &RunDebugConfig) -> Result<Value> {
                     }
                 } else {
                     has_widget_tracking |= arg == "--track-widget-creation";
-                    has_structured_errors |= arg
-                        .strip_prefix("--dart-define=")
-                        .is_some_and(|value| {
+                    has_structured_errors |=
+                        arg.strip_prefix("--dart-define=").is_some_and(|value| {
                             value.starts_with("flutter.inspector.structuredErrors=")
                         });
                     tool_args.push(arg);
@@ -1074,9 +1241,11 @@ fn dart_launch_arguments(config: &RunDebugConfig) -> Result<Value> {
             program = args.remove(0);
         }
     }
-    Ok(serde_json::json!({"console":"debugConsole","program":program,"args":args,"toolArgs":tool_args,"cwd":config.cwd,"runInTerminal":false,"env":config.env.clone().unwrap_or_default(),
+    Ok(
+        serde_json::json!({"console":"debugConsole","program":program,"args":args,"toolArgs":tool_args,"cwd":config.cwd,"runInTerminal":false,"env":config.env.clone().unwrap_or_default(),
         "debugSdkLibraries":settings.debug_sdk, "debugExternalPackageLibraries":settings.debug_external,
-        "evaluateToStringInDebugViews":settings.value_renderers }))
+        "evaluateToStringInDebugViews":settings.value_renderers }),
+    )
 }
 #[cfg(test)]
 mod scope_tests {
@@ -1170,9 +1339,18 @@ mod scope_tests {
     #[test]
     fn native_sdk_launch_receives_an_environment_map() {
         let mut config: RunDebugConfig = serde_json::from_value(serde_json::json!({"name":"main","program":"dart","args":["run","main.dart"]})).unwrap();
-        assert_eq!(dart_launch_arguments(&config).unwrap()["env"], serde_json::json!({}));
-        config.env = Some(std::collections::HashMap::from([("APP_MODE".into(), "preview".into())]));
-        assert_eq!(dart_launch_arguments(&config).unwrap()["env"], serde_json::json!({"APP_MODE":"preview"}));
+        assert_eq!(
+            dart_launch_arguments(&config).unwrap()["env"],
+            serde_json::json!({})
+        );
+        config.env = Some(std::collections::HashMap::from([(
+            "APP_MODE".into(),
+            "preview".into(),
+        )]));
+        assert_eq!(
+            dart_launch_arguments(&config).unwrap()["env"],
+            serde_json::json!({"APP_MODE":"preview"})
+        );
     }
     #[test]
     fn native_dart_launch_keeps_script_arguments() {
@@ -1183,9 +1361,31 @@ mod scope_tests {
     }
 }
 
-#[cfg(test)]mod preset_argument_tests {use super::*;
- #[test]fn sdk_test_configurations_launch_test_paths_instead_of_the_sdk(){for (kind,program)in[("flutter-test","flutter"),("dart-test","dart")]{let config:RunDebugConfig=serde_json::from_value(serde_json::json!({"type":kind,"name":"Tests","program":program,"args":["test","test","--plain-name","counter"]})).unwrap();let args=dart_launch_arguments(&config).unwrap();assert_eq!(args["program"],"test");assert_eq!(args["args"],serde_json::json!(["--plain-name","counter"]));assert_eq!(args["runInTerminal"],false);}}
- #[test]fn attach_arguments_strip_the_cli_command(){let dart:RunDebugConfig=serde_json::from_value(serde_json::json!({"type":"dart","name":"Attach","program":"dart","args":["attach","http://127.0.0.1:8181/abc/"]})).unwrap();assert_eq!(dart_launch_arguments(&dart).unwrap()["vmServiceUri"],"http://127.0.0.1:8181/abc/");let flutter:RunDebugConfig=serde_json::from_value(serde_json::json!({"type":"flutter","name":"Attach","program":"flutter","args":["attach","--target","lib/main.dart","-d","linux"]})).unwrap();let args=dart_launch_arguments(&flutter).unwrap();assert_eq!(args["program"],"lib/main.dart");assert_eq!(args["toolArgs"],serde_json::json!(["-d","linux"]));}
+#[cfg(test)]
+mod preset_argument_tests {
+    use super::*;
+    #[test]
+    fn sdk_test_configurations_launch_test_paths_instead_of_the_sdk() {
+        for (kind, program) in [("flutter-test", "flutter"), ("dart-test", "dart")] {
+            let config:RunDebugConfig=serde_json::from_value(serde_json::json!({"type":kind,"name":"Tests","program":program,"args":["test","test","--plain-name","counter"]})).unwrap();
+            let args = dart_launch_arguments(&config).unwrap();
+            assert_eq!(args["program"], "test");
+            assert_eq!(args["args"], serde_json::json!(["--plain-name", "counter"]));
+            assert_eq!(args["runInTerminal"], false);
+        }
+    }
+    #[test]
+    fn attach_arguments_strip_the_cli_command() {
+        let dart:RunDebugConfig=serde_json::from_value(serde_json::json!({"type":"dart","name":"Attach","program":"dart","args":["attach","http://127.0.0.1:8181/abc/"]})).unwrap();
+        assert_eq!(
+            dart_launch_arguments(&dart).unwrap()["vmServiceUri"],
+            "http://127.0.0.1:8181/abc/"
+        );
+        let flutter:RunDebugConfig=serde_json::from_value(serde_json::json!({"type":"flutter","name":"Attach","program":"flutter","args":["attach","--target","lib/main.dart","-d","linux"]})).unwrap();
+        let args = dart_launch_arguments(&flutter).unwrap();
+        assert_eq!(args["program"], "lib/main.dart");
+        assert_eq!(args["toolArgs"], serde_json::json!(["-d", "linux"]));
+    }
 }
 
 #[cfg(test)]
@@ -1194,10 +1394,24 @@ mod progress_forwarding_tests {
     #[test]
     fn standard_and_dart_progress_and_readiness_reach_ui() {
         let handler = DapRpcHandler::new(DapId::default());
-        for event in ["progressStart", "progressUpdate", "progressEnd", "dart.progressStart", "dart.progressUpdate", "dart.progressEnd", "flutter.appStarted", "dart.debuggerUris"] {
+        for event in [
+            "progressStart",
+            "progressUpdate",
+            "progressEnd",
+            "dart.progressStart",
+            "dart.progressUpdate",
+            "dart.progressEnd",
+            "flutter.appStarted",
+            "dart.debuggerUris",
+        ] {
             let body = serde_json::json!({"progressId":"compile","percentage":42});
-            handler.handle_server_message(&serde_json::json!({"type":"event","event":event,"body":body}).to_string());
-            assert!(matches!(handler.rpc_rx.try_recv().unwrap(), DapRpc::UiEvent(value) if value["type"] == event && value["body"] == body));
+            handler.handle_server_message(
+                &serde_json::json!({"type":"event","event":event,"body":body})
+                    .to_string(),
+            );
+            assert!(
+                matches!(handler.rpc_rx.try_recv().unwrap(), DapRpc::UiEvent(value) if value["type"] == event && value["body"] == body)
+            );
         }
     }
 }
@@ -1213,24 +1427,65 @@ impl Request for RawDebugRequest {
 mod advanced_tests {
     use super::*;
     fn client() -> DapClient {
-        DapClient::new(DapServer { program:"unused".into(), args:Vec::new(), cwd:None },
-            serde_json::from_value(serde_json::json!({"name":"test","program":"dart"})).unwrap(),
-            HashMap::from([(PathBuf::from("main.dart"), vec![SourceBreakpoint { line:5, column:None,
-                condition:None, hit_condition:None, log_message:None }])]),
-            PluginCatalogRpcHandler::new(sparrow_rpc::core::CoreRpcHandler::new(), sparrow_rpc::proxy::ProxyRpcHandler::new())).unwrap()
+        DapClient::new(
+            DapServer {
+                program: "unused".into(),
+                args: Vec::new(),
+                cwd: None,
+            },
+            serde_json::from_value(
+                serde_json::json!({"name":"test","program":"dart"}),
+            )
+            .unwrap(),
+            HashMap::from([(
+                PathBuf::from("main.dart"),
+                vec![SourceBreakpoint {
+                    line: 5,
+                    column: None,
+                    condition: None,
+                    hit_condition: None,
+                    log_message: None,
+                }],
+            )]),
+            PluginCatalogRpcHandler::new(
+                sparrow_rpc::core::CoreRpcHandler::new(),
+                sparrow_rpc::proxy::ProxyRpcHandler::new(),
+            ),
+        )
+        .unwrap()
     }
-    fn peer(client: &DapClient, count: usize, reject_step: bool) -> std::thread::JoinHandle<Vec<DapRequest>> {
+    fn peer(
+        client: &DapClient,
+        count: usize,
+        reject_step: bool,
+    ) -> std::thread::JoinHandle<Vec<DapRequest>> {
         let rpc = client.dap_rpc.clone();
         std::thread::spawn(move || {
             let mut requests = Vec::new();
             for _ in 0..count {
-                let DapPayload::Request(request) = rpc.io_rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap() else { panic!("expected request") };
-                let success = !(reject_step && matches!(request.command.as_str(), "next"|"stepIn"));
-                rpc.handle_server_response(DapResponse { seq:0, request_seq:request.seq, success,
-                    command:request.command.clone(), message:Some("test rejection".into()),
-                    body:Some(if request.command=="setBreakpoints" {serde_json::json!({"breakpoints":[]})}
-                        else if request.command=="stepInTargets" {serde_json::json!({"targets":[{"id":7,"label":"work()"}]})}
-                        else {serde_json::json!({})}) });
+                let DapPayload::Request(request) = rpc
+                    .io_rx
+                    .recv_timeout(std::time::Duration::from_secs(2))
+                    .unwrap()
+                else {
+                    panic!("expected request")
+                };
+                let success = !(reject_step
+                    && matches!(request.command.as_str(), "next" | "stepIn"));
+                rpc.handle_server_response(DapResponse {
+                    seq: 0,
+                    request_seq: request.seq,
+                    success,
+                    command: request.command.clone(),
+                    message: Some("test rejection".into()),
+                    body: Some(if request.command == "setBreakpoints" {
+                        serde_json::json!({"breakpoints":[]})
+                    } else if request.command == "stepInTargets" {
+                        serde_json::json!({"targets":[{"id":7,"label":"work()"}]})
+                    } else {
+                        serde_json::json!({})
+                    }),
+                });
                 requests.push(request);
             }
             requests
@@ -1241,54 +1496,101 @@ mod advanced_tests {
         for watch in [false, true] {
             let mut client = client();
             let peer = peer(&client, 1, false);
-            client.advanced_action(dap_types::DebugAction::Evaluate {
-                expression: "count + 1".into(), frame_id: 42, request_id: 9, watch,
-            }).unwrap();
+            client
+                .advanced_action(dap_types::DebugAction::Evaluate {
+                    expression: "count + 1".into(),
+                    frame_id: 42,
+                    request_id: 9,
+                    watch,
+                })
+                .unwrap();
             let requests = peer.join().unwrap();
-            assert_eq!(requests[0].command,"evaluate");
+            assert_eq!(requests[0].command, "evaluate");
             let args = requests[0].arguments.as_ref().unwrap();
-            assert_eq!(args["expression"],"count + 1");
-            assert_eq!(args["frameId"],42);
-            assert_eq!(args["context"],if watch {"watch"} else {"repl"});
+            assert_eq!(args["expression"], "count + 1");
+            assert_eq!(args["frameId"], 42);
+            assert_eq!(args["context"], if watch { "watch" } else { "repl" });
         }
     }
     #[test]
     fn force_step_restores_breakpoints_and_filters_on_stop() {
-        for into in [false,true] {
+        for into in [false, true] {
             let mut client = client();
-            let peer = peer(&client, if into {5}else{4}, false);
-            client.advanced_action(dap_types::DebugAction::ForceStep { thread_id:ThreadId::default(), into }).unwrap();
+            let peer = peer(&client, if into { 5 } else { 4 }, false);
+            client
+                .advanced_action(dap_types::DebugAction::ForceStep {
+                    thread_id: ThreadId::default(),
+                    into,
+                })
+                .unwrap();
             assert!(client.forced_step.is_some());
             client.restore_forced_step().unwrap();
             assert!(client.forced_step.is_none());
             let requests = peer.join().unwrap();
-            assert_eq!(requests[0].arguments.as_ref().unwrap()["breakpoints"],serde_json::json!([]));
-            let restored = &requests[requests.len()-2];
-            assert_eq!(restored.arguments.as_ref().unwrap()["breakpoints"][0]["line"],5);
-            assert_eq!(requests.last().unwrap().arguments.as_ref().unwrap()["debugSdkLibraries"],false);
+            assert_eq!(
+                requests[0].arguments.as_ref().unwrap()["breakpoints"],
+                serde_json::json!([])
+            );
+            let restored = &requests[requests.len() - 2];
+            assert_eq!(
+                restored.arguments.as_ref().unwrap()["breakpoints"][0]["line"],
+                5
+            );
+            assert_eq!(
+                requests.last().unwrap().arguments.as_ref().unwrap()["debugSdkLibraries"],
+                false
+            );
         }
     }
     #[test]
     fn failed_step_also_restores_and_reports_error() {
         let mut client = client();
-        let peer = peer(&client,4,true);
-        assert!(client.advanced_action(dap_types::DebugAction::ForceStep { thread_id:ThreadId::default(), into:false }).is_err());
+        let peer = peer(&client, 4, true);
+        assert!(
+            client
+                .advanced_action(dap_types::DebugAction::ForceStep {
+                    thread_id: ThreadId::default(),
+                    into: false
+                })
+                .is_err()
+        );
         assert!(client.forced_step.is_none());
-        assert_eq!(peer.join().unwrap()[2].arguments.as_ref().unwrap()["breakpoints"][0]["line"],5);
+        assert_eq!(
+            peer.join().unwrap()[2].arguments.as_ref().unwrap()["breakpoints"][0]["line"],
+            5
+        );
     }
     #[test]
     fn smart_targets_obey_capabilities_and_keep_frame_identity() {
         let mut client = client();
-        let action = dap_types::DebugAction::StepTargets { frame_id:42, generation:3 };
-        assert_eq!(client.advanced_action(action.clone()).unwrap()["supported"],false);
-        client.capabilities = Some(serde_json::from_value(serde_json::json!({"supportsTerminateRequest":true})).unwrap());
+        let action = dap_types::DebugAction::StepTargets {
+            frame_id: 42,
+            generation: 3,
+        };
+        assert_eq!(
+            client.advanced_action(action.clone()).unwrap()["supported"],
+            false
+        );
+        client.capabilities = Some(
+            serde_json::from_value(
+                serde_json::json!({"supportsTerminateRequest":true}),
+            )
+            .unwrap(),
+        );
         client.handle_host_event(&DapEvent::Capabilities(serde_json::from_value(serde_json::json!({"capabilities":{"supportsStepInTargetsRequest":true}})).unwrap())).unwrap();
-        assert_eq!(client.capabilities.as_ref().unwrap().supports_terminate_request,Some(true));
-        let peer = peer(&client,1,false);
+        assert_eq!(
+            client
+                .capabilities
+                .as_ref()
+                .unwrap()
+                .supports_terminate_request,
+            Some(true)
+        );
+        let peer = peer(&client, 1, false);
         let response = client.advanced_action(action).unwrap();
-        assert_eq!(response["targets"][0]["id"],7);
-        assert_eq!(response["frameId"],42);
-        assert_eq!(response["generation"],3);
-        assert_eq!(peer.join().unwrap()[0].command,"stepInTargets");
+        assert_eq!(response["targets"][0]["id"], 7);
+        assert_eq!(response["frameId"], 42);
+        assert_eq!(response["generation"], 3);
+        assert_eq!(peer.join().unwrap()[0].command, "stepInTargets");
     }
 }

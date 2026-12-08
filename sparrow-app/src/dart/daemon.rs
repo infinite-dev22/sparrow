@@ -70,7 +70,11 @@ pub enum DaemonNotification {
     /// Debugger / VM Service WebSocket URI reported by Flutter.
     AppDebugPort { app_id: String, ws_uri: String },
     /// Console output / log line from the running app.
-    AppLog { app_id: String, log: String, is_error: bool },
+    AppLog {
+        app_id: String,
+        log: String,
+        is_error: bool,
+    },
     /// Build or launch progress status.
     AppProgress { message: String, finished: bool },
     /// Hot reload or hot restart outcome.
@@ -81,7 +85,10 @@ pub enum DaemonNotification {
         elapsed_ms: Option<u64>,
     },
     /// Application stopped or terminated.
-    AppStopped { app_id: String, error: Option<String> },
+    AppStopped {
+        app_id: String,
+        error: Option<String>,
+    },
     /// Non-fatal or protocol error message.
     Error(String),
     /// Daemon process exited.
@@ -93,7 +100,9 @@ pub enum DaemonCommand {
     EnableDevices,
     GetDevices,
     GetEmulators,
-    LaunchEmulator { emulator_id: String },
+    LaunchEmulator {
+        emulator_id: String,
+    },
     StartApp {
         project_dir: PathBuf,
         device_id: Option<String>,
@@ -152,7 +161,13 @@ impl FlutterDaemonService {
         thread::Builder::new()
             .name("FlutterDaemon".into())
             .spawn(move || {
-                run_daemon_worker(ws_buf, rx, notif_tx, shared_for_worker, running_for_worker);
+                run_daemon_worker(
+                    ws_buf,
+                    rx,
+                    notif_tx,
+                    shared_for_worker,
+                    running_for_worker,
+                );
             })
             .expect("spawn FlutterDaemon worker thread");
 
@@ -252,8 +267,9 @@ fn run_daemon_worker(
     shared: Arc<WorkerShared>,
     running: Arc<AtomicBool>,
 ) {
-    let flutter_bin = crate::dart::sdk::find_flutter_binary(workspace_root.as_deref())
-        .unwrap_or_else(|| PathBuf::from("flutter"));
+    let flutter_bin =
+        crate::dart::sdk::find_flutter_binary(workspace_root.as_deref())
+            .unwrap_or_else(|| PathBuf::from("flutter"));
 
     let mut cmd = Command::new(&flutter_bin);
     cmd.args(["daemon"])
@@ -304,7 +320,11 @@ fn run_daemon_worker(
                         if trimmed.is_empty() {
                             continue;
                         }
-                        handle_daemon_line(trimmed, &notif_tx_reader, &shared_reader);
+                        handle_daemon_line(
+                            trimmed,
+                            &notif_tx_reader,
+                            &shared_reader,
+                        );
                     }
                     Err(_) => break,
                 }
@@ -322,7 +342,9 @@ fn run_daemon_worker(
                     if let Ok(line) = line {
                         let trimmed = line.trim();
                         if !trimmed.is_empty() {
-                            let _ = notif_tx_err.send(DaemonNotification::Error(trimmed.to_string()));
+                            let _ = notif_tx_err.send(DaemonNotification::Error(
+                                trimmed.to_string(),
+                            ));
                         }
                     }
                 }
@@ -339,7 +361,9 @@ fn run_daemon_worker(
         let notif_tx = notif_tx.clone();
         Some(Box::new(move |res| {
             if let Ok(Value::Array(devices_val)) = res {
-                let devs: Vec<FlutterDevice> = serde_json::from_value(Value::Array(devices_val)).unwrap_or_default();
+                let devs: Vec<FlutterDevice> =
+                    serde_json::from_value(Value::Array(devices_val))
+                        .unwrap_or_default();
                 let _ = notif_tx.send(DaemonNotification::DeviceList(devs));
             }
         }))
@@ -348,7 +372,9 @@ fn run_daemon_worker(
         let notif_tx = notif_tx.clone();
         Some(Box::new(move |res| {
             if let Ok(Value::Array(emus_val)) = res {
-                let emus: Vec<FlutterEmulator> = serde_json::from_value(Value::Array(emus_val)).unwrap_or_default();
+                let emus: Vec<FlutterEmulator> =
+                    serde_json::from_value(Value::Array(emus_val))
+                        .unwrap_or_default();
                 let _ = notif_tx.send(DaemonNotification::EmulatorList(emus));
             }
         }))
@@ -361,21 +387,39 @@ fn run_daemon_worker(
             }
             DaemonCommand::GetDevices => {
                 let notif_tx = notif_tx.clone();
-                send_request(&mut writer, &shared, "device.getDevices", None, Some(Box::new(move |res| {
-                    if let Ok(Value::Array(devices_val)) = res {
-                        let devs: Vec<FlutterDevice> = serde_json::from_value(Value::Array(devices_val)).unwrap_or_default();
-                        let _ = notif_tx.send(DaemonNotification::DeviceList(devs));
-                    }
-                })));
+                send_request(
+                    &mut writer,
+                    &shared,
+                    "device.getDevices",
+                    None,
+                    Some(Box::new(move |res| {
+                        if let Ok(Value::Array(devices_val)) = res {
+                            let devs: Vec<FlutterDevice> =
+                                serde_json::from_value(Value::Array(devices_val))
+                                    .unwrap_or_default();
+                            let _ =
+                                notif_tx.send(DaemonNotification::DeviceList(devs));
+                        }
+                    })),
+                );
             }
             DaemonCommand::GetEmulators => {
                 let notif_tx = notif_tx.clone();
-                send_request(&mut writer, &shared, "emulator.getEmulators", None, Some(Box::new(move |res| {
-                    if let Ok(Value::Array(emus_val)) = res {
-                        let emus: Vec<FlutterEmulator> = serde_json::from_value(Value::Array(emus_val)).unwrap_or_default();
-                        let _ = notif_tx.send(DaemonNotification::EmulatorList(emus));
-                    }
-                })));
+                send_request(
+                    &mut writer,
+                    &shared,
+                    "emulator.getEmulators",
+                    None,
+                    Some(Box::new(move |res| {
+                        if let Ok(Value::Array(emus_val)) = res {
+                            let emus: Vec<FlutterEmulator> =
+                                serde_json::from_value(Value::Array(emus_val))
+                                    .unwrap_or_default();
+                            let _ = notif_tx
+                                .send(DaemonNotification::EmulatorList(emus));
+                        }
+                    })),
+                );
             }
             DaemonCommand::LaunchEmulator { emulator_id } => {
                 let notif_tx = notif_tx.clone();
@@ -386,7 +430,9 @@ fn run_daemon_worker(
                     Some(json!({ "emulatorId": emulator_id })),
                     Some(Box::new(move |res| {
                         if let Err(err) = res {
-                            let _ = notif_tx.send(DaemonNotification::Error(format!("Failed to launch emulator: {err}")));
+                            let _ = notif_tx.send(DaemonNotification::Error(
+                                format!("Failed to launch emulator: {err}"),
+                            ));
                         }
                     })),
                 );
@@ -399,7 +445,10 @@ fn run_daemon_worker(
                 args,
             } => {
                 let mut params = serde_json::Map::new();
-                params.insert("projectDirectory".to_string(), json!(project_dir.to_string_lossy().to_string()));
+                params.insert(
+                    "projectDirectory".to_string(),
+                    json!(project_dir.to_string_lossy().to_string()),
+                );
                 if let Some(dev_id) = device_id {
                     params.insert("deviceId".to_string(), json!(dev_id));
                 }
@@ -418,19 +467,25 @@ fn run_daemon_worker(
                     &shared,
                     "app.start",
                     Some(Value::Object(params)),
-                    Some(Box::new(move |res| {
-                        match res {
-                            Ok(val) => {
-                                if let Some(started) = val.get("started").and_then(|s| s.as_bool()) {
-                                    if !started {
-                                        let message = val.get("message").and_then(|m| m.as_str()).unwrap_or("Failed to start app");
-                                        let _ = notif_tx.send(DaemonNotification::Error(message.to_string()));
-                                    }
+                    Some(Box::new(move |res| match res {
+                        Ok(val) => {
+                            if let Some(started) =
+                                val.get("started").and_then(|s| s.as_bool())
+                            {
+                                if !started {
+                                    let message = val
+                                        .get("message")
+                                        .and_then(|m| m.as_str())
+                                        .unwrap_or("Failed to start app");
+                                    let _ =
+                                        notif_tx.send(DaemonNotification::Error(
+                                            message.to_string(),
+                                        ));
                                 }
                             }
-                            Err(err) => {
-                                let _ = notif_tx.send(DaemonNotification::Error(err));
-                            }
+                        }
+                        Err(err) => {
+                            let _ = notif_tx.send(DaemonNotification::Error(err));
                         }
                     })),
                 );
@@ -454,27 +509,36 @@ fn run_daemon_worker(
                     &shared,
                     "app.restart",
                     Some(params),
-                    Some(Box::new(move |res| {
-                        match res {
-                            Ok(val) => {
-                                let code = val.get("code").and_then(|c| c.as_i64()).unwrap_or(0);
-                                let message = val.get("message").and_then(|m| m.as_str()).unwrap_or("").to_string();
-                                let elapsed = extract_elapsed_ms(&message);
-                                let _ = notif_tx.send(DaemonNotification::AppRestartResult {
+                    Some(Box::new(move |res| match res {
+                        Ok(val) => {
+                            let code = val
+                                .get("code")
+                                .and_then(|c| c.as_i64())
+                                .unwrap_or(0);
+                            let message = val
+                                .get("message")
+                                .and_then(|m| m.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            let elapsed = extract_elapsed_ms(&message);
+                            let _ = notif_tx.send(
+                                DaemonNotification::AppRestartResult {
                                     app_id: app_id_clone,
                                     success: code == 0,
                                     message,
                                     elapsed_ms: elapsed,
-                                });
-                            }
-                            Err(err) => {
-                                let _ = notif_tx.send(DaemonNotification::AppRestartResult {
+                                },
+                            );
+                        }
+                        Err(err) => {
+                            let _ = notif_tx.send(
+                                DaemonNotification::AppRestartResult {
                                     app_id: app_id_clone,
                                     success: false,
                                     message: err,
                                     elapsed_ms: None,
-                                });
-                            }
+                                },
+                            );
                         }
                     })),
                 );
@@ -528,7 +592,11 @@ fn send_request(
 }
 
 /// Handle a single raw line emitted by `flutter daemon`.
-pub(crate) fn handle_daemon_line(line: &str, notif_tx: &NotifSender, shared: &WorkerShared) {
+pub(crate) fn handle_daemon_line(
+    line: &str,
+    notif_tx: &NotifSender,
+    shared: &WorkerShared,
+) {
     let Ok(val) = serde_json::from_str::<Value>(line) else {
         return;
     };
@@ -569,7 +637,11 @@ fn handle_daemon_event(
 ) {
     match event {
         "daemon.connected" => {
-            let version = params.get("version").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let version = params
+                .get("version")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
             let pid = params.get("pid").and_then(|p| p.as_u64()).unwrap_or(0) as u32;
             let _ = notif_tx.send(DaemonNotification::Connected { version, pid });
         }
@@ -580,7 +652,8 @@ fn handle_daemon_event(
         }
         "device.removed" => {
             if let Some(id) = params.get("id").and_then(|i| i.as_str()) {
-                let _ = notif_tx.send(DaemonNotification::DeviceRemoved { id: id.to_string() });
+                let _ = notif_tx
+                    .send(DaemonNotification::DeviceRemoved { id: id.to_string() });
             }
         }
         "device.changed" => {
@@ -589,30 +662,71 @@ fn handle_daemon_event(
             }
         }
         "app.start" => {
-            let app_id = params.get("appId").and_then(|a| a.as_str()).unwrap_or("").to_string();
-            let device_id = params.get("deviceId").and_then(|d| d.as_str()).unwrap_or("").to_string();
+            let app_id = params
+                .get("appId")
+                .and_then(|a| a.as_str())
+                .unwrap_or("")
+                .to_string();
+            let device_id = params
+                .get("deviceId")
+                .and_then(|d| d.as_str())
+                .unwrap_or("")
+                .to_string();
             *shared.active_app_id.lock() = Some(app_id.clone());
-            let _ = notif_tx.send(DaemonNotification::AppStarting { app_id, device_id });
+            let _ =
+                notif_tx.send(DaemonNotification::AppStarting { app_id, device_id });
         }
         "app.started" => {
-            let app_id = params.get("appId").and_then(|a| a.as_str()).unwrap_or("").to_string();
+            let app_id = params
+                .get("appId")
+                .and_then(|a| a.as_str())
+                .unwrap_or("")
+                .to_string();
             *shared.active_app_id.lock() = Some(app_id.clone());
             let _ = notif_tx.send(DaemonNotification::AppStarted { app_id });
         }
         "app.debugPort" => {
-            let app_id = params.get("appId").and_then(|a| a.as_str()).unwrap_or("").to_string();
-            let ws_uri = params.get("wsUri").and_then(|w| w.as_str()).unwrap_or("").to_string();
-            let _ = notif_tx.send(DaemonNotification::AppDebugPort { app_id, ws_uri });
+            let app_id = params
+                .get("appId")
+                .and_then(|a| a.as_str())
+                .unwrap_or("")
+                .to_string();
+            let ws_uri = params
+                .get("wsUri")
+                .and_then(|w| w.as_str())
+                .unwrap_or("")
+                .to_string();
+            let _ =
+                notif_tx.send(DaemonNotification::AppDebugPort { app_id, ws_uri });
         }
         "app.progress" => {
-            let message = params.get("message").and_then(|m| m.as_str()).unwrap_or("").to_string();
-            let finished = params.get("finished").and_then(|f| f.as_bool()).unwrap_or(false);
-            let _ = notif_tx.send(DaemonNotification::AppProgress { message, finished });
+            let message = params
+                .get("message")
+                .and_then(|m| m.as_str())
+                .unwrap_or("")
+                .to_string();
+            let finished = params
+                .get("finished")
+                .and_then(|f| f.as_bool())
+                .unwrap_or(false);
+            let _ =
+                notif_tx.send(DaemonNotification::AppProgress { message, finished });
         }
         "app.log" => {
-            let app_id = params.get("appId").and_then(|a| a.as_str()).unwrap_or("").to_string();
-            let log = params.get("log").and_then(|l| l.as_str()).unwrap_or("").to_string();
-            let is_error = params.get("error").and_then(|e| e.as_bool()).unwrap_or(false);
+            let app_id = params
+                .get("appId")
+                .and_then(|a| a.as_str())
+                .unwrap_or("")
+                .to_string();
+            let log = params
+                .get("log")
+                .and_then(|l| l.as_str())
+                .unwrap_or("")
+                .to_string();
+            let is_error = params
+                .get("error")
+                .and_then(|e| e.as_bool())
+                .unwrap_or(false);
             let _ = notif_tx.send(DaemonNotification::AppLog {
                 app_id,
                 log,
@@ -620,8 +734,15 @@ fn handle_daemon_event(
             });
         }
         "app.stop" => {
-            let app_id = params.get("appId").and_then(|a| a.as_str()).unwrap_or("").to_string();
-            let error = params.get("error").and_then(|e| e.as_str()).map(|s| s.to_string());
+            let app_id = params
+                .get("appId")
+                .and_then(|a| a.as_str())
+                .unwrap_or("")
+                .to_string();
+            let error = params
+                .get("error")
+                .and_then(|e| e.as_str())
+                .map(|s| s.to_string());
             *shared.active_app_id.lock() = None;
             let _ = notif_tx.send(DaemonNotification::AppStopped { app_id, error });
         }
@@ -708,7 +829,11 @@ mod tests {
         let json = r#"[{"event":"app.log","params":{"appId":"app_123","log":"Hello Flutter!","error":false}}]"#;
         handle_daemon_line(json, &notif_tx, &shared);
         match notif_rx.recv_timeout(Duration::from_millis(50)).unwrap() {
-            DaemonNotification::AppLog { app_id, log, is_error } => {
+            DaemonNotification::AppLog {
+                app_id,
+                log,
+                is_error,
+            } => {
                 assert_eq!(app_id, "app_123");
                 assert_eq!(log, "Hello Flutter!");
                 assert!(!is_error);
@@ -748,7 +873,10 @@ mod tests {
         let json = r#"[{"id":1,"result":{"code":0,"message":"Reloaded 1 of 645 libraries in 248ms."}}]"#;
         handle_daemon_line(json, &notif_tx, &shared);
 
-        let result = res_rx.recv_timeout(Duration::from_millis(50)).unwrap().unwrap();
+        let result = res_rx
+            .recv_timeout(Duration::from_millis(50))
+            .unwrap()
+            .unwrap();
         assert_eq!(result.get("code").and_then(|c| c.as_i64()), Some(0));
     }
 }

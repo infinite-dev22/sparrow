@@ -8,13 +8,19 @@ pub struct AiCommitConfig {
         desc = "Enable AI commit messages and selected-change reviews in Source Control."
     )]
     pub enabled: bool,
-    #[field_names(desc = "AI provider for commit messages and selected-change reviews.")]
+    #[field_names(
+        desc = "AI provider for commit messages and selected-change reviews."
+    )]
     pub provider: String,
     #[field_names(skip)]
     pub provider_chosen: bool,
-    #[field_names(desc = "HTTPS API base URL for a custom OpenAI-compatible service, including any version path.")]
+    #[field_names(
+        desc = "HTTPS API base URL for a custom OpenAI-compatible service, including any version path."
+    )]
     pub cloud_base_url: String,
-    #[field_names(desc = "Model ID for Gemini or a custom OpenAI-compatible service.")]
+    #[field_names(
+        desc = "Model ID for Gemini or a custom OpenAI-compatible service."
+    )]
     pub cloud_model: String,
     #[field_names(
         desc = "Local Ollama server URL. Sparrow only accepts loopback HTTP endpoints."

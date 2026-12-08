@@ -1,7 +1,9 @@
 //! Template document editor, diagnostics, completion and rendered preview.
 
-use crate::widgets::{ButtonKind, action_group};
+use super::{action_controls::action_controls, analyzer, language};
 use crate::scaffold::manager::stage;
+use crate::widgets::sparrow_scroll;
+use crate::widgets::{ButtonKind, action_group};
 use crate::{config::color::SparrowColor, window_tab::WindowTabData};
 use floem::{
     View,
@@ -22,8 +24,6 @@ use floem::{
     },
 };
 use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc};
-use crate::widgets::sparrow_scroll;
-use super::{action_controls::action_controls, analyzer, language};
 
 pub(in crate::scaffold::manager) fn view(window: Rc<WindowTabData>) -> impl View {
     let parent = window.scaffold.clone();
@@ -63,7 +63,10 @@ pub(in crate::scaffold::manager) fn view(window: Rc<WindowTabData>) -> impl View
     let popup_point = Scope::current().create_rw_signal((0.0f64, 0.0f64));
     let active_editor = Rc::new(RefCell::new(None::<Editor>));
     let focus = crate::widgets::modal_focus::ModalFocus::default();
-    crate::widgets::modal_focus::restore_workbench_on_close(active, window.common.clone());
+    crate::widgets::modal_focus::restore_workbench_on_close(
+        active,
+        window.common.clone(),
+    );
     floem::reactive::create_effect(move |_| {
         let current = draft.get();
         let sample = sample.get();
@@ -148,7 +151,17 @@ pub(in crate::scaffold::manager) fn view(window: Rc<WindowTabData>) -> impl View
     let editor_focus = focus.clone();
     let documents =
         Rc::new(RefCell::new(BTreeMap::<PathBuf, Rc<TextDocument>>::new()));
-    let action_bar = action_controls(analyzer.clone(),draft,selected,documents.clone(),active_editor.clone(),plan,error,&focus,config);
+    let action_bar = action_controls(
+        analyzer.clone(),
+        draft,
+        selected,
+        documents.clone(),
+        active_editor.clone(),
+        plan,
+        error,
+        &focus,
+        config,
+    );
     let editor_scope = Scope::current();
     let text_editor_handle = active_editor.clone();
     let text_analyzer = analyzer.clone();
@@ -428,7 +441,9 @@ pub(in crate::scaffold::manager) fn view(window: Rc<WindowTabData>) -> impl View
                             .join("\n")
                     );
                 }
-                if let Some(preview) = action_preview.get() { text = preview.diff(); }
+                if let Some(preview) = action_preview.get() {
+                    text = preview.diff();
+                }
                 let mut lines = text
                     .lines()
                     .take(2000)
@@ -441,15 +456,23 @@ pub(in crate::scaffold::manager) fn view(window: Rc<WindowTabData>) -> impl View
             },
             |(i, s)| (*i, s.clone()),
             move |(_, text)| {
-                let added=text.starts_with('+') && !text.starts_with("+++");
-                let removed=text.starts_with('-') && !text.starts_with("---");
+                let added = text.starts_with('+') && !text.starts_with("+++");
+                let removed = text.starts_with('-') && !text.starts_with("---");
                 label(move || text.clone()).style(move |s| {
-                    s.apply_if(action_preview.get().is_some() && added,|s|s.color(config.get().color(SparrowColor::SOURCE_CONTROL_ADDED)))
-                        .apply_if(action_preview.get().is_some() && removed,|s|s.color(config.get().color(SparrowColor::SOURCE_CONTROL_REMOVED)))
-                        .height(20.0)
-                        .padding_horiz(6.0)
-                        .font_family(config.get().editor.font_family.clone())
-                        .font_size(12.0)
+                    s.apply_if(action_preview.get().is_some() && added, |s| {
+                        s.color(
+                            config.get().color(SparrowColor::SOURCE_CONTROL_ADDED),
+                        )
+                    })
+                    .apply_if(action_preview.get().is_some() && removed, |s| {
+                        s.color(
+                            config.get().color(SparrowColor::SOURCE_CONTROL_REMOVED),
+                        )
+                    })
+                    .height(20.0)
+                    .padding_horiz(6.0)
+                    .font_family(config.get().editor.font_family.clone())
+                    .font_size(12.0)
                 })
             },
         )
@@ -461,8 +484,8 @@ pub(in crate::scaffold::manager) fn view(window: Rc<WindowTabData>) -> impl View
     let save_window = window.clone();
     let apply_window = window.clone();
     let discard_window = window.clone();
-    let save_actions=analyzer.actions.clone();
-    let generated_actions=analyzer.actions.clone();
+    let save_actions = analyzer.actions.clone();
+    let generated_actions = analyzer.actions.clone();
     let body = stack((
         label(move ||format!("Template Editor{}",if draft.get().is_some_and(|d|d.dirty()) {" · Unsaved draft"} else {""}))
             .style(|s|s.font_bold()),

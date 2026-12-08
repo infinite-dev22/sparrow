@@ -1,21 +1,27 @@
 //! Logcat capture pane with device, query and scroll controls.
 
-use crate::panel::logcat::{Buffer, Pane, State};
-use crate::{
-    config::{color::SparrowColor, icon::SparrowIcons},
-    widgets::clickable_icon,
-    widgets::popup_menu::{Menu, MenuItem, PopupMenuExt},
-};
-use floem::{event::{Event, EventListener, EventPropagation}, keyboard::{Key, NamedKey}, peniko::{Color, kurbo::Point}, reactive::{SignalGet, SignalUpdate, SignalWith, create_memo, create_rw_signal}, style::CursorStyle, views::{
-    Decorators, dyn_container, empty, label, stack, svg, virtual_stack,
-}, IntoView, View};
-use std::sync::Arc;
-use crate::widgets::sparrow_scroll;
 use super::history::history;
 use super::row::{Row, log_row, wrap_message};
 use super::toolbar::{
     PRIMARY_ACTIONS, TOOLBAR_BUTTON, TOOLBAR_DIVIDER, TOOLBAR_WIDTH, logcat_toolbar,
 };
+use crate::panel::logcat::{Buffer, Pane, State};
+use crate::widgets::sparrow_scroll;
+use crate::{
+    config::{color::SparrowColor, icon::SparrowIcons},
+    widgets::clickable_icon,
+    widgets::popup_menu::{Menu, MenuItem, PopupMenuExt},
+};
+use floem::{
+    IntoView, View,
+    event::{Event, EventListener, EventPropagation},
+    keyboard::{Key, NamedKey},
+    peniko::{Color, kurbo::Point},
+    reactive::{SignalGet, SignalUpdate, SignalWith, create_memo, create_rw_signal},
+    style::CursorStyle,
+    views::{Decorators, dyn_container, empty, label, stack, svg, virtual_stack},
+};
+use std::sync::Arc;
 
 pub(super) fn pane_view(state: State, pane: Pane) -> impl View {
     let config = state.window.common.config;

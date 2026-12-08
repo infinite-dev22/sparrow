@@ -4,20 +4,6 @@ use std::{
     sync::Arc,
 };
 
-use ::core::slice;
-use floem::{peniko::Color, prelude::palette::css};
-use floem::reactive::{ReadSignal, SignalGet};
-use itertools::Itertools;
-use lsp_types::{CompletionItemKind, SymbolKind};
-use once_cell::sync::Lazy;
-use parking_lot::RwLock;
-use serde::Deserialize;
-use sparrow_core::directory::Directory;
-use sparrow_proxy::plugin::themes::find_themes;
-use sparrow_rpc::plugin::VoltID;
-use strum::VariantNames;
-use tracing::error;
-use crate::text_input::M3Colors;
 use self::svg::missing_icon_svg;
 use self::{
     color::SparrowColor,
@@ -30,7 +16,21 @@ use self::{
     terminal::TerminalConfig,
     ui::UIConfig,
 };
+use crate::text_input::M3Colors;
 use crate::workspace::{SparrowWorkspace, SparrowWorkspaceType};
+use ::core::slice;
+use floem::reactive::{ReadSignal, SignalGet};
+use floem::{peniko::Color, prelude::palette::css};
+use itertools::Itertools;
+use lsp_types::{CompletionItemKind, SymbolKind};
+use once_cell::sync::Lazy;
+use parking_lot::RwLock;
+use serde::Deserialize;
+use sparrow_core::directory::Directory;
+use sparrow_proxy::plugin::themes::find_themes;
+use sparrow_rpc::plugin::VoltID;
+use strum::VariantNames;
+use tracing::error;
 
 pub mod ai_commit;
 pub mod color;
@@ -947,14 +947,12 @@ impl SparrowConfig {
                     .map(|(id, _)| id.to_owned())
                     .collect(),
             ),
-            ("core", "color-theme") => (
-                &self.color_theme.name,
-                self.color_theme_list.clone(),
-            ),
-            ("core", "icon-theme") => (
-                &self.icon_theme.name,
-                self.icon_theme_list.clone(),
-            ),
+            ("core", "color-theme") => {
+                (&self.color_theme.name, self.color_theme_list.clone())
+            }
+            ("core", "icon-theme") => {
+                (&self.icon_theme.name, self.icon_theme_list.clone())
+            }
             ("editor", "wrap-style") => (
                 self.editor.wrap_style.as_str(),
                 self.wrap_style_list.clone(),
@@ -989,7 +987,10 @@ impl SparrowConfig {
         } else {
             items.front().cloned().unwrap_or_default()
         };
-        Some(DropdownInfo { active_value, items })
+        Some(DropdownInfo {
+            active_value,
+            items,
+        })
     }
 
     fn get_file_table() -> Option<toml_edit::Document> {
@@ -1193,8 +1194,10 @@ mod dropdown_tests {
     fn tab_close_button_selection_matches_the_saved_value() {
         for name in ["Left", "Off", "Right"] {
             let mut config = DEFAULT_SPARROW_CONFIG.clone();
-            config.ui.tab_close_button = serde_json::from_value(name.into()).unwrap();
-            let options = config.get_dropdown_info("ui", "tab-close-button").unwrap();
+            config.ui.tab_close_button =
+                serde_json::from_value(name.into()).unwrap();
+            let options =
+                config.get_dropdown_info("ui", "tab-close-button").unwrap();
             assert_eq!(options.active_value, name);
             assert!(options.items.iter().any(|option| option == name));
         }
@@ -1207,10 +1210,7 @@ mod theme_tests {
 
     #[test]
     fn bundled_text_font_defaults_match_across_settings_and_themes() {
-        assert_eq!(
-            DEFAULT_SPARROW_CONFIG.ui.font_family,
-            "Roboto, sans-serif"
-        );
+        assert_eq!(DEFAULT_SPARROW_CONFIG.ui.font_family, "Roboto, sans-serif");
         assert_eq!(
             DEFAULT_SPARROW_CONFIG.editor.font_family,
             "JetBrains Mono, monospace"

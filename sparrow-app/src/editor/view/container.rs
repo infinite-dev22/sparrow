@@ -22,16 +22,16 @@ use floem::{
 };
 
 use super::EditorData;
-use crate::{
-    doc::DocContent, window_tab::WindowTabData, workspace::SparrowWorkspace,
-};
-use crate::widgets::sparrow_scroll_with_callback;
 use super::{
     breadcrumbs::editor_breadcrumbs,
     editor_view,
     find::find_view,
     gutter::{editor_gutter, editor_gutter_folding_range},
     inspection::inspection_widget,
+};
+use crate::widgets::sparrow_scroll_with_callback;
+use crate::{
+    doc::DocContent, window_tab::WindowTabData, workspace::SparrowWorkspace,
 };
 
 pub fn editor_container_view(
@@ -70,9 +70,13 @@ pub fn editor_container_view(
     let markdown_preview =
         crate::markdown_preview::preview(window_tab_data.clone(), editor);
     let viewer = crate::file_viewer::view(editor);
-    let markdown = move || doc.get().content.with(|content| {
-        content.path().is_some_and(|path| crate::markdown_preview::is_markdown(path))
-    });
+    let markdown = move || {
+        doc.get().content.with(|content| {
+            content
+                .path()
+                .is_some_and(|path| crate::markdown_preview::is_markdown(path))
+        })
+    };
     stack((
         editor_breadcrumbs(workspace, editor.get_untracked(), config),
         find_view(
@@ -93,8 +97,13 @@ pub fn editor_container_view(
                     screen_lines,
                     viewport,
                 ),
-                editor_content(editor, debug_breakline, is_active, false)
-                    .style(move |s| s.apply_if(editor_view.get().is_normal(), |s| s.margin_right(14.0))),
+                editor_content(editor, debug_breakline, is_active, false).style(
+                    move |s| {
+                        s.apply_if(editor_view.get().is_normal(), |s| {
+                            s.margin_right(14.0)
+                        })
+                    },
+                ),
                 empty().style(move |s| {
                     let config = config.get();
                     s.absolute()
@@ -123,9 +132,15 @@ pub fn editor_container_view(
                     .apply_if(markdown_mode.get() == "preview", |s| s.hide())
             }),
             markdown_preview.style(move |s| {
-                s.apply_if(markdown_mode.get() == "source" || !markdown(), |s| s.hide())
+                s.apply_if(markdown_mode.get() == "source" || !markdown(), |s| {
+                    s.hide()
+                })
             }),
-            viewer.style(move |s| s.apply_if(markdown_mode.get() == "source" || markdown(), |s| s.hide())),
+            viewer.style(move |s| {
+                s.apply_if(markdown_mode.get() == "source" || markdown(), |s| {
+                    s.hide()
+                })
+            }),
         ))
         .style(|s| s.width_full().flex_basis(0).flex_grow(1.0_f32)),
     ))
@@ -212,7 +227,10 @@ fn editor_content(
     // Only a change to the margin should bring the caret back into the viewport.
     let cursor_surrounding_lines = create_memo(move |_| {
         e_data.with(|editor| {
-            editor.editor.es.with(|style| style.cursor_surrounding_lines())
+            editor
+                .editor
+                .es
+                .with(|style| style.cursor_surrounding_lines())
         })
     });
     let on_scroll = move |rect: Rect| {
@@ -225,57 +243,59 @@ fn editor_content(
         current_scroll.set(rect);
     };
 
-    sparrow_scroll_with_callback({
-        let editor_content_view =
-            editor_view(e_data.get_untracked(), debug_breakline, is_active).style(
-                move |s| {
-                    s.absolute()
-                        .margin_left(6.0)
-                        .margin_top(4.0)
-                        .min_size_full()
-                        .cursor(CursorStyle::Text)
-                        .apply_if(read_only, |s| {
-                            s.pointer_events_none().set(
-                                floem::views::editor::ScrollBeyondLastLine,
-                                false,
-                            )
-                        })
-                },
-            );
+    sparrow_scroll_with_callback(
+        {
+            let editor_content_view =
+                editor_view(e_data.get_untracked(), debug_breakline, is_active)
+                    .style(move |s| {
+                        s.absolute()
+                            .margin_left(6.0)
+                            .margin_top(4.0)
+                            .min_size_full()
+                            .cursor(CursorStyle::Text)
+                            .apply_if(read_only, |s| {
+                                s.pointer_events_none().set(
+                                    floem::views::editor::ScrollBeyondLastLine,
+                                    false,
+                                )
+                            })
+                    });
 
-        let id = editor_content_view.id();
-        editor.editor_view_id.set(Some(id));
+            let id = editor_content_view.id();
+            editor.editor_view_id.set(Some(id));
 
-        let editor2 = editor.clone();
-        editor_content_view
-            .on_event_cont(EventListener::FocusGained, move |_| {
-                editor.editor_view_focused.notify();
-            })
-            .on_event_cont(EventListener::FocusLost, move |_| {
-                editor2.editor_view_focus_lost.notify();
-            })
-            .on_event_cont(EventListener::PointerDown, move |event| {
-                if let Event::PointerDown(pointer_event) = event {
-                    id.request_active();
-                    e_data.get_untracked().pointer_down(pointer_event);
-                }
-            })
-            .on_event_stop(EventListener::PointerMove, move |event| {
-                if let Event::PointerMove(pointer_event) = event {
-                    e_data.get_untracked().pointer_move(pointer_event);
-                }
-            })
-            .on_event_stop(EventListener::PointerUp, move |event| {
-                if let Event::PointerUp(pointer_event) = event {
-                    e_data.get_untracked().pointer_up(pointer_event);
-                }
-            })
-            .on_event_stop(EventListener::PointerLeave, move |event| {
-                if let Event::PointerLeave = event {
-                    e_data.get_untracked().pointer_leave();
-                }
-            })
-    }, on_scroll)
+            let editor2 = editor.clone();
+            editor_content_view
+                .on_event_cont(EventListener::FocusGained, move |_| {
+                    editor.editor_view_focused.notify();
+                })
+                .on_event_cont(EventListener::FocusLost, move |_| {
+                    editor2.editor_view_focus_lost.notify();
+                })
+                .on_event_cont(EventListener::PointerDown, move |event| {
+                    if let Event::PointerDown(pointer_event) = event {
+                        id.request_active();
+                        e_data.get_untracked().pointer_down(pointer_event);
+                    }
+                })
+                .on_event_stop(EventListener::PointerMove, move |event| {
+                    if let Event::PointerMove(pointer_event) = event {
+                        e_data.get_untracked().pointer_move(pointer_event);
+                    }
+                })
+                .on_event_stop(EventListener::PointerUp, move |event| {
+                    if let Event::PointerUp(pointer_event) = event {
+                        e_data.get_untracked().pointer_up(pointer_event);
+                    }
+                })
+                .on_event_stop(EventListener::PointerLeave, move |event| {
+                    if let Event::PointerLeave = event {
+                        e_data.get_untracked().pointer_leave();
+                    }
+                })
+        },
+        on_scroll,
+    )
     .on_move(move |point| {
         window_origin.set(point);
     })

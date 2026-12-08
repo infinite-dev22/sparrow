@@ -1,7 +1,7 @@
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 use floem::{
-    View, IntoView,
+    IntoView, View,
     peniko::Color,
     reactive::{
         ReadSignal, SignalGet, SignalUpdate, SignalWith, create_effect,
@@ -13,6 +13,7 @@ use floem::{
 use lsp_types::{DiagnosticRelatedInformation, DiagnosticSeverity};
 
 use super::{data::PanelSection, position::PanelPosition, view::PanelBuilder};
+use crate::widgets::sparrow_scroll;
 use crate::{
     command::InternalCommand,
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
@@ -23,7 +24,6 @@ use crate::{
     window_tab::WindowTabData,
     workspace::SparrowWorkspace,
 };
-use crate::widgets::sparrow_scroll;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DiagnosticGroup {
@@ -36,7 +36,9 @@ impl DiagnosticGroup {
     pub fn matches(&self, severity: Option<DiagnosticSeverity>) -> bool {
         match self {
             DiagnosticGroup::Error => severity == Some(DiagnosticSeverity::ERROR),
-            DiagnosticGroup::Warning => severity == Some(DiagnosticSeverity::WARNING),
+            DiagnosticGroup::Warning => {
+                severity == Some(DiagnosticSeverity::WARNING)
+            }
             DiagnosticGroup::Lint => {
                 severity == Some(DiagnosticSeverity::INFORMATION)
                     || severity == Some(DiagnosticSeverity::HINT)
@@ -82,7 +84,8 @@ pub fn problem_panel(
             window_tab_data.panel.section_open(PanelSection::Lint),
         )
         .build()
-        .debug_name("Problem Panel").into_any()
+        .debug_name("Problem Panel")
+        .into_any()
 }
 
 fn problem_section(
@@ -316,7 +319,8 @@ fn item_view(
         Some(lsp_types::NumberOrString::Number(n)) => format!(" ({n})"),
         None => String::new(),
     };
-    let formatted_msg = format!("[{line}:{character}]{code_str} {}", d.diagnostic.message);
+    let formatted_msg =
+        format!("[{line}:{character}]{code_str} {}", d.diagnostic.message);
 
     stack((
         container({

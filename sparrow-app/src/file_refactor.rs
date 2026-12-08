@@ -4,9 +4,7 @@ mod view;
 pub use view::view;
 
 use crate::window_tab::WindowTabData;
-use floem::{
-    reactive::{RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
-};
+use floem::reactive::{RwSignal, Scope, SignalGet, SignalUpdate, SignalWith};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -322,8 +320,14 @@ impl State {
                 }
             },
         );
-        let task = window.common.background_tasks.begin("Applying file refactor", None);
-        std::thread::spawn(move || { let _task = task; send(plan.apply()); });
+        let task = window
+            .common
+            .background_tasks
+            .begin("Applying file refactor", None);
+        std::thread::spawn(move || {
+            let _task = task;
+            send(plan.apply());
+        });
     }
 }
 fn prepare(

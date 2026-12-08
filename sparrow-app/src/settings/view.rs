@@ -15,12 +15,12 @@ use floem::{
 use indexmap::IndexMap;
 use sparrow_rpc::plugin::VoltID;
 
+use super::{SettingsData, setting_row::settings_item_view};
+use crate::widgets::{sparrow_scroll, sparrow_scroll_with_callback};
 use crate::{
     config::color::SparrowColor, main_split::Editors, plugin::InstalledVoltData,
     widgets::text_input::TextInputBuilder, window_tab::CommonData,
 };
-use crate::widgets::{sparrow_scroll, sparrow_scroll_with_callback};
-use super::{SettingsData, setting_row::settings_item_view};
 
 pub fn settings_view(
     installed_plugins: RwSignal<IndexMap<VoltID, InstalledVoltData>>,
@@ -205,33 +205,36 @@ pub fn settings_view(
             })
             .style(|s| s.padding_horiz(50.0).padding_vert(20.0)),
             container({
-                sparrow_scroll_with_callback({
-                    dyn_stack(
-                        move || filtered_items_signal.get(),
-                        |item| {
-                            (
-                                item.kind.clone(),
-                                item.name.clone(),
-                                item.serde_value.clone(),
-                            )
-                        },
-                        move |item| {
-                            settings_item_view(
-                                editors,
-                                view_settings_data.clone(),
-                                item,
-                            )
-                        },
-                    )
-                    .style(|s| {
-                        s.flex_col()
-                            .padding_horiz(50.0)
-                            .min_width_pct(100.0)
-                            .max_width(400.0)
-                    })
-                }, move |rect| {
-                    scroll_pos.set(rect.origin());
-                })
+                sparrow_scroll_with_callback(
+                    {
+                        dyn_stack(
+                            move || filtered_items_signal.get(),
+                            |item| {
+                                (
+                                    item.kind.clone(),
+                                    item.name.clone(),
+                                    item.serde_value.clone(),
+                                )
+                            },
+                            move |item| {
+                                settings_item_view(
+                                    editors,
+                                    view_settings_data.clone(),
+                                    item,
+                                )
+                            },
+                        )
+                        .style(|s| {
+                            s.flex_col()
+                                .padding_horiz(50.0)
+                                .min_width_pct(100.0)
+                                .max_width(400.0)
+                        })
+                    },
+                    move |rect| {
+                        scroll_pos.set(rect.origin());
+                    },
+                )
                 .ensure_visible(move || ensure_visible.get())
                 .on_resize(move |rect| {
                     settings_content_size.set(rect.size());

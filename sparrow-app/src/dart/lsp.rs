@@ -70,13 +70,19 @@ use super::closing_labels::ClosingLabel;
 pub enum Notification {
     /// Language-server background activity.
     Progress(lsp_types::ProgressParams),
-    PackageResolution {id:u64,result:Result<(),String>},
+    PackageResolution {
+        id: u64,
+        result: Result<(), String>,
+    },
     /// Fired exactly once, shortly after the server's `initialize`
     /// handshake completes. Consumers use it to kick off requests that
     /// would fail if sent before the server is initialized (e.g.
     /// semantic tokens for open files).
     Ready,
-    ApplyEdit { id: Value, edit: Option<lsp_types::WorkspaceEdit> },
+    ApplyEdit {
+        id: Value,
+        edit: Option<lsp_types::WorkspaceEdit>,
+    },
     /// Diagnostics for a single file. `version` is the LSP document version
     /// we sent, or `-1` if the server didn't include one.
     Diagnostics {
@@ -126,13 +132,15 @@ impl DartLspService {
     /// If `dart` is not on PATH the service is returned in the "unavailable"
     /// state and every method is a no-op — the caller never needs to check.
     pub fn spawn(workspace_root: PathBuf) -> (Self, NotifReceiver) {
-        Self::spawn_inner(workspace_root,true,None)
+        Self::spawn_inner(workspace_root, true, None)
     }
 
     /// Isolated, read-only analysis session for unsaved scaffold projections.
     /// Does not bootstrap packages or run pub get in the user's workspace.
-    pub(crate) fn spawn_for_templates(workspace_root: PathBuf) -> (Self, NotifReceiver) {
-        Self::spawn_inner(workspace_root,false,None)
+    pub(crate) fn spawn_for_templates(
+        workspace_root: PathBuf,
+    ) -> (Self, NotifReceiver) {
+        Self::spawn_inner(workspace_root, false, None)
     }
 
     /// End a private template session even if an asynchronous callback still
@@ -141,10 +149,17 @@ impl DartLspService {
         let _ = self.tx.send(LspCommand::Shutdown);
     }
 
-    pub(crate) fn spawn_with_progress(workspace_root: PathBuf, progress: crate::background_tasks::Reporter) -> (Self, NotifReceiver) {
+    pub(crate) fn spawn_with_progress(
+        workspace_root: PathBuf,
+        progress: crate::background_tasks::Reporter,
+    ) -> (Self, NotifReceiver) {
         Self::spawn_inner(workspace_root, true, Some(progress))
     }
-    fn spawn_inner(workspace_root: PathBuf, bootstrap: bool, progress: Option<crate::background_tasks::Reporter>) -> (Self, NotifReceiver) {
+    fn spawn_inner(
+        workspace_root: PathBuf,
+        bootstrap: bool,
+        progress: Option<crate::background_tasks::Reporter>,
+    ) -> (Self, NotifReceiver) {
         let (cmd_tx, cmd_rx) = unbounded();
         let (notif_tx, notif_rx) = std::sync::mpsc::channel();
         let last_sent = Arc::new(Mutex::new(HashMap::new()));
@@ -161,7 +176,9 @@ impl DartLspService {
             client_tx: Mutex::new(None),
         });
 
-        let dart_bin = match crate::dart::sdk::find_dart_binary(Some(&workspace_root)) {
+        let dart_bin = match crate::dart::sdk::find_dart_binary(Some(
+            &workspace_root,
+        )) {
             Some(bin) => bin,
             None => {
                 *state.startup_error.lock()=Some("No Dart SDK was found. Configure the Dart or Flutter SDK in Settings.".into());
@@ -181,30 +198,59 @@ impl DartLspService {
             }
         };
 
-        *state.client_tx.lock()=Some(cmd_tx.clone());
+        *state.client_tx.lock() = Some(cmd_tx.clone());
         // Bootstrap workspace in background (detect SDK, run pub get if needed)
         if bootstrap {
-        let resolution_notifications=notif_tx.clone();
-        let start_notifications=notif_tx.clone();
-        let pub_progress = state.progress.clone();
-        let pub_end = pub_progress.clone();
-        crate::dart::bootstrap::bootstrap_workspace_with_progress(&workspace_root,Some(Box::new(move |id,result|{
-            if let Some(progress) = &pub_end { progress.finish("dart:startup-pub"); }
-            let _=resolution_notifications.send(Notification::Progress(lsp_types::ProgressParams {
-                token: lsp_types::ProgressToken::String("startup-pub".into()),
-                value: lsp_types::ProgressParamsValue::WorkDone(lsp_types::WorkDoneProgress::End(Default::default())),
-            }));
-            let _=resolution_notifications.send(Notification::PackageResolution{id,result});
-        })), Some(Box::new(move || {
-            if let Some(progress) = &pub_progress { progress.update("dart:startup-pub", Some("Resolving package dependencies".into()), None, None); }
-            let _=start_notifications.send(Notification::Progress(lsp_types::ProgressParams {
-                token: lsp_types::ProgressToken::String("startup-pub".into()),
-                value: lsp_types::ProgressParamsValue::WorkDone(lsp_types::WorkDoneProgress::Begin(lsp_types::WorkDoneProgressBegin {
-                    title: "Resolving package dependencies".into(), ..Default::default()
+            let resolution_notifications = notif_tx.clone();
+            let start_notifications = notif_tx.clone();
+            let pub_progress = state.progress.clone();
+            let pub_end = pub_progress.clone();
+            crate::dart::bootstrap::bootstrap_workspace_with_progress(
+                &workspace_root,
+                Some(Box::new(move |id, result| {
+                    if let Some(progress) = &pub_end {
+                        progress.finish("dart:startup-pub");
+                    }
+                    let _ = resolution_notifications.send(Notification::Progress(
+                        lsp_types::ProgressParams {
+                            token: lsp_types::ProgressToken::String(
+                                "startup-pub".into(),
+                            ),
+                            value: lsp_types::ProgressParamsValue::WorkDone(
+                                lsp_types::WorkDoneProgress::End(Default::default()),
+                            ),
+                        },
+                    ));
+                    let _ = resolution_notifications
+                        .send(Notification::PackageResolution { id, result });
                 })),
-            }));
-        })));
-
+                Some(Box::new(move || {
+                    if let Some(progress) = &pub_progress {
+                        progress.update(
+                            "dart:startup-pub",
+                            Some("Resolving package dependencies".into()),
+                            None,
+                            None,
+                        );
+                    }
+                    let _ = start_notifications.send(Notification::Progress(
+                        lsp_types::ProgressParams {
+                            token: lsp_types::ProgressToken::String(
+                                "startup-pub".into(),
+                            ),
+                            value: lsp_types::ProgressParamsValue::WorkDone(
+                                lsp_types::WorkDoneProgress::Begin(
+                                    lsp_types::WorkDoneProgressBegin {
+                                        title: "Resolving package dependencies"
+                                            .into(),
+                                        ..Default::default()
+                                    },
+                                ),
+                            ),
+                        },
+                    ));
+                })),
+            );
         }
 
         let mut child = match analysis_server_command(&dart_bin)
@@ -216,8 +262,12 @@ impl DartLspService {
         {
             Ok(c) => c,
             Err(e) => {
-                *state.startup_error.lock()=Some(format!("Could not launch Dart analysis: {e}"));
-                tracing::error!("failed to spawn `dart language-server` ({:?}): {e}", dart_bin);
+                *state.startup_error.lock() =
+                    Some(format!("Could not launch Dart analysis: {e}"));
+                tracing::error!(
+                    "failed to spawn `dart language-server` ({:?}): {e}",
+                    dart_bin
+                );
                 return (
                     Self {
                         tx: cmd_tx,
@@ -251,8 +301,8 @@ impl DartLspService {
                         &root,
                         notif_tx.clone(),
                     ) {
-                        *state.startup_error.lock()=Some(e.clone());
-                        fail_pending_requests(&state,&e);
+                        *state.startup_error.lock() = Some(e.clone());
+                        fail_pending_requests(&state, &e);
                         let _ = notif_tx.send(Notification::Error(e));
                     }
                 })
@@ -323,8 +373,8 @@ impl DartLspService {
                     semantic_tokens_legend: Mutex::new(None),
                     completion_trigger_characters: Mutex::new(Vec::new()),
                     is_running: AtomicBool::new(false),
-            startup_error: Mutex::new(None),
-            client_tx: Mutex::new(None),
+                    startup_error: Mutex::new(None),
+                    client_tx: Mutex::new(None),
                 }),
                 last_sent: Arc::new(Mutex::new(HashMap::new())),
                 alive: Arc::new(()),
@@ -395,16 +445,36 @@ impl DartLspService {
         F: FnOnce(Value) + Send + 'static,
     {
         let id = self.state.next_id.fetch_add(1, Ordering::Relaxed);
-        let mut pending=self.state.pending_requests.lock();
-        if !self.is_available() { drop(pending); cb(json!({"error":{"code":-32002,"message":self.unavailable_reason()}}));return id; }
+        let mut pending = self.state.pending_requests.lock();
+        if !self.is_available() {
+            drop(pending);
+            cb(json!({"error":{"code":-32002,"message":self.unavailable_reason()}}));
+            return id;
+        }
         let method = method.into();
-        let task = self.state.progress.as_ref().map(|progress| progress.begin(analyzer_task_title(&method)));
-        pending.insert(id, Box::new(move |response| { cb(response); drop(task); }));drop(pending);
-        if self.tx.send(LspCommand::Request {
+        let task = self
+            .state
+            .progress
+            .as_ref()
+            .map(|progress| progress.begin(analyzer_task_title(&method)));
+        pending.insert(
             id,
-            method,
-            params,
-        }).is_err() {fail_pending_requests(&self.state,"Dart analysis connection is closed.");}
+            Box::new(move |response| {
+                cb(response);
+                drop(task);
+            }),
+        );
+        drop(pending);
+        if self
+            .tx
+            .send(LspCommand::Request { id, method, params })
+            .is_err()
+        {
+            fail_pending_requests(
+                &self.state,
+                "Dart analysis connection is closed.",
+            );
+        }
         id
     }
 
@@ -738,10 +808,8 @@ impl DartLspService {
                 "context": context
             }),
             move |resp| {
-                let help = resp
-                    .get("result")
-                    .filter(|v| !v.is_null())
-                    .and_then(|v| {
+                let help =
+                    resp.get("result").filter(|v| !v.is_null()).and_then(|v| {
                         serde_json::from_value::<lsp_types::SignatureHelp>(v.clone())
                             .ok()
                     });
@@ -784,7 +852,14 @@ impl DartLspService {
     where
         F: FnOnce(Vec<lsp_types::CodeActionOrCommand>) + Send + 'static,
     {
-        self.code_actions_result(path, line, character, diagnostics, kind, move |result| cb(result.unwrap_or_default()))
+        self.code_actions_result(
+            path,
+            line,
+            character,
+            diagnostics,
+            kind,
+            move |result| cb(result.unwrap_or_default()),
+        )
     }
 
     /// Preserve server failures so the actions popup can distinguish them from an empty result.
@@ -802,10 +877,30 @@ impl DartLspService {
             + Send
             + 'static,
     {
-        self.code_actions_range_result(path,lsp_types::Range::new(lsp_types::Position::new(line,character),lsp_types::Position::new(line,character)),diagnostics,kind,cb)
+        self.code_actions_range_result(
+            path,
+            lsp_types::Range::new(
+                lsp_types::Position::new(line, character),
+                lsp_types::Position::new(line, character),
+            ),
+            diagnostics,
+            kind,
+            cb,
+        )
     }
-    pub fn code_actions_range_result<F>(&self,path:&Path,range:lsp_types::Range,diagnostics:&[lsp_types::Diagnostic],kind:Option<&str>,cb:F)->i64
-    where F:FnOnce(Result<Vec<lsp_types::CodeActionOrCommand>,String>)+Send+'static {
+    pub fn code_actions_range_result<F>(
+        &self,
+        path: &Path,
+        range: lsp_types::Range,
+        diagnostics: &[lsp_types::Diagnostic],
+        kind: Option<&str>,
+        cb: F,
+    ) -> i64
+    where
+        F: FnOnce(Result<Vec<lsp_types::CodeActionOrCommand>, String>)
+            + Send
+            + 'static,
+    {
         let uri = path_to_uri(path);
         let mut context = json!({ "diagnostics": diagnostics, "triggerKind": 1 });
         if let Some(kind) = kind {
@@ -835,27 +930,56 @@ impl DartLspService {
     }
 
     pub fn respond_to_edit(&self, id: Value, applied: bool) {
-        let result = if applied { json!({ "applied": true }) }
-            else { json!({ "applied": false, "failureReason": "The edit contains unsupported file operations, closed documents, or stale versions." }) };
+        let result = if applied {
+            json!({ "applied": true })
+        } else {
+            json!({ "applied": false, "failureReason": "The edit contains unsupported file operations, closed documents, or stale versions." })
+        };
         let _ = self.tx.send(LspCommand::Response { id, result });
     }
 
     /// `codeAction/resolve`. Some actions only provide their `edit` after
     /// explicit resolution.
     pub fn resolve_code_action<F>(&self, action: lsp_types::CodeAction, cb: F) -> i64
-    where F: FnOnce(Option<lsp_types::WorkspaceEdit>) + Send + 'static {
-        self.resolve_code_action_full(action, move |result| cb(result.ok().and_then(|a|a.edit)))
+    where
+        F: FnOnce(Option<lsp_types::WorkspaceEdit>) + Send + 'static,
+    {
+        self.resolve_code_action_full(action, move |result| {
+            cb(result.ok().and_then(|a| a.edit))
+        })
     }
 
     /// Resolve for a preview without executing the action or losing its command.
-    pub fn resolve_code_action_full<F>(&self, action: lsp_types::CodeAction, cb: F) -> i64
-    where F: FnOnce(Result<lsp_types::CodeAction,String>) + Send + 'static {
-        self.request_async("codeAction/resolve", serde_json::to_value(&action).unwrap_or(Value::Null), move |response| {
-            let result = response.get("result").filter(|v|!v.is_null())
-                .ok_or_else(|| response.get("error").and_then(|v|v.get("message")).and_then(|v|v.as_str()).unwrap_or("Could not resolve this quick fix.").to_string())
-                .and_then(|value|serde_json::from_value(value.clone()).map_err(|e|e.to_string()));
-            cb(result);
-        })
+    pub fn resolve_code_action_full<F>(
+        &self,
+        action: lsp_types::CodeAction,
+        cb: F,
+    ) -> i64
+    where
+        F: FnOnce(Result<lsp_types::CodeAction, String>) + Send + 'static,
+    {
+        self.request_async(
+            "codeAction/resolve",
+            serde_json::to_value(&action).unwrap_or(Value::Null),
+            move |response| {
+                let result = response
+                    .get("result")
+                    .filter(|v| !v.is_null())
+                    .ok_or_else(|| {
+                        response
+                            .get("error")
+                            .and_then(|v| v.get("message"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("Could not resolve this quick fix.")
+                            .to_string()
+                    })
+                    .and_then(|value| {
+                        serde_json::from_value(value.clone())
+                            .map_err(|e| e.to_string())
+                    });
+                cb(result);
+            },
+        )
     }
 
     /// `textDocument/semanticTokens/full`. Returns the raw token array;
@@ -870,12 +994,12 @@ impl DartLspService {
             "textDocument/semanticTokens/full",
             json!({ "textDocument": { "uri": uri } }),
             move |resp| {
-                let tokens = resp
-                    .get("result")
-                    .filter(|v| !v.is_null())
-                    .and_then(|v| {
-                        serde_json::from_value::<lsp_types::SemanticTokens>(v.clone())
-                            .ok()
+                let tokens =
+                    resp.get("result").filter(|v| !v.is_null()).and_then(|v| {
+                        serde_json::from_value::<lsp_types::SemanticTokens>(
+                            v.clone(),
+                        )
+                        .ok()
                     });
                 cb(tokens);
             },
@@ -916,10 +1040,8 @@ impl DartLspService {
                     .get("result")
                     .filter(|v| !v.is_null())
                     .and_then(|v| {
-                        serde_json::from_value::<Vec<lsp_types::TextEdit>>(
-                            v.clone(),
-                        )
-                        .ok()
+                        serde_json::from_value::<Vec<lsp_types::TextEdit>>(v.clone())
+                            .ok()
                     })
                     .unwrap_or_default();
                 cb(edits);
@@ -984,7 +1106,10 @@ enum LspCommand {
         method: String,
         params: Value,
     },
-    Response { id: Value, result: Value },
+    Response {
+        id: Value,
+        result: Value,
+    },
     Shutdown,
 }
 
@@ -1029,7 +1154,10 @@ fn run_writer(
     }
     let _clear = ClearOnDrop(state.clone());
 
-    let startup = state.progress.as_ref().map(|p| p.begin("Starting Dart analyzer"));
+    let startup = state
+        .progress
+        .as_ref()
+        .map(|p| p.begin("Starting Dart analyzer"));
     initialize(&state, &mut out, workspace_root)?;
     drop(startup);
     let _ = notif_tx.send(Notification::Ready);
@@ -1081,7 +1209,11 @@ fn run_writer(
                 continue;
             }
             LspCommand::Response { id, result } => {
-                write_lsp_message(&mut out, &json!({ "jsonrpc": "2.0", "id": id, "result": result })).map_err(|error| error.to_string())?;
+                write_lsp_message(
+                    &mut out,
+                    &json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+                )
+                .map_err(|error| error.to_string())?;
                 continue;
             }
             LspCommand::Shutdown => {
@@ -1122,7 +1254,11 @@ fn run_writer(
                     close_file(&state, &mut out, &path);
                 }
                 Ok(LspCommand::Response { id, result }) => {
-                    write_lsp_message(&mut out, &json!({ "jsonrpc": "2.0", "id": id, "result": result })).map_err(|error| error.to_string())?;
+                    write_lsp_message(
+                        &mut out,
+                        &json!({ "jsonrpc": "2.0", "id": id, "result": result }),
+                    )
+                    .map_err(|error| error.to_string())?;
                 }
                 Ok(LspCommand::Shutdown) => {
                     shutdown(&state, &mut out);
@@ -1409,7 +1545,9 @@ fn run_reader(
     impl Drop for ClearOnDrop {
         fn drop(&mut self) {
             self.0.is_running.store(false, Ordering::Relaxed);
-            if let Some(progress) = &self.0.progress { progress.finish_prefix("dart:"); }
+            if let Some(progress) = &self.0.progress {
+                progress.finish_prefix("dart:");
+            }
             fail_pending_requests(&self.0, "Dart analysis connection closed.");
         }
     }
@@ -1420,10 +1558,13 @@ fn run_reader(
             Ok(m) => m,
             Err(_) => {
                 if !state.shutting_down.load(Ordering::Relaxed) {
-                    let error="Dart analysis server exited unexpectedly. Check Notifications and the configured SDK.";
-                    state.is_running.store(false,Ordering::Relaxed);
-                    state.startup_error.lock().get_or_insert_with(||error.into());
-                    fail_pending_requests(&state,error);
+                    let error = "Dart analysis server exited unexpectedly. Check Notifications and the configured SDK.";
+                    state.is_running.store(false, Ordering::Relaxed);
+                    state
+                        .startup_error
+                        .lock()
+                        .get_or_insert_with(|| error.into());
+                    fail_pending_requests(&state, error);
                     let _ = notif_tx.send(Notification::Error(error.into()));
                 }
                 return;
@@ -1442,23 +1583,50 @@ fn run_reader(
 
 fn analyzer_task_title(method: &str) -> String {
     let action = match method {
-        "textDocument/completion" | "completionItem/resolve" => "Computing Dart completions",
-        "textDocument/codeAction" | "codeAction/resolve" => "Computing Dart quick fixes",
+        "textDocument/completion" | "completionItem/resolve" => {
+            "Computing Dart completions"
+        }
+        "textDocument/codeAction" | "codeAction/resolve" => {
+            "Computing Dart quick fixes"
+        }
         "textDocument/formatting" => "Formatting Dart code",
-        "textDocument/rename" | "textDocument/prepareRename" => "Preparing Dart rename",
+        "textDocument/rename" | "textDocument/prepareRename" => {
+            "Preparing Dart rename"
+        }
         "workspace/executeCommand" => "Applying Dart analyzer command",
         "workspace/symbol" => "Searching Dart symbols",
-        "textDocument/diagnostic" | "workspace/diagnostic" => "Checking Dart diagnostics",
-        _ => return format!("Dart analyzer · {}", method.rsplit('/').next().unwrap_or(method)),
+        "textDocument/diagnostic" | "workspace/diagnostic" => {
+            "Checking Dart diagnostics"
+        }
+        _ => {
+            return format!(
+                "Dart analyzer · {}",
+                method.rsplit('/').next().unwrap_or(method)
+            );
+        }
     };
     action.into()
 }
-fn record_work_progress(reporter: &crate::background_tasks::Reporter, progress: &lsp_types::ProgressParams) {
+fn record_work_progress(
+    reporter: &crate::background_tasks::Reporter,
+    progress: &lsp_types::ProgressParams,
+) {
     let id = format!("dart:{:?}", progress.token);
     match &progress.value {
-        lsp_types::ProgressParamsValue::WorkDone(lsp_types::WorkDoneProgress::Begin(p)) => reporter.update(&id, Some(p.title.clone()), p.message.clone(), p.percentage),
-        lsp_types::ProgressParamsValue::WorkDone(lsp_types::WorkDoneProgress::Report(p)) => reporter.update(&id, None, p.message.clone(), p.percentage),
-        lsp_types::ProgressParamsValue::WorkDone(lsp_types::WorkDoneProgress::End(_)) => reporter.finish(&id),
+        lsp_types::ProgressParamsValue::WorkDone(
+            lsp_types::WorkDoneProgress::Begin(p),
+        ) => reporter.update(
+            &id,
+            Some(p.title.clone()),
+            p.message.clone(),
+            p.percentage,
+        ),
+        lsp_types::ProgressParamsValue::WorkDone(
+            lsp_types::WorkDoneProgress::Report(p),
+        ) => reporter.update(&id, None, p.message.clone(), p.percentage),
+        lsp_types::ProgressParamsValue::WorkDone(
+            lsp_types::WorkDoneProgress::End(_),
+        ) => reporter.finish(&id),
     }
 }
 
@@ -1479,14 +1647,25 @@ fn dispatch(state: &SharedState, notif_tx: &NotifSender, msg: Value) {
 
     match method {
         "window/workDoneProgress/create" => {
-            if let Some(id)=msg.get("id") {
-                if let Some(tx)=state.client_tx.lock().as_ref(){let _=tx.send(LspCommand::Response{id:id.clone(),result:Value::Null});}
+            if let Some(id) = msg.get("id") {
+                if let Some(tx) = state.client_tx.lock().as_ref() {
+                    let _ = tx.send(LspCommand::Response {
+                        id: id.clone(),
+                        result: Value::Null,
+                    });
+                }
             }
         }
         "workspace/applyEdit" => {
             if let Some(id) = msg.get("id") {
-                let edit = serde_json::from_value::<lsp_types::WorkspaceEdit>(params["edit"].clone()).ok();
-                let _ = notif_tx.send(Notification::ApplyEdit { id: id.clone(), edit });
+                let edit = serde_json::from_value::<lsp_types::WorkspaceEdit>(
+                    params["edit"].clone(),
+                )
+                .ok();
+                let _ = notif_tx.send(Notification::ApplyEdit {
+                    id: id.clone(),
+                    edit,
+                });
             }
         }
         "textDocument/publishDiagnostics" => {
@@ -1548,14 +1727,29 @@ fn dispatch(state: &SharedState, notif_tx: &NotifSender, msg: Value) {
             }
         }
         "$/analyzerStatus" => {
-            if let (Some(reporter), Some(active)) = (&state.progress, params.get("isAnalyzing").and_then(Value::as_bool)) {
-                if active { reporter.update("dart:legacy-analysis", Some("Analyzing Dart project".into()), None, None); }
-                else { reporter.finish("dart:legacy-analysis"); }
+            if let (Some(reporter), Some(active)) = (
+                &state.progress,
+                params.get("isAnalyzing").and_then(Value::as_bool),
+            ) {
+                if active {
+                    reporter.update(
+                        "dart:legacy-analysis",
+                        Some("Analyzing Dart project".into()),
+                        None,
+                        None,
+                    );
+                } else {
+                    reporter.finish("dart:legacy-analysis");
+                }
             }
         }
         "$/progress" => {
-            if let Ok(progress) = serde_json::from_value::<lsp_types::ProgressParams>(params.clone()) {
-                if let Some(reporter) = &state.progress { record_work_progress(reporter, &progress); }
+            if let Ok(progress) =
+                serde_json::from_value::<lsp_types::ProgressParams>(params.clone())
+            {
+                if let Some(reporter) = &state.progress {
+                    record_work_progress(reporter, &progress);
+                }
                 let _ = notif_tx.send(Notification::Progress(progress));
             }
         }
@@ -1658,8 +1852,8 @@ mod tests {
                 semantic_tokens_legend: Mutex::new(None),
                 completion_trigger_characters: Mutex::new(Vec::new()),
                 is_running: AtomicBool::new(false),
-            startup_error: Mutex::new(None),
-            client_tx: Mutex::new(None),
+                startup_error: Mutex::new(None),
+                client_tx: Mutex::new(None),
             }),
             last_sent: Arc::new(Mutex::new(HashMap::new())),
             alive: Arc::new(()),
@@ -1684,7 +1878,7 @@ mod tests {
                 completion_trigger_characters: Mutex::new(Vec::new()),
                 is_running: AtomicBool::new(true),
                 startup_error: Mutex::new(None),
-            client_tx: Mutex::new(None),
+                client_tx: Mutex::new(None),
             }),
             last_sent: Arc::new(Mutex::new(HashMap::new())),
             alive: Arc::new(()),
@@ -1722,7 +1916,7 @@ mod tests {
             semantic_tokens_legend: Mutex::new(None),
             completion_trigger_characters: Mutex::new(Vec::new()),
             is_running: AtomicBool::new(true),
-                startup_error: Mutex::new(None),
+            startup_error: Mutex::new(None),
             client_tx: Mutex::new(None),
         });
         let svc = DartLspService {
@@ -1958,111 +2152,276 @@ mod live_startup_tests {
     #[test]
     #[ignore = "requires SPARROW_TEST_DART_SDK"]
     fn real_analyzer_initializes_and_prepares_rename() {
-        let _=tracing_subscriber::fmt().with_max_level(tracing::Level::DEBUG).try_init();
-        let sdk=std::env::var("SPARROW_TEST_DART_SDK").expect("set SPARROW_TEST_DART_SDK");
-        let root=tempfile::Builder::new().prefix("sparrow-analyzer-").tempdir().unwrap();
+        let _ = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .try_init();
+        let sdk = std::env::var("SPARROW_TEST_DART_SDK")
+            .expect("set SPARROW_TEST_DART_SDK");
+        let root = tempfile::Builder::new()
+            .prefix("sparrow-analyzer-")
+            .tempdir()
+            .unwrap();
         std::fs::create_dir(root.path().join(".sparrow")).unwrap();
-        std::fs::write(root.path().join(".sparrow/settings.toml"),format!("[core]\ndart-sdk-path = {:?}\n",sdk)).unwrap();
-        std::fs::write(root.path().join("pubspec.yaml"),"name: startup_probe\nenvironment:\n  sdk: '>=3.0.0 <4.0.0'\n").unwrap();
+        std::fs::write(
+            root.path().join(".sparrow/settings.toml"),
+            format!("[core]\ndart-sdk-path = {:?}\n", sdk),
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join("pubspec.yaml"),
+            "name: startup_probe\nenvironment:\n  sdk: '>=3.0.0 <4.0.0'\n",
+        )
+        .unwrap();
         std::fs::create_dir(root.path().join(".dart_tool")).unwrap();
         std::fs::write(root.path().join(".dart_tool/package_config.json"),r#"{"configVersion":2,"packages":[{"name":"startup_probe","rootUri":"../","packageUri":"lib/","languageVersion":"3.0"}]}"#).unwrap();
-        let path=root.path().join("main.dart");
-        let source="int sampleValue(int value) => value + 1;\n";
-        std::fs::write(&path,source).unwrap();
+        let path = root.path().join("main.dart");
+        let source = "int sampleValue(int value) => value + 1;\n";
+        std::fs::write(&path, source).unwrap();
         let reporter = crate::background_tasks::Reporter::for_test();
-        let (service,notifications)=DartLspService::spawn_with_progress(root.path().to_path_buf(), reporter.clone());
+        let (service, notifications) = DartLspService::spawn_with_progress(
+            root.path().to_path_buf(),
+            reporter.clone(),
+        );
         let mut analyzing = false;
-        loop {match notifications.recv_timeout(Duration::from_secs(35)).unwrap(){Notification::Progress(p) => { if matches!(p.value, lsp_types::ProgressParamsValue::WorkDone(lsp_types::WorkDoneProgress::Begin(_))) { analyzing = true; } },Notification::Ready=>break,Notification::Error(error)=>panic!("{error}"),_=>{}}}
-        service.send_change(path.clone(),source.into(),1);
-        loop {match notifications.recv_timeout(Duration::from_secs(20)).unwrap(){Notification::Progress(p) => { if matches!(p.value, lsp_types::ProgressParamsValue::WorkDone(lsp_types::WorkDoneProgress::Begin(_))) { analyzing = true; } },Notification::Diagnostics{path:ready,..} | Notification::Outline{path:ready,..} if ready==path=>break,Notification::Error(error)=>panic!("{error}"),_=>{}}}
+        loop {
+            match notifications.recv_timeout(Duration::from_secs(35)).unwrap() {
+                Notification::Progress(p) => {
+                    if matches!(
+                        p.value,
+                        lsp_types::ProgressParamsValue::WorkDone(
+                            lsp_types::WorkDoneProgress::Begin(_)
+                        )
+                    ) {
+                        analyzing = true;
+                    }
+                }
+                Notification::Ready => break,
+                Notification::Error(error) => panic!("{error}"),
+                _ => {}
+            }
+        }
+        service.send_change(path.clone(), source.into(), 1);
+        loop {
+            match notifications.recv_timeout(Duration::from_secs(20)).unwrap() {
+                Notification::Progress(p) => {
+                    if matches!(
+                        p.value,
+                        lsp_types::ProgressParamsValue::WorkDone(
+                            lsp_types::WorkDoneProgress::Begin(_)
+                        )
+                    ) {
+                        analyzing = true;
+                    }
+                }
+                Notification::Diagnostics { path: ready, .. }
+                | Notification::Outline { path: ready, .. }
+                    if ready == path =>
+                {
+                    break;
+                }
+                Notification::Error(error) => panic!("{error}"),
+                _ => {}
+            }
+        }
         // Wait for actual server work progress as well as a document notification.
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         while !analyzing && std::time::Instant::now() < deadline {
-            if let Ok(Notification::Progress(p)) = notifications.recv_timeout(Duration::from_secs(1)) {
-                analyzing = matches!(p.value, lsp_types::ProgressParamsValue::WorkDone(lsp_types::WorkDoneProgress::Begin(_)));
+            if let Ok(Notification::Progress(p)) =
+                notifications.recv_timeout(Duration::from_secs(1))
+            {
+                analyzing = matches!(
+                    p.value,
+                    lsp_types::ProgressParamsValue::WorkDone(
+                        lsp_types::WorkDoneProgress::Begin(_)
+                    )
+                );
             }
         }
         assert!(analyzing, "real analyzer must report analysis progress");
-        let (tx,rx)=std::sync::mpsc::channel();
-        service.prepare_rename_result(&path,0,7,move |result|{let _=tx.send(result);});
-        assert!(rx.recv_timeout(Duration::from_secs(20)).unwrap().unwrap().is_some());
+        let (tx, rx) = std::sync::mpsc::channel();
+        service.prepare_rename_result(&path, 0, 7, move |result| {
+            let _ = tx.send(result);
+        });
+        assert!(
+            rx.recv_timeout(Duration::from_secs(20))
+                .unwrap()
+                .unwrap()
+                .is_some()
+        );
     }
 }
 
 /// Prefer the SDK server entry point: dartdev's telemetry/session setup is not
 /// required for LSP and can prevent startup in a read-only home directory.
-fn analysis_server_command(dart:&Path)->Command {
-    let resolved=dart.canonicalize().unwrap_or_else(|_|dart.to_path_buf());
-    let bin=resolved.parent().unwrap_or(Path::new("."));
-    let runtime=bin.join(if cfg!(windows){"dartaotruntime.exe"}else{"dartaotruntime"});
-    let aot=bin.join("snapshots/analysis_server_aot.dart.snapshot");
-    if runtime.is_file() && aot.is_file(){let mut command=Command::new(runtime);command.arg(aot).arg("--lsp");return command;}
-    let snapshot=bin.join("snapshots/analysis_server.dart.snapshot");
-    let mut command=Command::new(dart);
-    if snapshot.is_file(){command.arg(snapshot).arg("--lsp");}else{command.arg("language-server").arg("--protocol=lsp");}
+fn analysis_server_command(dart: &Path) -> Command {
+    let resolved = dart.canonicalize().unwrap_or_else(|_| dart.to_path_buf());
+    let bin = resolved.parent().unwrap_or(Path::new("."));
+    let runtime = bin.join(if cfg!(windows) {
+        "dartaotruntime.exe"
+    } else {
+        "dartaotruntime"
+    });
+    let aot = bin.join("snapshots/analysis_server_aot.dart.snapshot");
+    if runtime.is_file() && aot.is_file() {
+        let mut command = Command::new(runtime);
+        command.arg(aot).arg("--lsp");
+        return command;
+    }
+    let snapshot = bin.join("snapshots/analysis_server.dart.snapshot");
+    let mut command = Command::new(dart);
+    if snapshot.is_file() {
+        command.arg(snapshot).arg("--lsp");
+    } else {
+        command.arg("language-server").arg("--protocol=lsp");
+    }
     command
 }
-fn fail_pending_requests(state:&SharedState,message:&str){
-    let pending=std::mem::take(&mut *state.pending_requests.lock());
-    for (_,callback) in pending{callback(json!({"error":{"code":-32002,"message":message}}));}
+fn fail_pending_requests(state: &SharedState, message: &str) {
+    let pending = std::mem::take(&mut *state.pending_requests.lock());
+    for (_, callback) in pending {
+        callback(json!({"error":{"code":-32002,"message":message}}));
+    }
 }
-#[cfg(test)] mod startup_regression_tests {
- use super::*;
- #[test] fn work_progress_is_forwarded_to_the_ui() {
-  let (svc,_)=DartLspService::spawn_unavailable();let (tx,rx)=std::sync::mpsc::channel();
-  for value in [json!({"kind":"begin","title":"Analyzing","percentage":10}),json!({"kind":"report","message":"lib/main.dart","percentage":75}),json!({"kind":"end"})] {
-   dispatch(&svc.state,&tx,json!({"jsonrpc":"2.0","method":"$/progress","params":{"token":"analysis","value":value}}));
-   assert!(matches!(rx.try_recv().unwrap(),Notification::Progress(progress) if progress.token==lsp_types::ProgressToken::String("analysis".into())));
-  }
- }
- #[test] fn progress_snapshot_survives_notification_bursts_and_server_exit() {
-  let reporter = crate::background_tasks::Reporter::for_test();
-  let (mut service, _) = DartLspService::spawn_unavailable();
-  Arc::get_mut(&mut service.state).unwrap().progress = Some(reporter.clone());
-  let (tx, _rx) = std::sync::mpsc::channel();
-  dispatch(&service.state, &tx, json!({"method":"$/progress","params":{"token":"analysis","value":{"kind":"begin","title":"Analyzing project"}}}));
-  for _ in 0..100 { dispatch(&service.state, &tx, json!({"method":"window/logMessage","params":{"message":"diagnostics burst"}})); }
-  assert_eq!(reporter.active_titles(), vec!["Analyzing project"]);
-  dispatch(&service.state, &tx, json!({"method":"$/progress","params":{"token":"analysis","value":{"kind":"end"}}}));
-  assert!(reporter.active_titles().is_empty());
-  dispatch(&service.state, &tx, json!({"method":"$/analyzerStatus","params":{"isAnalyzing":true}}));
-  assert_eq!(reporter.active_titles(), vec!["Analyzing Dart project"]);
-  run_reader(service.state.clone(), std::io::Cursor::new(Vec::<u8>::new()), tx);
-  assert!(reporter.active_titles().is_empty());
- }
- #[test] fn analyzer_request_progress_finishes_on_success_and_failure() {
-  let reporter = crate::background_tasks::Reporter::for_test();
-  let (mut service, _) = DartLspService::spawn_unavailable();
-  Arc::get_mut(&mut service.state).unwrap().progress = Some(reporter.clone());
-  service.state.is_running.store(true, Ordering::Relaxed);
-  let (tx, _rx) = unbounded(); service.tx = tx;
-  let (notifications, _) = std::sync::mpsc::channel();
-  let id = service.request_async("textDocument/codeAction", json!({}), |_| {});
-  assert_eq!(reporter.active_titles(), vec!["Computing Dart quick fixes"]);
-  dispatch(&service.state, &notifications, json!({"id":id,"result":[]}));
-  assert!(reporter.active_titles().is_empty());
-  service.request_async("textDocument/completion", json!({}), |_| {});
-  assert_eq!(reporter.active_titles(), vec!["Computing Dart completions"]);
-  fail_pending_requests(&service.state, "server exited");
-  assert!(reporter.active_titles().is_empty());
- }
- #[test] fn progress_creation_gets_a_response_with_the_original_id() {
-  let (svc,_)=DartLspService::spawn_unavailable();let (tx,rx)=unbounded();*svc.state.client_tx.lock()=Some(tx);
-  let (notifications,_)=std::sync::mpsc::channel();
-  dispatch(&svc.state,&notifications,json!({"jsonrpc":"2.0","id":"progress-1","method":"window/workDoneProgress/create","params":{"token":"analysis"}}));
-  assert!(matches!(rx.try_recv().unwrap(),LspCommand::Response{id,result} if id==json!("progress-1") && result.is_null()));
- }
- #[test] fn failure_completes_callbacks_without_holding_the_request_lock() {
-  let (svc,_)=DartLspService::spawn_unavailable();let state=svc.state.clone();let (tx,rx)=std::sync::mpsc::channel();
-  svc.state.pending_requests.lock().insert(1,Box::new(move |response|{assert!(state.pending_requests.lock().is_empty());tx.send(response).unwrap();}));
-  fail_pending_requests(&svc.state,"server exited");assert_eq!(rx.recv().unwrap()["error"]["message"],"server exited");
- }
- #[test] fn selects_bundled_server_and_preserves_cli_fallback() {
-  let root=tempfile::tempdir().unwrap();let bin=root.path();let dart=bin.join("dart");std::fs::write(&dart,"").unwrap();
-  assert_eq!(analysis_server_command(&dart).get_args().next().unwrap(),"language-server");
-  std::fs::create_dir(bin.join("snapshots")).unwrap();std::fs::write(bin.join("snapshots/analysis_server.dart.snapshot"),"").unwrap();
-  assert!(analysis_server_command(&dart).get_args().next().unwrap().to_string_lossy().ends_with("analysis_server.dart.snapshot"));
-  let runtime=bin.join(if cfg!(windows){"dartaotruntime.exe"}else{"dartaotruntime"});std::fs::write(&runtime,"").unwrap();std::fs::write(bin.join("snapshots/analysis_server_aot.dart.snapshot"),"").unwrap();
-  assert_eq!(analysis_server_command(&dart).get_program(),runtime.as_os_str());
- }
+#[cfg(test)]
+mod startup_regression_tests {
+    use super::*;
+    #[test]
+    fn work_progress_is_forwarded_to_the_ui() {
+        let (svc, _) = DartLspService::spawn_unavailable();
+        let (tx, rx) = std::sync::mpsc::channel();
+        for value in [
+            json!({"kind":"begin","title":"Analyzing","percentage":10}),
+            json!({"kind":"report","message":"lib/main.dart","percentage":75}),
+            json!({"kind":"end"}),
+        ] {
+            dispatch(
+                &svc.state,
+                &tx,
+                json!({"jsonrpc":"2.0","method":"$/progress","params":{"token":"analysis","value":value}}),
+            );
+            assert!(
+                matches!(rx.try_recv().unwrap(),Notification::Progress(progress) if progress.token==lsp_types::ProgressToken::String("analysis".into()))
+            );
+        }
+    }
+    #[test]
+    fn progress_snapshot_survives_notification_bursts_and_server_exit() {
+        let reporter = crate::background_tasks::Reporter::for_test();
+        let (mut service, _) = DartLspService::spawn_unavailable();
+        Arc::get_mut(&mut service.state).unwrap().progress = Some(reporter.clone());
+        let (tx, _rx) = std::sync::mpsc::channel();
+        dispatch(
+            &service.state,
+            &tx,
+            json!({"method":"$/progress","params":{"token":"analysis","value":{"kind":"begin","title":"Analyzing project"}}}),
+        );
+        for _ in 0..100 {
+            dispatch(
+                &service.state,
+                &tx,
+                json!({"method":"window/logMessage","params":{"message":"diagnostics burst"}}),
+            );
+        }
+        assert_eq!(reporter.active_titles(), vec!["Analyzing project"]);
+        dispatch(
+            &service.state,
+            &tx,
+            json!({"method":"$/progress","params":{"token":"analysis","value":{"kind":"end"}}}),
+        );
+        assert!(reporter.active_titles().is_empty());
+        dispatch(
+            &service.state,
+            &tx,
+            json!({"method":"$/analyzerStatus","params":{"isAnalyzing":true}}),
+        );
+        assert_eq!(reporter.active_titles(), vec!["Analyzing Dart project"]);
+        run_reader(
+            service.state.clone(),
+            std::io::Cursor::new(Vec::<u8>::new()),
+            tx,
+        );
+        assert!(reporter.active_titles().is_empty());
+    }
+    #[test]
+    fn analyzer_request_progress_finishes_on_success_and_failure() {
+        let reporter = crate::background_tasks::Reporter::for_test();
+        let (mut service, _) = DartLspService::spawn_unavailable();
+        Arc::get_mut(&mut service.state).unwrap().progress = Some(reporter.clone());
+        service.state.is_running.store(true, Ordering::Relaxed);
+        let (tx, _rx) = unbounded();
+        service.tx = tx;
+        let (notifications, _) = std::sync::mpsc::channel();
+        let id = service.request_async("textDocument/codeAction", json!({}), |_| {});
+        assert_eq!(reporter.active_titles(), vec!["Computing Dart quick fixes"]);
+        dispatch(&service.state, &notifications, json!({"id":id,"result":[]}));
+        assert!(reporter.active_titles().is_empty());
+        service.request_async("textDocument/completion", json!({}), |_| {});
+        assert_eq!(reporter.active_titles(), vec!["Computing Dart completions"]);
+        fail_pending_requests(&service.state, "server exited");
+        assert!(reporter.active_titles().is_empty());
+    }
+    #[test]
+    fn progress_creation_gets_a_response_with_the_original_id() {
+        let (svc, _) = DartLspService::spawn_unavailable();
+        let (tx, rx) = unbounded();
+        *svc.state.client_tx.lock() = Some(tx);
+        let (notifications, _) = std::sync::mpsc::channel();
+        dispatch(
+            &svc.state,
+            &notifications,
+            json!({"jsonrpc":"2.0","id":"progress-1","method":"window/workDoneProgress/create","params":{"token":"analysis"}}),
+        );
+        assert!(
+            matches!(rx.try_recv().unwrap(),LspCommand::Response{id,result} if id==json!("progress-1") && result.is_null())
+        );
+    }
+    #[test]
+    fn failure_completes_callbacks_without_holding_the_request_lock() {
+        let (svc, _) = DartLspService::spawn_unavailable();
+        let state = svc.state.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        svc.state.pending_requests.lock().insert(
+            1,
+            Box::new(move |response| {
+                assert!(state.pending_requests.lock().is_empty());
+                tx.send(response).unwrap();
+            }),
+        );
+        fail_pending_requests(&svc.state, "server exited");
+        assert_eq!(rx.recv().unwrap()["error"]["message"], "server exited");
+    }
+    #[test]
+    fn selects_bundled_server_and_preserves_cli_fallback() {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path();
+        let dart = bin.join("dart");
+        std::fs::write(&dart, "").unwrap();
+        assert_eq!(
+            analysis_server_command(&dart).get_args().next().unwrap(),
+            "language-server"
+        );
+        std::fs::create_dir(bin.join("snapshots")).unwrap();
+        std::fs::write(bin.join("snapshots/analysis_server.dart.snapshot"), "")
+            .unwrap();
+        assert!(
+            analysis_server_command(&dart)
+                .get_args()
+                .next()
+                .unwrap()
+                .to_string_lossy()
+                .ends_with("analysis_server.dart.snapshot")
+        );
+        let runtime = bin.join(if cfg!(windows) {
+            "dartaotruntime.exe"
+        } else {
+            "dartaotruntime"
+        });
+        std::fs::write(&runtime, "").unwrap();
+        std::fs::write(bin.join("snapshots/analysis_server_aot.dart.snapshot"), "")
+            .unwrap();
+        assert_eq!(
+            analysis_server_command(&dart).get_program(),
+            runtime.as_os_str()
+        );
+    }
 }

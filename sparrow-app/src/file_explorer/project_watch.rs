@@ -113,7 +113,8 @@ impl ProjectWatch {
                                 let metadata = old == &root
                                     || old == &root.join(".dart_tool")
                                     || old == &root.join("android")
-                                    || old == &root.join(".sparrow") || old == &root.join(".sparrow")
+                                    || old == &root.join(".sparrow")
+                                    || old == &root.join(".sparrow")
                                     || settings.as_ref().and_then(|p| p.parent())
                                         == Some(old.as_path());
                                 if !dirs.contains(old) && !metadata {
@@ -202,7 +203,10 @@ fn relevant(root: &Path, settings: Option<&Path>, event: &notify::Event) -> bool
         matches!(
             relative.to_str(),
             Some(
-                ".sparrow" | ".sparrow/workspace.json" | ".sparrow/settings.toml" | ".dart_tool"
+                ".sparrow"
+                    | ".sparrow/workspace.json"
+                    | ".sparrow/settings.toml"
+                    | ".dart_tool"
                     | ".dart_tool/package_config.json"
                     | "pubspec.yaml"
                     | "pubspec.lock"

@@ -6,9 +6,8 @@ use crate::{
     panel::resource_manager::launcher_icons::{
         AndroidAdaptiveOptions, AndroidMonochrome, LauncherContext,
         LauncherContextPreview, LauncherIconPlan, LauncherMaskPreview,
-        LauncherTarget,
-        has_revertible_launcher_icons, preview_launcher_icon_plan_for_targets,
-        revert_last_launcher_icons,
+        LauncherTarget, has_revertible_launcher_icons,
+        preview_launcher_icon_plan_for_targets, revert_last_launcher_icons,
     },
     widgets::file_picker::{FileDialogOptions, open_file},
     widgets::{
@@ -20,7 +19,8 @@ use crate::{
 use floem::{
     IntoView, View,
     reactive::{
-        ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith, create_rw_signal,
+        ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith,
+        create_rw_signal,
     },
     views::{Decorators, dyn_container, img, label, stack, stack_from_iter, svg},
 };
@@ -155,13 +155,17 @@ fn adaptive_png_picker(
         .disabled(move || busy.get())
         .on_click_stop(move |_| {
             open_file(
-                FileDialogOptions::new().title(title).allowed_types(vec![floem::file::FileSpec {
-                    name: "PNG image",
-                    extensions: &["png"],
-                }]),
+                FileDialogOptions::new().title(title).allowed_types(vec![
+                    floem::file::FileSpec {
+                        name: "PNG image",
+                        extensions: &["png"],
+                    },
+                ]),
                 config,
                 move |info| {
-                    if let Some(selected) = info.and_then(|info| info.path().first().cloned()) {
+                    if let Some(selected) =
+                        info.and_then(|info| info.path().first().cloned())
+                    {
                         path.set(Some(selected));
                         change();
                     }
@@ -245,9 +249,14 @@ impl AndroidIconForm {
         self.adaptive_foreground.set(None);
         self.adaptive_background.set(None);
         self.adaptive_color.set(String::new());
-        self.targets.set(LauncherTarget::ALL.into_iter().filter(|target| {
-            root.as_deref().is_some_and(|root| target.present(root))
-        }).collect());
+        self.targets.set(
+            LauncherTarget::ALL
+                .into_iter()
+                .filter(|target| {
+                    root.as_deref().is_some_and(|root| target.present(root))
+                })
+                .collect(),
+        );
         self.can_revert
             .set(root.as_deref().is_some_and(has_revertible_launcher_icons));
         self.open.set(true);
@@ -278,7 +287,9 @@ impl AndroidIconForm {
             targets,
         } = self;
         let config = window.common.config;
-        let project_name = root.as_deref().and_then(|path| path.file_name())
+        let project_name = root
+            .as_deref()
+            .and_then(|path| path.file_name())
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_else(|| "App".into());
         let browse = icon_button(
@@ -312,13 +323,15 @@ impl AndroidIconForm {
         })
         .disabled(move || busy.get());
 
-        let current_adaptive = move || customize_adaptive.get_untracked().then(|| {
-            (
-                adaptive_foreground.get_untracked(),
-                adaptive_background.get_untracked(),
-                adaptive_color.get_untracked(),
-            )
-        });
+        let current_adaptive = move || {
+            customize_adaptive.get_untracked().then(|| {
+                (
+                    adaptive_foreground.get_untracked(),
+                    adaptive_background.get_untracked(),
+                    adaptive_color.get_untracked(),
+                )
+            })
+        };
         let preview_root = root.clone();
         let ios_alpha_setting = remove_ios_alpha;
         let preview = crate::widgets::M3Button::new(move || {
@@ -431,28 +444,29 @@ impl AndroidIconForm {
             .kind(crate::widgets::ButtonKind::Outlined)
             .colors(move || crate::widgets::m3_from_config(config))
             .into_view()
-        .disabled(move || busy.get() || !can_revert.get())
-        .on_click_stop(move |_| {
-            let Some(root) = revert_root.clone() else {
-                return;
-            };
-            busy.set(true);
-            message.set("Restoring the previous launcher icons…".into());
-            let send = floem::ext_event::create_ext_action(scope, move |result| {
-                busy.set(false);
-                match result {
-                    Ok(()) => {
-                        can_revert.set(false);
-                        message.set(
+            .disabled(move || busy.get() || !can_revert.get())
+            .on_click_stop(move |_| {
+                let Some(root) = revert_root.clone() else {
+                    return;
+                };
+                busy.set(true);
+                message.set("Restoring the previous launcher icons…".into());
+                let send =
+                    floem::ext_event::create_ext_action(scope, move |result| {
+                        busy.set(false);
+                        match result {
+                            Ok(()) => {
+                                can_revert.set(false);
+                                message.set(
                             "The previous launcher icon files were restored.".into(),
                         );
-                        refresh.update(|generation| *generation += 1);
-                    }
-                    Err(error) => message.set(error),
-                }
+                                refresh.update(|generation| *generation += 1);
+                            }
+                            Err(error) => message.set(error),
+                        }
+                    });
+                std::thread::spawn(move || send(revert_last_launcher_icons(&root)));
             });
-            std::thread::spawn(move || send(revert_last_launcher_icons(&root)));
-        });
 
         let invalidate = move || {
             plan.set(None);
@@ -511,20 +525,21 @@ impl AndroidIconForm {
                 .into_view(),
         ))
         .style(move |s| {
-            s.flex_col().gap(6.0).apply_if(!customize_adaptive.get(), |s| s.hide())
+            s.flex_col()
+                .gap(6.0)
+                .apply_if(!customize_adaptive.get(), |s| s.hide())
         });
-        let adaptive_icon_options = stack((
-            themed,
-            monochrome_picker,
-            customize,
-            adaptive_pickers,
-        ))
-        .style(move |s| {
-            s.flex_col().gap(6.0).apply_if(
-                !targets.with(|targets| targets.contains(&LauncherTarget::Android)),
-                |s| s.hide(),
-            )
-        });
+        let adaptive_icon_options =
+            stack((themed, monochrome_picker, customize, adaptive_pickers)).style(
+                move |s| {
+                    s.flex_col().gap(6.0).apply_if(
+                        !targets.with(|targets| {
+                            targets.contains(&LauncherTarget::Android)
+                        }),
+                        |s| s.hide(),
+                    )
+                },
+            );
 
         let alpha_plan = plan;
         let alpha_message = message;
@@ -541,9 +556,14 @@ impl AndroidIconForm {
         .disabled(move || busy.get())
         .style(move |s| s.apply_if(!targets.with(|targets| targets.contains(&LauncherTarget::Ios)), |s| s.hide()));
         let target_root = root.clone();
-        let target_picker = stack_from_iter(LauncherTarget::ALL.into_iter().map(move |target| {
-            let present = target_root.as_deref().is_some_and(|root| target.present(root));
-            M3Checkbox::new(move || targets.with(|targets| targets.contains(&target)))
+        let target_picker =
+            stack_from_iter(LauncherTarget::ALL.into_iter().map(move |target| {
+                let present = target_root
+                    .as_deref()
+                    .is_some_and(|root| target.present(root));
+                M3Checkbox::new(move || {
+                    targets.with(|targets| targets.contains(&target))
+                })
                 .config(config)
                 .colors(move || crate::widgets::m3_from_config(config))
                 .label(move || target.label())
@@ -555,11 +575,12 @@ impl AndroidIconForm {
                         }
                     });
                     plan.set(None);
-                    message.set("Preview the generated files before applying.".into());
+                    message
+                        .set("Preview the generated files before applying.".into());
                 })
                 .disabled(move || !present || busy.get())
-        }))
-        .style(|s| s.gap(8.0).flex_wrap(floem::taffy::FlexWrap::Wrap));
+            }))
+            .style(|s| s.gap(8.0).flex_wrap(floem::taffy::FlexWrap::Wrap));
 
         let body = sparrow_scroll(
             stack((
@@ -642,8 +663,8 @@ impl AndroidIconForm {
                     .kind(crate::widgets::ButtonKind::Outlined)
                     .colors(move || crate::widgets::m3_from_config(config))
                     .into_view()
-                .disabled(move || busy.get())
-                .on_click_stop(move |_| open.set(false)),
+                    .disabled(move || busy.get())
+                    .on_click_stop(move |_| open.set(false)),
                 preview,
                 revert,
             ))

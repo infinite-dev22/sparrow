@@ -39,7 +39,6 @@ use sparrow_rpc::{
 use tracing::{Level, event};
 
 use crate::{
-    widgets::alert::AlertButton,
     code_lens::CodeLensData,
     command::InternalCommand,
     doc::{DiagnosticData, Doc, DocContent, DocHistory, EditorDiagnostic},
@@ -57,6 +56,7 @@ use crate::{
     },
     keypress::{EventRef, KeyPressData, KeyPressHandle},
     panel::implementation_view::ReferencesRoot,
+    widgets::alert::AlertButton,
     window_tab::{CommonData, Focus, WindowTabData},
 };
 
@@ -627,9 +627,18 @@ impl MainSplitData {
         let cx = self.scope;
         let doc = self.docs.with_untracked(|docs| docs.get(&path).cloned());
         if let Some(doc) = doc {
-            if matches!(self.common.workspace.kind, crate::workspace::SparrowWorkspaceType::Local)
-                && crate::dart::library_access::read_only(&path, self.common.workspace.path.as_deref()) {
-                doc.content.update(|content| { if let DocContent::File {read_only,..}=content { *read_only=true; } });
+            if matches!(
+                self.common.workspace.kind,
+                crate::workspace::SparrowWorkspaceType::Local
+            ) && crate::dart::library_access::read_only(
+                &path,
+                self.common.workspace.path.as_deref(),
+            ) {
+                doc.content.update(|content| {
+                    if let DocContent::File { read_only, .. } = content {
+                        *read_only = true;
+                    }
+                });
             }
             (doc, false)
         } else {
@@ -675,15 +684,33 @@ impl MainSplitData {
                             });
                         } else if let Some(unsaved) = unsaved {
                             // Saved marker lines already refer to the unsaved text.
-                            let path=local_doc.content.with_untracked(|c|c.path().cloned());
-                            let markers=path.as_ref().map(|path| (
-                                local_doc.common.breakpoints.with_untracked(|all|all.get(path).cloned()),
-                                local_doc.common.bookmarks.with_untracked(|all|all.get(path).cloned()),
-                            ));
+                            let path = local_doc
+                                .content
+                                .with_untracked(|c| c.path().cloned());
+                            let markers = path.as_ref().map(|path| {
+                                (
+                                    local_doc.common.breakpoints.with_untracked(
+                                        |all| all.get(path).cloned(),
+                                    ),
+                                    local_doc.common.bookmarks.with_untracked(
+                                        |all| all.get(path).cloned(),
+                                    ),
+                                )
+                            });
                             local_doc.reload(Rope::from(unsaved), false);
-                            if let (Some(path),Some((points,marks)))=(path,markers) {
-                                if let Some(points)=points {local_doc.common.breakpoints.update(|all|{all.insert(path.clone(),points);});}
-                                if let Some(marks)=marks {local_doc.common.bookmarks.update(|all|{all.insert(path,marks);});}
+                            if let (Some(path), Some((points, marks))) =
+                                (path, markers)
+                            {
+                                if let Some(points) = points {
+                                    local_doc.common.breakpoints.update(|all| {
+                                        all.insert(path.clone(), points);
+                                    });
+                                }
+                                if let Some(marks) = marks {
+                                    local_doc.common.bookmarks.update(|all| {
+                                        all.insert(path, marks);
+                                    });
+                                }
                             }
                         }
                     }
@@ -757,19 +784,63 @@ impl MainSplitData {
         );
     }
 
-    pub fn open_revision_diff(&self,path:PathBuf,revision:String,root:PathBuf) {
-        let revision_for_read=revision.clone();
-        let data=self.clone();let relative=path.strip_prefix(&root).unwrap_or(&path).to_string_lossy().replace('\\',"/");
-        let send=create_ext_action(self.scope,move |(before,after):(String,String)|{
-            let left=Rc::new(Doc::new_history(data.scope,DocContent::History(DocHistory{path:path.clone(),version:format!("{revision}^")}),data.editors,data.common.clone()));
-            let right=Rc::new(Doc::new_history(data.scope,DocContent::History(DocHistory{path:path.clone(),version:revision.clone()}),data.editors,data.common.clone()));
-            left.init_content(Rope::from(before));right.init_content(Rope::from(after));
-            data.get_editor_tab_child(EditorTabChildSource::DiffEditor{left,right},false,false);
-        });
-        let parent=format!("{revision_for_read}^:{relative}");let current=format!("{revision_for_read}:{relative}");
-        std::thread::spawn(move ||{
-            let read=|object:&str|std::process::Command::new("git").current_dir(&root).args(["show",object]).output().ok().filter(|out|out.status.success()).map(|out|String::from_utf8_lossy(&out.stdout).to_string()).unwrap_or_default();
-            send((read(&parent),read(&current)));
+    pub fn open_revision_diff(
+        &self,
+        path: PathBuf,
+        revision: String,
+        root: PathBuf,
+    ) {
+        let revision_for_read = revision.clone();
+        let data = self.clone();
+        let relative = path
+            .strip_prefix(&root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let send = create_ext_action(
+            self.scope,
+            move |(before, after): (String, String)| {
+                let left = Rc::new(Doc::new_history(
+                    data.scope,
+                    DocContent::History(DocHistory {
+                        path: path.clone(),
+                        version: format!("{revision}^"),
+                    }),
+                    data.editors,
+                    data.common.clone(),
+                ));
+                let right = Rc::new(Doc::new_history(
+                    data.scope,
+                    DocContent::History(DocHistory {
+                        path: path.clone(),
+                        version: revision.clone(),
+                    }),
+                    data.editors,
+                    data.common.clone(),
+                ));
+                left.init_content(Rope::from(before));
+                right.init_content(Rope::from(after));
+                data.get_editor_tab_child(
+                    EditorTabChildSource::DiffEditor { left, right },
+                    false,
+                    false,
+                );
+            },
+        );
+        let parent = format!("{revision_for_read}^:{relative}");
+        let current = format!("{revision_for_read}:{relative}");
+        std::thread::spawn(move || {
+            let read = |object: &str| {
+                std::process::Command::new("git")
+                    .current_dir(&root)
+                    .args(["show", object])
+                    .output()
+                    .ok()
+                    .filter(|out| out.status.success())
+                    .map(|out| String::from_utf8_lossy(&out.stdout).to_string())
+                    .unwrap_or_default()
+            };
+            send((read(&parent), read(&current)));
         });
     }
 
@@ -1485,7 +1556,8 @@ impl MainSplitData {
     pub(crate) fn jump_in_right_split(&self, mut location: EditorLocation) {
         if let Some(current) = self.active_editor_tab.get_untracked() {
             self.save_current_jump_location();
-            let right = self.split_move(SplitMoveDirection::Right, current)
+            let right = self
+                .split_move(SplitMoveDirection::Right, current)
                 .and_then(|_| self.active_editor_tab.get_untracked())
                 .filter(|right| *right != current)
                 .or_else(|| self.split_tab(SplitDirection::Vertical, current));
@@ -2310,7 +2382,13 @@ impl MainSplitData {
             docs.values().any(|doc| {
                 !doc.is_pristine()
                     && doc.content.with_untracked(|content| {
-                        matches!(content, DocContent::File { read_only: false, .. })
+                        matches!(
+                            content,
+                            DocContent::File {
+                                read_only: false,
+                                ..
+                            }
+                        )
                     })
             })
         })
@@ -2320,7 +2398,8 @@ impl MainSplitData {
         &self,
         complete: impl FnOnce(Result<(), String>) + 'static,
     ) {
-        let complete: SaveCompletion = Rc::new(RefCell::new(Some(Box::new(complete))));
+        let complete: SaveCompletion =
+            Rc::new(RefCell::new(Some(Box::new(complete))));
         self.save_unsaved_files_pass(complete);
     }
 
@@ -2330,7 +2409,13 @@ impl MainSplitData {
                 .filter(|doc| {
                     !doc.is_pristine()
                         && doc.content.with_untracked(|content| {
-                            matches!(content, DocContent::File { read_only: false, .. })
+                            matches!(
+                                content,
+                                DocContent::File {
+                                    read_only: false,
+                                    ..
+                                }
+                            )
                         })
                 })
                 .cloned()
@@ -2379,11 +2464,16 @@ impl MainSplitData {
     pub fn run_code_action(&self, plugin_id: PluginId, action: CodeActionOrCommand) {
         match action {
             CodeActionOrCommand::Command(command) => {
-                if plugin_id == PluginId(0) && self.common.dart_lsp.is_available()
-                    && command.command != "dart.edit.codeAction.apply" {
+                if plugin_id == PluginId(0)
+                    && self.common.dart_lsp.is_available()
+                    && command.command != "dart.edit.codeAction.apply"
+                {
                     self.common.dart_lsp.execute_command(command);
                 } else {
-                    self.run_code_lens(&command.command, command.arguments.unwrap_or_default());
+                    self.run_code_lens(
+                        &command.command,
+                        command.arguments.unwrap_or_default(),
+                    );
                 }
             }
             CodeActionOrCommand::CodeAction(action) => {
@@ -2393,10 +2483,15 @@ impl MainSplitData {
                     self.resolve_code_action(plugin_id, action.clone());
                 }
                 if let Some(command) = action.command {
-                    if plugin_id == PluginId(0) && self.common.dart_lsp.is_available() {
+                    if plugin_id == PluginId(0)
+                        && self.common.dart_lsp.is_available()
+                    {
                         self.common.dart_lsp.execute_command(command);
                     } else {
-                        self.run_code_lens(&command.command, command.arguments.unwrap_or_default());
+                        self.run_code_lens(
+                            &command.command,
+                            command.arguments.unwrap_or_default(),
+                        );
                     }
                 }
             }
@@ -2406,8 +2501,17 @@ impl MainSplitData {
     /// Acknowledge only edits that can be applied synchronously to loaded documents.
     pub fn apply_dart_server_edit(&self, edit: &WorkspaceEdit) -> bool {
         if !dart_server_edit_is_valid(edit, |path| {
-            self.docs.with_untracked(|docs| docs.get(path).filter(|doc| doc.loaded() && !doc.content.with_untracked(|c| c.read_only())).map(|doc| doc.rev()))
-        }) { return false; }
+            self.docs.with_untracked(|docs| {
+                docs.get(path)
+                    .filter(|doc| {
+                        doc.loaded()
+                            && !doc.content.with_untracked(|c| c.read_only())
+                    })
+                    .map(|doc| doc.rev())
+            })
+        }) {
+            return false;
+        }
         self.apply_workspace_edit(edit);
         true
     }
@@ -2444,7 +2548,8 @@ impl MainSplitData {
         self.common
             .proxy
             .code_action_resolve(action, plugin_id, move |result| {
-                if let Ok(ProxyResponse::CodeActionResolveResponse { item }) = result {
+                if let Ok(ProxyResponse::CodeActionResolveResponse { item }) = result
+                {
                     if let Some(edit) = item.edit {
                         send(edit);
                     }
@@ -2498,7 +2603,8 @@ impl MainSplitData {
                         ));
                         return;
                     }
-                    let source = doc.buffer.with_untracked(|buffer| buffer.to_string());
+                    let source =
+                        doc.buffer.with_untracked(|buffer| buffer.to_string());
                     if let Err(error) =
                         crate::code_action_preview::edited(&source, &file.edits)
                     {
@@ -2762,23 +2868,50 @@ impl MainSplitData {
                 doc.handle_file_changed(Rope::from(content));
             }
             FileChanged::Delete => {
-                let Some(doc) = self.docs.with_untracked(|docs| docs.get(path).cloned()) else { return; };
+                let Some(doc) =
+                    self.docs.with_untracked(|docs| docs.get(path).cloned())
+                else {
+                    return;
+                };
                 // An external deletion must not discard unsaved edits, or close
                 // unrelated files in the same tab group. Use normal child-close
                 // cleanup so tabs and editor storage stay consistent.
-                if !doc.is_pristine() { return; }
+                if !doc.is_pristine() {
+                    return;
+                }
                 let targets = self.editor_tabs.with_untracked(|tabs| {
-                    tabs.iter().flat_map(|(tab_id, tab)| {
-                        tab.with_untracked(|tab| tab.children.iter().filter_map(|(_, _, child)| {
-                            let EditorTabChild::Editor(id) = child else { return None; };
-                            let editor = self.editors.editor_untracked(*id)?;
-                            editor.doc().content.with_untracked(|content| (content.path().is_some_and(|p| p.as_path() == path))
-                                .then(|| (*tab_id, child.clone())))
-                        }).collect::<Vec<_>>())
-                    }).collect::<Vec<_>>()
+                    tabs.iter()
+                        .flat_map(|(tab_id, tab)| {
+                            tab.with_untracked(|tab| {
+                                tab.children
+                                    .iter()
+                                    .filter_map(|(_, _, child)| {
+                                        let EditorTabChild::Editor(id) = child
+                                        else {
+                                            return None;
+                                        };
+                                        let editor =
+                                            self.editors.editor_untracked(*id)?;
+                                        editor.doc().content.with_untracked(
+                                            |content| {
+                                                (content.path().is_some_and(|p| {
+                                                    p.as_path() == path
+                                                }))
+                                                .then(|| (*tab_id, child.clone()))
+                                            },
+                                        )
+                                    })
+                                    .collect::<Vec<_>>()
+                            })
+                        })
+                        .collect::<Vec<_>>()
                 });
-                for (tab, child) in targets { self.editor_tab_child_close(tab, child, false); }
-                self.docs.update(|docs| { docs.remove(path); });
+                for (tab, child) in targets {
+                    self.editor_tab_child_close(tab, child, false);
+                }
+                self.docs.update(|docs| {
+                    docs.remove(path);
+                });
             }
         }
     }
@@ -3386,19 +3519,36 @@ impl MainSplitData {
     }
 }
 
-fn dart_server_edit_is_valid(edit: &WorkspaceEdit, revision: impl Fn(&Path) -> Option<u64>) -> bool {
+fn dart_server_edit_is_valid(
+    edit: &WorkspaceEdit,
+    revision: impl Fn(&Path) -> Option<u64>,
+) -> bool {
     let valid_document = |uri: &Url, version: Option<i32>| {
-        let Ok(path) = uri.to_file_path() else { return false; };
-        revision(&path).is_some_and(|current| version.is_none_or(|version| i64::try_from(current).ok() == Some(i64::from(version))))
+        let Ok(path) = uri.to_file_path() else {
+            return false;
+        };
+        revision(&path).is_some_and(|current| {
+            version.is_none_or(|version| {
+                i64::try_from(current).ok() == Some(i64::from(version))
+            })
+        })
     };
-    if edit.changes.is_some() && edit.document_changes.is_some() { return false; }
+    if edit.changes.is_some() && edit.document_changes.is_some() {
+        return false;
+    }
     if let Some(changes) = &edit.changes {
-        if !changes.keys().all(|uri| valid_document(uri, None)) { return false; }
+        if !changes.keys().all(|uri| valid_document(uri, None)) {
+            return false;
+        }
     }
     match &edit.document_changes {
-        Some(DocumentChanges::Edits(edits)) => edits.iter().all(|edit| valid_document(&edit.text_document.uri, edit.text_document.version)),
+        Some(DocumentChanges::Edits(edits)) => edits.iter().all(|edit| {
+            valid_document(&edit.text_document.uri, edit.text_document.version)
+        }),
         Some(DocumentChanges::Operations(ops)) => ops.iter().all(|op| match op {
-            DocumentChangeOperation::Edit(edit) => valid_document(&edit.text_document.uri, edit.text_document.version),
+            DocumentChangeOperation::Edit(edit) => {
+                valid_document(&edit.text_document.uri, edit.text_document.version)
+            }
             DocumentChangeOperation::Op(_) => false,
         }),
         None => true,
@@ -3451,17 +3601,41 @@ fn previous_in_file_errors_offset(
     active_path: Option<(PathBuf, usize, Position)>,
     file_diagnostics: &[(PathBuf, Vec<EditorDiagnostic>)],
 ) -> (PathBuf, EditorPosition) {
-    let previous = file_diagnostics.iter().rev().flat_map(|(path, diagnostics)|
-        diagnostics.iter().rev().map(move |diagnostic| (path, diagnostic)))
-        .find(|(path, diagnostic)| active_path.as_ref().is_some_and(|(active, offset, position)|
-            *path < active || (*path == active && diagnostic.range.map(|(start, _)| start < *offset)
-                .unwrap_or_else(|| diagnostic.diagnostic.range.start < *position))));
+    let previous = file_diagnostics
+        .iter()
+        .rev()
+        .flat_map(|(path, diagnostics)| {
+            diagnostics
+                .iter()
+                .rev()
+                .map(move |diagnostic| (path, diagnostic))
+        })
+        .find(|(path, diagnostic)| {
+            active_path
+                .as_ref()
+                .is_some_and(|(active, offset, position)| {
+                    *path < active
+                        || (*path == active
+                            && diagnostic
+                                .range
+                                .map(|(start, _)| start < *offset)
+                                .unwrap_or_else(|| {
+                                    diagnostic.diagnostic.range.start < *position
+                                }))
+                })
+        });
     let (path, diagnostic) = previous.unwrap_or_else(|| {
-        let (path, diagnostics) = file_diagnostics.last().expect("nonempty error list");
+        let (path, diagnostics) =
+            file_diagnostics.last().expect("nonempty error list");
         (path, diagnostics.last().expect("nonempty file errors"))
     });
-    (path.clone(), diagnostic.range.map(|(start, _)| EditorPosition::Offset(start))
-        .unwrap_or(EditorPosition::Position(diagnostic.diagnostic.range.start)))
+    (
+        path.clone(),
+        diagnostic
+            .range
+            .map(|(start, _)| EditorPosition::Offset(start))
+            .unwrap_or(EditorPosition::Position(diagnostic.diagnostic.range.start)),
+    )
 }
 
 type SaveCompletion = Rc<RefCell<Option<Box<dyn FnOnce(Result<(), String>)>>>>;
@@ -3567,8 +3741,11 @@ mod server_edit_tests {
     fn multi_file_edits_validate_every_document_before_applying() {
         let edit: WorkspaceEdit = serde_json::from_value(serde_json::json!({
             "changes": {"file:///tmp/a.dart":[], "file:///tmp/b.dart":[]}
-        })).unwrap();
-        assert!(!dart_server_edit_is_valid(&edit, |path| (path == Path::new("/tmp/a.dart")).then_some(1)));
+        }))
+        .unwrap();
+        assert!(!dart_server_edit_is_valid(&edit, |path| (path
+            == Path::new("/tmp/a.dart"))
+        .then_some(1)));
         assert!(dart_server_edit_is_valid(&edit, |_| Some(1)));
     }
 }
@@ -3580,16 +3757,37 @@ mod previous_error_tests {
     fn previous_error_moves_back_skips_current_and_wraps_across_files() {
         let diagnostic = |line, offset: Option<usize>| EditorDiagnostic {
             range: offset.map(|start| (start, start + 1)),
-            diagnostic: lsp_types::Diagnostic { range: lsp_types::Range::new(Position::new(line, 0), Position::new(line, 1)), ..Default::default() },
+            diagnostic: lsp_types::Diagnostic {
+                range: lsp_types::Range::new(
+                    Position::new(line, 0),
+                    Position::new(line, 1),
+                ),
+                ..Default::default()
+            },
         };
         let a = PathBuf::from("/a.dart");
         let b = PathBuf::from("/b.dart");
-        let diagnostics = vec![(a.clone(), vec![diagnostic(1, Some(10)), diagnostic(3, Some(30))]), (b.clone(), vec![diagnostic(2, None)])];
-        let (path, position) = previous_in_file_errors_offset(Some((a.clone(), 30, Position::new(3, 0))), &diagnostics);
+        let diagnostics = vec![
+            (
+                a.clone(),
+                vec![diagnostic(1, Some(10)), diagnostic(3, Some(30))],
+            ),
+            (b.clone(), vec![diagnostic(2, None)]),
+        ];
+        let (path, position) = previous_in_file_errors_offset(
+            Some((a.clone(), 30, Position::new(3, 0))),
+            &diagnostics,
+        );
         assert_eq!(path, a);
         assert!(matches!(position, EditorPosition::Offset(10)));
-        let (path, position) = previous_in_file_errors_offset(Some((a.clone(), 10, Position::new(1, 0))), &diagnostics);
+        let (path, position) = previous_in_file_errors_offset(
+            Some((a.clone(), 10, Position::new(1, 0))),
+            &diagnostics,
+        );
         assert_eq!(path, b);
-        assert!(matches!(position, EditorPosition::Position(Position { line: 2, .. })));
+        assert!(matches!(
+            position,
+            EditorPosition::Position(Position { line: 2, .. })
+        ));
     }
 }

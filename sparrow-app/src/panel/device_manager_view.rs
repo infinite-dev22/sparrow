@@ -1,9 +1,10 @@
 //! Device Manager using live daemon devices and installed emulator metadata.
 use super::{kind::PanelKind, position::PanelPosition};
+use crate::widgets::sparrow_scroll;
 use crate::{
-    widgets::clickable_icon,
     config::{color::SparrowColor, icon::SparrowIcons},
     dart::hot_reload::device_platform_icon,
+    widgets::clickable_icon,
     window_tab::WindowTabData,
 };
 use floem::{
@@ -12,7 +13,6 @@ use floem::{
     views::{Decorators, dyn_stack, empty, label, stack, svg},
 };
 use std::rc::Rc;
-use crate::widgets::sparrow_scroll;
 
 pub fn device_manager_panel(
     window: Rc<WindowTabData>,
@@ -220,7 +220,8 @@ pub fn device_manager_panel(
                                 || false,
                                 || "Launch Virtual Device",
                                 config,
-                            ).style(|s|s.width(48.0)),
+                            )
+                            .style(|s| s.width(48.0)),
                         ))
                         .style(move |s| {
                             s.height(44.0).items_center().width_full().hover(|s| {

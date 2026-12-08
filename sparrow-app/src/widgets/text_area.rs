@@ -9,8 +9,8 @@ use floem::{
 };
 use sparrow_core::buffer::rope_text::RopeText;
 
-use crate::{config::color::SparrowColor, editor::EditorData};
 use crate::widgets::sparrow_scroll;
+use crate::{config::color::SparrowColor, editor::EditorData};
 
 pub fn text_area(
     editor: EditorData,

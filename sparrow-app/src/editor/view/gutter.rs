@@ -34,70 +34,71 @@ use crate::{
 };
 
 pub(crate) fn toggle_gutter_breakpoint(
-    line: usize, doc: DocSignal,
+    line: usize,
+    doc: DocSignal,
     daps: RwSignal<im::HashMap<DapId, DapData>>,
     breakpoints: RwSignal<BTreeMap<PathBuf, BTreeMap<usize, SparrowBreakpoint>>>,
     common: Rc<CommonData>,
 ) {
-        let doc = doc.get_untracked();
-        let offset = doc.buffer.with_untracked(|b| b.offset_of_line(line));
-        if let Some(path) = doc.content.get_untracked().path() {
-            let path_breakpoints = breakpoints
-                .try_update(|breakpoints| {
-                    let breakpoints = breakpoints.entry(path.clone()).or_default();
-                    if let std::collections::btree_map::Entry::Vacant(e) =
-                        breakpoints.entry(line)
-                    {
-                        e.insert(SparrowBreakpoint {
-                            id: None,
-                            verified: false,
-                            message: None,
-                            line,
-                            offset,
-                            dap_line: None,
-                            active: true,
-                        });
-                    } else {
-                        let mut toggle_active = false;
-                        if let Some(breakpoint) = breakpoints.get_mut(&line) {
-                            if !breakpoint.active {
-                                breakpoint.active = true;
-                                toggle_active = true;
-                            }
-                        }
-                        if !toggle_active {
-                            breakpoints.remove(&line);
+    let doc = doc.get_untracked();
+    let offset = doc.buffer.with_untracked(|b| b.offset_of_line(line));
+    if let Some(path) = doc.content.get_untracked().path() {
+        let path_breakpoints = breakpoints
+            .try_update(|breakpoints| {
+                let breakpoints = breakpoints.entry(path.clone()).or_default();
+                if let std::collections::btree_map::Entry::Vacant(e) =
+                    breakpoints.entry(line)
+                {
+                    e.insert(SparrowBreakpoint {
+                        id: None,
+                        verified: false,
+                        message: None,
+                        line,
+                        offset,
+                        dap_line: None,
+                        active: true,
+                    });
+                } else {
+                    let mut toggle_active = false;
+                    if let Some(breakpoint) = breakpoints.get_mut(&line) {
+                        if !breakpoint.active {
+                            breakpoint.active = true;
+                            toggle_active = true;
                         }
                     }
-                    breakpoints.clone()
-                })
-                .unwrap();
-            let source_breakpoints: Vec<SourceBreakpoint> = path_breakpoints
-                .iter()
-                .filter_map(|(_, b)| {
-                    if b.active {
-                        Some(SourceBreakpoint {
-                            line: b.line + 1,
-                            column: None,
-                            condition: None,
-                            hit_condition: None,
-                            log_message: None,
-                        })
-                    } else {
-                        None
+                    if !toggle_active {
+                        breakpoints.remove(&line);
                     }
-                })
-                .collect();
-            let daps: Vec<DapId> =
-                daps.with_untracked(|daps| daps.keys().cloned().collect());
-            for dap_id in daps {
-                common.proxy.dap_set_breakpoints(
-                    dap_id,
-                    path.to_path_buf(),
-                    source_breakpoints.clone(),
-                );
-            }
+                }
+                breakpoints.clone()
+            })
+            .unwrap();
+        let source_breakpoints: Vec<SourceBreakpoint> = path_breakpoints
+            .iter()
+            .filter_map(|(_, b)| {
+                if b.active {
+                    Some(SourceBreakpoint {
+                        line: b.line + 1,
+                        column: None,
+                        condition: None,
+                        hit_condition: None,
+                        log_message: None,
+                    })
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let daps: Vec<DapId> =
+            daps.with_untracked(|daps| daps.keys().cloned().collect());
+        for dap_id in daps {
+            common.proxy.dap_set_breakpoints(
+                dap_id,
+                path.to_path_buf(),
+                source_breakpoints.clone(),
+            );
         }
+    }
 }
 
 fn editor_gutter_breakpoint_view(
@@ -141,8 +142,8 @@ fn editor_gutter_breakpoints(
     let breakpoints = window_tab_data.terminal.debug.breakpoints;
     let common = window_tab_data.common.clone();
 
-    let (ed, config) = e_data
-        .with_untracked(|e| (e.editor.clone(), e.common.config));
+    let (ed, config) =
+        e_data.with_untracked(|e| (e.editor.clone(), e.common.config));
     let viewport = ed.viewport;
     let screen_lines = ed.screen_lines;
 
@@ -548,20 +549,33 @@ fn editor_gutter_tests(
             stack((
                 crate::widgets::tooltip_label(
                     config,
-                    container(svg(move || config.get().ui_svg(SparrowIcons::START))
-                        .style(move |s| {
-                            let config = config.get();
-                            let size = config.ui.icon_size() as f32;
-                            s.size(size, size).color(config.color(SparrowColor::SOURCE_CONTROL_ADDED))
-                        }))
-                        .style(move |s| s.padding(4.0).border_radius(6.0)
-                            .hover(|s| s.cursor(CursorStyle::Pointer)
-                                .background(config.get().color(SparrowColor::PANEL_HOVERED_BACKGROUND))))
-                        .on_click_stop(move |_| {
-                            internal.send(InternalCommand::FlutterRunTest {
-                                path: path.clone(), name: test.name.clone(), debug: false,
-                            });
-                        }),
+                    container(
+                        svg(move || config.get().ui_svg(SparrowIcons::START)).style(
+                            move |s| {
+                                let config = config.get();
+                                let size = config.ui.icon_size() as f32;
+                                s.size(size, size).color(
+                                    config.color(SparrowColor::SOURCE_CONTROL_ADDED),
+                                )
+                            },
+                        ),
+                    )
+                    .style(move |s| {
+                        s.padding(4.0).border_radius(6.0).hover(|s| {
+                            s.cursor(CursorStyle::Pointer).background(
+                                config
+                                    .get()
+                                    .color(SparrowColor::PANEL_HOVERED_BACKGROUND),
+                            )
+                        })
+                    })
+                    .on_click_stop(move |_| {
+                        internal.send(InternalCommand::FlutterRunTest {
+                            path: path.clone(),
+                            name: test.name.clone(),
+                            debug: false,
+                        });
+                    }),
                     || "Run Test / Group",
                 ),
                 clickable_icon(
@@ -617,30 +631,51 @@ pub(super) fn editor_gutter(
     let hovering_change = create_rw_signal(false);
     let gutter_width = create_memo(move |_| gutter_rect.get().width());
 
-
     let previews = create_memo(move |_| {
         let doc = doc.get();
-        if doc.content.with(|c|c.path().is_some_and(|p|crate::dart::is_dart_path(p))) {
-            doc.buffer.with(|b|crate::dart::extract_swatches(&b.to_string()))
-        } else { (Vec::new(),Vec::new()) }
+        if doc
+            .content
+            .with(|c| c.path().is_some_and(|p| crate::dart::is_dart_path(p)))
+        {
+            doc.buffer
+                .with(|b| crate::dart::extract_swatches(&b.to_string()))
+        } else {
+            (Vec::new(), Vec::new())
+        }
     });
     let bookmarks = window_tab_data.common.bookmarks;
     let lanes = create_memo(move |_| {
         let doc = doc.get();
-        let (colors,icons)=previews.get();
-        let max_on_line=|lines:Vec<usize>| {
-            let mut counts=std::collections::HashMap::<usize,usize>::new();
-            for line in lines { *counts.entry(line).or_default()+=1; }
+        let (colors, icons) = previews.get();
+        let max_on_line = |lines: Vec<usize>| {
+            let mut counts = std::collections::HashMap::<usize, usize>::new();
+            for line in lines {
+                *counts.entry(line).or_default() += 1;
+            }
             counts.into_values().max().unwrap_or(0)
         };
-        let has_bookmarks=doc.content.with(|c|c.path().is_some_and(|p|bookmarks.with(|items|items.get(p).is_some_and(|lines|!lines.is_empty()))));
-        let tests=doc.content.with(|c|c.path().is_some_and(|p|crate::dart::test_runner::is_test_file(p)));
-        crate::editor::gutter::GutterLanes::new(max_on_line(colors.iter().map(|c|c.line).collect()),
-            max_on_line(icons.iter().map(|i|i.line).collect()),has_bookmarks,
-            doc.code_lens.with(|lenses|!lenses.is_empty()),tests)
+        let has_bookmarks = doc.content.with(|c| {
+            c.path().is_some_and(|p| {
+                bookmarks.with(|items| {
+                    items.get(p).is_some_and(|lines| !lines.is_empty())
+                })
+            })
+        });
+        let tests = doc.content.with(|c| {
+            c.path()
+                .is_some_and(|p| crate::dart::test_runner::is_test_file(p))
+        });
+        crate::editor::gutter::GutterLanes::new(
+            max_on_line(colors.iter().map(|c| c.line).collect()),
+            max_on_line(icons.iter().map(|i| i.line).collect()),
+            has_bookmarks,
+            doc.code_lens.with(|lenses| !lenses.is_empty()),
+            tests,
+        )
     });
-    let gutter_padding_right=create_memo(move |_|lanes.get().padding);
-    let number_width=create_memo(move |_|gutter_width.get()-gutter_padding_right.get() as f64);
+    let gutter_padding_right = create_memo(move |_| lanes.get().padding);
+    let number_width =
+        create_memo(move |_| gutter_width.get() - gutter_padding_right.get() as f64);
     let click_doc = doc;
     let click_common = window_tab_data.common.clone();
     let click_daps = window_tab_data.terminal.debug.daps;

@@ -72,7 +72,8 @@ struct Filters {
 }
 
 const LANE_PALETTE: [&str; 8] = [
-    "#8C78E8", "#42B5A4", "#E6AB5D", "#5E9FE6", "#D97CB0", "#A3BD66", "#E07A5F", "#5BC0DE",
+    "#8C78E8", "#42B5A4", "#E6AB5D", "#5E9FE6", "#D97CB0", "#A3BD66", "#E07A5F",
+    "#5BC0DE",
 ];
 
 fn commits(text: &str) -> Vec<Commit> {
@@ -176,7 +177,11 @@ fn graph(commits: &mut [Commit]) {
             "<svg xmlns='http://www.w3.org/2000/svg' width='{width}' height='24' viewBox='0 0 {width} 24'><g fill='none' stroke-width='2' stroke-linecap='round'>{paths}</g><circle cx='{}' cy='12' r='{}' fill='{}' stroke='{}' stroke-width='1.5'/></svg>",
             x(index),
             if merge { 4.0 } else { 3.5 },
-            if merge { "#1E1F22" } else { paint(commit_color) },
+            if merge {
+                "#1E1F22"
+            } else {
+                paint(commit_color)
+            },
             paint(commit_color)
         );
     }
@@ -311,7 +316,11 @@ fn append_tree(
     }
 }
 
-fn build_tree(branches: &[Branch], query: &str, closed: &BTreeSet<String>) -> Vec<TreeRow> {
+fn build_tree(
+    branches: &[Branch],
+    query: &str,
+    closed: &BTreeSet<String>,
+) -> Vec<TreeRow> {
     let query = query.to_lowercase();
     let searching = !query.is_empty();
     let mut out = vec![TreeRow::Head];
@@ -392,7 +401,8 @@ fn parse_branches(text: &str) -> Vec<Branch> {
                 return None;
             }
             let reference = parts[0];
-            let (kind, name) = if let Some(n) = reference.strip_prefix("refs/heads/") {
+            let (kind, name) = if let Some(n) = reference.strip_prefix("refs/heads/")
+            {
                 (BranchKind::Local, n)
             } else if let Some(n) = reference.strip_prefix("refs/remotes/") {
                 (BranchKind::Remote, n)
@@ -453,22 +463,23 @@ fn load(root: &Path, filters: &Filters) -> Log {
         "--date=format:%d/%m/%Y, %H:%M".into(),
         "--format=%H%x1f%P%x1f%s%x1f%an%x1f%ad%x1f%D%x1f%cn".into(),
     ];
-    let revision = if query.len() >= 4 && query.chars().all(|c| c.is_ascii_hexdigit()) {
-        output(
-            Path::new("git"),
-            &[
-                "rev-parse",
-                "--verify",
-                "--end-of-options",
-                &format!("{query}^{{commit}}"),
-            ],
-            Some(&real_root),
-        )
+    let revision =
+        if query.len() >= 4 && query.chars().all(|c| c.is_ascii_hexdigit()) {
+            output(
+                Path::new("git"),
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "--end-of-options",
+                    &format!("{query}^{{commit}}"),
+                ],
+                Some(&real_root),
+            )
             .ok()
             .map(|value| value.trim().to_string())
-    } else {
-        None
-    };
+        } else {
+            None
+        };
     if revision.is_none() && !query.is_empty() {
         if !*match_case {
             args.push("--regexp-ignore-case".into());
@@ -555,7 +566,7 @@ mod tests {
             row(["b", "d", "One", "Dev", "Today", "", "Other"]),
             row(["c", "d", "Two", "Dev", "Today", "", "Dev"]),
         ]
-            .join("\n");
+        .join("\n");
         let mut rows = commits(&text);
         graph(&mut rows);
         assert_eq!(rows[0].parents.len(), 2);
@@ -576,7 +587,7 @@ mod tests {
             row(["c", "d", "c", "x", "t", "", "x"]),
             row(["d", "", "d", "x", "t", "", "x"]),
         ]
-            .join("\n");
+        .join("\n");
         let mut rows = commits(&text);
         graph(&mut rows);
         // The first parent keeps the commit's colour (lane 0 stays purple).
@@ -589,7 +600,8 @@ mod tests {
 
     #[test]
     fn decorations_become_chips() {
-        let locals: HashSet<String> = ["main".to_string(), "feature/x".to_string()].into();
+        let locals: HashSet<String> =
+            ["main".to_string(), "feature/x".to_string()].into();
         let chips = ref_chips(
             "HEAD -> main, origin/main, tag: v1.0, feature/x, origin/y",
             &locals,
@@ -622,7 +634,7 @@ mod tests {
                 "refs/tags/v0.0.2\u{1f}v0.0.2\u{1f} \u{1f}",
                 "refs/tags/v0.0.1\u{1f}v0.0.1\u{1f} \u{1f}",
             ]
-                .join("\n"),
+            .join("\n"),
         )
     }
 
@@ -634,9 +646,10 @@ mod tests {
         assert_eq!((cur.name.as_str(), cur.ahead), ("sparrow", 8));
         assert_eq!(parse_track("ahead 5, behind 2"), (5, 2));
         assert_eq!(parse_track("gone"), (0, 0));
-        assert!(b
-            .iter()
-            .any(|b| b.kind == BranchKind::Tag && b.name == "v0.0.1"));
+        assert!(
+            b.iter()
+                .any(|b| b.kind == BranchKind::Tag && b.name == "v0.0.1")
+        );
     }
 
     fn names(rows: &[TreeRow]) -> Vec<String> {

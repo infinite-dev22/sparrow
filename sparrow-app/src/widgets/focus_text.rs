@@ -6,7 +6,9 @@ use floem::{
     },
     prop_extractor,
     reactive::create_effect,
-    style::{FontFamily, FontSize, FontStyle, FontWeight, LineHeight, Style, TextColor},
+    style::{
+        FontFamily, FontSize, FontStyle, FontWeight, LineHeight, Style, TextColor,
+    },
     taffy::prelude::NodeId,
     text::{Attrs, AttrsList, FamilyOwned, TextLayout, Weight},
 };

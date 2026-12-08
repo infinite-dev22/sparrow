@@ -83,31 +83,31 @@ pub(super) fn keyboard_picker_view(
                     .kind(crate::widgets::ButtonKind::Primary)
                     .colors(move || crate::widgets::m3_from_config(config))
                     .into_view()
-                .style(|s| s.width(100.0).padding_vert(8.0))
-                .on_click_stop(move |_| {
-                    let keymap = picker.keymap.get_untracked();
-                    if let Some(keymap) = keymap {
-                        let keys = picker.keys.get_untracked();
-                        picker.keymap.set(None);
-                        return_focus.request_focus();
-                        KeyPressData::update_file(
-                            &keymap,
-                            &keys
-                                .iter()
-                                .map(|(key, _)| key.clone())
-                                .collect::<Vec<KeyMapPress>>(),
-                        );
-                    }
-                }),
+                    .style(|s| s.width(100.0).padding_vert(8.0))
+                    .on_click_stop(move |_| {
+                        let keymap = picker.keymap.get_untracked();
+                        if let Some(keymap) = keymap {
+                            let keys = picker.keys.get_untracked();
+                            picker.keymap.set(None);
+                            return_focus.request_focus();
+                            KeyPressData::update_file(
+                                &keymap,
+                                &keys
+                                    .iter()
+                                    .map(|(key, _)| key.clone())
+                                    .collect::<Vec<KeyMapPress>>(),
+                            );
+                        }
+                    }),
                 crate::widgets::M3Button::new(|| "Cancel")
                     .kind(crate::widgets::ButtonKind::Outlined)
                     .colors(move || crate::widgets::m3_from_config(config))
                     .into_view()
-                .style(|s| s.width(100.0).padding_vert(8.0))
-                .on_click_stop(move |_| {
-                    picker.keymap.set(None);
-                    return_focus.request_focus();
-                }),
+                    .style(|s| s.width(100.0).padding_vert(8.0))
+                    .on_click_stop(move |_| {
+                        picker.keymap.set(None);
+                        return_focus.request_focus();
+                    }),
             ))
             .style(move |s| {
                 let config = config.get();

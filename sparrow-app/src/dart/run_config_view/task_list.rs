@@ -69,7 +69,9 @@ pub(super) fn task_list(d: Rc<Dialog>) -> impl View {
                         keyboard.control(
                             crate::widgets::M3Checkbox::new(checked)
                                 .config(config)
-                                .colors(move || crate::widgets::m3_from_config(config))
+                                .colors(move || {
+                                    crate::widgets::m3_from_config(config)
+                                })
                                 .on_change(set_enabled)
                                 .into_view()
                                 // ModalFocus moves focus to the wrapper. Pointer clicks

@@ -284,36 +284,36 @@ fn keymap_contents(common: Rc<CommonData>, focus: Option<ModalFocus>) -> impl Vi
                 }),
             ))
             .style(|s| s.size_full().items_center());
-            let row = crate::widgets::M3Button::with_content(
-                contents,
-            )
-            .kind(crate::widgets::ButtonKind::Plain)
-            .colors(move || crate::widgets::m3_from_config(config))
-            .into_view()
-            .on_click_stop(move |_| {
-                let keymap = local_keymap.clone().unwrap_or_else(|| KeyMap {
-                    command: local_cmd.kind.str().to_string(),
-                    key: Vec::new(),
-                    modes: Modes::empty(),
-                    when: None,
+            let row = crate::widgets::M3Button::with_content(contents)
+                .kind(crate::widgets::ButtonKind::Plain)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
+                .on_click_stop(move |_| {
+                    let keymap = local_keymap.clone().unwrap_or_else(|| KeyMap {
+                        command: local_cmd.kind.str().to_string(),
+                        key: Vec::new(),
+                        modes: Modes::empty(),
+                        when: None,
+                    });
+                    picker.keys.set(Vec::new());
+                    picker.cmd.set(Some(local_cmd.clone()));
+                    picker.keymap.set(Some(keymap));
+                })
+                .style(move |s| {
+                    let config = config.get();
+                    s.items_center()
+                        .height(ui_line_height() as f32)
+                        .width_full()
+                        .padding(0.0)
+                        .border_radius(0.0)
+                        .apply_if(i % 2 > 0, |s| {
+                            s.background(
+                                config.color(SparrowColor::EDITOR_CURRENT_LINE),
+                            )
+                        })
+                        .border_bottom(1.0)
+                        .border_color(config.color(SparrowColor::SPARROW_BORDER))
                 });
-                picker.keys.set(Vec::new());
-                picker.cmd.set(Some(local_cmd.clone()));
-                picker.keymap.set(Some(keymap));
-            })
-            .style(move |s| {
-                let config = config.get();
-                s.items_center()
-                    .height(ui_line_height() as f32)
-                    .width_full()
-                    .padding(0.0)
-                    .border_radius(0.0)
-                    .apply_if(i % 2 > 0, |s| {
-                        s.background(config.color(SparrowColor::EDITOR_CURRENT_LINE))
-                    })
-                    .border_bottom(1.0)
-                    .border_color(config.color(SparrowColor::SPARROW_BORDER))
-            });
             if let Some(focus) = &row_focus {
                 focus.control(row).into_any()
             } else {

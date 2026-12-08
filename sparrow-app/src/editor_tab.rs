@@ -227,16 +227,16 @@ impl EditorTabChild {
                                 .unwrap_or_default()
                                 .to_string_lossy()
                                 .into_owned(),
-                        confirmed,
-                    )
-                }
-                None => (
-                    config.ui_svg(SparrowIcons::FILE),
-                    Some(config.color(SparrowColor::SPARROW_ICON_ACTIVE)),
-                    "local".to_string(),
-                    create_rw_signal(true),
-                ),
-            };
+                            confirmed,
+                        )
+                    }
+                    None => (
+                        config.ui_svg(SparrowIcons::FILE),
+                        Some(config.color(SparrowColor::SPARROW_ICON_ACTIVE)),
+                        "local".to_string(),
+                        create_rw_signal(true),
+                    ),
+                };
                 EditorTabChildViewInfo {
                     icon,
                     color,
@@ -254,12 +254,15 @@ impl EditorTabChild {
                 let info = diff_editor_data
                     .map(|diff_editor_data| {
                         [diff_editor_data.left, diff_editor_data.right].map(|data| {
-                            let content = data.doc_signal().with(|doc| doc.content.get());
+                            let content =
+                                data.doc_signal().with(|doc| doc.content.get());
                             match content {
                                 DocContent::File { path, .. } => Some(path),
                                 DocContent::Local => None,
                                 DocContent::History(_) => None,
-                                DocContent::Scratch { name, .. } => Some(PathBuf::from(name)),
+                                DocContent::Scratch { name, .. } => {
+                                    Some(PathBuf::from(name))
+                                }
                             }
                         })
                     })
@@ -432,7 +435,12 @@ impl EditorTabData {
             children: self
                 .children
                 .iter()
-                .map(|(_, _, child)| child.child_info(&data.main_split.editors, &data.main_split.diff_editors.get_untracked()))
+                .map(|(_, _, child)| {
+                    child.child_info(
+                        &data.main_split.editors,
+                        &data.main_split.diff_editors.get_untracked(),
+                    )
+                })
                 .collect::<Option<Vec<_>>>()?,
         })
     }
@@ -451,7 +459,8 @@ mod snapshot_tests {
         let live = EditorTabChild::Settings(SettingsId::next());
         assert!(closed.child_info(&editors, &diffs).is_none());
         assert!(closed_diff.child_info(&editors, &diffs).is_none());
-        let incomplete = [live.clone(), closed].iter()
+        let incomplete = [live.clone(), closed]
+            .iter()
             .map(|child| child.child_info(&editors, &diffs))
             .collect::<Option<Vec<_>>>();
         assert!(incomplete.is_none());

@@ -14,8 +14,7 @@ use image::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    fmt,
-    fs,
+    fmt, fs,
     io::Cursor,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -107,7 +106,10 @@ impl WebSplashLayout {
         *self == Self::default()
     }
 
-    pub(super) fn image_limits(self, (width, height): (u32, u32)) -> WebArtworkLimits {
+    pub(super) fn image_limits(
+        self,
+        (width, height): (u32, u32),
+    ) -> WebArtworkLimits {
         let scale = f64::from(self.scale_percent) / 100.0;
         let aspect_ratio = f64::from(width) / f64::from(height);
         WebArtworkLimits {
@@ -155,7 +157,10 @@ impl WebArtworkLimits {
     fn css(self) -> String {
         format!(
             "width:min({}px,{}vw,{}px,{}vh);height:auto;",
-            self.source_px, self.viewport_width_percent, self.max_px, self.viewport_height_percent,
+            self.source_px,
+            self.viewport_width_percent,
+            self.max_px,
+            self.viewport_height_percent,
         )
     }
 }
@@ -386,7 +391,9 @@ fn preview_splash_plan_with_selection(
         && splash_output_contains(&root, "web/index.html", |text| {
             text.split_once(WEB_MANAGED_START)
                 .and_then(|(_, remainder)| remainder.split_once(WEB_MANAGED_END))
-                .is_some_and(|(managed, _)| managed.contains("src=\"sparrow_splash/splash.png\""))
+                .is_some_and(|(managed, _)| {
+                    managed.contains("src=\"sparrow_splash/splash.png\"")
+                })
         })?;
     let (mut files, launcher_icon_manifest) = if has_android {
         android_splash_files(
@@ -406,7 +413,8 @@ fn preview_splash_plan_with_selection(
     } else {
         None
     };
-    if image_mode == Some(true) && target_selection.is_none() && !has_ios && !has_web {
+    if image_mode == Some(true) && target_selection.is_none() && !has_ios && !has_web
+    {
         return Err(
             "A centered splash image requires the standard Flutter iOS or Web platform folder; no files were changed.".into(),
         );
@@ -420,11 +428,8 @@ fn preview_splash_plan_with_selection(
     if has_web {
         let mut artwork = None;
         if let Some(source_path) = ios_image_path.as_deref() {
-            let (image_file, snapshot, dimensions) = web_splash_image_file(
-                &root,
-                source_path,
-                manages_web_image,
-            )?;
+            let (image_file, snapshot, dimensions) =
+                web_splash_image_file(&root, source_path, manages_web_image)?;
             files.push(image_file);
             source_image_snapshot = Some(snapshot);
             artwork = Some(web_layout.image_limits(dimensions));
@@ -478,9 +483,11 @@ fn preview_splash_plan_with_selection(
     let saved_dark_color = match dark_color {
         Some(color) => color,
         None if target_selection.is_some() && !has_android && !has_web => {
-            previous_settings.as_ref().map_or_else(String::new, |settings| {
-                settings.dark_background.clone()
-            })
+            previous_settings
+                .as_ref()
+                .map_or_else(String::new, |settings| {
+                    settings.dark_background.clone()
+                })
         }
         None => String::new(),
     };
@@ -492,8 +499,13 @@ fn preview_splash_plan_with_selection(
         ios_image_path: source_image_snapshot
             .as_ref()
             .map(|(path, _)| path.to_string_lossy().into_owned())
-            .or_else(|| ios_image_path.as_deref().map(|path| path.to_string_lossy().into_owned())),
-        ios_image_managed: allow_managed_image_replacement || source_image_snapshot.is_some(),
+            .or_else(|| {
+                ios_image_path
+                    .as_deref()
+                    .map(|path| path.to_string_lossy().into_owned())
+            }),
+        ios_image_managed: allow_managed_image_replacement
+            || source_image_snapshot.is_some(),
         targets: target_selection.map(|_| {
             SplashTarget::ALL
                 .into_iter()
@@ -529,10 +541,13 @@ fn splash_output_contains(
     relative_path: &str,
     contains: impl FnOnce(&str) -> bool,
 ) -> Result<bool, String> {
-    Ok(read_regular_file_or_missing(&safe_project_path(root, Path::new(relative_path))?)?
-        .as_deref()
-        .and_then(|bytes| std::str::from_utf8(bytes).ok())
-        .is_some_and(contains))
+    Ok(read_regular_file_or_missing(&safe_project_path(
+        root,
+        Path::new(relative_path),
+    )?)?
+    .as_deref()
+    .and_then(|bytes| std::str::from_utf8(bytes).ok())
+    .is_some_and(contains))
 }
 
 type AndroidSplashFiles = (Vec<ProjectFileChange>, Option<Vec<u8>>);
@@ -683,7 +698,8 @@ fn web_splash_file(
     let html = std::str::from_utf8(&bytes).map_err(|_| {
         "web/index.html is not valid UTF-8; no files were changed.".to_string()
     })?;
-    let updated = update_web_splash_block(html, light_color, dark_color, layout, artwork)?;
+    let updated =
+        update_web_splash_block(html, light_color, dark_color, layout, artwork)?;
     changed_file(root, relative_path.to_path_buf(), updated.into_bytes())
 }
 
@@ -937,8 +953,13 @@ fn ios_launch_image_files(
         let before = read_regular_file_or_missing(&target)?;
         if !allow_managed_replacement {
             if let Some(bytes) = before.as_deref() {
-                let cleared_dimensions = allow_cleared_slots.then_some((width, height));
-                validate_empty_flutter_launch_placeholder(filename, bytes, cleared_dimensions)?;
+                let cleared_dimensions =
+                    allow_cleared_slots.then_some((width, height));
+                validate_empty_flutter_launch_placeholder(
+                    filename,
+                    bytes,
+                    cleared_dimensions,
+                )?;
             }
         }
         let image = source
@@ -1062,8 +1083,8 @@ fn validate_empty_flutter_launch_placeholder(
             )
         })?
         .into_rgba8();
-    let allowed_size =
-        image.dimensions() == (1, 1) || cleared_dimensions == Some(image.dimensions());
+    let allowed_size = image.dimensions() == (1, 1)
+        || cleared_dimensions == Some(image.dimensions());
     if !allowed_size || image.pixels().any(|pixel| pixel.0[3] != 0) {
         return Err(format!(
             "The iOS {filename} slot already contains custom artwork; Sparrow left it untouched."
@@ -2182,7 +2203,8 @@ mod tests {
     }
 
     #[test]
-    fn selected_android_splash_ignores_unchecked_templates_and_round_trips_settings() {
+    fn selected_android_splash_ignores_unchecked_templates_and_round_trips_settings()
+    {
         let fixture = project();
         let root = fixture.path();
         let storyboard = root.join("ios/Runner/Base.lproj/LaunchScreen.storyboard");
@@ -2192,10 +2214,18 @@ mod tests {
         fs::write(&index, b"custom Web start page").unwrap();
 
         let plan = preview_splash_plan_for_targets(
-            root, "#112233", "#221133", false, None, &[SplashTarget::Android], WebSplashLayout::default(),
-        ).unwrap();
+            root,
+            "#112233",
+            "#221133",
+            false,
+            None,
+            &[SplashTarget::Android],
+            WebSplashLayout::default(),
+        )
+        .unwrap();
         assert!(plan.files.iter().all(|file| {
-            file.relative_path.starts_with("android") || file.relative_path == Path::new(SETTINGS)
+            file.relative_path.starts_with("android")
+                || file.relative_path == Path::new(SETTINGS)
         }));
         assert_eq!(plan.previews.len(), 2);
         assert!(load_splash_settings(root).unwrap().is_none());
@@ -2216,7 +2246,11 @@ mod tests {
         let root = fixture.path();
         let web = web_project();
         fs::create_dir(root.join("web")).unwrap();
-        fs::copy(web.path().join("web/index.html"), root.join("web/index.html")).unwrap();
+        fs::copy(
+            web.path().join("web/index.html"),
+            root.join("web/index.html"),
+        )
+        .unwrap();
         add_ios_launch_image_set(root);
         let source = write_launch_source(root);
         let ios_image = root.join(IOS_LAUNCH_IMAGE_SET).join(IOS_LAUNCH_IMAGES[0].0);
@@ -2224,21 +2258,48 @@ mod tests {
         let initial_ios_image = fs::read(&ios_image).unwrap();
 
         preview_splash_plan_for_targets(
-            root, "#112233", "", false, Some(&source), &[SplashTarget::Ios, SplashTarget::Web], WebSplashLayout::default(),
-        ).unwrap().apply().unwrap();
+            root,
+            "#112233",
+            "",
+            false,
+            Some(&source),
+            &[SplashTarget::Ios, SplashTarget::Web],
+            WebSplashLayout::default(),
+        )
+        .unwrap()
+        .apply()
+        .unwrap();
         let generated_ios_image = fs::read(&ios_image).unwrap();
         let generated_web_image = fs::read(&web_image).unwrap();
         assert_ne!(generated_ios_image, initial_ios_image);
 
         preview_splash_plan_for_targets(
-            root, "#112233", "", false, None, &[SplashTarget::Web], WebSplashLayout::default(),
-        ).unwrap().apply().unwrap();
+            root,
+            "#112233",
+            "",
+            false,
+            None,
+            &[SplashTarget::Web],
+            WebSplashLayout::default(),
+        )
+        .unwrap()
+        .apply()
+        .unwrap();
         assert!(!web_image.exists());
         assert_eq!(fs::read(&ios_image).unwrap(), generated_ios_image);
 
         preview_splash_plan_for_targets(
-            root, "#112233", "", false, None, &[SplashTarget::Ios], WebSplashLayout::default(),
-        ).unwrap().apply().unwrap();
+            root,
+            "#112233",
+            "",
+            false,
+            None,
+            &[SplashTarget::Ios],
+            WebSplashLayout::default(),
+        )
+        .unwrap()
+        .apply()
+        .unwrap();
         assert!(!web_image.exists());
         let cleared = image::open(&ios_image).unwrap().to_rgba8();
         assert!(cleared.pixels().all(|pixel| pixel.0[3] == 0));
@@ -2265,14 +2326,19 @@ mod tests {
                 false,
                 Some(&source),
                 &[SplashTarget::Web],
-                WebSplashLayout { placement, scale_percent },
-            ).unwrap()
+                WebSplashLayout {
+                    placement,
+                    scale_percent,
+                },
+            )
+            .unwrap()
         };
         let artwork_pixels = |plan: &SplashPlan| {
             let pixels = image::load_from_memory(&plan.previews[0].png)
                 .unwrap()
                 .to_rgba8();
-            let red_pixels = pixels.enumerate_pixels()
+            let red_pixels = pixels
+                .enumerate_pixels()
                 .filter(|(_, _, color)| color.0 == [255, 0, 0, 255])
                 .collect::<Vec<_>>();
             let left = red_pixels.iter().map(|(x, _, _)| *x).min().unwrap();
@@ -2286,22 +2352,39 @@ mod tests {
         let (bottom_width, bottom_y) = artwork_pixels(&bottom);
         assert_eq!((top_width, top_y), (45, 12));
         assert_eq!((bottom_width, bottom_y), (23, 110));
-        let web_file = bottom.files.iter()
+        let web_file = bottom
+            .files
+            .iter()
             .find(|file| file.relative_path == Path::new("web/index.html"))
             .unwrap();
         let output = std::str::from_utf8(&web_file.after).unwrap();
         assert!(output.contains("place-items:end center;box-sizing:border-box;padding-block:min(8vh,64px);"));
-        assert!(output.contains("display:block;width:min(160px,35vw,180px,55vh);height:auto;"));
-        assert!(output.contains("<script src=\"flutter_bootstrap.js\" async></script>"));
+        assert!(output.contains(
+            "display:block;width:min(160px,35vw,180px,55vh);height:auto;"
+        ));
+        assert!(
+            output.contains("<script src=\"flutter_bootstrap.js\" async></script>")
+        );
         assert_eq!(fs::read(root.join("web/index.html")).unwrap(), original);
         bottom.apply().unwrap();
-        assert_eq!(fs::read(root.join("web/index.html")).unwrap(), web_file.after);
+        assert_eq!(
+            fs::read(root.join("web/index.html")).unwrap(),
+            web_file.after
+        );
         assert_eq!(
             load_splash_settings(root).unwrap().unwrap().web_layout,
-            WebSplashLayout { placement: WebSplashPlacement::Bottom, scale_percent: 50 },
+            WebSplashLayout {
+                placement: WebSplashPlacement::Bottom,
+                scale_percent: 50
+            },
         );
         let repeated = preview(WebSplashPlacement::Bottom, 50);
-        assert!(repeated.files.iter().all(|file| file.before.as_ref() == Some(&file.after)));
+        assert!(
+            repeated
+                .files
+                .iter()
+                .all(|file| file.before.as_ref() == Some(&file.after))
+        );
         revert_last_splash(root).unwrap();
         assert_eq!(fs::read(root.join("web/index.html")).unwrap(), original);
         assert!(!root.join(WEB_SPLASH_IMAGE).exists());

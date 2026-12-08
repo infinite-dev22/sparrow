@@ -723,7 +723,9 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                     match result {
                         Ok((debugger, pages)) => {
                             if let Some(settings) = debugger {
-                                crate::debug_settings::apply_to_window(&window, settings);
+                                crate::debug_settings::apply_to_window(
+                                    &window, settings,
+                                );
                                 debugger_pending.set(Pending::new());
                             }
                             pending.set(Pending::new());

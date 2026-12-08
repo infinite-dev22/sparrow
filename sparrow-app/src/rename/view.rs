@@ -26,8 +26,7 @@ pub(crate) fn rename(window_tab_data: Rc<WindowTabData>) -> impl View {
     let preview = data.clone();
     let cancel = data.clone();
     stack((
-        label(|| "Rename")
-            .style(|s| s.font_bold().height(24.0).items_center()),
+        label(|| "Rename").style(|s| s.font_bold().height(24.0).items_center()),
         container(
             TextInputBuilder::new()
                 .is_focused(move || active.get() && !pending.get())
@@ -104,8 +103,11 @@ pub(crate) fn rename(window_tab_data: Rc<WindowTabData>) -> impl View {
     .on_event_stop(EventListener::PointerDown, |_| {})
     .style(move |s| {
         let bounds = window_tab_data.common.workbench_size.get();
-        let height=layout_rect.get().height().max(180.0);
-        let origin=Point::new(((bounds.width-360.0)/2.0).max(0.0),((bounds.height-height)/2.0).max(0.0));
+        let height = layout_rect.get().height().max(180.0);
+        let origin = Point::new(
+            ((bounds.width - 360.0) / 2.0).max(0.0),
+            ((bounds.height - height) / 2.0).max(0.0),
+        );
         s.absolute()
             .margin_left(origin.x as f32)
             .margin_top(origin.y as f32)

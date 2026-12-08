@@ -280,7 +280,8 @@ fn toolbar_actions(
                 let entries = export.get_untracked();
                 let window = export_window.clone();
                 crate::widgets::file_picker::save_as(
-                    crate::widgets::file_picker::FileDialogOptions::new().title("Export Logcat"),
+                    crate::widgets::file_picker::FileDialogOptions::new()
+                        .title("Export Logcat"),
                     config,
                     move |file| {
                         if let Some(mut file) = file {

@@ -21,9 +21,12 @@ use floem::{
     AnyView, IntoView, View, ViewId,
     action::{add_overlay, remove_overlay},
     event::{Event, EventListener, EventPropagation},
-    prop, prop_extractor,
     peniko::Brush,
-    style::{Background, BorderTopColor, CustomStylable, CustomStyle, Style, StyleClass, StyleClassRef, StyleSelector, TextColor, Width},
+    prop, prop_extractor,
+    style::{
+        Background, BorderTopColor, CustomStylable, CustomStyle, Style, StyleClass,
+        StyleClassRef, StyleSelector, TextColor, Width,
+    },
     style_class,
     unit::PxPctAuto,
     views::{Decorators, container, empty, stack, svg, text},
@@ -51,8 +54,14 @@ fn overlay_frame_size(window: Size) -> Size {
 type ChildFn<T> = dyn Fn(T) -> (AnyView, Scope);
 type PopupSelectionFn = Rc<dyn Fn() -> Option<usize>>;
 type ListViewFn<T> = Rc<
-    dyn Fn(&dyn Fn(T) -> AnyView, PopupSelectionFn, ViewId, PopupLifetime, PopupAppearance, &Style)
-        -> (AnyView, ViewId),
+    dyn Fn(
+        &dyn Fn(T) -> AnyView,
+        PopupSelectionFn,
+        ViewId,
+        PopupLifetime,
+        PopupAppearance,
+        &Style,
+    ) -> (AnyView, ViewId),
 >;
 type SelectedIndexFn<T> = Rc<dyn Fn(&T, &[T]) -> Option<usize>>;
 
@@ -71,7 +80,10 @@ fn initialize_popup_selection(
     selection.set(index);
 }
 
-fn track_popup_selection(selection: RwSignal<Option<usize>>, selected_index: PopupSelectionFn) {
+fn track_popup_selection(
+    selection: RwSignal<Option<usize>>,
+    selected_index: PopupSelectionFn,
+) {
     create_effect(move |_| initialize_popup_selection(selection, selected_index()));
 }
 
@@ -318,7 +330,9 @@ impl<T: 'static + Clone> View for Dropdown<T> {
             match *state {
                 Message::OpenState(true) => self.open_dropdown(cx),
                 Message::OpenState(false) => self.close_dropdown(),
-                Message::ListFocusLost(id) if self.is_current_overlay(id) => self.close_dropdown(),
+                Message::ListFocusLost(id) if self.is_current_overlay(id) => {
+                    self.close_dropdown()
+                }
                 Message::DismissWithFocus(id) if self.is_current_overlay(id) => {
                     self.close_dropdown();
                     self.id.request_focus();
@@ -473,11 +487,17 @@ impl<T: Clone> Dropdown<T> {
         let options: Vec<T> = iterator.clone().into_iter().collect();
 
         let list_view = Rc::new(
-            move |list_item_fn: &dyn Fn(T) -> AnyView, selected_index: PopupSelectionFn, overlay: ViewId, lifetime: PopupLifetime, appearance: PopupAppearance, popup_style: &Style| {
+            move |list_item_fn: &dyn Fn(T) -> AnyView,
+                  selected_index: PopupSelectionFn,
+                  overlay: ViewId,
+                  lifetime: PopupLifetime,
+                  appearance: PopupAppearance,
+                  popup_style: &Style| {
                 let iterator = iterator.clone();
                 let iter_clone = iterator.clone();
                 let mut rows = Vec::new();
-                let selection_background = popup_style.clone()
+                let selection_background = popup_style
+                    .clone()
                     .apply_class(ListItemClass)
                     .apply_selectors(&[StyleSelector::Selected])
                     .get(Background);
@@ -490,21 +510,26 @@ impl<T: Clone> Dropdown<T> {
                     let row = list_item_fn(value);
                     rows.push(row.id());
                     row.style(move |s| {
-                        let selected = match (selection_color, appearance.open.get()) {
+                        let selected = match (selection_color, appearance.open.get())
+                        {
                             (Some(color), true) => color,
                             (None, true) => return s,
-                            (color, false) => appearance.color(color.unwrap_or_else(|| {
-                                floem::peniko::Color::from_rgb8(212, 212, 212)
-                            })),
+                            (color, false) => {
+                                appearance.color(color.unwrap_or_else(|| {
+                                    floem::peniko::Color::from_rgb8(212, 212, 212)
+                                }))
+                            }
                         };
                         // Explicitly cover Floem's focused and hovered selection styles.
                         s.selected(|s| {
                             s.background(selected).hover(|s| s.background(selected))
                         })
-                    }).on_click_stop(move |_| {
-                        dropdown_id.update_state(Message::ListSelect(overlay, Box::new(
-                            selected.clone(),
-                        )));
+                    })
+                    .on_click_stop(move |_| {
+                        dropdown_id.update_state(Message::ListSelect(
+                            overlay,
+                            Box::new(selected.clone()),
+                        ));
                     })
                 }));
                 let selection = inner_list.selection();
@@ -536,9 +561,10 @@ impl<T: Clone> Dropdown<T> {
                     dropdown_id.update_state(Message::ListFocusLost(overlay));
                 })
                 .on_event_stop(EventListener::PointerMove, |_| {});
-                let scroll = crate::widgets::sparrow_scroll(inner_list).scroll_to_view(move || {
-                    selection.get().and_then(|index| rows.get(index).copied())
-                });
+                let scroll = crate::widgets::sparrow_scroll(inner_list)
+                    .scroll_to_view(move || {
+                        selection.get().and_then(|index| rows.get(index).copied())
+                    });
                 (scroll.into_any(), inner_list_id)
             },
         );
@@ -777,7 +803,9 @@ impl<T: Clone> Dropdown<T> {
     }
 
     fn is_current_overlay(&self, id: ViewId) -> bool {
-        self.overlay.as_ref().is_some_and(|(current, _)| *current == id)
+        self.overlay
+            .as_ref()
+            .is_some_and(|(current, _)| *current == id)
     }
 
     fn resolved_list_style(&self, width: f64) -> Style {
@@ -821,32 +849,40 @@ impl<T: Clone> Dropdown<T> {
                 remove_overlay(overlay);
             });
             let (menu, list_id) = list(
-                &*list_item_fn, active_index, overlay, view_lifetime.clone(), appearance, &list_style,
+                &*list_item_fn,
+                active_index,
+                overlay,
+                view_lifetime.clone(),
+                appearance,
+                &list_style,
             );
-            let menu = menu.style(move |s| {
-                let border = list_style.get(BorderTopColor);
-                let text = list_style.get(TextColor);
-                let background = list_style.get(floem::style::Background);
-                let progress = appearance.progress.get();
-                let mut s = s.apply(list_style.clone())
-                    .absolute()
-                    .inset_left(point.x)
-                    .inset_top(point.y)
-                    .z_index(401);
-                s = popup_scrollbar_style(s, appearance);
-                if progress < 1.0 {
-                    if let Some(text) = text {
-                        s = s.color(appearance.color(text));
-                        if let Brush::Solid(border) = border {
-                            s = s.border_color(appearance.border(border, text));
+            let menu = menu
+                .style(move |s| {
+                    let border = list_style.get(BorderTopColor);
+                    let text = list_style.get(TextColor);
+                    let background = list_style.get(floem::style::Background);
+                    let progress = appearance.progress.get();
+                    let mut s = s
+                        .apply(list_style.clone())
+                        .absolute()
+                        .inset_left(point.x)
+                        .inset_top(point.y)
+                        .z_index(401);
+                    s = popup_scrollbar_style(s, appearance);
+                    if progress < 1.0 {
+                        if let Some(text) = text {
+                            s = s.color(appearance.color(text));
+                            if let Brush::Solid(border) = border {
+                                s = s.border_color(appearance.border(border, text));
+                            }
+                        }
+                        if let Some(Brush::Solid(background)) = background {
+                            s = s.background(appearance.color(background));
                         }
                     }
-                    if let Some(Brush::Solid(background)) = background {
-                        s = s.background(appearance.color(background));
-                    }
-                }
-                s
-            }).on_event_stop(EventListener::PointerDown, |_| {});
+                    s
+                })
+                .on_event_stop(EventListener::PointerDown, |_| {});
             if view_lifetime.is_open() {
                 list_id.request_focus();
             }
@@ -859,8 +895,11 @@ impl<T: Clone> Dropdown<T> {
                 menu,
             ))
             .disabled(move || !appearance.open.get())
-            .style(move |s| s.size(frame_size.width, frame_size.height).z_index(400)
-                .apply_if(!appearance.open.get(), |s| s.pointer_events_none()))
+            .style(move |s| {
+                s.size(frame_size.width, frame_size.height)
+                    .z_index(400)
+                    .apply_if(!appearance.open.get(), |s| s.pointer_events_none())
+            })
         });
         self.overlay = Some((overlay, lifetime));
     }
@@ -987,15 +1026,21 @@ where
             let active_item = active_item.clone();
             stack((
                 container(
-                    svg(move || config.get().ui_svg(SparrowIcons::CHECK))
-                        .style(move |s| {
+                    svg(move || config.get().ui_svg(SparrowIcons::CHECK)).style(
+                        move |s| {
                             s.size(14.0, 14.0)
-                                .color(config.get().color(SparrowColor::SPARROW_ICON_ACTIVE))
+                                .color(
+                                    config
+                                        .get()
+                                        .color(SparrowColor::SPARROW_ICON_ACTIVE),
+                                )
                                 .apply_if(active_item() != item, |s| s.hide())
-                        }),
+                        },
+                    ),
                 )
                 .style(|s| s.width(14.0).flex_shrink(0.0_f32)),
-                text(label).style(|s| s.min_width(0.0).flex_grow(1.0_f32).text_ellipsis()),
+                text(label)
+                    .style(|s| s.min_width(0.0).flex_grow(1.0_f32).text_ellipsis()),
             ))
             .style(move |s| {
                 let config = config.get();
@@ -1004,8 +1049,17 @@ where
                     .padding_horiz(6.0)
                     .gap(6.0)
                     .items_center()
-                    .hover(|s| s.background(config.color(SparrowColor::PANEL_HOVERED_BACKGROUND)))
-                    .selected(|s| s.background(config.color(SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND)))
+                    .hover(|s| {
+                        s.background(
+                            config.color(SparrowColor::PANEL_HOVERED_BACKGROUND),
+                        )
+                    })
+                    .selected(|s| {
+                        s.background(
+                            config
+                                .color(SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND),
+                        )
+                    })
             })
             .into_any()
         },
@@ -1041,9 +1095,15 @@ where
                     .border(1.0)
                     .border_color(border)
                     .border_radius(4.0)
-                    .class(ListItemClass, |s| s.selected(|s| {
-                        s.background(config.color(SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND))
-                    }))
+                    .class(ListItemClass, |s| {
+                        s.selected(|s| {
+                            s.background(
+                                config.color(
+                                    SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND,
+                                ),
+                            )
+                        })
+                    })
                     .class(Handle, |s| {
                         s.background(config.color(SparrowColor::SPARROW_SCROLL_BAR))
                     })
@@ -1107,14 +1167,22 @@ mod tests {
         assert_eq!(controlled.get_untracked(), "A");
         assert_eq!(dropdown.current_value, "A");
         assert_eq!(
-            selected_option_index(&dropdown.options, &(dropdown.active_item)(), |a, b| a == b),
+            selected_option_index(
+                &dropdown.options,
+                &(dropdown.active_item)(),
+                |a, b| a == b
+            ),
             Some(0),
         );
 
         dropdown.accept_selection("C");
         assert_eq!(controlled.get_untracked(), "C");
         assert_eq!(
-            selected_option_index(&dropdown.options, &(dropdown.active_item)(), |a, b| a == b),
+            selected_option_index(
+                &dropdown.options,
+                &(dropdown.active_item)(),
+                |a, b| a == b
+            ),
             Some(2),
         );
     }
@@ -1124,8 +1192,14 @@ mod tests {
         let mut dropdown = Dropdown::new(|| "A", ["A", "B"]);
         dropdown.list_style = Style::new().width_pct(100.0);
 
-        assert_eq!(dropdown.resolved_list_style(120.0).get(Width), PxPctAuto::Px(120.0));
-        assert_eq!(dropdown.resolved_list_style(210.0).get(Width), PxPctAuto::Px(210.0));
+        assert_eq!(
+            dropdown.resolved_list_style(120.0).get(Width),
+            PxPctAuto::Px(120.0)
+        );
+        assert_eq!(
+            dropdown.resolved_list_style(210.0).get(Width),
+            PxPctAuto::Px(210.0)
+        );
         assert_eq!(dropdown.list_style.get(Width), PxPctAuto::Pct(100.0));
     }
 
@@ -1175,7 +1249,9 @@ mod tests {
         let current_value = active_value;
         let selected_index: PopupSelectionFn = Rc::new(move || {
             let active = current_value.get();
-            selected_option_index(&options, &active, |option, current| option == current)
+            selected_option_index(&options, &active, |option, current| {
+                option == current
+            })
         });
         track_popup_selection(selection, selected_index);
 

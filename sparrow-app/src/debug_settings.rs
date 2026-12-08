@@ -1,7 +1,7 @@
 //! Project debugger preferences and the behavior controlled by their menu items.
 use crate::{
-    widgets::popup_menu::{Menu, MenuItem},
     terminal::panel::TerminalPanelData,
+    widgets::popup_menu::{Menu, MenuItem},
     window_tab::WindowTabData,
 };
 use floem::reactive::{SignalGet, SignalUpdate, SignalWith};
@@ -70,16 +70,36 @@ pub fn refresh(terminal: &TerminalPanelData) {
     });
 }
 
-pub(crate) type DebuggerOption = (&'static str, &'static str, fn(&mut DebuggerSettings) -> &mut bool);
+pub(crate) type DebuggerOption = (
+    &'static str,
+    &'static str,
+    fn(&mut DebuggerSettings) -> &mut bool,
+);
 
 pub(crate) const OPTIONS: &[DebuggerOption] = &[
-    ("preview-files", "Open Files in Preview Tab", |s| &mut s.preview_files),
-    ("inline-values", "Show Variable Values in Editor", |s| &mut s.inline_values),
-    ("sort-variables", "Sort Variables Alphabetically", |s| &mut s.sort_variables),
-    ("unmute-on-finish", "Unmute Breakpoints on Session Finish", |s| &mut s.unmute_on_finish),
-    ("value-renderers", "Enable Value Renderers (next launch)", |s| &mut s.value_renderers),
+    ("preview-files", "Open Files in Preview Tab", |s| {
+        &mut s.preview_files
+    }),
+    ("inline-values", "Show Variable Values in Editor", |s| {
+        &mut s.inline_values
+    }),
+    ("sort-variables", "Sort Variables Alphabetically", |s| {
+        &mut s.sort_variables
+    }),
+    (
+        "unmute-on-finish",
+        "Unmute Breakpoints on Session Finish",
+        |s| &mut s.unmute_on_finish,
+    ),
+    (
+        "value-renderers",
+        "Enable Value Renderers (next launch)",
+        |s| &mut s.value_renderers,
+    ),
     ("debug-sdk", "Step into SDK Libraries", |s| &mut s.debug_sdk),
-    ("debug-external", "Step into External Packages", |s| &mut s.debug_external),
+    ("debug-external", "Step into External Packages", |s| {
+        &mut s.debug_external
+    }),
 ];
 
 pub(crate) fn apply_to_window(window: &WindowTabData, settings: DebuggerSettings) {
@@ -110,11 +130,18 @@ pub fn menu(window: Rc<WindowTabData>) -> Menu {
         menu = menu.entry(
             MenuItem::new(format!("{}{title}", if checked { "✓ " } else { "" }))
                 .action(move || {
-                    let mut settings = window.common.debugger_settings.get_untracked();
+                    let mut settings =
+                        window.common.debugger_settings.get_untracked();
                     let flag = field(&mut settings);
                     *flag = !*flag;
-                    if let Err(error) = save(window.workspace.path.as_deref(), &settings) {
-                        window.show_alert("Cannot save debugger settings".into(), error, Vec::new());
+                    if let Err(error) =
+                        save(window.workspace.path.as_deref(), &settings)
+                    {
+                        window.show_alert(
+                            "Cannot save debugger settings".into(),
+                            error,
+                            Vec::new(),
+                        );
                         return;
                     }
                     apply_to_window(&window, settings);
@@ -225,7 +252,9 @@ impl WindowTabData {
             };
             let proxy = self.common.proxy.clone();
             menu = menu.entry(MenuItem::new(label).action(move || {
-                if !still_paused() { return; }
+                if !still_paused() {
+                    return;
+                }
                 proxy.dap_advanced(
                     dap_id,
                     DebugAction::StepIntoTarget {

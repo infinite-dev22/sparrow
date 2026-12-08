@@ -7,8 +7,8 @@
 use std::{collections::HashMap, path::Path};
 
 use lsp_types::{
-    CodeAction, CodeActionKind, CodeActionOrCommand, Position, Range, TextEdit,
-    Url, WorkspaceEdit,
+    CodeAction, CodeActionKind, CodeActionOrCommand, Position, Range, TextEdit, Url,
+    WorkspaceEdit,
 };
 
 use super::regex::analyze_dart_file;
@@ -73,9 +73,13 @@ pub fn find_widget_at_position(
     let start_pos = offset_to_pos(*start_byte);
     let end_pos = offset_to_pos(*end_byte);
 
-    let line_start = line_offsets.get(start_pos.line as usize).copied().unwrap_or(0);
+    let line_start = line_offsets
+        .get(start_pos.line as usize)
+        .copied()
+        .unwrap_or(0);
     let prefix = &source[line_start..*start_byte];
-    let indentation: String = prefix.chars().take_while(|c| c.is_whitespace()).collect();
+    let indentation: String =
+        prefix.chars().take_while(|c| c.is_whitespace()).collect();
     let full_snippet = source[*start_byte..*end_byte].to_string();
 
     Some(WidgetAssistTarget {
@@ -182,14 +186,22 @@ pub fn generate_flutter_code_actions(
     // 4. Wrap with Column
     let wrap_column = format!(
         "Column(\n{}children: [\n{}  {},\n{}],\n{})",
-        child_indent, child_indent, indented_snippet, child_indent, target.indentation
+        child_indent,
+        child_indent,
+        indented_snippet,
+        child_indent,
+        target.indentation
     );
     actions.push(make_assist("Wrap with Column", wrap_column));
 
     // 5. Wrap with Row
     let wrap_row = format!(
         "Row(\n{}children: [\n{}  {},\n{}],\n{})",
-        child_indent, child_indent, indented_snippet, child_indent, target.indentation
+        child_indent,
+        child_indent,
+        indented_snippet,
+        child_indent,
+        target.indentation
     );
     actions.push(make_assist("Wrap with Row", wrap_row));
 
@@ -210,7 +222,11 @@ pub fn generate_flutter_code_actions(
     // 8. Wrap with Builder
     let wrap_builder = format!(
         "Builder(\n{}builder: (context) {{\n{}  return {};\n{}}},\n{})",
-        child_indent, child_indent, indented_snippet, child_indent, target.indentation
+        child_indent,
+        child_indent,
+        indented_snippet,
+        child_indent,
+        target.indentation
     );
     actions.push(make_assist("Wrap with Builder", wrap_builder));
 
@@ -284,7 +300,9 @@ Widget build(BuildContext context) {
         let path = Path::new("/workspace/lib/main.dart");
         let actions = generate_flutter_code_actions(path, code, 2, 10);
         let remove = actions.iter().find(|a| match a {
-            CodeActionOrCommand::CodeAction(c) => c.title.starts_with("Remove this widget"),
+            CodeActionOrCommand::CodeAction(c) => {
+                c.title.starts_with("Remove this widget")
+            }
             _ => false,
         });
         assert!(remove.is_some());

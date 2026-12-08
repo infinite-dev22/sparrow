@@ -382,9 +382,7 @@ pub fn request(
                 move |result| send(result),
             );
         } else {
-            send(Err(
-                window.common.dart_lsp.unavailable_reason(),
-            ));
+            send(Err(window.common.dart_lsp.unavailable_reason()));
         }
     } else {
         window

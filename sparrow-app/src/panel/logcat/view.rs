@@ -85,25 +85,28 @@ pub(super) fn panel(state: State) -> impl View {
         PanelKind::Logcat,
         "Logcat",
         tabs,
-        Some(stack((
-            clickable_icon(
-                || SparrowIcons::ADD,
-                move || add.add(),
-                || false,
-                || false,
-                || "New Logcat tab",
-                config,
-            ),
-            clickable_icon(
-                || SparrowIcons::DIRECTORY,
-                move || open_capture.show_import.set(true),
-                || false,
-                || false,
-                || "Open capture file…",
-                config,
-            ),
-        ))
-        .style(|s| s.items_center().gap(2.0)).into_any()),
+        Some(
+            stack((
+                clickable_icon(
+                    || SparrowIcons::ADD,
+                    move || add.add(),
+                    || false,
+                    || false,
+                    || "New Logcat tab",
+                    config,
+                ),
+                clickable_icon(
+                    || SparrowIcons::DIRECTORY,
+                    move || open_capture.show_import.set(true),
+                    || false,
+                    || false,
+                    || "Open capture file…",
+                    config,
+                ),
+            ))
+            .style(|s| s.items_center().gap(2.0))
+            .into_any(),
+        ),
     );
     let import_state = state.clone();
     let load = state.clone();

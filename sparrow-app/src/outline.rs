@@ -13,17 +13,13 @@ use std::{
 };
 
 use floem::{
-    action::{exec_after, TimerToken},
-    reactive::{
-        ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith,
-    },
+    action::{TimerToken, exec_after},
+    reactive::{ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
 };
 use lsp_types::DocumentSymbol;
 
 use crate::{
-    config::SparrowConfig,
-    dart::DartLspService,
-    editor::EditorData,
+    config::SparrowConfig, dart::DartLspService, editor::EditorData,
     window_tab::CommonData,
 };
 
@@ -170,10 +166,8 @@ impl OutlineData {
         let outline = self.clone();
         let token = exec_after(DEBOUNCE, move |_| {
             timer.set(None);
-            let Some(editor) = main_split
-                .active_editor
-                .try_get_untracked()
-                .flatten()
+            let Some(editor) =
+                main_split.active_editor.try_get_untracked().flatten()
             else {
                 return;
             };

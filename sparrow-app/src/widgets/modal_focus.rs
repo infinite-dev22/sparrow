@@ -1,21 +1,19 @@
 //! Keyboard navigation confined to the controls of an open IDE dialog.
 use super::text_input::{TextField, m3_from_config};
+use crate::widgets::motion::PopupLifetime;
+use crate::widgets::sparrow_scroll;
 use floem::{
     IntoView, View, ViewId,
     event::{Event, EventListener, EventPropagation},
     keyboard::{Key, Modifiers, NamedKey},
     reactive::{RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
-    views::{
-        Decorators, dyn_container, dyn_stack, empty, label, stack,
-    },
+    views::{Decorators, dyn_container, dyn_stack, empty, label, stack},
 };
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
 };
-use crate::widgets::sparrow_scroll;
-use crate::widgets::motion::PopupLifetime;
 
 type Enabled = Rc<dyn Fn() -> bool>;
 type Submit = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
@@ -47,7 +45,9 @@ pub(crate) fn external_dialog_active() -> bool {
     FILE_PICKERS.with(|count| count.get() > 0)
 }
 /// A popup Escape must not also dismiss its containing dialog on key-up.
-pub(crate) fn note_popup_escape(){POPUP_ESCAPE.with(|handled|handled.set(true));}
+pub(crate) fn note_popup_escape() {
+    POPUP_ESCAPE.with(|handled| handled.set(true));
+}
 pub(crate) fn consume_popup_escape() -> bool {
     POPUP_ESCAPE.with(|handled| handled.replace(false))
 }
@@ -206,7 +206,8 @@ impl ModalFocus {
     }
     fn dismiss_popup(&self, focus_anchor: bool) {
         if let Some(popup) = self.popup.get_untracked()
-            && popup.lifetime.dismiss() && focus_anchor
+            && popup.lifetime.dismiss()
+            && focus_anchor
         {
             popup.anchor.request_focus();
         }
@@ -415,7 +416,9 @@ impl ModalFocus {
     pub fn input(
         &self,
         value: RwSignal<String>,
-        config: floem::reactive::ReadSignal<std::sync::Arc<crate::config::SparrowConfig>>,
+        config: floem::reactive::ReadSignal<
+            std::sync::Arc<crate::config::SparrowConfig>,
+        >,
     ) -> impl View + use<> {
         self.input_with_placeholder(value, config, "")
     }
@@ -423,7 +426,9 @@ impl ModalFocus {
     pub(crate) fn input_with_placeholder(
         &self,
         value: RwSignal<String>,
-        config: floem::reactive::ReadSignal<std::sync::Arc<crate::config::SparrowConfig>>,
+        config: floem::reactive::ReadSignal<
+            std::sync::Arc<crate::config::SparrowConfig>,
+        >,
         placeholder: &str,
     ) -> impl View + use<> {
         let submit = self.submit.clone();
@@ -467,7 +472,9 @@ impl ModalFocus {
         enabled: E,
     ) -> (floem::views::Stack, ViewId) {
         let (view, input_id) = field.build_with_input_id();
-        self.controls.borrow_mut().insert(input_id, Rc::new(enabled));
+        self.controls
+            .borrow_mut()
+            .insert(input_id, Rc::new(enabled));
         let navigation = self.clone();
         let cleanup = self.controls.clone();
         let picker_open = self.picker_open;
@@ -483,16 +490,16 @@ impl ModalFocus {
                             Modifiers::CONTROL | Modifiers::ALT | Modifiers::META,
                         )
                     {
-                        navigation
-                            .advance(input_id, key.modifiers.contains(Modifiers::SHIFT));
+                        navigation.advance(
+                            input_id,
+                            key.modifiers.contains(Modifiers::SHIFT),
+                        );
                         return EventPropagation::Stop;
                     }
                     if key.modifiers.is_empty()
-                        && navigation
-                            .list_navigation
-                            .borrow()
-                            .as_ref()
-                            .is_some_and(|list| list.handle_key(&key.key.logical_key))
+                        && navigation.list_navigation.borrow().as_ref().is_some_and(
+                            |list| list.handle_key(&key.key.logical_key),
+                        )
                     {
                         return EventPropagation::Stop;
                     }
@@ -544,11 +551,9 @@ impl ModalFocus {
                         return EventPropagation::Stop;
                     }
                     if key.modifiers.is_empty()
-                        && navigation
-                            .list_navigation
-                            .borrow()
-                            .as_ref()
-                            .is_some_and(|list| list.handle_key(&key.key.logical_key))
+                        && navigation.list_navigation.borrow().as_ref().is_some_and(
+                            |list| list.handle_key(&key.key.logical_key),
+                        )
                     {
                         return EventPropagation::Stop;
                     }
@@ -559,9 +564,13 @@ impl ModalFocus {
                 cleanup.borrow_mut().remove(&id);
             })
             .style(move |s| {
-                s.apply_if(highlight, |s| s.focus(|s| {
-                    s.background(floem::peniko::Color::from_rgba8(75, 119, 200, 55))
-                }))
+                s.apply_if(highlight, |s| {
+                    s.focus(|s| {
+                        s.background(floem::peniko::Color::from_rgba8(
+                            75, 119, 200, 55,
+                        ))
+                    })
+                })
             })
     }
     fn advance(&self, current: ViewId, backwards: bool) {
@@ -695,6 +704,16 @@ mod tests {
 }
 
 /// Return keyboard input to the workbench when a native dialog closes.
-pub(crate) fn restore_workbench_on_close(active:RwSignal<bool>,common:Rc<crate::window_tab::CommonData>){
-    floem::reactive::create_effect(move |previous:Option<bool>|{let open=active.get();if previous==Some(true)&&!open{common.keyboard_focus.set(None);common.view_id.get_untracked().request_focus();}open});
+pub(crate) fn restore_workbench_on_close(
+    active: RwSignal<bool>,
+    common: Rc<crate::window_tab::CommonData>,
+) {
+    floem::reactive::create_effect(move |previous: Option<bool>| {
+        let open = active.get();
+        if previous == Some(true) && !open {
+            common.keyboard_focus.set(None);
+            common.view_id.get_untracked().request_focus();
+        }
+        open
+    });
 }

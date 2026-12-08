@@ -3,8 +3,7 @@
 use super::record;
 use crate::panel::{kind::PanelKind, reference_tools::output};
 use crate::widgets::{
-    ButtonKind, TextField, dropdown_with_label, m3_from_config,
-    sparrow_scroll,
+    ButtonKind, TextField, dropdown_with_label, m3_from_config, sparrow_scroll,
 };
 use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
@@ -489,7 +488,9 @@ fn load_pulls(root: &Path, state: &str) -> Pulls {
         Ok((rows, truncated)) => Pulls {
             host,
             repository,
-            username: credential.as_ref().map(|(account, _)| account.username.clone()),
+            username: credential
+                .as_ref()
+                .map(|(account, _)| account.username.clone()),
             rows,
             error: String::new(),
             truncated,
@@ -1066,7 +1067,9 @@ mod tests {
             number: 7,
             title: "Review".into(),
             html_url: "https://github.com/example/project/pull/7".into(),
-            user: User { login: "author".into() },
+            user: User {
+                login: "author".into(),
+            },
             labels: Vec::new(),
             state: "open".into(),
         };
@@ -1080,11 +1083,26 @@ mod tests {
         assert!(previous.retains_selection_from(&previous, 7));
 
         for updated in [
-            Pulls { repository: "example/other".into(), ..previous.clone() },
-            Pulls { host: "enterprise.example".into(), ..previous.clone() },
-            Pulls { username: Some("second-account".into()), ..previous.clone() },
-            Pulls { error: "Credentials rejected".into(), ..previous.clone() },
-            Pulls { rows: Vec::new(), ..previous.clone() },
+            Pulls {
+                repository: "example/other".into(),
+                ..previous.clone()
+            },
+            Pulls {
+                host: "enterprise.example".into(),
+                ..previous.clone()
+            },
+            Pulls {
+                username: Some("second-account".into()),
+                ..previous.clone()
+            },
+            Pulls {
+                error: "Credentials rejected".into(),
+                ..previous.clone()
+            },
+            Pulls {
+                rows: Vec::new(),
+                ..previous.clone()
+            },
         ] {
             assert!(!updated.retains_selection_from(&previous, 7));
         }

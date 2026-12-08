@@ -49,10 +49,10 @@ pub fn flutter_run_panel(
                         label(move || process.config.name.clone())
                             .style(|s| s.max_width(220.0).text_ellipsis()),
                         crate::widgets::tab_close_button(
-                        move || close.close_run_debug_session(id),
-                        "Close run session",
-                        config,
-                    )
+                            move || close.close_run_debug_session(id),
+                            "Close run session",
+                            config,
+                        )
                         .style(|s| s.size(18.0, 18.0).padding(2.0).margin_left(6.0)),
                     ))
                     .style(|s| s.items_center()),
@@ -66,7 +66,8 @@ pub fn flutter_run_panel(
     })
     .style(|s| s.flex_grow(1.0_f32).min_width(0.0));
 
-    let header = super::chrome::header(window.clone(), PanelKind::FlutterRun, "Run", tabs);
+    let header =
+        super::chrome::header(window.clone(), PanelKind::FlutterRun, "Run", tabs);
 
     let actions = terminal.clone();
     let monitor = terminal.clone();
@@ -184,7 +185,8 @@ pub fn flutter_run_panel(
                     || SparrowIcons::SEARCH_CLEAR,
                     move || {
                         if let Some(id) = term_id {
-                            if let Some(terminal) = clear.console_terminal(id, false) {
+                            if let Some(terminal) = clear.console_terminal(id, false)
+                            {
                                 terminal.clear_buffer();
                             }
                         } else {
@@ -246,7 +248,10 @@ pub fn flutter_run_panel(
                                 move || logs.get().into_iter().enumerate(),
                                 |(index, line)| (*index, line.clone()),
                                 move |(_, line)| {
-                                    super::debug_console::row(line, row_window.clone())
+                                    super::debug_console::row(
+                                        line,
+                                        row_window.clone(),
+                                    )
                                 },
                             )
                             .style(|s| s.flex_col().width_full()),
