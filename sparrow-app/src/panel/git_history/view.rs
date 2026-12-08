@@ -49,13 +49,11 @@ fn file_tree(files: &[ChangedFile], closed: &BTreeSet<PathBuf>) -> Vec<FileRow> 
     ) {
         let mut directories = BTreeSet::new();
         for file in files {
-            if let Ok(relative) = file.path.strip_prefix(prefix) {
-                if relative.components().count() > 1 {
-                    if let Some(first) = relative.components().next() {
+            if let Ok(relative) = file.path.strip_prefix(prefix)
+                && relative.components().count() > 1
+                    && let Some(first) = relative.components().next() {
                         directories.insert(prefix.join(first.as_os_str()));
                     }
-                }
-            }
         }
         for path in directories {
             let count = files
@@ -304,7 +302,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     };
     let branch_tree = dyn_stack(
         move || tree.get(),
-        |row| tree_key(row),
+        tree_key,
         move |row| {
             let checkout = checkout.clone();
             match row {
@@ -559,8 +557,8 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
         .keyboard_navigable()
         .on_event_cont(EventListener::PointerDown, move |_| log_id.request_focus())
         .on_event(EventListener::KeyDown, move |event| {
-            if let Event::KeyDown(key) = event {
-                if matches!(
+            if let Event::KeyDown(key) = event
+                && matches!(
                     key.key.logical_key,
                     Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown)
                 ) {
@@ -580,7 +578,6 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                     }
                     return EventPropagation::Stop;
                 }
-            }
             EventPropagation::Continue
         });
 

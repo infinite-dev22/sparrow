@@ -16,7 +16,7 @@ use floem::{
     },
     views::{Decorators, label, stack},
 };
-use std::{path::PathBuf, rc::Rc};
+use std::{path::{Path, PathBuf}, rc::Rc};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PubGetState {
@@ -57,8 +57,8 @@ impl DeleteForm {
         }
     }
 
-    pub(super) fn show(self, source: &PathBuf) {
-        self.source.set(Some(source.clone()));
+    pub(super) fn show(self, source: &Path) {
+        self.source.set(Some(source.to_path_buf()));
         self.remove_manifest_entry.set(false);
         self.preview.set(String::new());
         self.pending_plan.set(None);
@@ -162,7 +162,7 @@ impl DeleteForm {
                 );
             crate::dart::run_pub_get(
                 &root,
-                Some(Box::new(move |result| send(result))),
+                Some(Box::new(send)),
             );
         };
 
@@ -192,8 +192,8 @@ impl DeleteForm {
             pub_get_state.set(PubGetState::Hidden);
             error.set(String::new());
         };
-        let close_from_cancel = close.clone();
-        let close_from_success = close.clone();
+        let close_from_cancel = close;
+        let close_from_success = close;
         let delete_window = window.clone();
         let delete_root = root.clone();
         let delete_from_button = move || {

@@ -77,8 +77,8 @@ pub(super) fn task_list(d: Rc<Dialog>) -> impl View {
                                 // ModalFocus moves focus to the wrapper. Pointer clicks
                                 // still use the checkbox's change handler.
                                 .on_event(EventListener::KeyDown, move |event| {
-                                    if let Event::KeyDown(key) = event {
-                                        if matches!(
+                                    if let Event::KeyDown(key) = event
+                                        && matches!(
                                             key.key.physical_key,
                                             PhysicalKey::Code(
                                                 KeyCode::Space
@@ -89,7 +89,6 @@ pub(super) fn task_list(d: Rc<Dialog>) -> impl View {
                                             activate(!is_enabled());
                                             return EventPropagation::Stop;
                                         }
-                                    }
                                     EventPropagation::Continue
                                 }),
                         ),

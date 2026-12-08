@@ -52,7 +52,7 @@ pub(crate) enum ChangeTask {
 }
 
 impl ChangeTask {
-    pub(crate) fn context_style<'a>(self, style: &'a str) -> &'a str {
+    pub(crate) fn context_style(self, style: &str) -> &str {
         match self {
             Self::CommitMessage => style,
             Self::Review => "",

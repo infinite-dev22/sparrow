@@ -75,21 +75,18 @@ pub fn terminal_update_process(
             }
             TermEvent::UpdateContent(content) => {
                 if let Some(text) = lines.entry(term_id).or_default().push(&content)
-                {
-                    if let Some(activity) = progress.get(&term_id) {
+                    && let Some(activity) = progress.get(&term_id) {
                         activity.output(&text);
                     }
-                }
                 // Detect the VM service banner before we hand the bytes to the
                 // terminal emulator — the URL is plaintext so no ANSI parsing
                 // needed.
-                if let Some(url) = scan_vm_service_url(&content) {
-                    if let Err(err) = term_notification_tx
+                if let Some(url) = scan_vm_service_url(&content)
+                    && let Err(err) = term_notification_tx
                         .send(TermNotification::VmServiceUrl { term_id, url })
                     {
                         tracing::error!("{:?}", err);
                     }
-                }
                 if let Some(raw) = terminals.get(&term_id) {
                     {
                         raw.write().update_content(content);

@@ -259,7 +259,9 @@ impl CodeActionData {
         {
             self.common
                 .internal_command
-                .send(InternalCommand::ApplyCodeActionPreview { prepared });
+                .send(InternalCommand::ApplyCodeActionPreview {
+                    prepared: *prepared,
+                });
             self.cancel();
         }
     }

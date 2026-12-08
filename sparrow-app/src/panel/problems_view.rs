@@ -104,11 +104,10 @@ fn jump(window: &WindowTabData, issue: &Issue, preview_tab: bool) {
     window
         .main_split
         .jump_to_location(issue.location(preview_tab), None);
-    if !preview_tab {
-        if let Some(editor) = window.main_split.active_editor.get_untracked() {
+    if !preview_tab
+        && let Some(editor) = window.main_split.active_editor.get_untracked() {
             editor.confirmed.set(true);
         }
-    }
 }
 
 #[derive(Clone, Copy)]
@@ -719,18 +718,16 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
         .keyboard_navigable()
         .on_event(EventListener::KeyDown, move |event| {
             let Event::KeyDown(key) = event else { return EventPropagation::Continue; };
-            if key.modifiers.alt() && key.key.logical_key == Key::Named(NamedKey::Enter) {
-                if let Some(issue) = selection.get_untracked() {
+            if key.modifiers.alt() && key.key.logical_key == Key::Named(NamedKey::Enter)
+                && let Some(issue) = selection.get_untracked() {
                     details::show_actions(navigator.clone(), issue, selection, false);
                     return EventPropagation::Stop;
                 }
-            }
-            if key.modifiers.control() && matches!(&key.key.logical_key, Key::Character(ch) if ch.as_str() == "c") {
-                if let Some(issue) = selection.get_untracked() {
+            if key.modifiers.control() && matches!(&key.key.logical_key, Key::Character(ch) if ch.as_str() == "c")
+                && let Some(issue) = selection.get_untracked() {
                     crate::menus::copy_text(&issue.diagnostic.message);
                     return EventPropagation::Stop;
                 }
-            }
             if !key.modifiers.is_empty() { return EventPropagation::Continue; }
             match key.key.logical_key {
                 Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp | NamedKey::Home | NamedKey::End) => {
@@ -762,11 +759,9 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
             floem::action::exec_after(std::time::Duration::ZERO, move |_| {
                 if focus.try_get_untracked()
                     == Some(Focus::Panel(PanelKind::Problems))
-                {
-                    if let Some(Some(id)) = view_id.try_get_untracked() {
+                    && let Some(Some(id)) = view_id.try_get_untracked() {
                         id.request_focus();
                     }
-                }
             });
         }
     });

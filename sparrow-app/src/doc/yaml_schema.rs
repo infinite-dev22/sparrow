@@ -121,8 +121,8 @@ fn validate(s: &Json, value: &Yaml, path: &mut Vec<Part>, issues: &mut Vec<Issue
         report(format!("Expected {}.", ts.join(" or ")), replacement);
         return;
     }
-    if let Some(choices) = s["enum"].as_array() {
-        if !choices
+    if let Some(choices) = s["enum"].as_array()
+        && !choices
             .iter()
             .any(|c| serde_yaml::to_value(c).ok().as_ref() == Some(value))
         {
@@ -142,7 +142,6 @@ fn validate(s: &Json, value: &Yaml, path: &mut Vec<Part>, issues: &mut Vec<Issue
                 fix,
             );
         }
-    }
     if s["format"] == "semver"
         && value
             .as_str()
@@ -153,16 +152,15 @@ fn validate(s: &Json, value: &Yaml, path: &mut Vec<Part>, issues: &mut Vec<Issue
             None,
         );
     }
-    if let Some(pattern) = s["pattern"].as_str() {
-        if value.as_str().is_some_and(|v| {
+    if let Some(pattern) = s["pattern"].as_str()
+        && value.as_str().is_some_and(|v| {
             regex::Regex::new(pattern).is_ok_and(|r| !r.is_match(v))
         }) {
             report("Use a lower_case_with_underscores package name that does not begin with a digit.".into(),None);
         }
-    }
-    if let Some(n) = value.as_f64() {
-        if s["minimum"].as_f64().is_some_and(|min| n < min)
-            || s["maximum"].as_f64().is_some_and(|max| n > max)
+    if let Some(n) = value.as_f64()
+        && (s["minimum"].as_f64().is_some_and(|min| n < min)
+            || s["maximum"].as_f64().is_some_and(|max| n > max))
         {
             report(
                 format!(
@@ -172,7 +170,6 @@ fn validate(s: &Json, value: &Yaml, path: &mut Vec<Part>, issues: &mut Vec<Issue
                 None,
             );
         }
-    }
     if let Some(map) = value.as_mapping() {
         if let Some(required) = s["required"].as_array() {
             for key in required.iter().filter_map(Json::as_str) {
@@ -790,8 +787,8 @@ pub(super) fn completion_context(
     let mut found = None;
     for replacement in [CURSOR.to_owned(), format!("{CURSOR}: null")] {
         let probe = format!("{}{replacement}{}", &text[..start], &text[end..]);
-        if let Ok(value) = serde_yaml::from_str::<Yaml>(&probe) {
-            if let Some((path, key)) = cursor_path(&value, &mut vec![]) {
+        if let Ok(value) = serde_yaml::from_str::<Yaml>(&probe)
+            && let Some((path, key)) = cursor_path(&value, &mut vec![]) {
                 // An unfinished mapping key can parse as its parent's scalar
                 // value. Try the key probe before accepting that interpretation.
                 if !key
@@ -806,7 +803,6 @@ pub(super) fn completion_context(
                 found = Some((value, path, key));
                 break;
             }
-        }
     }
     let (document, context, key) = found?;
     Some((start, end, document, context, key))

@@ -144,11 +144,10 @@ pub(super) fn panel(state: State) -> impl View {
                         .title("Open Logcat capture"),
                     config,
                     move |file| {
-                        if let Some(mut file) = file {
-                            if let Some(path) = file.path.pop() {
+                        if let Some(mut file) = file
+                            && let Some(path) = file.path.pop() {
                                 state.import(path);
                             }
-                        }
                     },
                 );
             })
@@ -190,8 +189,8 @@ pub(super) fn panel(state: State) -> impl View {
                     .style(|s| s.padding(16.0))
                     .into_any();
             };
-            if split {
-                if let Some(other) = panes.into_iter().find(|p| p.id != active) {
+            if split
+                && let Some(other) = panes.into_iter().find(|p| p.id != active) {
                     return stack((
                         pane_view(body_state.clone(), pane).style(|s| {
                             s.width_pct(50.0).min_width(0.0).height_full()
@@ -209,7 +208,6 @@ pub(super) fn panel(state: State) -> impl View {
                     .style(|s| s.size_full())
                     .into_any();
                 }
-            }
             pane_view(body_state.clone(), pane).into_any()
         },
     )

@@ -126,8 +126,8 @@ pub(crate) fn editor_tab(
                 .debug_name("Drag Over Handle"),
             empty()
                 .on_event_stop(EventListener::DragOver, move |event| {
-                    if dragging.with_untracked(|dragging| dragging.is_some()) {
-                        if let Event::PointerMove(pointer_event) = event {
+                    if dragging.with_untracked(|dragging| dragging.is_some())
+                        && let Event::PointerMove(pointer_event) = event {
                             let size = tab_size.get_untracked();
                             let pos = pointer_event.pos;
                             let new_drag_over = if pos.x < size.width / 4.0 {
@@ -145,7 +145,6 @@ pub(crate) fn editor_tab(
                                 drag_over.set(Some(new_drag_over));
                             }
                         }
-                    }
                 })
                 .on_event_stop(EventListener::DragLeave, move |_| {
                     drag_over.set(None);

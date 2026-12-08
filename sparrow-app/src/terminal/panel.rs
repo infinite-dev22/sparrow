@@ -26,6 +26,11 @@ use crate::{
     workspace::SparrowWorkspace,
 };
 
+type BreakpointSnapshot = (
+    HashMap<PathBuf, Vec<dap_types::SourceBreakpoint>>,
+    Vec<DapId>,
+);
+
 #[derive(Clone)]
 pub struct TerminalTabInfo {
     pub active: usize,
@@ -117,10 +122,7 @@ impl TerminalPanelData {
         };
         let monitored = panel.clone();
         floem::reactive::create_effect(
-            move |previous: Option<(
-                HashMap<std::path::PathBuf, Vec<dap_types::SourceBreakpoint>>,
-                Vec<DapId>,
-            )>| {
+            move |previous: Option<BreakpointSnapshot>| {
                 monitored.debug.breakpoints.with(|_| ());
                 monitored.debug.muted.get();
                 let current = monitored.debug.source_breakpoints();
@@ -205,17 +207,15 @@ impl TerminalPanelData {
         keypress: &KeyPressData,
     ) -> Option<KeyPressHandle> {
         let handle = keypress.key_down(event, &terminal);
-        if !handle.handled && terminal.get_mode() == Mode::Terminal {
-            if let EventRef::Keyboard(key_event) = event.into() {
-                if terminal.send_keypress(key_event) {
+        if !handle.handled && terminal.get_mode() == Mode::Terminal
+            && let EventRef::Keyboard(key_event) = event.into()
+                && terminal.send_keypress(key_event) {
                     return Some(KeyPressHandle {
                         handled: true,
                         keymatch: handle.keymatch,
                         keypress: handle.keypress,
                     });
                 }
-            }
-        }
         Some(handle)
     }
 
@@ -780,14 +780,13 @@ impl TerminalPanelData {
     pub fn set_process_id(&self, term_id: &TermId, process_id: Option<u32>) {
         if let Some(terminal) = self.get_terminal(term_id) {
             terminal.run_debug.with_untracked(|run_debug| {
-                if let Some(run_debug) = run_debug.as_ref() {
-                    if run_debug.config.debug_command.is_some() {
+                if let Some(run_debug) = run_debug.as_ref()
+                    && run_debug.config.debug_command.is_some() {
                         let dap_id = run_debug.config.dap_id;
                         self.common
                             .proxy
                             .dap_process_id(dap_id, process_id, *term_id);
                     }
-                }
             });
         }
     }

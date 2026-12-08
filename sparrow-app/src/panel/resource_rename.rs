@@ -194,11 +194,10 @@ pub fn plan(root: &Path, resource: &Resource, new: &str) -> Result<Plan, String>
                 if node.attribute("name") == Some(new) {
                     return Err(format!("{kind}/{new} already exists."));
                 }
-                if node.attribute("name") == Some(resource.name.as_str()) {
-                    if let Some(attr) = node.attribute_node("name") {
+                if node.attribute("name") == Some(resource.name.as_str())
+                    && let Some(attr) = node.attribute_node("name") {
                         ranges.push(attr.range_value());
                     }
-                }
             }
             // Apply definition edits before references, whose lengths may differ.
             let mut defined = text.clone();

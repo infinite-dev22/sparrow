@@ -50,6 +50,18 @@ impl View for HeaderActions {
     }
 }
 
+pub(crate) struct PanelTitleBarParams<Content, Close, TitleView> {
+    pub(crate) title: &'static str,
+    pub(crate) subtitle: Option<&'static str>,
+    pub(crate) content: Content,
+    pub(crate) actions: Option<AnyView>,
+    pub(crate) close: Close,
+    pub(crate) config: ReadSignal<Arc<SparrowConfig>>,
+    pub(crate) always_show_actions: bool,
+    pub(crate) title_view: TitleView,
+    pub(crate) compact_hide: bool,
+}
+
 /// Panel tabs and other persistent content stay visible as the action group
 /// animates. Reserving space for the group keeps tab widths stable on hover.
 pub fn panel_title_bar(
@@ -60,30 +72,38 @@ pub fn panel_title_bar(
     close: impl Fn() + 'static,
     config: ReadSignal<Arc<SparrowConfig>>,
 ) -> impl View {
-    panel_title_bar_with_visibility(
+    panel_title_bar_with_visibility(PanelTitleBarParams {
         title,
         subtitle,
         content,
         actions,
         close,
         config,
-        false,
-        label(move || title).style(|s| s.font_weight(Weight(600))),
-        false,
-    )
+        always_show_actions: false,
+        title_view: label(move || title).style(|s| s.font_weight(Weight(600))),
+        compact_hide: false,
+    })
 }
 
-pub(crate) fn panel_title_bar_with_visibility(
-    title: &'static str,
-    subtitle: Option<&'static str>,
-    content: impl View + 'static,
-    actions: Option<AnyView>,
-    close: impl Fn() + 'static,
-    config: ReadSignal<Arc<SparrowConfig>>,
-    always_show_actions: bool,
-    title_view: impl View + 'static,
-    compact_hide: bool,
-) -> impl View {
+pub(crate) fn panel_title_bar_with_visibility<Content, Close, TitleView>(
+    params: PanelTitleBarParams<Content, Close, TitleView>,
+) -> impl View
+where
+    Content: View + 'static,
+    Close: Fn() + 'static,
+    TitleView: View + 'static,
+{
+    let PanelTitleBarParams {
+        title,
+        subtitle,
+        content,
+        actions,
+        close,
+        config,
+        always_show_actions,
+        title_view,
+        compact_hide,
+    } = params;
     let hovered = create_rw_signal(false);
     let reveal = motion_progress(
         MotionToken::Micro,

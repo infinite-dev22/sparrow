@@ -443,7 +443,7 @@ fn row_style(ctx: Ctx, s: floem::style::Style, sel: usize) -> floem::style::Styl
 /// `sparrow_test_app` → `SA`, `kunlun` → `K`.
 fn initials(name: &str) -> String {
     let parts: Vec<&str> = name
-        .split(|c: char| c == '-' || c == '_' || c == ' ' || c == '.')
+        .split(['-', '_', ' ', '.'])
         .filter(|p| !p.is_empty())
         .collect();
     let first = |p: &str| p.chars().next().map(|c| c.to_uppercase().to_string());

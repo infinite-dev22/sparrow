@@ -58,7 +58,7 @@ impl Query {
                             && e.time > 0
                     }
                     "package" if t.value == "mine" => {
-                        mine.iter().any(|p| e.package == *p)
+                        mine.contains(&e.package)
                     }
                     "is" => match t.value.as_str() {
                         "crash" => {
@@ -156,17 +156,14 @@ fn lex(s: &str) -> Result<Vec<Token>, String> {
     flush(&mut word, &mut tokens);
     let mut merged: Vec<Token> = Vec::new();
     for token in tokens {
-        if let Token::Word(value) = &token {
-            if !value.contains(':') {
-                if let Some(Token::Word(previous)) = merged.last_mut() {
-                    if !previous.contains(':') {
+        if let Token::Word(value) = &token
+            && !value.contains(':')
+                && let Some(Token::Word(previous)) = merged.last_mut()
+                    && !previous.contains(':') {
                         previous.push(' ');
                         previous.push_str(value);
                         continue;
                     }
-                }
-            }
-        }
         merged.push(token);
     }
     Ok(merged)
@@ -250,12 +247,11 @@ impl Parser {
                 Ok(q)
             }
             Token::Word(mut word) => {
-                if word.ends_with(':') {
-                    if let Some(Token::Word(value)) = self.tokens.get(self.index) {
+                if word.ends_with(':')
+                    && let Some(Token::Word(value)) = self.tokens.get(self.index) {
                         word.push_str(value);
                         self.index += 1;
                     }
-                }
                 let (mut key, value) = word
                     .split_once(':')
                     .map(|(k, v)| (k.to_string(), v.to_string()))

@@ -176,13 +176,12 @@ pub fn external_libraries(
         ) {
             let path = entry.path.clone();
             out.push(entry);
-            if expanded.contains(&path) {
-                if let Some(items) = children.get(&path) {
+            if expanded.contains(&path)
+                && let Some(items) = children.get(&path) {
                     for child in items {
                         append(child.clone(), expanded, children, out)
                     }
                 }
-            }
         }
         let mut rows = Vec::new();
         if open.get() {
@@ -464,17 +463,15 @@ pub fn external_libraries(
                                 if entry.dir {
                                     let is_open = expanded
                                         .with_untracked(|e| e.contains(&entry.path));
-                                    if key.key.logical_key
+                                    if (key.key.logical_key
                                         != Key::Named(NamedKey::ArrowRight)
-                                        || !is_open
-                                    {
-                                        if key.key.logical_key
+                                        || !is_open)
+                                        && (key.key.logical_key
                                             != Key::Named(NamedKey::ArrowLeft)
-                                            || is_open
+                                            || is_open)
                                         {
                                             keyboard_toggle(entry);
                                         }
-                                    }
                                 } else if matches!(
                                     key.key.logical_key,
                                     Key::Named(NamedKey::Enter | NamedKey::F4)

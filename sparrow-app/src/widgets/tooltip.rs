@@ -71,11 +71,10 @@ impl View for TooltipAnchor {
                 | Event::PointerWheel(_)
                 | Event::KeyDown(_)
                 | Event::WindowLostFocus
-        ) {
-            if let Some(window) = self.window.get() {
+        )
+            && let Some(window) = self.window.get() {
                 dismiss(window, Some(self.id));
             }
-        }
         EventPropagation::Continue
     }
 }

@@ -101,9 +101,8 @@ fn extract_superclass(source: &str, sym: &DocumentSymbol) -> Option<String> {
 
 fn offset_of_position(source: &str, pos: lsp_types::Position) -> Option<usize> {
     let mut offset = 0usize;
-    let mut line = 0u32;
-    for chunk in source.split_inclusive('\n') {
-        if line == pos.line {
+    for (line, chunk) in source.split_inclusive('\n').enumerate() {
+        if line == pos.line as usize {
             // `pos.character` is a UTF-16 code-unit offset. For the majority
             // of Dart source files this equals the byte offset; for files
             // containing non-BMP characters the returned offset will be
@@ -112,7 +111,6 @@ fn offset_of_position(source: &str, pos: lsp_types::Position) -> Option<usize> {
             return Some(offset + pos.character as usize);
         }
         offset += chunk.len();
-        line += 1;
     }
     None
 }

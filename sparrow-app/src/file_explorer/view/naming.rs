@@ -102,8 +102,8 @@ pub(crate) fn file_naming_popup(data: FileExplorerData) -> impl View {
         }
     });
 
-    let title = describe.clone();
-    let action = describe.clone();
+    let title = describe;
+    let action = describe;
     let popup = stack((
         label(move || title().0).style(|s| s.font_bold().font_size(15)),
         label(move || describe().2).style(move |s| {

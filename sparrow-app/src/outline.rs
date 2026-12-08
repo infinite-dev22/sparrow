@@ -24,6 +24,8 @@ use crate::{
 };
 
 const DEBOUNCE: Duration = Duration::from_millis(300);
+type OutlineUpdate = (PathBuf, Vec<DocumentSymbol>);
+type OutlineSender = Arc<Mutex<std::sync::mpsc::Sender<OutlineUpdate>>>;
 
 /// One node in the outline tree.
 #[derive(Clone)]
@@ -83,8 +85,8 @@ pub struct OutlineData {
     pub roots: RwSignal<Vec<RwSignal<OutlineNodeData>>>,
     pub source_path: RwSignal<Option<PathBuf>>,
     /// Receives `(path, symbols)` from the LSP reader thread.
-    pub updates: ReadSignal<Option<(PathBuf, Vec<DocumentSymbol>)>>,
-    sender: Arc<Mutex<std::sync::mpsc::Sender<(PathBuf, Vec<DocumentSymbol>)>>>,
+    pub updates: ReadSignal<Option<OutlineUpdate>>,
+    sender: OutlineSender,
     pub common: Rc<CommonData>,
     cx: Scope,
 }

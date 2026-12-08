@@ -448,7 +448,7 @@ pub(super) fn show_hunk_popover(
             .placeholder("Commit message")
             .colors(move || m3_from_config(config))
             .disabled(move || busy.get())
-            .on_submit(move |message| submit(message))
+            .on_submit(submit)
             .build_with_input_id();
         let field = ViewId::new();
         field.set_children([commit_field.into_view()]);
@@ -496,7 +496,7 @@ pub(super) fn show_hunk_popover(
                     }),
                 button(SparrowIcons::LOGCAT_COPY, "Copy original lines")
                     .on_click_stop(move |_| {
-                        SystemClipboard::new().put_string(&original.get_untracked());
+                        SystemClipboard::new().put_string(original.get_untracked());
                     })
                     .disabled(move || original.with(String::is_empty)),
                 commit_field

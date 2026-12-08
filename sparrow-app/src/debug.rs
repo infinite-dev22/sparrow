@@ -147,9 +147,7 @@ impl RunDebugData {
             .map(|(path, breakpoints)| {
                 (
                     path.to_path_buf(),
-                    breakpoints
-                        .iter()
-                        .filter_map(|(_, b)| {
+                    breakpoints.values().filter_map(|b| {
                             if b.active && !self.muted.get_untracked() {
                                 Some(SourceBreakpoint {
                                     line: b.line + 1,
@@ -359,9 +357,9 @@ impl DapData {
         current_stack_traces.retain(|t, _| stack_traces.contains_key(t));
         for (thread_id, frames) in stack_traces {
             let is_main_thread = main_thread_id.as_ref() == Some(thread_id);
-            if is_main_thread {
-                if let Some(frame) = frames.first() {
-                    if let Some(path) =
+            if is_main_thread
+                && let Some(frame) = frames.first()
+                    && let Some(path) =
                         frame.source.as_ref().and_then(|source| source.path.clone())
                     {
                         self.common.internal_command.send(
@@ -378,8 +376,6 @@ impl DapData {
                             },
                         );
                     }
-                }
-            }
             if let Some(current) = current_stack_traces.get_mut(thread_id) {
                 current.frames.set(frames.into());
                 if is_main_thread {

@@ -130,7 +130,7 @@ fn checker_scrim(step: usize) -> &'static Frame {
     SCRIMS[step].get_or_init(|| {
         let mut pixels = checkerboard().data().to_vec();
         let opacity = 255 - step_alpha(step);
-        for color in pixels.chunks_exact_mut(4) {
+        for color in pixels.as_chunks_mut::<4>().0 {
             color[3] = opacity;
         }
         Arc::new(Pixels::new(pixels))
@@ -203,8 +203,8 @@ fn raster(variant: &Variant) -> Option<Frame> {
             .into_raw();
     let checker = checkerboard();
     for (rgba, background) in output
-        .chunks_exact_mut(4)
-        .zip(checker.data().chunks_exact(4))
+        .as_chunks_mut::<4>().0.iter_mut()
+        .zip(checker.data().as_chunks::<4>().0.iter())
     {
         for channel in 0..3 {
             rgba[channel] = blend(background[channel], rgba[channel], rgba[3]);

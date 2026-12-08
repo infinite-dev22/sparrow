@@ -34,9 +34,9 @@ const RECENT_WORKSPACES: &str = "recent_workspaces";
 
 pub enum SaveEvent {
     App(AppInfo),
-    Workspace(SparrowWorkspace, WorkspaceInfo),
-    RecentWorkspace(SparrowWorkspace),
-    RemoveRecentWorkspace(SparrowWorkspace),
+    Workspace(Box<SparrowWorkspace>, WorkspaceInfo),
+    RecentWorkspace(Box<SparrowWorkspace>),
+    RemoveRecentWorkspace(Box<SparrowWorkspace>),
     Doc(DocInfo),
     DisabledVolts(Vec<VoltID>),
     WorkspaceDisabledVolts(Arc<SparrowWorkspace>, Vec<VoltID>),
@@ -90,7 +90,7 @@ impl SparrowDb {
                         }
                         SaveEvent::RecentWorkspace(workspace) => {
                             if let Err(err) =
-                                local_db.insert_recent_workspace(workspace)
+                                local_db.insert_recent_workspace(*workspace)
                             {
                                 tracing::error!("{:?}", err);
                             }
@@ -219,7 +219,7 @@ impl SparrowDb {
             return Ok(());
         }
         self.save_tx
-            .send(SaveEvent::RecentWorkspace(workspace.clone()))?;
+            .send(SaveEvent::RecentWorkspace(Box::new(workspace.clone())))?;
         Ok(())
     }
 
@@ -228,7 +228,7 @@ impl SparrowDb {
         workspace: &SparrowWorkspace,
     ) -> Result<()> {
         self.save_tx
-            .send(SaveEvent::RemoveRecentWorkspace(workspace.clone()))?;
+            .send(SaveEvent::RemoveRecentWorkspace(Box::new(workspace.clone())))?;
         Ok(())
     }
 
@@ -272,7 +272,9 @@ impl SparrowDb {
         workspace: SparrowWorkspace,
         info: WorkspaceInfo,
     ) {
-        let _ = self.save_tx.send(SaveEvent::Workspace(workspace, info));
+        let _ = self
+            .save_tx
+            .send(SaveEvent::Workspace(Box::new(workspace), info));
     }
     pub fn save_window_tab(&self, data: Rc<WindowTabData>) -> Result<()> {
         let workspace = (*data.workspace).clone();
@@ -281,7 +283,7 @@ impl SparrowDb {
         };
 
         self.save_tx
-            .send(SaveEvent::Workspace(workspace, workspace_info))?;
+            .send(SaveEvent::Workspace(Box::new(workspace), workspace_info))?;
         // self.insert_unsaved_buffer(main_split)?;
 
         Ok(())
@@ -291,8 +293,8 @@ impl SparrowDb {
         &self,
         workspace: &SparrowWorkspace,
     ) -> Result<WorkspaceInfo> {
-        if workspace.kind.is_local() {
-            if let Some(root) = workspace.path.as_deref() {
+        if workspace.kind.is_local()
+            && let Some(root) = workspace.path.as_deref() {
                 match crate::project_session::read(root) {
                     Ok(Some(info)) => return Ok(info),
                     Ok(None) => {}
@@ -301,7 +303,6 @@ impl SparrowDb {
                     ),
                 }
             }
-        }
         let info = std::fs::read_to_string(
             self.workspace_folder
                 .join(workspace_folder_name(workspace))
@@ -322,15 +323,13 @@ impl SparrowDb {
         }
         let workspace_info = serde_json::to_string_pretty(info)?;
         std::fs::write(folder.join(WORKSPACE_INFO), workspace_info)?;
-        if workspace.kind.is_local() {
-            if let Some(root) = workspace.path.as_deref() {
-                if let Err(error) = crate::project_session::write(root, info) {
+        if workspace.kind.is_local()
+            && let Some(root) = workspace.path.as_deref()
+                && let Err(error) = crate::project_session::write(root, info) {
                     tracing::warn!(
                         "Could not save project-local workspace: {error}"
                     );
                 }
-            }
-        }
         Ok(())
     }
 

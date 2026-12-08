@@ -83,7 +83,7 @@ fn read_logs(directory: &Path, preferred: Option<&str>) -> Result<Snapshot, Stri
             dated_files.push((stamp, name));
         }
     }
-    dated_files.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    dated_files.sort_unstable_by_key(|(stamp, _)| std::cmp::Reverse(*stamp));
     let file = preferred
         .and_then(|name| dated_files.iter().find(|(_, file)| file == name))
         .or_else(|| dated_files.iter().find(|((_, crash), _)| !crash))
@@ -133,11 +133,10 @@ fn read_crash_entry(path: &Path, target: &CrashEntry) -> std::io::Result<Entry> 
     let mut bytes = Vec::new();
     file.take(MAX_BYTES).read_to_end(&mut bytes)?;
     let text = String::from_utf8_lossy(&bytes);
-    if text.lines().next() == Some(target.header.as_str()) {
-        if let Some(entry) = parse_entries(&text).into_iter().next() {
+    if text.lines().next() == Some(target.header.as_str())
+        && let Some(entry) = parse_entries(&text).into_iter().next() {
             return Ok(entry);
         }
-    }
     Err(std::io::Error::other(
         "The selected crash entry is no longer in the log.",
     ))

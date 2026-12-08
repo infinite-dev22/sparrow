@@ -13,6 +13,9 @@ use crate::{
     widget_kind::FlutterWidgetInfo, window_tab::CommonData,
 };
 
+type WidgetTreeUpdate = (PathBuf, Vec<FlutterWidgetInfo>);
+type WidgetTreeSender = Arc<Mutex<std::sync::mpsc::Sender<WidgetTreeUpdate>>>;
+
 /// One node in the widget tree. Wraps [`FlutterWidgetInfo`] with the UI state
 /// the panel needs (expand/collapse, parent-child links).
 #[derive(Clone)]
@@ -41,8 +44,8 @@ pub struct WidgetTreeData {
     pub roots: RwSignal<Vec<RwSignal<WidgetNodeData>>>,
     pub source_path: RwSignal<Option<PathBuf>>,
     /// Receives `(path, widgets)` from background analysis.
-    pub updates: ReadSignal<Option<(PathBuf, Vec<FlutterWidgetInfo>)>>,
-    sender: Arc<Mutex<std::sync::mpsc::Sender<(PathBuf, Vec<FlutterWidgetInfo>)>>>,
+    pub updates: ReadSignal<Option<WidgetTreeUpdate>>,
+    sender: WidgetTreeSender,
     pub common: Rc<CommonData>,
     cx: Scope,
 }

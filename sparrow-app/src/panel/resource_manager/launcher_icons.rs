@@ -1,8 +1,9 @@
 //! Flutter Android, Windows, Apple, Web and Linux icon generation with reversible project changes.
 
 use super::project_changes::{
-    BackupEntry, GeneratedFileDrift, ProjectFileChange, apply_project_changes,
-    preview_generated_file_drift, revert_project_changes, text_diff,
+    BackupEntry, GeneratedFileDrift, ProjectChangeRestore, ProjectFileChange,
+    apply_project_changes, preview_generated_file_drift,
+    revert_project_changes, text_diff,
 };
 use image::{
     ImageFormat, Rgba, RgbaImage,
@@ -950,14 +951,16 @@ pub(super) fn revert_last_launcher_icons(root: &Path) -> Result<(), String> {
         format!("Could not update the icon backup record: {error}")
     })?;
     revert_project_changes(
-        &root,
-        Path::new(BACKUP_METADATA),
-        Path::new(BACKUP_DIRECTORY),
-        &metadata.backup_id,
-        &metadata.files,
-        &metadata.created_directories,
-        &bytes,
-        "icon",
+        ProjectChangeRestore {
+            root: &root,
+            metadata_relative: Path::new(BACKUP_METADATA),
+            backup_directory: Path::new(BACKUP_DIRECTORY),
+            backup_id: &metadata.backup_id,
+            entries: &metadata.files,
+            created_directories: &metadata.created_directories,
+            updated_metadata: &bytes,
+            label: "icon",
+        },
     )
 }
 
@@ -2040,7 +2043,7 @@ fn path_to_manifest(path: &Path) -> String {
 }
 
 fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
-    if !matches!(metadata.version, 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9)
+    if !matches!(metadata.version, 1..=9)
         || metadata.reverted
     {
         return Err("There is no unreverted launcher icon change to restore.".into());

@@ -35,7 +35,7 @@ use crate::widgets::motion::{MotionToken, motion_progress};
 use crate::widgets::tooltip::tooltip_tip;
 use crate::widgets::{TabStrip, tab_strip_with_callback};
 
-use super::context_menu::tab_secondary_click;
+use super::context_menu::{TabContextMenu, tab_secondary_click};
 
 /// The top bar of an Editor tab. Includes the tab forward/back buttons, the tab scroll bar and the new split and tab close all button.
 pub(super) fn editor_tab_header(
@@ -296,16 +296,16 @@ pub(super) fn editor_tab_header(
                             )
                         })
                         .and_then(|editor| editor.common.workspace.path.clone());
-                    tab_secondary_click(
+                    tab_secondary_click(TabContextMenu {
                         internal_command,
-                        tab_commands,
+                        commands: tab_commands,
                         editor_tab_id,
-                        child_for_mouse_close_2.clone(),
+                        child: child_for_mouse_close_2.clone(),
                         index,
                         count,
                         path,
-                        root,
-                    );
+                        workspace: root,
+                    });
                 })
                 .on_event_stop(EventListener::DragStart, move |_| {
                     dragging.set(Some((i, editor_tab_id)));
@@ -397,15 +397,14 @@ pub(super) fn editor_tab_header(
         })
         .debug_name("Tab and Active Indicator")
         .on_event_stop(EventListener::DragOver, move |event| {
-            if dragging.with_untracked(|dragging| dragging.is_some()) {
-                if let Event::PointerMove(pointer_event) = event {
+            if dragging.with_untracked(|dragging| dragging.is_some())
+                && let Event::PointerMove(pointer_event) = event {
                     let new_left = pointer_event.pos.x
                         < header_content_size.get_untracked().width / 2.0;
                     if drag_over_left.get_untracked() != Some(new_left) {
                         drag_over_left.set(Some(new_left));
                     }
                 }
-            }
         })
         .on_event(EventListener::Drop, move |event| {
             if let Some((from_index, from_editor_tab_id)) = dragging.get_untracked()

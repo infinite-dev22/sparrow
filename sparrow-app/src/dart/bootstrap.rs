@@ -116,6 +116,7 @@ pub fn is_package_resolution_needed(workspace_root: &Path) -> bool {
 }
 
 type ResolutionCallback = Box<dyn FnOnce(u64, Result<(), String>) + Send + 'static>;
+type PubGetCallback = Box<dyn FnOnce(Result<(), String>) + Send + 'static>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResolutionRequest {
     pub id: u64,
@@ -182,7 +183,7 @@ fn complete_resolution(path: &Path, id: u64, result: Result<(), String>) {
 /// Run pub get asynchronously; concurrent requests for the same workspace share a process.
 pub fn run_pub_get(
     workspace_root: &Path,
-    on_complete: Option<Box<dyn FnOnce(Result<(), String>) + Send + 'static>>,
+    on_complete: Option<PubGetCallback>,
 ) {
     run_pub_get_observed(
         workspace_root,
@@ -402,8 +403,8 @@ fn parse_pubspec(content: &str, pubspec_path: PathBuf) -> ProjectType {
         }
 
         // Nested lines
-        if in_dependencies || in_dev_dependencies {
-            if let Some((dep_name, _)) = trimmed.split_once(':') {
+        if (in_dependencies || in_dev_dependencies)
+            && let Some((dep_name, _)) = trimmed.split_once(':') {
                 let dep = dep_name.trim().trim_matches(['\'', '"']).to_string();
                 if dep == "flutter"
                     || dep == "flutter_test"
@@ -415,7 +416,6 @@ fn parse_pubspec(content: &str, pubspec_path: PathBuf) -> ProjectType {
                     dependencies.push(dep);
                 }
             }
-        }
     }
 
     if project_name.is_empty() {

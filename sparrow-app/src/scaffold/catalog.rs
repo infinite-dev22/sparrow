@@ -142,8 +142,8 @@ pub(crate) fn discover_at(global: Option<&Path>, root: &Path) -> Vec<Entry> {
     }
     scan(&root.join(".sparrow/scaffolds"), "Project", &mut packs);
     let legacy = root.join(".sparrow/templates");
-    if !legacy.is_symlink() {
-        if let Ok(entries) = fs::read_dir(&legacy) {
+    if !legacy.is_symlink()
+        && let Ok(entries) = fs::read_dir(&legacy) {
             let mut paths = entries.flatten().map(|e| e.path()).collect::<Vec<_>>();
             paths.sort();
             for path in paths {
@@ -171,7 +171,6 @@ pub(crate) fn discover_at(global: Option<&Path>, root: &Path) -> Vec<Entry> {
                 }
             }
         }
-    }
     let mut entries = packs
         .into_values()
         .filter(|e| !e.disabled)

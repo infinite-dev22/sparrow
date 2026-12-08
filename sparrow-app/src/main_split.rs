@@ -570,14 +570,13 @@ impl MainSplitData {
         scroll_offset: Vec2,
     ) -> bool {
         let mut locations = self.locations.get_untracked();
-        if let Some(last_location) = locations.last() {
-            if last_location.path == path
+        if let Some(last_location) = locations.last()
+            && last_location.path == path
                 && last_location.position == Some(EditorPosition::Offset(offset))
                 && last_location.scroll_offset == Some(scroll_offset)
             {
                 return false;
             }
-        }
         let location = EditorLocation {
             path,
             position: Some(EditorPosition::Offset(offset)),
@@ -744,11 +743,10 @@ impl MainSplitData {
             location.ignore_unconfirmed,
             location.same_editor_tab,
         );
-        if let EditorTabChild::Editor(editor_id) = child {
-            if let Some(editor) = self.editors.editor_untracked(editor_id) {
+        if let EditorTabChild::Editor(editor_id) = child
+            && let Some(editor) = self.editors.editor_untracked(editor_id) {
                 editor.go_to_location(location, new_doc, edits);
             }
-        }
     }
 
     pub fn open_file_changes(&self, path: PathBuf) {
@@ -1274,12 +1272,11 @@ impl MainSplitData {
                     EditorTabChild::DiffEditor(diff_editor_id),
                     EditorTabChildSource::DiffEditor { left, right },
                 ) => {
-                    if !is_same_diff_editor(diff_editor_id, left, right) {
-                        if let Some(diff_editor) = diff_editors.get(diff_editor_id) {
+                    if !is_same_diff_editor(diff_editor_id, left, right)
+                        && let Some(diff_editor) = diff_editors.get(diff_editor_id) {
                             diff_editor.left.update_doc(left.clone());
                             diff_editor.right.update_doc(right.clone());
                         }
-                    }
                     true
                 }
                 (EditorTabChild::Settings(_), EditorTabChildSource::Settings) => {
@@ -1329,8 +1326,8 @@ impl MainSplitData {
         // check file exists in non active editor tabs
         if config.editor.show_tab && !ignore_unconfirmed && !same_editor_tab {
             for (editor_tab_id, editor_tab) in &editor_tabs {
-                if Some(*editor_tab_id) != active_editor_tab_id {
-                    if let Some(index) =
+                if Some(*editor_tab_id) != active_editor_tab_id
+                    && let Some(index) =
                         editor_tab.with_untracked(|editor_tab| match &source {
                             EditorTabChildSource::Editor { path, .. } => editor_tab
                                 .get_editor(editors, path)
@@ -1399,7 +1396,6 @@ impl MainSplitData {
                             });
                         return child;
                     }
-                }
             }
         }
 
@@ -1987,8 +1983,8 @@ impl MainSplitData {
 
         if split_children.is_empty() {
             self.split_remove(split_id);
-        } else if split_children.len() == 1 {
-            if let Some(parent_split_id) = parent_split_id {
+        } else if split_children.len() == 1
+            && let Some(parent_split_id) = parent_split_id {
                 let parent_split = splits.get(&parent_split_id).copied()?;
                 let split_index = parent_split.with_untracked(|split| {
                     split.content_index(&SplitContent::Split(split_id))
@@ -2003,7 +1999,6 @@ impl MainSplitData {
                 });
                 self.split_remove(split_id);
             }
-        }
 
         Some(())
     }
@@ -2222,8 +2217,8 @@ impl MainSplitData {
             return Some(());
         }
 
-        if !force {
-            if let Some((name, doc, editor)) =
+        if !force
+            && let Some((name, doc, editor)) =
                 self.editor_tab_child_close_warning(&child)
             {
                 let internal_command = self.common.internal_command;
@@ -2331,7 +2326,6 @@ impl MainSplitData {
 
                 return Some(());
             }
-        }
 
         let editor_tabs = self.editor_tabs.get_untracked();
         let editor_tab = editor_tabs.get(&editor_tab_id).copied()?;
@@ -2536,7 +2530,7 @@ impl MainSplitData {
             );
             self.common
                 .dart_lsp
-                .resolve_code_action(action, move |edit| trigger(edit));
+                .resolve_code_action(action, trigger);
             return;
         }
 
@@ -2549,11 +2543,9 @@ impl MainSplitData {
             .proxy
             .code_action_resolve(action, plugin_id, move |result| {
                 if let Ok(ProxyResponse::CodeActionResolveResponse { item }) = result
-                {
-                    if let Some(edit) = item.edit {
+                    && let Some(edit) = item.edit {
                         send(edit);
                     }
-                }
             });
     }
 
@@ -3478,21 +3470,20 @@ impl MainSplitData {
 
     pub fn export_theme(&self) {
         let child = self.new_file();
-        if let EditorTabChild::Editor(id) = child {
-            if let Some(editor) = self.editors.editor_untracked(id) {
+        if let EditorTabChild::Editor(id) = child
+            && let Some(editor) = self.editors.editor_untracked(id) {
                 let doc = editor.doc();
                 doc.reload(
                     Rope::from(self.common.config.get_untracked().export_theme()),
                     true,
                 );
             }
-        }
     }
 
     pub fn show_env(&self) {
         let child = self.new_file();
-        if let EditorTabChild::Editor(id) = child {
-            if let Some(editor) = self.editors.editor_untracked(id) {
+        if let EditorTabChild::Editor(id) = child
+            && let Some(editor) = self.editors.editor_untracked(id) {
                 let doc = editor.doc();
                 doc.reload(
                     Rope::from(
@@ -3501,7 +3492,6 @@ impl MainSplitData {
                     true,
                 );
             }
-        }
     }
 
     pub fn get_active_editor(&self) -> Option<EditorData> {
@@ -3536,11 +3526,10 @@ fn dart_server_edit_is_valid(
     if edit.changes.is_some() && edit.document_changes.is_some() {
         return false;
     }
-    if let Some(changes) = &edit.changes {
-        if !changes.keys().all(|uri| valid_document(uri, None)) {
+    if let Some(changes) = &edit.changes
+        && !changes.keys().all(|uri| valid_document(uri, None)) {
             return false;
         }
-    }
     match &edit.document_changes {
         Some(DocumentChanges::Edits(edits)) => edits.iter().all(|edit| {
             valid_document(&edit.text_document.uri, edit.text_document.version)
@@ -3662,14 +3651,13 @@ fn next_in_file_errors_offset(
         for (current_path, diagnostics) in file_diagnostics {
             if &active_path == current_path {
                 for diagnostic in diagnostics {
-                    if let Some((start, _)) = diagnostic.range {
-                        if start > offset {
+                    if let Some((start, _)) = diagnostic.range
+                        && start > offset {
                             return (
                                 (*current_path).clone(),
                                 EditorPosition::Offset(start),
                             );
                         }
-                    }
 
                     if diagnostic.diagnostic.range.start.line > position.line
                         || (diagnostic.diagnostic.range.start.line == position.line

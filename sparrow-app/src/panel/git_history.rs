@@ -372,7 +372,7 @@ fn files(text: &str) -> Vec<ChangedFile> {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>();
     fields
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|parts| ChangedFile {
             status: parts[0].into(),
             path: PathBuf::from(parts[1]),
@@ -406,10 +406,9 @@ fn parse_branches(text: &str) -> Vec<Branch> {
                 (BranchKind::Local, n)
             } else if let Some(n) = reference.strip_prefix("refs/remotes/") {
                 (BranchKind::Remote, n)
-            } else if let Some(n) = reference.strip_prefix("refs/tags/") {
-                (BranchKind::Tag, n)
             } else {
-                return None;
+                let n = reference.strip_prefix("refs/tags/")?;
+                (BranchKind::Tag, n)
             };
             if kind == BranchKind::Remote && name.ends_with("/HEAD") {
                 return None;

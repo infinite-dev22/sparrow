@@ -559,16 +559,16 @@ fn dialog(
         home.clone(),
         config,
     );
-    let header = navigation::header(
+    let header = navigation::header(navigation::HeaderParams {
         title,
-        browser.clone(),
+        browser: browser.clone(),
         home,
         project,
-        entry,
+        location: entry,
         show_preview,
-        finish.clone(),
+        finish: finish.clone(),
         config,
-    );
+    });
     let filename = browser.filename;
     let overwrite = browser.overwrite;
     let multiple = options.multiple;

@@ -101,7 +101,7 @@ impl RenameForm {
                                     if !editors.is_empty(){let (doc,_)=completed_window.main_split.get_doc(new.clone(),None);for editor in editors{editor.update_doc(doc.clone());}}
                                     completed_window.main_split.docs.update(|docs|{docs.remove(old);});
                                 }
-                                for (path,_,text) in &applied.edits {let path=applied.moves.iter().find(|(old,_)|old==path).map(|(_,new)|new).unwrap_or(path);completed_window.main_split.docs.with_untracked(|docs|{if let Some(doc)=docs.get(path){if doc.is_pristine(){doc.reload(lapce_xi_rope::Rope::from(text.clone()),true);}}});}
+                                for (path,_,text) in &applied.edits {let path=applied.moves.iter().find(|(old,_)|old==path).map(|(_,new)|new).unwrap_or(path);completed_window.main_split.docs.with_untracked(|docs|{if let Some(doc)=docs.get(path)&& doc.is_pristine(){doc.reload(lapce_xi_rope::Rope::from(text.clone()),true);}});}
                                 completed_window.file_explorer.reload();
                             }
                             rename_resource.set(None);selected.set(None);refresh.update(|n|*n+=1);},Err(e)=>{rename_plan.set(None);rename_error.set(e);}}

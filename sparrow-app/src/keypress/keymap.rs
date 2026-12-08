@@ -49,11 +49,10 @@ impl KeyMapPress {
     pub fn is_char(&self) -> bool {
         let mut mods = self.mods;
         mods.set(Modifiers::SHIFT, false);
-        if mods.is_empty() {
-            if let KeyMapKey::Logical(Key::Character(_)) = &self.key {
+        if mods.is_empty()
+            && let KeyMapKey::Logical(Key::Character(_)) = &self.key {
                 return true;
             }
-        }
         false
     }
 
@@ -316,31 +315,26 @@ impl FromStr for KeyMapKey {
 
 impl Display for KeyMapPress {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.mods.contains(Modifiers::CONTROL) {
-            if let Err(err) = f.write_str("Ctrl+") {
+        if self.mods.contains(Modifiers::CONTROL)
+            && let Err(err) = f.write_str("Ctrl+") {
                 tracing::error!("{:?}", err);
             }
-        }
-        if self.mods.contains(Modifiers::ALT) {
-            if let Err(err) = f.write_str("Alt+") {
+        if self.mods.contains(Modifiers::ALT)
+            && let Err(err) = f.write_str("Alt+") {
                 tracing::error!("{:?}", err);
             }
-        }
-        if self.mods.contains(Modifiers::ALTGR) {
-            if let Err(err) = f.write_str("AltGr+") {
+        if self.mods.contains(Modifiers::ALTGR)
+            && let Err(err) = f.write_str("AltGr+") {
                 tracing::error!("{:?}", err);
             }
-        }
-        if self.mods.contains(Modifiers::META) {
-            if let Err(err) = f.write_str("Meta+") {
+        if self.mods.contains(Modifiers::META)
+            && let Err(err) = f.write_str("Meta+") {
                 tracing::error!("{:?}", err);
             }
-        }
-        if self.mods.contains(Modifiers::SHIFT) {
-            if let Err(err) = f.write_str("Shift+") {
+        if self.mods.contains(Modifiers::SHIFT)
+            && let Err(err) = f.write_str("Shift+") {
                 tracing::error!("{:?}", err);
             }
-        }
         f.write_str(&self.key.to_string())
     }
 }

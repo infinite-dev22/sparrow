@@ -194,13 +194,12 @@ impl ModalFocus {
                 unfocused_navigation.dismiss_popup(false);
             })
             .on_event(EventListener::KeyDown, move |event| {
-                if let Event::KeyDown(key) = event {
-                    if key.key.logical_key == Key::Named(NamedKey::Tab) {
+                if let Event::KeyDown(key) = event
+                    && key.key.logical_key == Key::Named(NamedKey::Tab) {
                         navigation
                             .advance(id, key.modifiers.contains(Modifiers::SHIFT));
                         return EventPropagation::Stop;
                     }
-                }
                 EventPropagation::Continue
             })
     }
@@ -396,8 +395,8 @@ impl ModalFocus {
             view.on_click_stop(move |_| open()).on_event(
                 EventListener::KeyDown,
                 move |event| {
-                    if let Event::KeyDown(key) = event {
-                        if key.key.logical_key == Key::Named(NamedKey::ArrowDown)
+                    if let Event::KeyDown(key) = event
+                        && key.key.logical_key == Key::Named(NamedKey::ArrowDown)
                             && !key
                                 .modifiers
                                 .intersects(Modifiers::CONTROL | Modifiers::META)
@@ -405,7 +404,6 @@ impl ModalFocus {
                             keyboard_open();
                             return EventPropagation::Stop;
                         }
-                    }
                     EventPropagation::Continue
                 },
             ),

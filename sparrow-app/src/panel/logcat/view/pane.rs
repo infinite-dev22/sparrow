@@ -111,11 +111,11 @@ pub(super) fn pane_view(state: State, pane: Pane) -> impl View {
         .placeholder("Filter logs (Ctrl+Space)")
         .on_submit(move |_| record.remember(&q.get_untracked(), false))
         .on_input_event(EventListener::KeyUp, move |event| {
-            if let Event::KeyUp(key) = event {
-                if key.modifiers.control()
+            if let Event::KeyUp(key) = event
+                && (key.modifiers.control()
                     && matches!(&key.key.logical_key, Key::Named(NamedKey::Space))
                     || key.modifiers.control()
-                        && matches!(&key.key.logical_key, Key::Character(c) if c.as_str() == " ")
+                        && matches!(&key.key.logical_key, Key::Character(c) if c.as_str() == " "))
                 {
                     crate::widgets::popup_menu::show_context_menu(
                         history(suggest.clone(), suggest_p.clone(), true),
@@ -123,7 +123,6 @@ pub(super) fn pane_view(state: State, pane: Pane) -> impl View {
                     );
                     return EventPropagation::Stop;
                 }
-            }
             EventPropagation::Continue
         })
         .into_view()
@@ -386,7 +385,7 @@ pub(super) fn pane_view(state: State, pane: Pane) -> impl View {
         },
         move |row| log_row(row, row_window.clone()),
     )
-    .item_size_fixed(move || row_height())
+    .item_size_fixed(row_height)
     .style(|s| s.flex_col().min_width_full());
     let viewport = sparrow_scroll(rows)
         .on_event_cont(EventListener::PointerWheel, move |_| {

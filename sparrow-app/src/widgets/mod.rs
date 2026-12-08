@@ -57,7 +57,9 @@ pub use icon_button::{
 };
 pub use menu_button::menu_button;
 pub use panel_title_bar::panel_title_bar;
-pub(crate) use panel_title_bar::panel_title_bar_with_visibility;
+pub(crate) use panel_title_bar::{
+    PanelTitleBarParams, panel_title_bar_with_visibility,
+};
 pub use progress_bar::progress_bar;
 pub use radio_group::M3RadioGroup;
 pub(crate) use selectable_row::selectable_row_style;

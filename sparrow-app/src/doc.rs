@@ -89,6 +89,8 @@ use crate::{
     workspace::SparrowWorkspace,
 };
 
+type SaveCompletion = Rc<RefCell<Option<Box<dyn FnOnce(Result<(), String>)>>>>;
+
 #[derive(Clone, Debug)]
 pub struct DiagnosticData {
     pub expanded: RwSignal<bool>,
@@ -236,7 +238,7 @@ impl DocumentHighlight {
     }
 
     pub fn sort(list: &mut [DocumentHighlight]) {
-        list.sort_by(|lhs, rhs| lhs.start.cmp(&rhs.start));
+        list.sort_by_key(|lhs| lhs.start);
     }
 }
 
@@ -887,11 +889,10 @@ impl Doc {
                     progress.begin("Validating YAML and dependency compatibility");
                 let mut diagnostics = yaml::diagnostics(&text);
                 let syntax_valid = diagnostics.is_empty();
-                if syntax_valid {
-                    if let Some(path) = &path {
+                if syntax_valid
+                    && let Some(path) = &path {
                         diagnostics.extend(yaml_schema::diagnostics(path, &text));
                     }
-                }
                 let mut immediate = diagnostics.clone();
                 if syntax_valid
                     && path.as_ref().is_some_and(|p| {
@@ -908,8 +909,8 @@ impl Doc {
                     });
                 }
                 publish(immediate);
-                if syntax_valid {
-                    if let Some(path) = path {
+                if syntax_valid
+                    && let Some(path) = path {
                         task.report("Checking Pub dependency compatibility", None);
                         diagnostics.extend(pubdev::diagnostics(
                             &path,
@@ -920,7 +921,6 @@ impl Doc {
                             },
                         ));
                     }
-                }
                 publish_packages(diagnostics);
             });
         });
@@ -1207,18 +1207,17 @@ impl Doc {
             let path_clone = path.clone();
             self.common
                 .dart_lsp
-                .semantic_tokens(&path_clone, move |t| trigger(t));
+                .semantic_tokens(&path_clone, trigger);
             return;
         }
 
         let doc = self.clone();
         let send = create_ext_action(self.scope, move |styles| {
-            if let Some(styles) = styles {
-                if doc.buffer.with_untracked(|b| b.rev()) == rev {
+            if let Some(styles) = styles
+                && doc.buffer.with_untracked(|b| b.rev()) == rev {
                     doc.semantic_styles.set(Some(styles));
                     doc.clear_style_cache();
                 }
-            }
         });
 
         self.common.proxy.get_semantic_tokens(path, move |result| {
@@ -1341,7 +1340,7 @@ impl Doc {
                 // Sort the inlay hints by their position, as the LSP does not guarantee that it will
                 // provide them in the order that they are in within the file
                 // as well, Spans does not iterate in the order that they appear
-                hints.sort_by(|left, right| left.position.cmp(&right.position));
+                hints.sort_by_key(|left| left.position);
 
                 let mut hints_span = SpansBuilder::new(len);
                 for hint in hints {
@@ -1820,7 +1819,7 @@ impl Doc {
         });
         self.common
             .proxy
-            .save(rev, path, true, move |result| send(result));
+            .save(rev, path, true, send);
     }
 
     pub(crate) fn save_until_pristine(
@@ -1834,7 +1833,7 @@ impl Doc {
 
     fn save_until_pristine_with_callback(
         &self,
-        after_action: Rc<RefCell<Option<Box<dyn FnOnce(Result<(), String>)>>>>,
+        after_action: SaveCompletion,
     ) {
         if self.is_pristine() {
             if let Some(after_action) = after_action.borrow_mut().take() {
@@ -1992,11 +1991,10 @@ impl Doc {
         let handle_response = create_ext_action(self.scope, move |response| {
             let mut new_highlights: Option<Vec<DocumentHighlight>> = None;
 
-            if doc.buffer.with_untracked(|b| b.rev()) == rev {
-                if let DocumentHighlightsStatus::Busy(offset) =
+            if doc.buffer.with_untracked(|b| b.rev()) == rev
+                && let DocumentHighlightsStatus::Busy(offset) =
                     doc.get_highlights_status.get_untracked()
-                {
-                    if let Ok(ProxyResponse::GetDocumentHighlights {
+                    && let Ok(ProxyResponse::GetDocumentHighlights {
                         highlights: Some(highlights),
                     }) = response
                     {
@@ -2020,8 +2018,6 @@ impl Doc {
                                 .map(|_| result)
                         });
                     }
-                }
-            }
 
             doc.highlights.update(|value| *value = new_highlights);
             doc.get_highlights_status
@@ -2197,8 +2193,8 @@ impl DocumentPhantom for Doc {
                             affinity = Some(CursorAffinity::Forward)
                         }
                     };
-                    if affinity.is_none() {
-                        if let Some(next_char) = next_char {
+                    if affinity.is_none()
+                        && let Some(next_char) = next_char {
                             let c = get_char_property(next_char);
                             if c == CharClassification::Other {
                                 affinity = Some(CursorAffinity::Forward)
@@ -2211,7 +2207,6 @@ impl DocumentPhantom for Doc {
                                 affinity = Some(CursorAffinity::Backward)
                             }
                         }
-                    }
 
                     let (_, col) = b.offset_to_line_col(interval.start);
                     (col, affinity)
@@ -2238,8 +2233,8 @@ impl DocumentPhantom for Doc {
         // this later has the diagnostics added onto it, but that's still likely to be below six
         // overall.
         let mut text: SmallVec<[PhantomText; 6]> = hints.collect();
-        if let Some(values) = self.common.debug_inline_values.get_untracked() {
-            if values.line == line
+        if let Some(values) = self.common.debug_inline_values.get_untracked()
+            && values.line == line
                 && self
                     .content
                     .with_untracked(|c| c.path() == Some(&values.path))
@@ -2258,7 +2253,6 @@ impl DocumentPhantom for Doc {
                     under_line: None,
                 });
             }
-        }
 
         // If error lens is enabled, and the diagnostics field is filled, then get the diagnostics
         // that end on this line which have a severity worse than HINT and convert them into
@@ -2506,14 +2500,13 @@ impl DocStyling {
         if let Some(bracket_styles) = self.doc.parser.borrow().bracket_pos.get(&line)
         {
             for bracket_style in bracket_styles.iter() {
-                if let Some(fg_color) = bracket_style.style.fg_color.as_ref() {
-                    if let Some(fg_color) = config.style_color(fg_color) {
+                if let Some(fg_color) = bracket_style.style.fg_color.as_ref()
+                    && let Some(fg_color) = config.style_color(fg_color) {
                         let start = phantom_text.col_at(bracket_style.start);
                         let end = phantom_text.col_at(bracket_style.end);
                         attrs_list
                             .add_span(start..end, attrs.clone().color(fg_color));
                     }
-                }
             }
         }
     }
@@ -2593,13 +2586,12 @@ impl Styling for DocStyling {
 
         let phantom_text = self.doc.phantom_text(edid, style, line);
         for line_style in self.doc.line_style(line).iter() {
-            if let Some(fg_color) = line_style.style.fg_color.as_ref() {
-                if let Some(fg_color) = config.style_color(fg_color) {
+            if let Some(fg_color) = line_style.style.fg_color.as_ref()
+                && let Some(fg_color) = config.style_color(fg_color) {
                     let start = phantom_text.col_at(line_style.start);
                     let end = phantom_text.col_at(line_style.end);
                     attrs_list.add_span(start..end, default.clone().color(fg_color));
                 }
-            }
         }
         let (line_start, line_end) = self.doc.buffer.with_untracked(|b| {
             (b.offset_of_line(line), b.offset_of_line(line + 1))

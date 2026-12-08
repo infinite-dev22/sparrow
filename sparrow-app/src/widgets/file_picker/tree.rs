@@ -323,7 +323,8 @@ pub(super) fn view(
             let is_folder = entry.directory;
             let name = entry.name.clone();
             let query = for_rows.query;
-            let row = stack((
+
+            stack((
                 crate::widgets::tree_chevron(
                     config,
                     move || expanded,
@@ -384,8 +385,7 @@ pub(super) fn view(
                 } else {
                     open.submit(&open_options, &finish);
                 }
-            });
-            row
+            })
         },
     )
     .item_size_fixed(|| 24.0)

@@ -537,12 +537,11 @@ impl<T: Clone> Dropdown<T> {
                 let inner_list_id = inner_list.id();
                 let inner_list = inner_list
                 .on_accept(move |opt_idx| {
-                    if let Some(idx) = opt_idx {
-                        if let Some(val) = iter_clone.clone().into_iter().nth(idx) {
+                    if let Some(idx) = opt_idx
+                        && let Some(val) = iter_clone.clone().into_iter().nth(idx) {
                             dropdown_id
                                 .update_state(Message::ListSelect(overlay, Box::new(val)));
                         }
-                    }
                 })
                 // Let the list grow to fit its rows. Floem clamps scrolling
                 // against this child's layout height, even when rows overflow it.

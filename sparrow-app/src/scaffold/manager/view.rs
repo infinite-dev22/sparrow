@@ -192,7 +192,10 @@ fn manager_view(window: Rc<WindowTabData>) -> impl View {
                 .kind(ButtonKind::Plain)
                 .colors(move || crate::widgets::m3_from_config(config))
                 .into_view()
-                .on_click_stop(move |_| { global.update(|g|*g=!*g); plan.set(None); })),
+                .on_click_stop(move |_| {
+                    global.update(|destination| *destination = !*destination);
+                    plan.set(None);
+                })),
             label(||"New pack ID:"),
             focus.input(new_id, config).style(|s|s.width(260.0)),
             focus.control(crate::widgets::M3Button::new(||"Create…")

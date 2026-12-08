@@ -13,52 +13,43 @@ use zeroize::Zeroizing;
 
 const KEYRING_SERVICE: &str = "dev.sparrow.vcs";
 const ACCOUNTS_FILE: &str = "vcs-accounts.toml";
+type SessionTokens = Mutex<HashMap<(String, String), Zeroizing<String>>>;
 
 static ACCOUNTS_LOCK: Mutex<()> = Mutex::new(());
 static KEYRING_LOCK: Mutex<()> = Mutex::new(());
-static SESSION_TOKENS: LazyLock<
-    Mutex<HashMap<(String, String), Zeroizing<String>>>,
-> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static SESSION_TOKENS: LazyLock<SessionTokens> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum AccountStatus {
+    #[default]
     Unknown,
     Valid,
     Invalid,
 }
 
-impl Default for AccountStatus {
-    fn default() -> Self {
-        Self::Unknown
-    }
-}
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum StorageKind {
+    #[default]
     Keyring,
     SessionOnly,
 }
 
-impl Default for StorageKind {
-    fn default() -> Self {
-        Self::Keyring
-    }
-}
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum AccountProvider {
+    #[default]
     GitHub,
     GenericHttps,
 }
 
-impl Default for AccountProvider {
-    fn default() -> Self {
-        Self::GitHub
-    }
-}
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub struct Account {

@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use super::{FileScope, Results, preview, scan};
+use super::{FileScope, Results, SearchOptions, preview, scan};
 use crate::text_input::{TextField, m3_from_config};
 use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
@@ -118,13 +118,15 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                         |root| {
                             scan(
                                 &root,
-                                &dir,
-                                &mask,
-                                &query,
-                                open_paths.as_ref(),
-                                case,
-                                word,
-                                regex,
+                                SearchOptions {
+                                    dir: &dir,
+                                    mask: &mask,
+                                    query: &query,
+                                    open_paths: open_paths.as_ref(),
+                                    case,
+                                    word,
+                                    is_regex: regex,
+                                },
                             )
                         },
                     ));
@@ -563,14 +565,13 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         |s| s.width(728).height(590).max_height_pct(89.0),
     )
     .on_event(EventListener::KeyDown, move |event| {
-        if let Event::KeyDown(key) = event {
-            if key.key.logical_key == Key::Named(NamedKey::Escape)
+        if let Event::KeyDown(key) = event
+            && key.key.logical_key == Key::Named(NamedKey::Escape)
                 && !busy.get_untracked()
             {
                 active.set(false);
                 return EventPropagation::Stop;
             }
-        }
         EventPropagation::Continue
     });
     focus

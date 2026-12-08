@@ -36,7 +36,7 @@ pub enum Preview {
     Empty,
     Loading,
     Blocked(String),
-    Ready(Prepared),
+    Ready(Box<Prepared>),
 }
 #[derive(Clone)]
 pub(crate) struct EditFile {
@@ -209,8 +209,8 @@ pub(crate) fn prepare(
             ));
             return;
         }
-        if let Some((path, rev)) = &origin {
-            if window.main_split.docs.with_untracked(|docs| {
+        if let Some((path, rev)) = &origin
+            && window.main_split.docs.with_untracked(|docs| {
                 docs.get(path).is_none_or(|doc| doc.rev() != *rev)
             }) {
                 preview.set(Preview::Blocked(
@@ -218,7 +218,6 @@ pub(crate) fn prepare(
                 ));
                 return;
             }
-        }
         let mut snapshots = Vec::new();
         for ((file, doc), revision) in files.iter().zip(&docs).zip(&revisions) {
             if doc.content.with(|c| c.read_only()) {
@@ -253,12 +252,12 @@ pub(crate) fn prepare(
             });
         }
         *initial.borrow_mut() = Some(revisions);
-        preview.set(Preview::Ready(Prepared {
+        preview.set(Preview::Ready(Box::new(Prepared {
             action: action.clone(),
             plugin_id,
             origin: origin.clone(),
             files: snapshots,
-        }));
+        })));
     });
 }
 fn install(window: Rc<WindowTabData>, request_scope: Rc<RefCell<Option<Scope>>>) {
@@ -342,8 +341,8 @@ pub fn apply(window: &WindowTabData, prepared: Prepared) -> Result<(), String> {
                 .map(|doc| doc.buffer.with_untracked(|buffer| buffer.to_string()))
         })
     })?;
-    if let Some((path, rev)) = &prepared.origin {
-        if window.main_split.docs.with_untracked(|docs| {
+    if let Some((path, rev)) = &prepared.origin
+        && window.main_split.docs.with_untracked(|docs| {
             docs.get(path).is_none_or(|doc| doc.rev() != *rev)
         }) {
             return Err(
@@ -351,7 +350,6 @@ pub fn apply(window: &WindowTabData, prepared: Prepared) -> Result<(), String> {
                     .into(),
             );
         }
-    }
     for file in &prepared.files {
         let valid = window.main_split.docs.with_untracked(|docs| {
             docs.get(&file.path).is_some_and(|doc| {

@@ -104,8 +104,8 @@ fn split_resize_border(
                 drag_start.set(None);
             })
             .on_event_stop(EventListener::PointerMove, move |event| {
-                if let Event::PointerMove(pointer_event) = event {
-                    if let Some(drag_start_point) = drag_start.get_untracked() {
+                if let Event::PointerMove(pointer_event) = event
+                    && let Some(drag_start_point) = drag_start.get_untracked() {
                         let rects = split.with_untracked(|split| {
                             split
                                 .children
@@ -163,7 +163,6 @@ fn split_resize_border(
                             }
                         }
                     }
-                }
             })
             .style(move |s| {
                 let rect = content_rect(&content, true);

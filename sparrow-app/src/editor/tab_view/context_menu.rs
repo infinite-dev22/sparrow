@@ -14,16 +14,28 @@ use crate::{
     main_split::{SplitDirection, SplitMoveDirection, TabCloseKind},
 };
 
-pub(super) fn tab_secondary_click(
-    internal_command: Listener<InternalCommand>,
-    commands: Listener<SparrowCommand>,
-    editor_tab_id: EditorTabId,
-    child: EditorTabChild,
-    index: usize,
-    count: usize,
-    path: Option<PathBuf>,
-    workspace: Option<PathBuf>,
-) {
+pub(super) struct TabContextMenu {
+    pub(super) internal_command: Listener<InternalCommand>,
+    pub(super) commands: Listener<SparrowCommand>,
+    pub(super) editor_tab_id: EditorTabId,
+    pub(super) child: EditorTabChild,
+    pub(super) index: usize,
+    pub(super) count: usize,
+    pub(super) path: Option<PathBuf>,
+    pub(super) workspace: Option<PathBuf>,
+}
+
+pub(super) fn tab_secondary_click(context: TabContextMenu) {
+    let TabContextMenu {
+        internal_command,
+        commands,
+        editor_tab_id,
+        child,
+        index,
+        count,
+        path,
+        workspace,
+    } = context;
     let mut menu = Menu::new("");
     let child_unmodified = child.clone();
     let child_other = child.clone();

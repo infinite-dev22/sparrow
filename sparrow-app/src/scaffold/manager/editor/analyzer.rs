@@ -15,6 +15,8 @@ use std::{
     str::FromStr,
 };
 
+type ResolvedEdits = (Vec<(Range<usize>, String)>, usize);
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Choice {
     version: i64,
@@ -454,7 +456,7 @@ impl Snapshot {
         &self,
         choice: &Choice,
         item: &CompletionItem,
-    ) -> Result<(Vec<(Range<usize>, String)>, usize), String> {
+    ) -> Result<ResolvedEdits, String> {
         if choice.version != self.version {
             return Err("Dart completion is stale; request it again".into());
         }
@@ -974,7 +976,7 @@ impl Session {
             },
         );
         self.service
-            .resolve_completion(item, move |resolved| cb(resolved));
+            .resolve_completion(item, cb);
     }
 }
 

@@ -318,14 +318,13 @@ impl PanelData {
     }
 
     pub fn is_panel_visible(&self, kind: &PanelKind) -> bool {
-        if let Some((index, position)) = self.panel_position(kind) {
-            if let Some(style) = self
+        if let Some((index, position)) = self.panel_position(kind)
+            && let Some(style) = self
                 .styles
                 .with_untracked(|styles| styles.get(&position).cloned())
             {
                 return style.active == index && style.shown;
             }
-        }
         false
     }
 
@@ -352,11 +351,10 @@ impl PanelData {
     }
 
     pub fn hide_panel(&self, kind: &PanelKind) {
-        if let Some((_, position)) = self.panel_position(kind) {
-            if let Some((active_panel, _)) =
+        if let Some((_, position)) = self.panel_position(kind)
+            && let Some((active_panel, _)) =
                 self.active_panel_at_position(&position, false)
-            {
-                if active_panel == kind.canonical() {
+                && active_panel == kind.canonical() {
                     self.set_shown(&position, false);
                     if self.common.focus.with_untracked(|focus| {
                         matches!(focus, Focus::Panel(active) if active.canonical() == kind.canonical())
@@ -367,14 +365,10 @@ impl PanelData {
                     if let Some(order) = self
                         .panels
                         .with_untracked(|panels| panels.get(&peer_position).cloned())
-                    {
-                        if order.is_empty() {
+                        && order.is_empty() {
                             self.set_shown(&peer_position, false);
                         }
-                    }
                 }
-            }
-        }
     }
 
     /// Get the active panel kind at that position, if any.  
@@ -413,21 +407,18 @@ impl PanelData {
 
     pub fn toggle_active_maximize(&self) {
         let focus = self.common.focus.get_untracked();
-        if let Focus::Panel(kind) = focus {
-            if let Some((_, pos)) = self.panel_position(&kind) {
-                if pos.is_bottom() {
+        if let Focus::Panel(kind) = focus
+            && let Some((_, pos)) = self.panel_position(&kind)
+                && pos.is_bottom() {
                     self.toggle_bottom_maximize();
                 }
-            }
-        }
     }
 
     pub fn toggle_maximize(&self, kind: &PanelKind) {
-        if let Some((_, p)) = self.panel_position(kind) {
-            if p.is_bottom() {
+        if let Some((_, p)) = self.panel_position(kind)
+            && p.is_bottom() {
                 self.toggle_bottom_maximize();
             }
-        }
     }
 
     pub fn toggle_bottom_maximize(&self) {

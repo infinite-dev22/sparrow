@@ -1,6 +1,10 @@
 //! Template document editor, diagnostics, completion and rendered preview.
 
-use super::{action_controls::action_controls, analyzer, language};
+use super::{
+    action_controls::{ActionControlInputs, action_controls},
+    analyzer,
+    language,
+};
 use crate::scaffold::manager::stage;
 use crate::widgets::sparrow_scroll;
 use crate::widgets::{ButtonKind, action_group};
@@ -151,17 +155,17 @@ pub(in crate::scaffold::manager) fn view(window: Rc<WindowTabData>) -> impl View
     let editor_focus = focus.clone();
     let documents =
         Rc::new(RefCell::new(BTreeMap::<PathBuf, Rc<TextDocument>>::new()));
-    let action_bar = action_controls(
-        analyzer.clone(),
+    let action_bar = action_controls(ActionControlInputs {
+        session: analyzer.clone(),
         draft,
         selected,
-        documents.clone(),
-        active_editor.clone(),
+        documents: documents.clone(),
+        handle: active_editor.clone(),
         plan,
         error,
-        &focus,
+        focus: focus.clone(),
         config,
-    );
+    });
     let editor_scope = Scope::current();
     let text_editor_handle = active_editor.clone();
     let text_analyzer = analyzer.clone();

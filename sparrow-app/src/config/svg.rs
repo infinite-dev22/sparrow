@@ -58,9 +58,9 @@ impl SvgStore {
             // is done in icon-theme.toml.
             let dir = if name.starts_with("sparrow_") {
                 &SPARROW_ICONS_DIR
-            } else if let Some(_) = LUCIDE_ICONS_DIR.get_file(name) {
+            } else if LUCIDE_ICONS_DIR.get_file(name).is_some() {
                 &LUCIDE_ICONS_DIR
-            } else if let Some(_) = TABLER_ICONS_DIR.get_file(name) {
+            } else if TABLER_ICONS_DIR.get_file(name).is_some() {
                 &TABLER_ICONS_DIR
             } else if name.starts_with("dart_")
                 || name.starts_with("flutter_")

@@ -26,19 +26,34 @@ use crate::{
 
 use super::{device_selector::device_selector, window_controls_view};
 
-pub(super) fn run_actions(
-    window_command: Listener<WindowCommand>,
-    workbench_command: Listener<SparrowWorkbenchCommand>,
-    latest_release: ReadSignal<Arc<Option<ReleaseInfo>>>,
-    update_in_progress: RwSignal<bool>,
-    num_window_tabs: Memo<usize>,
-    window_maximized: RwSignal<bool>,
-    config: ReadSignal<Arc<SparrowConfig>>,
-    hot_reload: FlutterHotReloadData,
-    device_menu_visible: RwSignal<bool>,
-    device_chip_origin: RwSignal<Point>,
-    window_tab_data: Rc<WindowTabData>,
-) -> impl View {
+pub(super) struct RunActionsInputs {
+    pub(super) window_command: Listener<WindowCommand>,
+    pub(super) workbench_command: Listener<SparrowWorkbenchCommand>,
+    pub(super) latest_release: ReadSignal<Arc<Option<ReleaseInfo>>>,
+    pub(super) update_in_progress: RwSignal<bool>,
+    pub(super) num_window_tabs: Memo<usize>,
+    pub(super) window_maximized: RwSignal<bool>,
+    pub(super) config: ReadSignal<Arc<SparrowConfig>>,
+    pub(super) hot_reload: FlutterHotReloadData,
+    pub(super) device_menu_visible: RwSignal<bool>,
+    pub(super) device_chip_origin: RwSignal<Point>,
+    pub(super) window_tab_data: Rc<WindowTabData>,
+}
+
+pub(super) fn run_actions(inputs: RunActionsInputs) -> impl View {
+    let RunActionsInputs {
+        window_command,
+        workbench_command,
+        latest_release,
+        update_in_progress,
+        num_window_tabs,
+        window_maximized,
+        config,
+        hot_reload,
+        device_menu_visible,
+        device_chip_origin,
+        window_tab_data,
+    } = inputs;
     let is_flutter_project = hot_reload.is_flutter_project();
     let latest_version = create_memo(move |_| {
         let latest_release = latest_release.get();

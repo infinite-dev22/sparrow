@@ -14,19 +14,32 @@ use floem::{
 };
 use std::{cell::RefCell, collections::BTreeMap, path::PathBuf, rc::Rc};
 
-pub(super) fn action_controls(
-    session: Rc<analyzer::Session>,
-    draft: RwSignal<Option<Draft>>,
-    selected: RwSignal<PathBuf>,
-    documents: Rc<RefCell<BTreeMap<PathBuf, Rc<TextDocument>>>>,
-    handle: Rc<RefCell<Option<Editor>>>,
-    plan: RwSignal<Option<engine::Plan>>,
-    error: RwSignal<String>,
-    focus: &crate::widgets::modal_focus::ModalFocus,
-    config: floem::reactive::ReadSignal<
+pub(super) struct ActionControlInputs {
+    pub(super) session: Rc<analyzer::Session>,
+    pub(super) draft: RwSignal<Option<Draft>>,
+    pub(super) selected: RwSignal<PathBuf>,
+    pub(super) documents: Rc<RefCell<BTreeMap<PathBuf, Rc<TextDocument>>>>,
+    pub(super) handle: Rc<RefCell<Option<Editor>>>,
+    pub(super) plan: RwSignal<Option<engine::Plan>>,
+    pub(super) error: RwSignal<String>,
+    pub(super) focus: crate::widgets::modal_focus::ModalFocus,
+    pub(super) config: floem::reactive::ReadSignal<
         std::sync::Arc<crate::config::SparrowConfig>,
     >,
-) -> impl View + use<> {
+}
+
+pub(super) fn action_controls(inputs: ActionControlInputs) -> impl View + use<> {
+    let ActionControlInputs {
+        session,
+        draft,
+        selected,
+        documents,
+        handle,
+        plan,
+        error,
+        focus,
+        config,
+    } = inputs;
     let actions = session.actions.clone();
     let list = actions.list;
     let preview = actions.preview;

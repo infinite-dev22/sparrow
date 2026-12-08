@@ -80,8 +80,8 @@ pub fn preview(
                     let hit_layout = layout.clone();
                     rich_text(move || layout.clone())
                         .on_event_stop(EventListener::PointerDown, move |event| {
-                            if let Event::PointerDown(pointer) = event {
-                                if pointer.button.is_primary() {
+                            if let Event::PointerDown(pointer) = event
+                                && pointer.button.is_primary() {
                                     let hit = hit_layout.hit_point(pointer.pos);
                                     if let Some((_, target)) =
                                         links.iter().find(|(range, _)| {
@@ -136,7 +136,6 @@ pub fn preview(
                                         }
                                     }
                                 }
-                            }
                         })
                         .style(|s| s.width_full().min_width(0.0))
                         .into_any()

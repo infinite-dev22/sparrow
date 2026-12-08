@@ -43,8 +43,7 @@ pub(crate) fn hover(window_tab_data: Rc<WindowTabData>) -> impl View {
                 .on_click_stop(move |_| {
                     if let Some(editor) =
                         actions_window.main_split.active_editor.get_untracked()
-                    {
-                        if editor.id() == hover_data.editor_id.get_untracked() {
+                        && editor.id() == hover_data.editor_id.get_untracked() {
                             editor.go_to_position(
                                 crate::editor::location::EditorPosition::Offset(
                                     hover_data.offset.get_untracked(),
@@ -54,7 +53,6 @@ pub(crate) fn hover(window_tab_data: Rc<WindowTabData>) -> impl View {
                             );
                             editor.show_code_actions(false);
                         }
-                    }
                 }),
             ))
             .style(move |s| {

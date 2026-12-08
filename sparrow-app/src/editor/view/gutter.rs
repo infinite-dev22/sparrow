@@ -60,12 +60,11 @@ pub(crate) fn toggle_gutter_breakpoint(
                     });
                 } else {
                     let mut toggle_active = false;
-                    if let Some(breakpoint) = breakpoints.get_mut(&line) {
-                        if !breakpoint.active {
+                    if let Some(breakpoint) = breakpoints.get_mut(&line)
+                        && !breakpoint.active {
                             breakpoint.active = true;
                             toggle_active = true;
                         }
-                    }
                     if !toggle_active {
                         breakpoints.remove(&line);
                     }
@@ -73,9 +72,7 @@ pub(crate) fn toggle_gutter_breakpoint(
                 breakpoints.clone()
             })
             .unwrap();
-        let source_breakpoints: Vec<SourceBreakpoint> = path_breakpoints
-            .iter()
-            .filter_map(|(_, b)| {
+        let source_breakpoints: Vec<SourceBreakpoint> = path_breakpoints.values().filter_map(|b| {
                 if b.active {
                     Some(SourceBreakpoint {
                         line: b.line + 1,

@@ -99,11 +99,10 @@ fn color_section_list(
                             _ => None,
                         };
 
-                        if let Some(value) = value {
-                            if value != &current {
+                        if let Some(value) = value
+                            && value != &current {
                                 doc.reload(Rope::from(value.to_string()), true);
                             }
-                        }
                     });
                 }
 
@@ -126,8 +125,8 @@ fn color_section_list(
                         let buffer = doc.buffer;
                         let token =
                             exec_after(Duration::from_millis(500), move |token| {
-                                if let Some(timer) = timer.try_get_untracked() {
-                                    if timer == token {
+                                if let Some(timer) = timer.try_get_untracked()
+                                    && timer == token {
                                         let value =
                                             buffer.with_untracked(|b| b.to_string());
 
@@ -170,7 +169,6 @@ fn color_section_list(
                                             );
                                         }
                                     }
-                                }
                             });
                         timer.set(token);
 

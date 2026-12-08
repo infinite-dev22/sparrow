@@ -975,11 +975,10 @@ fn entry_view(config: ReadSignal<Arc<SparrowConfig>>, e: Entry) -> AnyView {
         .style(move |s| s.margin_left(8.0).apply_if(!arrow, |s| s.hide())),
     ))
     .on_click_stop(move |_| {
-        if enabled {
-            if let Some(a) = &action {
+        if enabled
+            && let Some(a) = &action {
                 a();
             }
-        }
     })
     .on_event_stop(EventListener::PointerEnter, move |_| {
         if let Some(h) = &on_hover {
@@ -1297,15 +1296,14 @@ pub fn branch_switcher(
                 ctx.dismiss_submenus();
                 ctx.settings_open.set(false);
                 ctx.scroll_y.set(0.0);
-                if workspace_is_local {
-                    if let Some(root) = workspace_root.clone() {
+                if workspace_is_local
+                    && let Some(root) = workspace_root.clone() {
                         let send =
                             create_ext_action(scope, move |snap: Snapshot| {
                                 snapshot.set(Some(snap));
                             });
                         std::thread::spawn(move || send(load_snapshot(&root)));
                     }
-                }
             }
         }
     });
@@ -1493,7 +1491,7 @@ pub fn branch_switcher(
     // Panel position (same anchoring as before: under the branch chip).
     let panel_pos = move || {
         let pt = origin.get() - window_origin.get().to_vec2();
-        (pt.x, title_height.get() as f64 + 2.0)
+        (pt.x, title_height.get() + 2.0)
     };
 
     // ── search row ──

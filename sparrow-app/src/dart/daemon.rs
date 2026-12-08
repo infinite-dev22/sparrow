@@ -338,14 +338,12 @@ fn run_daemon_worker(
             .name("FlutterDaemonStderr".into())
             .spawn(move || {
                 let reader = BufReader::new(stderr);
-                for line in reader.lines() {
-                    if let Ok(line) = line {
-                        let trimmed = line.trim();
-                        if !trimmed.is_empty() {
-                            let _ = notif_tx_err.send(DaemonNotification::Error(
-                                trimmed.to_string(),
-                            ));
-                        }
+                for line in reader.lines().map_while(std::result::Result::ok) {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() {
+                        let _ = notif_tx_err.send(DaemonNotification::Error(
+                            trimmed.to_string(),
+                        ));
                     }
                 }
             })
@@ -471,8 +469,7 @@ fn run_daemon_worker(
                         Ok(val) => {
                             if let Some(started) =
                                 val.get("started").and_then(|s| s.as_bool())
-                            {
-                                if !started {
+                                && !started {
                                     let message = val
                                         .get("message")
                                         .and_then(|m| m.as_str())
@@ -482,7 +479,6 @@ fn run_daemon_worker(
                                             message.to_string(),
                                         ));
                                 }
-                            }
                         }
                         Err(err) => {
                             let _ = notif_tx.send(DaemonNotification::Error(err));
@@ -585,7 +581,7 @@ fn send_request(
     }
 
     let payload = json!([Value::Object(obj)]).to_string();
-    if let Ok(_) = writer.write_all(payload.as_bytes()) {
+    if writer.write_all(payload.as_bytes()).is_ok() {
         let _ = writer.write_all(b"\n");
         let _ = writer.flush();
     }

@@ -59,7 +59,7 @@ pub fn status(
     });
     let background_progress =
         crate::background_tasks::status(window_tab_data.clone());
-    let tab_data = window_tab_data.mode().clone();
+    let tab_data = window_tab_data.mode();
     let mode = create_memo(move |_| tab_data);
 
     stack((

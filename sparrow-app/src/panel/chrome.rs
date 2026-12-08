@@ -4,7 +4,10 @@ use crate::widgets::popup_menu::PopupMenuExt;
 use crate::widgets::popup_menu::{Menu, MenuItem};
 use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
-    widgets::{IconButtonStyle, icon_button, panel_title_bar_with_visibility},
+    widgets::{
+        IconButtonStyle, PanelTitleBarParams, icon_button,
+        panel_title_bar_with_visibility,
+    },
     window_tab::WindowTabData,
 };
 use floem::{
@@ -101,17 +104,17 @@ pub(super) fn header_with_actions(
                 s.translate_x(Px(1.0)).translate_y(Px(-1.0))
             })
     });
-    panel_title_bar_with_visibility(
+    panel_title_bar_with_visibility(PanelTitleBarParams {
         title,
-        None,
-        tabs,
-        Some(actions.into_any()),
-        move || hide.hide_panel(&kind),
+        subtitle: None,
+        content: tabs,
+        actions: Some(actions.into_any()),
+        close: move || hide.hide_panel(&kind),
         config,
-        structure || inspector,
+        always_show_actions: structure || inspector,
         title_view,
-        structure,
-    )
+        compact_hide: structure,
+    })
     .style(move |s| {
         s.apply_if(
             matches!(kind, PanelKind::DartOutline | PanelKind::FlutterInspector),

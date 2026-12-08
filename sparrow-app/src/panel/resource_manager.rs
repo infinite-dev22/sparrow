@@ -119,26 +119,23 @@ fn declared(root: &Path, path: &str, resolution_aware: bool) -> Vec<PathBuf> {
                         .file_name()
                         .to_str()
                         .is_some_and(|name| resolution_scale(name).is_some())
-                {
-                    if let Ok(variants) = std::fs::read_dir(entry.path()) {
+                    && let Ok(variants) = std::fs::read_dir(entry.path()) {
                         for variant in variants.flatten() {
                             if variant.file_type().is_ok_and(|kind| kind.is_file()) {
                                 files.push(variant.path());
                             }
                         }
                     }
-                }
             }
         }
     } else {
         if path.is_file() {
             files.push(path.clone());
         }
-        if resolution_aware {
-            if let (Some(parent), Some(file_name)) =
+        if resolution_aware
+            && let (Some(parent), Some(file_name)) =
                 (path.parent(), path.file_name())
-            {
-                if let Ok(entries) = std::fs::read_dir(parent) {
+                && let Ok(entries) = std::fs::read_dir(parent) {
                     for entry in entries.flatten() {
                         if !entry.file_type().is_ok_and(|kind| kind.is_dir())
                             || !entry
@@ -156,8 +153,6 @@ fn declared(root: &Path, path: &str, resolution_aware: bool) -> Vec<PathBuf> {
                         }
                     }
                 }
-            }
-        }
     }
     files
 }
@@ -398,9 +393,9 @@ fn drawable_svg(path: &Path, depth: usize) -> Option<String> {
             }
             let res = path.parent()?.parent()?;
             for entry in std::fs::read_dir(res.join("values")).ok()?.flatten() {
-                if let Ok(text) = std::fs::read_to_string(entry.path()) {
-                    if let Ok(doc) = roxmltree::Document::parse(&text) {
-                        if let Some(value) = doc
+                if let Ok(text) = std::fs::read_to_string(entry.path())
+                    && let Ok(doc) = roxmltree::Document::parse(&text)
+                        && let Some(value) = doc
                             .descendants()
                             .find(|n| {
                                 n.has_tag_name("color")
@@ -411,8 +406,6 @@ fn drawable_svg(path: &Path, depth: usize) -> Option<String> {
                         {
                             return Some(value);
                         }
-                    }
-                }
             }
             None
         } else {
@@ -747,7 +740,7 @@ fn manifest_lines(source: &str) -> Vec<ManifestLine> {
     lines
 }
 
-fn manifest_line_text<'a>(source: &'a str, line: ManifestLine) -> &'a str {
+fn manifest_line_text(source: &str, line: ManifestLine) -> &str {
     &source[line.start..line.content_end]
 }
 
@@ -917,17 +910,16 @@ fn edit_pubspec_asset(
     let lines = manifest_lines(source);
     let flutter_value = doc.get("flutter");
 
-    if let Some(path) = new_path {
-        if path.trim().is_empty()
+    if let Some(path) = new_path
+        && (path.trim().is_empty()
             || path.contains(['\n', '\r'])
             || std::path::Path::new(path).is_absolute()
             || std::path::Path::new(path)
                 .components()
-                .any(|part| matches!(part, std::path::Component::ParentDir))
+                .any(|part| matches!(part, std::path::Component::ParentDir)))
         {
             return Err("Choose a project-relative asset path without parent-directory segments.".into());
         }
-    }
     if old_path == new_path {
         return Ok(source.to_string());
     }
@@ -1211,7 +1203,7 @@ fn register_font(
     if family.is_empty() || family.contains(['\n', '\r']) {
         return Err("Enter a font family name on one line.".into());
     }
-    if !(100..=900).contains(&weight) || weight % 100 != 0 {
+    if !(100..=900).contains(&weight) || !weight.is_multiple_of(100) {
         return Err("Font weight must be one of 100, 200, …, 900.".into());
     }
     if !matches!(style, "normal" | "italic") {
@@ -1447,8 +1439,7 @@ fn register_font(
         && let Some(existing_fonts) = font_items[family_index]
             .get("fonts")
             .and_then(serde_yaml::Value::as_sequence)
-    {
-        if existing_fonts.iter().any(|font| {
+        && existing_fonts.iter().any(|font| {
             font.get("weight")
                 .and_then(serde_yaml::Value::as_u64)
                 .unwrap_or(400)
@@ -1463,7 +1454,6 @@ fn register_font(
                 "Font family {family:?} already has a {weight} {style} font; choose different metadata."
             ));
         }
-    }
 
     if let Some(family_index) = matching_items.first().copied() {
         let family_item = &font_items[family_index];
@@ -1738,14 +1728,16 @@ impl AssetImportUndo {
         let updated_metadata = serde_json::to_vec_pretty(&updated_record)
             .map_err(|error| error.to_string())?;
         project_changes::revert_project_changes(
-            &self.root,
-            &self.metadata_relative,
-            &self.backup_directory,
-            &self.backup_id,
-            &self.record.files,
-            &self.record.created_directories,
-            &updated_metadata,
-            "asset change",
+            project_changes::ProjectChangeRestore {
+                root: &self.root,
+                metadata_relative: &self.metadata_relative,
+                backup_directory: &self.backup_directory,
+                backup_id: &self.backup_id,
+                entries: &self.record.files,
+                created_directories: &self.record.created_directories,
+                updated_metadata: &updated_metadata,
+                label: "asset change",
+            },
         )?;
         if let Err(error) = project_changes::remove_project_backup_directory(
             &self.root,

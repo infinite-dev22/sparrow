@@ -461,12 +461,11 @@ pub(crate) fn view(window: Rc<WindowTabData>) -> impl View {
         },
     )
     .on_event(EventListener::KeyDown, move |event| {
-        if let Event::KeyDown(key) = event {
-            if key.key.logical_key == Key::Named(NamedKey::Escape) {
+        if let Event::KeyDown(key) = event
+            && key.key.logical_key == Key::Named(NamedKey::Escape) {
                 active.set(false);
                 return EventPropagation::Stop;
             }
-        }
         EventPropagation::Continue
     });
     focus

@@ -16,7 +16,7 @@ use floem::{
     },
     views::{Decorators, label, stack},
 };
-use std::{path::PathBuf, rc::Rc};
+use std::{path::{Path, PathBuf}, rc::Rc};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PubGetState {
@@ -59,8 +59,8 @@ impl AssetRenameForm {
         form
     }
 
-    pub(super) fn show(self, source: &PathBuf) {
-        self.source.set(Some(source.clone()));
+    pub(super) fn show(self, source: &Path) {
+        self.source.set(Some(source.to_path_buf()));
         self.new_stem.set(
             source
                 .file_stem()
@@ -122,7 +122,7 @@ impl AssetRenameForm {
                 );
             crate::dart::run_pub_get(
                 &root,
-                Some(Box::new(move |result| send(result))),
+                Some(Box::new(send)),
             );
         };
 
@@ -132,8 +132,8 @@ impl AssetRenameForm {
             pub_get_state.set(PubGetState::Hidden);
             error.set(String::new());
         };
-        let close_from_cancel = close.clone();
-        let close_from_success = close.clone();
+        let close_from_cancel = close;
+        let close_from_success = close;
         let click_window = window.clone();
         let click_root = root.clone();
         let click = move || {

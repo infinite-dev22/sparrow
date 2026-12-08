@@ -336,7 +336,7 @@ impl ImportForm {
                 );
             crate::dart::run_pub_get(
                 &root,
-                Some(Box::new(move |result| send(result))),
+                Some(Box::new(send)),
             );
         };
         let browse_source = source;

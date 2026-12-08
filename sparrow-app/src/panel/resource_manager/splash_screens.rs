@@ -56,6 +56,12 @@ const DEPRECATED_SPLASH_METADATA: &str =
 const COLOR_NAME: &str = "sparrow_splash_background";
 const SYSTEM_BACKGROUND_ATTRIBUTE: &str = "android:windowSplashScreenBackground";
 static NEXT_BACKUP_ID: AtomicU64 = AtomicU64::new(1);
+type IosLaunchImagePlan = (
+    Vec<ProjectFileChange>,
+    Vec<u8>,
+    Option<(PathBuf, [u8; 32])>,
+    Vec<String>,
+);
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -433,11 +439,10 @@ fn preview_splash_plan_with_selection(
             files.push(image_file);
             source_image_snapshot = Some(snapshot);
             artwork = Some(web_layout.image_limits(dimensions));
-        } else if manages_web_image {
-            if let Some(image_file) = web_splash_image_removal(&root)? {
+        } else if manages_web_image
+            && let Some(image_file) = web_splash_image_removal(&root)? {
                 files.push(image_file);
             }
-        }
         files.push(web_splash_file(
             &root,
             &light_color,
@@ -446,8 +451,8 @@ fn preview_splash_plan_with_selection(
             artwork,
         )?);
     }
-    if has_ios {
-        if let Some(should_generate) = image_mode {
+    if has_ios
+        && let Some(should_generate) = image_mode {
             let (image_files, catalog, source, warning) = ios_launch_image_files(
                 &root,
                 ios_image_path.as_deref(),
@@ -470,7 +475,6 @@ fn preview_splash_plan_with_selection(
             }
             image_warnings = warning;
         }
-    }
 
     let previews = render_previews(
         &files,
@@ -911,15 +915,7 @@ fn ios_launch_image_files(
     generate: bool,
     allow_managed_replacement: bool,
     allow_cleared_slots: bool,
-) -> Result<
-    (
-        Vec<ProjectFileChange>,
-        Vec<u8>,
-        Option<(PathBuf, [u8; 32])>,
-        Vec<String>,
-    ),
-    String,
-> {
+) -> Result<IosLaunchImagePlan, String> {
     let catalog_path = Path::new(IOS_LAUNCH_IMAGE_SET).join("Contents.json");
     let catalog = required_ios_file(root, &catalog_path)?;
     validate_ios_launch_image_catalog(&catalog)?;
@@ -951,8 +947,8 @@ fn ios_launch_image_files(
         let relative_path = Path::new(IOS_LAUNCH_IMAGE_SET).join(filename);
         let target = safe_project_path(root, &relative_path)?;
         let before = read_regular_file_or_missing(&target)?;
-        if !allow_managed_replacement {
-            if let Some(bytes) = before.as_deref() {
+        if !allow_managed_replacement
+            && let Some(bytes) = before.as_deref() {
                 let cleared_dimensions =
                     allow_cleared_slots.then_some((width, height));
                 validate_empty_flutter_launch_placeholder(
@@ -961,7 +957,6 @@ fn ios_launch_image_files(
                     cleared_dimensions,
                 )?;
             }
-        }
         let image = source
             .as_ref()
             .map(|source| fit_launch_image(source, width, height))
@@ -1210,7 +1205,7 @@ fn update_ios_background(
         .strip_prefix('#')
         .expect("validated splash colors have a leading hash")
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>().0.iter()
         .map(|digits| {
             let pair = std::str::from_utf8(digits).expect("hex digits are ASCII");
             u8::from_str_radix(pair, 16)
@@ -1720,14 +1715,16 @@ pub(super) fn revert_last_splash(root: &Path) -> Result<(), String> {
         format!("Could not update the splash backup record: {error}")
     })?;
     revert_project_changes(
-        &root,
-        Path::new(METADATA),
-        Path::new(BACKUPS),
-        &metadata.backup_id,
-        &metadata.files,
-        &metadata.created_directories,
-        &bytes,
-        "splash",
+        super::project_changes::ProjectChangeRestore {
+            root: &root,
+            metadata_relative: Path::new(METADATA),
+            backup_directory: Path::new(BACKUPS),
+            backup_id: &metadata.backup_id,
+            entries: &metadata.files,
+            created_directories: &metadata.created_directories,
+            updated_metadata: &bytes,
+            label: "splash",
+        },
     )
 }
 

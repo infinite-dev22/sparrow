@@ -168,13 +168,12 @@ impl Pane {
                         return;
                     }
                     if p.serial.get_untracked() == expected {
-                        if expected.is_empty() {
-                            if let Some(device) =
+                        if expected.is_empty()
+                            && let Some(device) =
                                 catalog.devices.iter().find(|d| d.ready)
                             {
                                 p.serial.set(device.serial.clone());
                             }
-                        }
                         if catalog
                             .devices
                             .iter()
@@ -655,13 +654,12 @@ impl State {
         }
         self.panes
             .update(|panes| panes.retain(|pane| pane.id != id));
-        if self.active.get_untracked() == id {
-            if let Some(first) =
+        if self.active.get_untracked() == id
+            && let Some(first) =
                 self.panes.with_untracked(|p| p.first().map(|p| p.id))
             {
                 self.active.set(first);
             }
-        }
         self.save();
     }
 }

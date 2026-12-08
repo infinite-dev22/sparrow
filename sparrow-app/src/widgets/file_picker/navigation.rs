@@ -192,16 +192,30 @@ fn action_menu(
     tooltip_label(config, menu, move || tooltip)
 }
 
-pub(super) fn header(
-    title: String,
-    browser: Browser,
-    home: Option<PathBuf>,
-    project: Option<PathBuf>,
-    location: impl View + 'static,
-    show_preview: RwSignal<bool>,
-    finish: Complete,
-    config: Config,
+pub(super) struct HeaderParams<Location> {
+    pub(super) title: String,
+    pub(super) browser: Browser,
+    pub(super) home: Option<PathBuf>,
+    pub(super) project: Option<PathBuf>,
+    pub(super) location: Location,
+    pub(super) show_preview: RwSignal<bool>,
+    pub(super) finish: Complete,
+    pub(super) config: Config,
+}
+
+pub(super) fn header<Location: View + 'static>(
+    params: HeaderParams<Location>,
 ) -> impl View {
+    let HeaderParams {
+        title,
+        browser,
+        home,
+        project,
+        location,
+        show_preview,
+        finish,
+        config,
+    } = params;
     let back = browser.clone();
     let history = browser.history;
     let forward = browser.clone();

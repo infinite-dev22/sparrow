@@ -395,7 +395,7 @@ impl M3Checkbox {
                     f(click_state() != CheckboxState::Checked);
                 }
             })
-            .disabled(move || dis())
+            .disabled(dis)
             .style(move |s| {
                 let l = resolve();
                 box_class_style(

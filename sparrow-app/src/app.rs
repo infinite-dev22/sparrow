@@ -306,11 +306,10 @@ impl AppData {
                     return;
                 }
                 let db: Arc<SparrowDb> = use_context().unwrap();
-                if self.windows.with_untracked(|w| w.len()) == 1 {
-                    if let Err(err) = db.insert_app(self.clone()) {
+                if self.windows.with_untracked(|w| w.len()) == 1
+                    && let Err(err) = db.insert_app(self.clone()) {
                         tracing::error!("{:?}", err);
                     }
-                }
                 let window_data = self
                     .windows
                     .try_update(|windows| windows.remove(&window_id))
@@ -368,22 +367,29 @@ impl AppData {
                     workspaces: Vec::new(),
                 },
             });
-            let mut workspace = SparrowWorkspace::default();
-            workspace.path = paths
-                .iter()
-                .find(|path| path.is_dir)
-                .map(|path| path.path.clone());
+            let workspace = SparrowWorkspace {
+                path: paths
+                    .iter()
+                    .find(|path| path.is_dir)
+                    .map(|path| path.path.clone()),
+                ..SparrowWorkspace::default()
+            };
             #[cfg(windows)]
-            if workspace.path.is_some()
+            let workspace = if workspace.path.is_some()
                 && (std::env::var_os("WSL_DISTRO_NAME").is_some()
                     || std::env::var_os("WSL_INTEROP").is_some())
             {
-                workspace.kind = crate::workspace::SparrowWorkspaceType::RemoteWSL(
-                    crate::workspace::WslHost {
-                        host: String::new(),
-                    },
-                );
-            }
+                SparrowWorkspace {
+                    kind: crate::workspace::SparrowWorkspaceType::RemoteWSL(
+                        crate::workspace::WslHost {
+                            host: String::new(),
+                        },
+                    ),
+                    ..workspace
+                }
+            } else {
+                workspace
+            };
             window.tabs = TabsInfo {
                 active_tab: 0,
                 workspaces: vec![workspace],
@@ -461,16 +467,16 @@ impl AppData {
         files: Vec<PathObject>,
     ) -> impl View + use<> {
         let app_view_id = create_rw_signal(floem::ViewId::new());
-        let window_data = WindowData::new(
+        let window_data = WindowData::new(crate::window::WindowInit {
             window_id,
             app_view_id,
             info,
-            self.config.get_untracked(),
-            self.window_scale,
-            self.latest_release.read_only(),
-            self.plugin_paths.clone(),
-            self.app_command,
-        );
+            config: self.config.get_untracked(),
+            window_scale: self.window_scale,
+            latest_release: self.latest_release.read_only(),
+            extra_plugin_paths: self.plugin_paths.clone(),
+            app_command: self.app_command,
+        });
 
         if let Some(workspace) = window_data.initial_workspace.clone() {
             window_data.request_workspace(workspace, files);
@@ -505,7 +511,7 @@ impl AppData {
         });
         let geometry_revision = window_data.common.geometry_revision;
         let save_geometry_revision = geometry_revision;
-        let save_geometry_command = window_data.app_command.clone();
+        let save_geometry_command = window_data.app_command;
         floem::action::debounce_action(
             geometry_revision,
             std::time::Duration::from_millis(500),
@@ -641,8 +647,8 @@ impl AppData {
                 // Floem sends keys directly to the focused field, without
                 // bubbling to its modal. Escape clears text-input focus on
                 // key-down; dismiss the topmost configuration modal on key-up.
-                if let Event::KeyUp(key) = event {
-                    if key.key.logical_key
+                if let Event::KeyUp(key) = event
+                    && key.key.logical_key
                         == floem::keyboard::Key::Named(
                         floem::keyboard::NamedKey::Escape,
                     )
@@ -701,7 +707,6 @@ impl AppData {
                             }
                         }
                     }
-                }
                 EventPropagation::Continue
             })
             .on_event(EventListener::KeyDown, move |event| {
@@ -1290,15 +1295,13 @@ pub fn launch() {
                             TraceLevel::TRACE,
                             "no existing Sparrow instance ({err:#})"
                         );
-                        if let Some(path) = Directory::local_socket() {
-                            if path.exists() {
-                                if let Err(rm) = std::fs::remove_file(&path) {
+                        if let Some(path) = Directory::local_socket()
+                            && path.exists()
+                                && let Err(rm) = std::fs::remove_file(&path) {
                                     tracing::warn!(
                                         "could not remove stale socket {path:?}: {rm}"
                                     );
                                 }
-                            }
-                        }
                     }
                     _ => {
                         // Genuinely unexpected — permission denied, disk
@@ -1342,26 +1345,22 @@ pub fn launch() {
     let mut watcher = notify::recommended_watcher(ConfigWatcher::new(tx))
         .context("Failed to spawn file watcher")
         .unwrap();
-    if let Some(path) = SparrowConfig::settings_file() {
-        if let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
+    if let Some(path) = SparrowConfig::settings_file()
+        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
             tracing::error!("{:?}", err);
         }
-    }
-    if let Some(path) = Directory::themes_directory() {
-        if let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
+    if let Some(path) = Directory::themes_directory()
+        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
             tracing::error!("{:?}", err);
         }
-    }
-    if let Some(path) = SparrowConfig::keymaps_file() {
-        if let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
+    if let Some(path) = SparrowConfig::keymaps_file()
+        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
             tracing::error!("{:?}", err);
         }
-    }
-    if let Some(path) = Directory::plugins_directory() {
-        if let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
+    if let Some(path) = Directory::plugins_directory()
+        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
             tracing::error!("{:?}", err);
         }
-    }
 
     let windows = scope.create_rw_signal(im::HashMap::new());
     let config =
@@ -1489,11 +1488,10 @@ pub fn launch() {
             .name("SparrowUpdater".to_owned())
             .spawn(move || {
                 loop {
-                    if let Ok(release) = crate::update::get_latest_release() {
-                        if let Err(err) = tx.send(release) {
+                    if let Ok(release) = crate::update::get_latest_release()
+                        && let Err(err) = tx.send(release) {
                             tracing::error!("{:?}", err);
                         }
-                    }
                     std::thread::sleep(std::time::Duration::from_secs(60 * 60));
                 }
             })
@@ -1505,8 +1503,8 @@ pub fn launch() {
         let notification = create_signal_from_channel(rx);
         let app_data = app_data.clone();
         create_effect(move |_| {
-            if let Some(CoreNotification::OpenPaths { paths }) = notification.get() {
-                if let Some(window) = app_data.active_window() {
+            if let Some(CoreNotification::OpenPaths { paths }) = notification.get()
+                && let Some(window) = app_data.active_window() {
                     window.run_window_command(
                         crate::command::WindowCommand::OpenPaths(paths),
                     );
@@ -1514,7 +1512,6 @@ pub fn launch() {
                         floem::action::focus_window();
                     }
                 }
-            }
         });
         std::thread::Builder::new()
             .name("ListenLocalSocket".to_owned())
@@ -1598,7 +1595,7 @@ fn read_shell_env() -> String {
                 TraceLevel::ERROR,
                 "Failed to obtain shell environment: {error}"
             );
-            return String::new();
+            String::new()
         }
     }
 }
@@ -1608,14 +1605,13 @@ fn apply_shell_env(env: String) {
         .filter_map(|line| line.split_once('='))
         .for_each(|(key, value)| unsafe {
             let value = value.trim_matches('\r');
-            if let Ok(v) = std::env::var(key) {
-                if v != value {
+            if let Ok(v) = std::env::var(key)
+                && v != value {
                     tracing::debug!(
                         variable = key,
                         "Shell environment overrides an existing variable"
                     );
-                }
-            };
+                };
             std::env::set_var(key, value);
         })
 }
@@ -1659,11 +1655,10 @@ pub fn try_open_in_existing_process(
 fn listen_local_socket(tx: SyncSender<CoreNotification>) -> Result<()> {
     let local_socket = Directory::local_socket()
         .ok_or_else(|| anyhow!("can't get local socket folder"))?;
-    if local_socket.exists() {
-        if let Err(err) = std::fs::remove_file(&local_socket) {
+    if local_socket.exists()
+        && let Err(err) = std::fs::remove_file(&local_socket) {
             tracing::error!("{:?}", err);
         }
-    }
     let socket =
         interprocess::local_socket::LocalSocketListener::bind(local_socket)?;
 

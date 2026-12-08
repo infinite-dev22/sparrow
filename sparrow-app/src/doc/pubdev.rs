@@ -139,18 +139,14 @@ impl Registry {
         };
         if let (Reply::Data(bytes), Some(path), true) =
             (&reply, &disk, fetched && !failed)
-        {
-            if let Some(dir) = path.parent() {
-                if std::fs::create_dir_all(dir).is_ok() {
-                    if let Ok(mut tmp) = tempfile::NamedTempFile::new_in(dir) {
+            && let Some(dir) = path.parent()
+                && std::fs::create_dir_all(dir).is_ok()
+                    && let Ok(mut tmp) = tempfile::NamedTempFile::new_in(dir) {
                         use std::io::Write;
                         if tmp.write_all(bytes).is_ok() {
                             let _ = tmp.persist(path);
                         }
                     }
-                }
-            }
-        }
         let mut cache = self.memory.lock().unwrap();
         if cache.len() >= 256 {
             cache.clear();
@@ -253,7 +249,7 @@ impl Registry {
             PACKAGE_TTL,
         ) {
             Reply::Data(bytes) => serde_json::from_slice::<Package>(&bytes)
-                .map(|p| Some(p))
+                .map(Some)
                 .map_err(|_| ()),
             Reply::Missing => Ok(None),
             Reply::Failed => Err(()),
@@ -348,9 +344,9 @@ struct Environment {
     actual_dart: Option<Version>,
     actual_flutter: Option<Version>,
 }
-static SDKS: LazyLock<
-    Mutex<HashMap<PathBuf, (Instant, Option<Version>, Option<Version>)>>,
-> = LazyLock::new(Default::default);
+type CachedSdks = HashMap<PathBuf, (Instant, Option<Version>, Option<Version>)>;
+
+static SDKS: LazyLock<Mutex<CachedSdks>> = LazyLock::new(Default::default);
 fn environment(doc: &Yaml, root: &Path) -> Environment {
     let mut env = Environment {
         flutter_project: doc
@@ -435,8 +431,7 @@ fn usable(release: &Release, doc: &Yaml, env: &Environment) -> Result<(), String
             .get("environment")
             .and_then(|e| e.get(key))
             .and_then(serde_json::Value::as_str)
-        {
-            if let Some(constraint) = Constraint::parse(required) {
+            && let Some(constraint) = Constraint::parse(required) {
                 if key == "sdk"
                     && actual.as_ref().is_some_and(|v| v.major >= 3)
                     && !constraint.null_safe()
@@ -464,7 +459,6 @@ fn usable(release: &Release, doc: &Yaml, env: &Environment) -> Result<(), String
                     ));
                 }
             }
-        }
     }
     if let Some(required) = release
         .pubspec
@@ -489,14 +483,13 @@ fn usable(release: &Release, doc: &Yaml, env: &Environment) -> Result<(), String
             if let (Some(a), Some(b)) = (
                 Constraint::parse(&dep.requirement),
                 Constraint::parse(other),
-            ) {
-                if !a.overlaps(&b) {
+            )
+                && !a.overlaps(&b) {
                     return Err(format!(
                         "requires {} {other}, conflicting with {}",
                         dep.name, dep.requirement
                     ));
                 }
-            }
         }
     }
     Ok(())
@@ -507,7 +500,7 @@ fn sorted_releases(package: &Package) -> Vec<&Release> {
         .iter()
         .filter(|r| !r.retracted && release_version(r).is_some())
         .collect();
-    releases.sort_by(|a, b| release_version(b).cmp(&release_version(a)));
+    releases.sort_by_key(|release| std::cmp::Reverse(release_version(release)));
     releases
 }
 fn best<'a>(
@@ -659,7 +652,7 @@ impl CompletionRequest {
                 }
             }
             RequestKind::Versions { name } => {
-                let Some(package) = registry.package(&name).ok().flatten() else {
+                let Some(package) = registry.package(name).ok().flatten() else {
                     return vec![];
                 };
                 let doc =
@@ -815,11 +808,10 @@ fn reports_at(
                 severity: DiagnosticSeverity::WARNING,
                 fix: None,
             });
-        } else if let Some(release) = recommended {
-            if !requirement.contains(&release_version(release).unwrap()) {
+        } else if let Some(release) = recommended
+            && !requirement.contains(&release_version(release).unwrap()) {
                 result.push(Report{range,message:format!("{} {} is available outside this constraint (SDK/direct checks passed; run Pub to resolve transitive dependencies).",dep.name,release.version),severity:DiagnosticSeverity::HINT,fix});
             }
-        }
     }
     result
 }

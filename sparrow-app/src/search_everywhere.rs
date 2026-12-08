@@ -267,13 +267,16 @@ fn search(request: &Request) -> (Vec<Row>, String) {
     {
         let text = scan(
             root,
-            "",
-            &request.mask,
-            query,
-            (request.places == Places::Open).then_some(&request.open),
-            request.case,
-            request.words,
-            request.regex,
+            crate::project_search::SearchOptions {
+                dir: "",
+                mask: &request.mask,
+                query,
+                open_paths: (request.places == Places::Open)
+                    .then_some(&request.open),
+                case: request.case,
+                word: request.words,
+                is_regex: request.regex,
+            },
         );
         if !text.error.is_empty() {
             message = text.error;

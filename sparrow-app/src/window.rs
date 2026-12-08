@@ -123,6 +123,17 @@ pub struct WindowData {
     pub(crate) initial_workspace: Option<SparrowWorkspace>,
 }
 
+pub(crate) struct WindowInit {
+    pub(crate) window_id: WindowId,
+    pub(crate) app_view_id: RwSignal<ViewId>,
+    pub(crate) info: WindowInfo,
+    pub(crate) config: Arc<SparrowConfig>,
+    pub(crate) window_scale: RwSignal<f64>,
+    pub(crate) latest_release: ReadSignal<Arc<Option<ReleaseInfo>>>,
+    pub(crate) extra_plugin_paths: Arc<Vec<PathBuf>>,
+    pub(crate) app_command: Listener<AppCommand>,
+}
+
 #[derive(Clone, Default)]
 struct WorkspaceSwitchRequests(Rc<Cell<u64>>);
 
@@ -139,16 +150,17 @@ impl WorkspaceSwitchRequests {
 }
 
 impl WindowData {
-    pub fn new(
-        window_id: WindowId,
-        app_view_id: RwSignal<ViewId>,
-        info: WindowInfo,
-        config: Arc<SparrowConfig>,
-        window_scale: RwSignal<f64>,
-        latest_release: ReadSignal<Arc<Option<ReleaseInfo>>>,
-        extra_plugin_paths: Arc<Vec<PathBuf>>,
-        app_command: Listener<AppCommand>,
-    ) -> Self {
+    pub(crate) fn new(init: WindowInit) -> Self {
+        let WindowInit {
+            window_id,
+            app_view_id,
+            info,
+            config,
+            window_scale,
+            latest_release,
+            extra_plugin_paths,
+            app_command,
+        } = init;
         let cx = Scope::new();
         let initial_size = initial_layout_size(info.size);
         let config = cx.create_rw_signal(config);

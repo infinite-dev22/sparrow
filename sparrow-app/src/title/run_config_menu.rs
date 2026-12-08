@@ -494,7 +494,7 @@ fn item_view(dd: Rc<Dd>, item: Item) -> AnyView {
                 crate::widgets::M3Button::with_content(inner)
                     .text()
                     .colors(move || crate::widgets::m3_from_config(config))
-                    .on_click(move || on_click())
+                    .on_click(on_click)
                     .into_view()
                     .style(move |s| {
                         let c = config.get();

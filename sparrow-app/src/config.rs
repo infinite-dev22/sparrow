@@ -97,6 +97,9 @@ pub struct DropdownInfo {
     pub items: im::Vector<String>,
 }
 
+pub type SettingValueChange = (String, String, Option<toml_edit::Value>);
+pub type ScopedSettingsChange = (PathBuf, Vec<SettingValueChange>);
+
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
 pub struct SparrowConfig {
@@ -577,15 +580,14 @@ impl SparrowConfig {
     pub fn settings_file() -> Option<PathBuf> {
         let path = Directory::config_directory()?.join("settings.toml");
 
-        if !path.exists() {
-            if let Err(err) = std::fs::OpenOptions::new()
+        if !path.exists()
+            && let Err(err) = std::fs::OpenOptions::new()
                 .create_new(true)
                 .write(true)
                 .open(&path)
             {
                 tracing::error!("{:?}", err);
             }
-        }
 
         Some(path)
     }
@@ -593,15 +595,14 @@ impl SparrowConfig {
     pub fn keymaps_file() -> Option<PathBuf> {
         let path = Directory::config_directory()?.join("keymaps.toml");
 
-        if !path.exists() {
-            if let Err(err) = std::fs::OpenOptions::new()
+        if !path.exists()
+            && let Err(err) = std::fs::OpenOptions::new()
                 .create_new(true)
                 .write(true)
                 .open(&path)
             {
                 tracing::error!("{:?}", err);
             }
-        }
 
         Some(path)
     }
@@ -1052,7 +1053,7 @@ impl SparrowConfig {
         }
     }
     pub fn update_scoped_settings(
-        changes: Vec<(PathBuf, Vec<(String, String, Option<toml_edit::Value>)>)>,
+        changes: Vec<ScopedSettingsChange>,
     ) -> Result<(), String> {
         let files = changes
             .into_iter()

@@ -284,8 +284,8 @@ fn toolbar_actions(
                         .title("Export Logcat"),
                     config,
                     move |file| {
-                        if let Some(mut file) = file {
-                            if let Some(path) = file.path.pop() {
+                        if let Some(mut file) = file
+                            && let Some(path) = file.path.pop() {
                                 let content = if path
                                     .extension()
                                     .is_some_and(|e| e.eq_ignore_ascii_case("json"))
@@ -309,7 +309,6 @@ fn toolbar_actions(
                                     );
                                 }
                             }
-                        }
                     },
                 );
             },

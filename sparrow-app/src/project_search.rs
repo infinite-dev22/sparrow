@@ -199,14 +199,13 @@ impl State {
                     Ok(files) => {
                         for (path, text) in &files {
                             w.main_split.docs.with_untracked(|docs| {
-                                if let Some(doc) = docs.get(path) {
-                                    if doc.is_pristine() {
+                                if let Some(doc) = docs.get(path)
+                                    && doc.is_pristine() {
                                         doc.reload(
                                             lapce_xi_rope::Rope::from(text.clone()),
                                             true,
                                         );
                                     }
-                                }
                             });
                         }
                         let count = files.len();
@@ -332,16 +331,26 @@ pub(crate) fn walk(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> 
     }
     Ok(())
 }
-pub(crate) fn scan(
-    root: &Path,
-    dir: &str,
-    mask: &str,
-    query: &str,
-    open_paths: Option<&std::collections::HashSet<PathBuf>>,
-    case: bool,
-    word: bool,
-    is_regex: bool,
-) -> Results {
+pub(crate) struct SearchOptions<'a> {
+    pub(crate) dir: &'a str,
+    pub(crate) mask: &'a str,
+    pub(crate) query: &'a str,
+    pub(crate) open_paths: Option<&'a std::collections::HashSet<PathBuf>>,
+    pub(crate) case: bool,
+    pub(crate) word: bool,
+    pub(crate) is_regex: bool,
+}
+
+pub(crate) fn scan(root: &Path, options: SearchOptions<'_>) -> Results {
+    let SearchOptions {
+        dir,
+        mask,
+        query,
+        open_paths,
+        case,
+        word,
+        is_regex,
+    } = options;
     let mut result = Results::default();
     if query.is_empty() {
         return result;
@@ -456,12 +465,35 @@ pub(crate) fn scan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn options<'a>(
+        mask: &'a str,
+        query: &'a str,
+        open_paths: Option<&'a std::collections::HashSet<PathBuf>>,
+        case: bool,
+        word: bool,
+        is_regex: bool,
+    ) -> SearchOptions<'a> {
+        SearchOptions {
+            dir: "",
+            mask,
+            query,
+            open_paths,
+            case,
+            word,
+            is_regex,
+        }
+    }
+
     #[test]
     fn scoped_regex_search_and_stale_replace() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("a.dart");
         std::fs::write(&p, "Counter counter\n").unwrap();
-        let r = scan(d.path(), "", "*.dart", "counter", None, false, true, false);
+        let r = scan(
+            d.path(),
+            options("*.dart", "counter", None, false, true, false),
+        );
         assert_eq!(r.hits.len(), 2);
         std::fs::write(&p, "changed").unwrap();
         assert!(
@@ -483,13 +515,7 @@ mod tests {
         std::fs::write(&p, "item12 item34").unwrap();
         let r = scan(
             d.path(),
-            "",
-            "*.dart",
-            r"item(\d+)",
-            None,
-            true,
-            false,
-            true,
+            options("*.dart", r"item(\d+)", None, true, false, true),
         );
         assert_eq!(r.hits.len(), 2);
         replace(
@@ -502,7 +528,10 @@ mod tests {
         .unwrap();
         assert_eq!(std::fs::read_to_string(p).unwrap(), "value12 value34");
         assert!(
-            scan(d.path(), "", "*.yaml", "value", None, true, false, false)
+            scan(
+                d.path(),
+                options("*.yaml", "value", None, true, false, false),
+            )
                 .hits
                 .is_empty()
         );
@@ -518,13 +547,7 @@ mod tests {
         let open = [first.clone()].into_iter().collect();
         let result = scan(
             dir.path(),
-            "",
-            "*.dart",
-            r"item(\d+)",
-            Some(&open),
-            true,
-            false,
-            true,
+            options("*.dart", r"item(\d+)", Some(&open), true, false, true),
         );
         assert_eq!(result.hits.len(), 2);
         let hit = &result.hits[1];

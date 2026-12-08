@@ -111,15 +111,14 @@ pub(super) fn workspace_tab_header(window_data: WindowData) -> impl View {
                             },
                         ))
                         .on_event_stop(EventListener::DragOver, move |event| {
-                            if dragging_index.get_untracked().is_some() {
-                                if let Event::PointerMove(pointer_event) = event {
+                            if dragging_index.get_untracked().is_some()
+                                && let Event::PointerMove(pointer_event) = event {
                                     let left = pointer_event.pos.x
                                         < tab_width.get_untracked() / 2.0;
                                     if drag_over_left.get_untracked() != Some(left) {
                                         drag_over_left.set(Some(left));
                                     }
                                 }
-                            }
                         })
                         .on_event(EventListener::Drop, move |event| {
                             if dragging_index.get_untracked().is_some() {

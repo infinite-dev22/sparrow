@@ -1025,8 +1025,8 @@ impl WindowTabData {
             cx.create_effect(move |previous: Option<bool>| {
                 let running = state.get() == crate::dart::FlutterRunState::Running;
                 floem::reactive::untrack(|| {
-                    if previous.is_none() && !running {
-                        if let Some((PanelKind::FlutterRun, true)) = panel
+                    if previous.is_none() && !running
+                        && let Some((PanelKind::FlutterRun, true)) = panel
                             .active_panel_at_position(
                                 &crate::panel::position::PanelPosition::BottomLeft,
                                 false,
@@ -1034,7 +1034,6 @@ impl WindowTabData {
                         {
                             panel.hide_panel(&PanelKind::FlutterRun);
                         }
-                    }
                 });
                 running
             });
@@ -1965,11 +1964,10 @@ impl WindowTabData {
             }
             FlutterDebugTestAtCursor => self.run_test_at_cursor(true),
             FlutterRunTestFile => {
-                if let Some(editor) = self.main_split.active_editor.get_untracked() {
-                    if let Some(path) = editor.doc().content.with_untracked(|c| c.path().cloned()) {
+                if let Some(editor) = self.main_split.active_editor.get_untracked()
+                    && let Some(path) = editor.doc().content.with_untracked(|c| c.path().cloned()) {
                         self.prepare_flutter_tests(vec![(path, String::new())], false, false);
                     }
-                }
             }
             FlutterRerunFailedTests => self.rerun_flutter_tests(true),
             FlutterRunTestAtCursor => {
@@ -2160,25 +2158,22 @@ impl WindowTabData {
                 self.common.view_id.get_untracked().request_focus();
             }
             ShowPanel => {
-                if let Some(data) = data {
-                    if let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
+                if let Some(data) = data
+                    && let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
                         self.show_panel(kind);
                     }
-                }
             }
             TogglePanelFocus => {
-                if let Some(data) = data {
-                    if let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
+                if let Some(data) = data
+                    && let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
                         self.toggle_panel_focus(kind);
                     }
-                }
             }
             TogglePanelVisual => {
-                if let Some(data) = data {
-                    if let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
+                if let Some(data) = data
+                    && let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
                         self.toggle_panel_visual(kind);
                     }
-                }
             }
             TogglePanelLeftVisual => {
                 self.toggle_container_visual(&PanelContainerPosition::Left);
@@ -2316,8 +2311,8 @@ impl WindowTabData {
                 {
                     let release = release.clone();
                     let update_in_progress = self.update_in_progress;
-                    if release.version != *meta::VERSION {
-                        if let Ok(process_path) = env::current_exe() {
+                    if release.version != *meta::VERSION
+                        && let Ok(process_path) = env::current_exe() {
                             update_in_progress.set(true);
                             let send = create_ext_action(
                                 self.common.scope,
@@ -2345,7 +2340,6 @@ impl WindowTabData {
                                 send(false);
                             }).unwrap();
                         }
-                    }
                 }
             }
 
@@ -2404,8 +2398,7 @@ impl WindowTabData {
             SourceControlOpenActiveFileRemoteUrl => {
                 if let Some(editor_data) =
                     self.main_split.active_editor.get_untracked()
-                {
-                    if let DocContent::File {path, ..} = editor_data.doc().content.get_untracked() {
+                    && let DocContent::File {path, ..} = editor_data.doc().content.get_untracked() {
                         let offset = editor_data.cursor().with_untracked(|c| c.offset());
                         let line = editor_data.doc()
                             .buffer
@@ -2416,22 +2409,18 @@ impl WindowTabData {
                                 if let Ok(ProxyResponse::GitGetRemoteFileUrl {
                                               file_url
                                           }) = result
-                                {
-                                    if let Err(err) = open::that(format!("{}#L{}", file_url, line)) {
+                                    && let Err(err) = open::that(format!("{}#L{}", file_url, line)) {
                                         error!("Failed to open file in github: {}",  err);
                                     }
-                                }
                             }),
                         );
 
                     }
-                }
             }
             RevealInFileExplorer => {
                 if let Some(editor_data) =
                     self.main_split.active_editor.get_untracked()
-                {
-                    if let DocContent::File {path, ..} = editor_data.doc().content.get_untracked() {
+                    && let DocContent::File {path, ..} = editor_data.doc().content.get_untracked() {
                         let path = path.parent().unwrap_or(&path);
                         if !path.exists() {
                             return;
@@ -2443,7 +2432,6 @@ impl WindowTabData {
                         );
                         }
                     }
-                }
             }
             ShowCallHierarchy => {
                 if let Some(editor_data) =
@@ -2546,7 +2534,7 @@ impl WindowTabData {
                         .and_then(|editor| editor.doc().content.with_untracked(|content| content.path().cloned())));
                 if let Some(path) = path {
                     enum Action {
-                        Run(sparrow_rpc::dap_types::RunDebugConfig, RunDebugMode),
+                        Run(Box<sparrow_rpc::dap_types::RunDebugConfig>, RunDebugMode),
                         FlutterTests(PathBuf, bool),
                         Error(String, String),
                     }
@@ -2563,7 +2551,10 @@ impl WindowTabData {
                         match action {
                             Action::Run(config, mode) => {
                                 tab.common.internal_command.send(
-                                    InternalCommand::RunAndDebug { mode, config },
+                                    InternalCommand::RunAndDebug {
+                                        mode,
+                                        config: *config,
+                                    },
                                 );
                             }
                             Action::FlutterTests(path, debug) => {
@@ -2623,7 +2614,7 @@ impl WindowTabData {
                                         .push("--profile".into());
                                 }
                                 send(Action::Run(
-                                    config,
+                                    Box::new(config),
                                     if debug {
                                         RunDebugMode::Debug
                                     } else {
@@ -2660,14 +2651,14 @@ impl WindowTabData {
                                 commands.send(InternalCommand::RunCodeAction { plugin_id: PluginId(0), action });
                             }
                         });
-                        self.common.dart_lsp.code_actions_with_kind(&path, 0, 0, &[], Some("source.organizeImports"), move |actions| apply(actions));
+                        self.common.dart_lsp.code_actions_with_kind(&path, 0, 0, &[], Some("source.organizeImports"), apply);
                     }
                 }
             }
             CopyActiveFile => {if let Some(path)=self.main_split.active_editor.get_untracked().and_then(|e|e.doc().content.with_untracked(|c|c.path().cloned())){self.show_panel(PanelKind::FileExplorer);self.file_explorer.reveal_in_file_tree(path.clone());self.file_explorer.begin_naming(sparrow_rpc::file::Naming::Duplicating(sparrow_rpc::file::Duplicating{state:sparrow_rpc::file::NamingState::Naming,path,destination:None,is_dir:false,move_on_finish:false,editor_needs_reset:true}));}}
             RefactorExtract | RefactorInline => {if let Some(editor)=self.main_split.active_editor.get_untracked(){self.common.internal_command.send(InternalCommand::RequestCodeActions{offset:editor.cursor().with_untracked(|c|c.offset()),mouse_click:false,kind:Some(if cmd==RefactorExtract{"refactor.extract"}else{"refactor.inline"}.into())});}}
             SafeDeleteFile => {let path=data.and_then(|d|serde_json::from_value::<PathBuf>(d).ok()).or_else(||self.main_split.active_editor.get_untracked().and_then(|e|e.doc().content.with_untracked(|c|c.path().cloned())));if let Some(path)=path.filter(|p|crate::dart::is_dart_path(p)){self.file_refactor.open_delete(path);}}
-            MoveActiveFile => {let path=data.and_then(|d|serde_json::from_value::<PathBuf>(d).ok()).or_else(||self.main_split.active_editor.get_untracked().and_then(|e|e.doc().content.with_untracked(|c|c.path().cloned())));if let (Some(path),Some(root))=(path,self.workspace.path.as_deref()){if crate::dart::is_dart_path(&path){self.file_refactor.open_move(path,root);}}}
+            MoveActiveFile => {let path=data.and_then(|d|serde_json::from_value::<PathBuf>(d).ok()).or_else(||self.main_split.active_editor.get_untracked().and_then(|e|e.doc().content.with_untracked(|c|c.path().cloned())));if let (Some(path),Some(root))=(path,self.workspace.path.as_deref())&& crate::dart::is_dart_path(&path){self.file_refactor.open_move(path,root);}}
             RenameActiveFile => {
                 let path = data.and_then(|value| serde_json::from_value::<PathBuf>(value).ok())
                     .or_else(|| self.main_split.active_editor.get_untracked().and_then(|editor| editor.doc().content.with_untracked(|content| content.path().cloned())));
@@ -2865,11 +2856,10 @@ impl WindowTabData {
 
                             for content in renamed_editors_content {
                                 content.update(|content| {
-                                    if let DocContent::File { path, .. } = content {
-                                        if let Some(target) = retarget(path) {
+                                    if let DocContent::File { path, .. } = content
+                                        && let Some(target) = retarget(path) {
                                             *path = target;
                                         }
-                                    }
                                 });
                             }
 
@@ -3022,13 +3012,12 @@ impl WindowTabData {
             }
             InternalCommand::DebugJumpToLocation { location } => {
                 self.main_split.jump_to_location(location, None);
-                if !self.common.debugger_settings.get_untracked().preview_files {
-                    if let Some(editor) =
+                if !self.common.debugger_settings.get_untracked().preview_files
+                    && let Some(editor) =
                         self.main_split.active_editor.get_untracked()
                     {
                         editor.confirmed.set(true);
                     }
-                }
             }
             InternalCommand::JumpToLocation { location } => {
                 self.main_split.jump_to_location(location, None);
@@ -3525,8 +3514,8 @@ impl WindowTabData {
                     self.flutter_hot_reload.ws_uri.set(Some(uri.to_owned()));
                 }
 
-                if let Some(output) = event.get("output").and_then(|v| v.as_str()) {
-                    if self
+                if let Some(output) = event.get("output").and_then(|v| v.as_str())
+                    && self
                         .terminal
                         .debug
                         .daps
@@ -3536,7 +3525,6 @@ impl WindowTabData {
                             buffers.entry(*dap_id).or_default().append(output);
                         });
                     }
-                }
                 if event.get("type").and_then(|v| v.as_str()) == Some("terminated")
                     && self
                         .terminal
@@ -3545,7 +3533,7 @@ impl WindowTabData {
                         .with_untracked(|sessions| sessions.contains_key(dap_id))
                 {
                     self.terminal.debug.adapter_sessions.update(|sessions| {
-                        if let Some((_, process)) = sessions.get_mut(&dap_id) {
+                        if let Some((_, process)) = sessions.get_mut(dap_id) {
                             process.stopped = true;
                         }
                     });
@@ -3772,7 +3760,7 @@ impl WindowTabData {
                     {
                         let mut line_changed = HashSet::new();
                         let mut i = 0;
-                        for (_, current_breakpoint) in current_breakpoints.iter_mut()
+                        for current_breakpoint in current_breakpoints.values_mut()
                         {
                             if !current_breakpoint.active {
                                 continue;
@@ -3783,13 +3771,12 @@ impl WindowTabData {
                                 current_breakpoint
                                     .message
                                     .clone_from(&breakpoint.message);
-                                if let Some(new_line) = breakpoint.line {
-                                    if current_breakpoint.line + 1 != new_line {
+                                if let Some(new_line) = breakpoint.line
+                                    && current_breakpoint.line + 1 != new_line {
                                         line_changed.insert(current_breakpoint.line);
                                         current_breakpoint.line =
                                             new_line.saturating_sub(1);
                                     }
-                                }
                             }
                             i += 1;
                         }
@@ -3807,8 +3794,7 @@ impl WindowTabData {
                     .main_split
                     .docs
                     .with_untracked(|docs| docs.get(path).cloned())
-                {
-                    if doc.loaded() {
+                    && doc.loaded() {
                         self.common.proxy.notification(
                             sparrow_rpc::proxy::ProxyNotification::SyncBuffer {
                                 path: path.clone(),
@@ -3819,7 +3805,6 @@ impl WindowTabData {
                             },
                         );
                     }
-                }
             }
             CoreNotification::OpenFileChanged { path, content } => {
                 self.main_split.open_file_changed(path, content);
@@ -3941,8 +3926,8 @@ impl WindowTabData {
             return false;
         }
         if self.alert_data.active.get_untracked() {
-            if let EventRef::Keyboard(key) = event.into() {
-                if key.modifiers.is_empty()
+            if let EventRef::Keyboard(key) = event.into()
+                && key.modifiers.is_empty()
                     && key.key.logical_key
                         == floem::keyboard::Key::Named(
                             floem::keyboard::NamedKey::Escape,
@@ -3956,7 +3941,6 @@ impl WindowTabData {
                         .request_focus();
                     return true;
                 }
-            }
             return false;
         }
         let focus = self.common.focus.get_untracked();
@@ -3983,11 +3967,10 @@ impl WindowTabData {
                 })
             }
             Focus::Panel(PanelKind::FileExplorer) => {
-                if let EventRef::Keyboard(key) = event.into() {
-                    if self.file_explorer.navigate_key(key) {
+                if let EventRef::Keyboard(key) = event.into()
+                    && self.file_explorer.navigate_key(key) {
                         return true;
                     }
-                }
                 Some(keypress.key_down(event, &self.file_explorer))
             }
             Focus::Panel(PanelKind::Search) => {
@@ -4452,14 +4435,13 @@ impl WindowTabData {
         if matches!(
             kind,
             PanelKind::FlutterInspector | PanelKind::FlutterPerformance
-        ) {
-            if let (Some(term), Some(uri)) = (
+        )
+            && let (Some(term), Some(uri)) = (
                 self.flutter_hot_reload.active_term.get_untracked(),
                 self.flutter_hot_reload.ws_uri.get_untracked(),
             ) {
                 self.flutter_inspector.on_vm_url(term, uri);
             }
-        }
         if kind == PanelKind::Terminal
             && self
                 .terminal
@@ -4477,24 +4459,21 @@ impl WindowTabData {
         self.panel.show_panel(&kind);
         if kind == PanelKind::FileExplorer
             && self.file_explorer.select.get_untracked().is_none()
-        {
-            if let Some(path) = self.workspace.path.clone() {
+            && let Some(path) = self.workspace.path.clone() {
                 self.file_explorer
                     .select
                     .set(Some(sparrow_rpc::file::FileNodeViewKind::Path(path)));
             }
-        }
         self.common.view_id.get_untracked().request_focus();
         if kind == PanelKind::Search
             && self.common.focus.get_untracked() == Focus::Workbench
         {
             let active_editor = self.main_split.active_editor.get_untracked();
             let word = active_editor.map(|editor| editor.word_at_cursor());
-            if let Some(word) = word {
-                if !word.is_empty() {
+            if let Some(word) = word
+                && !word.is_empty() {
                     self.global_search.set_pattern(word);
                 }
-            }
         }
         self.common.focus.set(Focus::Panel(kind));
     }
@@ -4530,16 +4509,13 @@ impl WindowTabData {
         self.main_split.editors.with_editors_untracked(|editors| {
             for editor in editors.values() {
                 let doc = editor.doc();
-                if !doc.is_pristine() {
-                    if let Some(path) = doc
+                if !doc.is_pristine()
+                    && let Some(path) = doc
                         .content
                         .with_untracked(|content| content.path().cloned())
-                    {
-                        if paths.insert(path) {
+                        && paths.insert(path) {
                             dirty.push(editor.clone());
                         }
-                    }
-                }
             }
         });
         let reload = Rc::new(reload);

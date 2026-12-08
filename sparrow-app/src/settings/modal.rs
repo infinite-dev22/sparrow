@@ -398,8 +398,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     });
     let all = cx.create_rw_signal(Vec::<SettingsItem>::new());
     let debugger_settings = window.common.debugger_settings;
-    let debugger_items = can_project
-        .then(|| {
+    let debugger_items = if can_project { {
             crate::debug_settings::OPTIONS
                 .iter()
                 .map(|&(key, title, accessor)| {
@@ -420,8 +419,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                     )
                 })
                 .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+        } } else { Default::default() };
     cx.create_effect(move |_| {
         let mut combined = items.get();
         combined.extend(plugins.get());
@@ -485,7 +483,6 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     cx.create_effect({
         let window = window.clone();
         let revision = settings_config_revision.clone();
-        let settings_config = settings_config;
         let db = db.clone();
         move |_| {
             let _ = config.get();

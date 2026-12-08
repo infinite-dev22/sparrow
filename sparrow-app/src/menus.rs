@@ -135,14 +135,12 @@ pub fn path_references(
         .ancestors()
         .skip(1)
         .find(|root| root.join(".git").exists())
-    {
-        if let Ok(relative) = path.strip_prefix(root) {
+        && let Ok(relative) = path.strip_prefix(root) {
             entries.push((
                 "Path From Repository Root",
                 relative.to_string_lossy().replace('\\', "/"),
             ));
         }
-    }
     entries
 }
 
@@ -188,5 +186,5 @@ mod tests {
 }
 
 pub fn copy_text(value: &str) {
-    SystemClipboard::new().put_string(value.to_string());
+    SystemClipboard::new().put_string(value);
 }

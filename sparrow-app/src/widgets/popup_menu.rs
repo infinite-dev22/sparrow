@@ -116,7 +116,7 @@ impl MenuEntry {
     }
 }
 thread_local! {
-    static HOST: RefCell<Weak<CommonData>> = RefCell::new(Weak::new());
+    static HOST: RefCell<Weak<CommonData>> = const { RefCell::new(Weak::new()) };
     static POINTER: RefCell<Point> = const {RefCell::new(Point::ZERO)};
     static OVERLAY: RefCell<Option<MenuOverlay>> = const {RefCell::new(None)};
 }
@@ -567,8 +567,8 @@ pub trait PopupMenuExt: View + Sized + 'static {
         let keyboard = menu.clone();
         self.keyboard_navigable()
             .on_event(EventListener::PointerDown, move |event| {
-                if let Event::PointerDown(pointer) = event {
-                    if pointer.button.is_primary() {
+                if let Event::PointerDown(pointer) = event
+                    && pointer.button.is_primary() {
                         let bounds = id.layout_rect();
                         show(
                             menu(),
@@ -577,12 +577,11 @@ pub trait PopupMenuExt: View + Sized + 'static {
                         );
                         return EventPropagation::Stop;
                     }
-                }
                 EventPropagation::Continue
             })
             .on_event(EventListener::KeyDown, move |event| {
-                if let Event::KeyDown(key) = event {
-                    if matches!(
+                if let Event::KeyDown(key) = event
+                    && matches!(
                         key.key.logical_key,
                         Key::Named(
                             NamedKey::Enter | NamedKey::Space | NamedKey::ArrowDown
@@ -596,15 +595,14 @@ pub trait PopupMenuExt: View + Sized + 'static {
                         );
                         return EventPropagation::Stop;
                     }
-                }
                 EventPropagation::Continue
             })
     }
     fn ide_context_menu(self, menu: impl Fn() -> Menu + 'static) -> impl View {
         let id = self.id();
         self.on_event(EventListener::PointerDown, move |event| {
-            if let Event::PointerDown(pointer) = event {
-                if pointer.button.is_secondary() {
+            if let Event::PointerDown(pointer) = event
+                && pointer.button.is_secondary() {
                     let bounds = id.layout_rect();
                     show(
                         menu(),
@@ -613,7 +611,6 @@ pub trait PopupMenuExt: View + Sized + 'static {
                     );
                     return EventPropagation::Stop;
                 }
-            }
             EventPropagation::Continue
         })
     }

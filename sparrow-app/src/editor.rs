@@ -459,11 +459,10 @@ impl EditorData {
         let deltas =
             batch(|| doc.do_edit(&mut cursor, cmd, modal, &mut register, smart_tab));
 
-        if !deltas.is_empty() {
-            if let Some(data) = yank_data {
+        if !deltas.is_empty()
+            && let Some(data) = yank_data {
                 register.add_delete(data);
             }
-        }
 
         self.editor.cursor.set(cursor);
         self.editor.register.set(register);
@@ -1255,7 +1254,7 @@ impl EditorData {
                 &path,
                 position.line,
                 position.character,
-                move |locations| trigger(locations),
+                trigger,
             );
             return;
         }
@@ -1305,8 +1304,7 @@ impl EditorData {
                 if let Ok(ProxyResponse::GetDefinitionResponse {
                     definition, ..
                 }) = result
-                {
-                    if let Some(location) = match definition {
+                    && let Some(location) = match definition {
                         GotoDefinitionResponse::Scalar(location) => Some(location),
                         GotoDefinitionResponse::Array(locations) => {
                             if !locations.is_empty() {
@@ -1375,7 +1373,6 @@ impl EditorData {
                             }));
                         }
                     }
-                }
             },
         );
     }
@@ -1410,8 +1407,7 @@ impl EditorData {
                 if let Ok(ProxyResponse::ShowCallHierarchyResponse {
                     items, ..
                 }) = result
-                {
-                    if let Some(item) = items.and_then(|x| x.into_iter().next()) {
+                    && let Some(item) = items.and_then(|x| x.into_iter().next()) {
                         let root = scope.create_rw_signal(CallHierarchyItemData {
                             view_id: ViewId::new(),
                             item: Rc::new(item),
@@ -1431,7 +1427,6 @@ impl EditorData {
                             },
                         );
                     }
-                }
             }),
         );
     }
@@ -1506,7 +1501,7 @@ impl EditorData {
                 position.line,
                 position.character,
                 true,
-                move |locations| trigger(locations),
+                trigger,
             );
             return;
         }
@@ -1951,7 +1946,7 @@ impl EditorData {
             position.character,
             trigger_kind,
             trigger_str.as_deref(),
-            move |help| trigger(help),
+            trigger,
         );
     }
 
@@ -2985,10 +2980,10 @@ impl EditorData {
                 range,
                 &diagnostics,
                 request_kind.as_deref(),
-                move |result| send(result),
+                send,
             );
         } else {
-            let send = create_ext_action(self.scope, move |result| callback(result));
+            let send = create_ext_action(self.scope, callback);
             self.common.proxy.get_code_actions(
                 path,
                 position,
@@ -3146,7 +3141,7 @@ impl EditorData {
                     &path,
                     tab_size,
                     true,
-                    move |edits| send(edits),
+                    send,
                 );
                 return;
             }
@@ -3322,7 +3317,7 @@ impl EditorData {
                     &path,
                     position.line,
                     position.character,
-                    move |result| send(result),
+                    send,
                 );
             } else {
                 send(Err(self.common.dart_lsp.unavailable_reason()));
@@ -3908,7 +3903,7 @@ impl EditorData {
                 &path,
                 position.line,
                 position.character,
-                move |hover| trigger(hover),
+                trigger,
             );
             return;
         }
@@ -3973,14 +3968,13 @@ impl EditorData {
                                 return visual_line + line - range.start;
                             }
                             visual_line += range.len();
-                            if is_right {
-                                if let Some(DiffLines::Left(r)) = last_change {
+                            if is_right
+                                && let Some(DiffLines::Left(r)) = last_change {
                                     let len = r.len() - r.len().min(range.len());
                                     if len > 0 {
                                         visual_line += len;
                                     }
                                 }
-                            }
                         }
                         (_, DiffLines::Both(info)) => {
                             let end = if is_right {
@@ -4071,8 +4065,8 @@ impl EditorData {
                             }
                             current_visual_line += len;
                             actual_line += len;
-                            if is_right {
-                                if let Some(DiffLines::Left(r)) = last_change {
+                            if is_right
+                                && let Some(DiffLines::Left(r)) = last_change {
                                     let len = r.len() - r.len().min(range.len());
                                     if len > 0 {
                                         current_visual_line += len;
@@ -4085,7 +4079,6 @@ impl EditorData {
                                         }
                                     }
                                 }
-                            }
                         }
                         (_, DiffLines::Both(info)) => {
                             let len = info.right.len();
@@ -4638,8 +4631,8 @@ pub(crate) fn compute_screen_lines(
                         y_idx += height;
 
                         if y_idx < min_vline.get() {
-                            if is_right {
-                                if let Some(DiffLines::Left(r)) = last_change {
+                            if is_right
+                                && let Some(DiffLines::Left(r)) = last_change {
                                     // TODO: count vline count in the other editor since this is skipping an amount dependent on those vlines
                                     let len = r.len() - r.len().min(range.len());
                                     if len > 0 {
@@ -4651,7 +4644,6 @@ pub(crate) fn compute_screen_lines(
                                         y_idx += len;
                                     }
                                 };
-                            }
                             last_change = Some(change);
                             continue;
                         }
@@ -4695,8 +4687,8 @@ pub(crate) fn compute_screen_lines(
                             }
                         }
 
-                        if is_right {
-                            if let Some(DiffLines::Left(r)) = last_change {
+                        if is_right
+                            && let Some(DiffLines::Left(r)) = last_change {
                                 // TODO: count vline count in the other editor since this is skipping an amount dependent on those vlines
                                 let len = r.len() - r.len().min(range.len());
                                 if len > 0 {
@@ -4708,7 +4700,6 @@ pub(crate) fn compute_screen_lines(
                                     y_idx += len;
                                 }
                             };
-                        }
                     }
                     (_, DiffLines::Both(bothinfo)) => {
                         let start = if is_right {
@@ -4748,8 +4739,8 @@ pub(crate) fn compute_screen_lines(
                             }
 
                             // Skip over the lines
-                            if let Some(skip) = bothinfo.skip.as_ref() {
-                                if Some(skip.start) == line.checked_sub(start) {
+                            if let Some(skip) = bothinfo.skip.as_ref()
+                                && Some(skip.start) == line.checked_sub(start) {
                                     y_idx += 1;
 
                                     // restart iterator after the skip
@@ -4770,7 +4761,6 @@ pub(crate) fn compute_screen_lines(
 
                                     continue;
                                 }
-                            }
 
                             // Add the vline if it is within view
                             if y_idx >= min_vline.get() {

@@ -198,8 +198,7 @@ pub(super) fn row(
                 }));
         }
         if tab.get_untracked() == Tab::Inspection && window.workspace.kind.is_local()
-        {
-            if let Some(path) = window
+            && let Some(path) = window
                 .workspace
                 .path
                 .as_ref()
@@ -222,7 +221,6 @@ pub(super) fn row(
                     }),
                 );
             }
-        }
         show_context_menu(menu, None);
     });
     crate::widgets::tooltip_label(config, view, move || description.clone())

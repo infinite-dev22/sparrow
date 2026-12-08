@@ -203,15 +203,13 @@ impl PaletteData {
                     new_items,
                     preselect_index,
                 )) = resp.get()
-                {
-                    if run_id.get_untracked() == filter_run_id
+                    && run_id.get_untracked() == filter_run_id
                         && input.get_untracked().input == filter_input
                     {
                         set_filtered_items.set(new_items);
                         let i = preselect_index.unwrap_or(0);
                         index.set(i);
                     }
-                }
             });
         }
 
@@ -441,7 +439,7 @@ impl PaletteData {
     fn get_files_in_file_chooser_dir(&self) {
         let input = self.file_chooser_directory.get_untracked();
         let items_set = self.items.write_only();
-        let internal_command_sender = self.common.internal_command.clone();
+        let internal_command_sender = self.common.internal_command;
         let file_chooser_directory_writer = self.file_chooser_directory.write_only();
         let send =
             create_ext_action(self.common.scope, move |result| match result {
@@ -496,8 +494,8 @@ impl PaletteData {
                 }
                 _ => {
                     internal_command_sender.send(InternalCommand::ShowAlert {
-                        title: format!("Error loading files."),
-                        msg: format!("Could not load file picker."),
+                        title: "Error loading files.".to_string(),
+                        msg: "Could not load file picker.".to_string(),
                         buttons: Vec::new(),
                     });
                     file_chooser_directory_writer.set(None);
@@ -780,7 +778,7 @@ impl PaletteData {
                 ));
             }
         });
-        lsp.document_symbols(&path, move |symbols| send(symbols));
+        lsp.document_symbols(&path, send);
     }
 
     fn format_document_symbol_resp(
@@ -972,14 +970,13 @@ impl PaletteData {
 
     fn set_run_configs(&self, content: String) {
         let configs: Option<RunDebugConfigs> = toml::from_str(&content).ok();
-        if configs.is_none() {
-            if let Some(path) = self.workspace.path.as_ref() {
+        if configs.is_none()
+            && let Some(path) = self.workspace.path.as_ref() {
                 let path = path.join(".sparrow").join("run.toml");
                 self.common
                     .internal_command
                     .send(InternalCommand::OpenFile { path });
             }
-        }
 
         let executed_run_configs = self.executed_run_configs.borrow();
         let mut items = Vec::new();
@@ -1828,8 +1825,8 @@ impl PaletteData {
                     &input,
                     items,
                     &mut matcher,
-                ) {
-                    if let Err(err) = resp_tx.send((
+                )
+                    && let Err(err) = resp_tx.send((
                         current_run_id,
                         input,
                         filtered_items,
@@ -1837,7 +1834,6 @@ impl PaletteData {
                     )) {
                         tracing::error!("{:?}", err);
                     }
-                }
             } else {
                 return;
             }

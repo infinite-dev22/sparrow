@@ -19,8 +19,7 @@ impl KeyInput {
         if let KeyInput::Keyboard {
             repeat, logical, ..
         } = self
-        {
-            if *repeat
+            && *repeat
                 && (matches!(
                     logical,
                     Key::Named(NamedKey::Meta)
@@ -31,7 +30,6 @@ impl KeyInput {
             {
                 return None;
             }
-        }
 
         Some(match self {
             KeyInput::Pointer(b) => KeyMapKey::Pointer(*b),

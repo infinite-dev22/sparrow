@@ -148,8 +148,8 @@ fn open(cancelled: Arc<AtomicBool>) -> Result<(Process, Cdp), String> {
         }
         if let Ok(port) = std::fs::read_to_string(
             preview._profile.path().join("DevToolsActivePort"),
-        ) {
-            if let Some(port) =
+        )
+            && let Some(port) =
                 port.lines().next().and_then(|p| p.parse::<u16>().ok())
             {
                 let base = format!("http://127.0.0.1:{port}");
@@ -161,7 +161,6 @@ fn open(cancelled: Arc<AtomicBool>) -> Result<(Process, Cdp), String> {
                     return Ok((preview, cdp));
                 }
             }
-        }
         if preview
             .child
             .try_wait()

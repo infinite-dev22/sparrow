@@ -356,7 +356,7 @@ pub fn request(
                 crate::code_action_preview::Preview::Ready(edit) => {
                     // Applying changes updates buffer revisions, so dismiss before the edit.
                     data.cancel();
-                    if let Err(error) = crate::code_action_preview::apply(&w, edit) {
+                    if let Err(error) = crate::code_action_preview::apply(&w, *edit) {
                         w.common.internal_command.send(InternalCommand::ShowAlert {
                             title: "Rename".into(),
                             msg: error,
@@ -379,7 +379,7 @@ pub fn request(
                 position.line,
                 position.character,
                 &name,
-                move |result| send(result),
+                send,
             );
         } else {
             send(Err(window.common.dart_lsp.unavailable_reason()));

@@ -105,14 +105,13 @@ impl State {
                     Ok(files) => {
                         for (path, text) in &files {
                             w.main_split.docs.with_untracked(|docs| {
-                                if let Some(doc) = docs.get(path) {
-                                    if doc.is_pristine() {
+                                if let Some(doc) = docs.get(path)
+                                    && doc.is_pristine() {
                                         doc.reload(
                                             lapce_xi_rope::Rope::from(text.clone()),
                                             true,
                                         );
                                     }
-                                }
                             });
                         }
                         state.message.set(format!(
@@ -163,8 +162,8 @@ fn run_dart_actions_then_format(
     let send = floem::ext_event::create_ext_action(
         window.scope,
         move |actions: Vec<CodeActionOrCommand>| {
-            if doc.rev() == revision {
-                if let Some(action) = actions.into_iter().find(|action| match action
+            if doc.rev() == revision
+                && let Some(action) = actions.into_iter().find(|action| match action
                 {
                     CodeActionOrCommand::CodeAction(action) => {
                         action.disabled.is_none()
@@ -173,7 +172,6 @@ fn run_dart_actions_then_format(
                 }) {
                     window.main_split.run_code_action(PluginId(0), action);
                 }
-            }
             run_dart_actions_then_format(
                 window_for_next,
                 state_for_next,

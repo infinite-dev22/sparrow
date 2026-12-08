@@ -133,7 +133,7 @@ pub fn device_selector_overlay(
         let dev_clone = dev.clone();
         let dev_id = dev.id.clone();
         let hr = value.clone();
-        let close = close_menu.clone();
+        let close = close_menu;
         let config_get = config;
 
         let icon_key = crate::dart::hot_reload::device_platform_icon(
@@ -232,7 +232,7 @@ pub fn device_selector_overlay(
     let emulator_row = move |emu: crate::dart::hot_reload::FlutterEmulator| {
         let emu_clone = emu.clone();
         let hr = emu_value.clone();
-        let close = close_menu.clone();
+        let close = close_menu;
         let config_get = config;
 
         container(
@@ -299,7 +299,7 @@ pub fn device_selector_overlay(
                     dyn_stack(
                         move || hot_reload.devices.get(),
                         |dev| dev.id.clone(),
-                        move |dev| device_row(dev),
+                        device_row,
                     )
                     .style(|s| s.flex_col().width_full()),
                     // If no devices found
@@ -336,7 +336,7 @@ pub fn device_selector_overlay(
                                 move || hr.emulators.get()
                             },
                             |emu| emu.id.clone(),
-                            move |emu| emulator_row(emu),
+                            emulator_row,
                         )
                         .style(|s| s.flex_col().width_full()),
                     ))
@@ -379,7 +379,7 @@ pub fn device_selector_overlay(
                     )
                     .on_click_stop({
                         let hr = hot_reload.clone();
-                        let close = close_menu.clone();
+                        let close = close_menu;
                         move |_| {
                             hr.fetch_devices();
                             close();

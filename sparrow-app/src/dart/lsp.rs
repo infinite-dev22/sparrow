@@ -395,11 +395,10 @@ impl DartLspService {
             return;
         }
         let mut last = self.last_sent.lock();
-        if let Some(&prev) = last.get(&path) {
-            if prev >= version {
+        if let Some(&prev) = last.get(&path)
+            && prev >= version {
                 return;
             }
-        }
         last.insert(path.clone(), version);
         drop(last);
         let _ = self.tx.send(LspCommand::Change {
@@ -1182,13 +1181,12 @@ fn run_writer(
                 let msg = json!({
                     "jsonrpc": "2.0", "id": id, "method": method, "params": params
                 });
-                if write_lsp_message(&mut out, &msg).is_err() {
-                    if let Some(cb) = state.pending_requests.lock().remove(&id) {
+                if write_lsp_message(&mut out, &msg).is_err()
+                    && let Some(cb) = state.pending_requests.lock().remove(&id) {
                         cb(
                             json!({"error": {"code": -1, "message": "write failed"}}),
                         );
                     }
-                }
             }
             LspCommand::Change {
                 path,
@@ -1234,13 +1232,12 @@ fn run_writer(
                     let msg = json!({
                         "jsonrpc": "2.0", "id": id, "method": method, "params": params
                     });
-                    if write_lsp_message(&mut out, &msg).is_err() {
-                        if let Some(cb) = state.pending_requests.lock().remove(&id) {
+                    if write_lsp_message(&mut out, &msg).is_err()
+                        && let Some(cb) = state.pending_requests.lock().remove(&id) {
                             cb(
                                 json!({"error": {"code": -1, "message": "write failed"}}),
                             );
                         }
-                    }
                 }
                 Ok(LspCommand::Change {
                     path,
@@ -1469,7 +1466,7 @@ fn apply_change(
     let mut open = state.open_files.lock();
     let is_open = open.get(path).copied();
     match is_open {
-        Some(prev) if prev >= version => return,
+        Some(prev) if prev >= version => (),
         Some(_) => {
             open.insert(path.to_path_buf(), version);
             drop(open);
@@ -1633,12 +1630,11 @@ fn record_work_progress(
 fn dispatch(state: &SharedState, notif_tx: &NotifSender, msg: Value) {
     // Response?
     if msg.get("method").is_none() {
-        if let Some(id) = msg.get("id").and_then(Value::as_i64) {
-            if let Some(cb) = state.pending_requests.lock().remove(&id) {
+        if let Some(id) = msg.get("id").and_then(Value::as_i64)
+            && let Some(cb) = state.pending_requests.lock().remove(&id) {
                 // Pass the full message so callbacks can inspect `error`.
                 cb(msg);
             }
-        }
         return;
     }
 
@@ -1647,14 +1643,13 @@ fn dispatch(state: &SharedState, notif_tx: &NotifSender, msg: Value) {
 
     match method {
         "window/workDoneProgress/create" => {
-            if let Some(id) = msg.get("id") {
-                if let Some(tx) = state.client_tx.lock().as_ref() {
+            if let Some(id) = msg.get("id")
+                && let Some(tx) = state.client_tx.lock().as_ref() {
                     let _ = tx.send(LspCommand::Response {
                         id: id.clone(),
                         result: Value::Null,
                     });
                 }
-            }
         }
         "workspace/applyEdit" => {
             if let Some(id) = msg.get("id") {

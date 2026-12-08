@@ -160,8 +160,8 @@ pub(super) fn diagnostics(draft: &Draft, sample: &str) -> Vec<Diagnostic> {
                 }
             }
         }
-        if result.is_empty() {
-            if let Err(message) = draft.validate(sample) {
+        if result.is_empty()
+            && let Err(message) = draft.validate(sample) {
                 let field = if message.contains("Suffix") {
                     "suffix"
                 } else if message.contains("version") || message.contains("Version")
@@ -193,7 +193,6 @@ pub(super) fn diagnostics(draft: &Draft, sample: &str) -> Vec<Diagnostic> {
                     });
                 }
             }
-        }
     }
     result.sort_by(|a, b| {
         (&a.path, a.range.start, &a.message).cmp(&(
