@@ -5,6 +5,7 @@ use std::{ops::Range, path::PathBuf, rc::Rc, sync::Arc};
 
 use floem::{
     IntoView, View,
+    peniko::Color,
     reactive::{ReadSignal, RwSignal, SignalGet, SignalUpdate, SignalWith},
     style::CursorStyle,
     views::{Decorators, VirtualVector, empty, label, stack, svg, virtual_stack},
@@ -16,6 +17,7 @@ use crate::{
     command::InternalCommand,
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     editor::location::{EditorLocation, EditorPosition},
+    widget_kind::WidgetKind,
     widget_tree::WidgetNodeData,
     window_tab::WindowTabData,
 };
@@ -190,14 +192,19 @@ fn widget_row(
 
     stack((
         chevron(open, has_children && !filtering, config)
-            .style(move |s| s.margin_left(indent).margin_right(2.0)),
+            .style(move |s| s.margin_left(indent).margin_right(3.0)),
         svg(move || config.get().ui_svg(kind.icon())).style(move |s| {
             let c = config.get();
             let size = (c.ui.icon_size() as f32).max(14.0);
+            let tint = widget_kind_tint(
+                kind,
+                c.color(SparrowColor::PANEL_BACKGROUND),
+                c.color(SparrowColor::SPARROW_ICON_ACTIVE),
+            );
             s.size(size, size)
                 .margin_right(6.0)
                 .flex_shrink(0.0_f32)
-                .color(c.color(SparrowColor::SPARROW_ICON_ACTIVE))
+                .color(tint)
         }),
         label(move || class_name.clone()).style(move |s| {
             let c = config.get();
@@ -213,16 +220,7 @@ fn widget_row(
         }),
         label(move || kind_label).style(move |s| {
             let c = config.get();
-            let tint = if widget_row_selected(source_path, selected, jump_target) {
-                c.color(SparrowColor::PANEL_CURRENT_FOREGROUND_DIM)
-            } else {
-                c.color(SparrowColor::PANEL_FOREGROUND_DIM)
-            };
-            s.color(tint)
-                .background(tint.multiply_alpha(0.10))
-                .padding_horiz(6.0)
-                .padding_vert(2.0)
-                .border_radius(7.0)
+            s.color(c.color(SparrowColor::PANEL_FOREGROUND_DIM))
                 .font_size(10.0)
                 .margin_right(8.0)
                 .selectable(false)
@@ -246,7 +244,7 @@ fn widget_row(
     })
     .style(move |s| {
         let selected_row = widget_row_selected(source_path, selected, jump_target);
-        s.padding_left(8.0)
+        s.padding_left(6.0)
             .items_center()
             .width_pct(100.0)
             .border_radius(4.0)
@@ -262,6 +260,31 @@ fn widget_row(
                 )
             })
     })
+}
+
+fn widget_kind_tint(kind: WidgetKind, background: Color, fallback: Color) -> Color {
+    let surface = background.to_rgba8();
+    let luminance = (299 * u32::from(surface.r)
+        + 587 * u32::from(surface.g)
+        + 114 * u32::from(surface.b))
+        / 1000;
+    let dark_surface = luminance < 128;
+    let (dark, light) = match kind.category() {
+        "lifecycle" => ((165, 180, 252), (79, 70, 229)),
+        "layout" => ((125, 211, 252), (2, 132, 199)),
+        "content" => ((252, 211, 77), (180, 83, 9)),
+        "input" => ((253, 186, 116), (194, 65, 12)),
+        "navigation" => ((196, 181, 253), (124, 58, 237)),
+        "design-system" => ((249, 168, 212), (190, 24, 93)),
+        "animation" => ((232, 121, 249), (162, 28, 175)),
+        "interaction" => ((110, 231, 183), (4, 120, 87)),
+        "painting" => ((253, 164, 175), (190, 18, 60)),
+        "async" => ((94, 234, 212), (15, 118, 110)),
+        "state" => ((134, 239, 172), (21, 128, 61)),
+        _ => return fallback,
+    };
+    let (red, green, blue) = if dark_surface { dark } else { light };
+    Color::from_rgb8(red, green, blue)
 }
 
 fn widget_row_selected(
@@ -444,6 +467,26 @@ mod tests {
         let selected = scope.create_rw_signal(None::<(PathBuf, usize)>);
 
         assert!(!widget_row_selected(source_path, selected, None));
+    }
+
+    #[test]
+    fn widget_kind_accents_are_distinct_and_adapt_to_the_theme() {
+        let fallback = Color::from_rgb8(180, 180, 180);
+        let dark_surface = Color::from_rgb8(30, 30, 30);
+        let light_surface = Color::from_rgb8(245, 245, 245);
+
+        assert_ne!(
+            widget_kind_tint(WidgetKind::Layout, dark_surface, fallback),
+            widget_kind_tint(WidgetKind::Button, dark_surface, fallback),
+        );
+        assert_ne!(
+            widget_kind_tint(WidgetKind::Layout, dark_surface, fallback),
+            widget_kind_tint(WidgetKind::Layout, light_surface, fallback),
+        );
+        assert_eq!(
+            widget_kind_tint(WidgetKind::Other, dark_surface, fallback),
+            fallback,
+        );
     }
 
     #[test]
