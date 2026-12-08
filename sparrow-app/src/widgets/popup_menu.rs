@@ -568,15 +568,12 @@ pub trait PopupMenuExt: View + Sized + 'static {
         self.keyboard_navigable()
             .on_event(EventListener::PointerDown, move |event| {
                 if let Event::PointerDown(pointer) = event
-                    && pointer.button.is_primary() {
-                        let bounds = id.layout_rect();
-                        show(
-                            menu(),
-                            Some(Point::new(bounds.x0, bounds.y1)),
-                            Some(id),
-                        );
-                        return EventPropagation::Stop;
-                    }
+                    && pointer.button.is_primary()
+                {
+                    let bounds = id.layout_rect();
+                    show(menu(), Some(Point::new(bounds.x0, bounds.y1)), Some(id));
+                    return EventPropagation::Stop;
+                }
                 EventPropagation::Continue
             })
             .on_event(EventListener::KeyDown, move |event| {
@@ -586,15 +583,16 @@ pub trait PopupMenuExt: View + Sized + 'static {
                         Key::Named(
                             NamedKey::Enter | NamedKey::Space | NamedKey::ArrowDown
                         )
-                    ) {
-                        let bounds = id.layout_rect();
-                        show(
-                            keyboard(),
-                            Some(Point::new(bounds.x0, bounds.y1)),
-                            Some(id),
-                        );
-                        return EventPropagation::Stop;
-                    }
+                    )
+                {
+                    let bounds = id.layout_rect();
+                    show(
+                        keyboard(),
+                        Some(Point::new(bounds.x0, bounds.y1)),
+                        Some(id),
+                    );
+                    return EventPropagation::Stop;
+                }
                 EventPropagation::Continue
             })
     }
@@ -602,15 +600,16 @@ pub trait PopupMenuExt: View + Sized + 'static {
         let id = self.id();
         self.on_event(EventListener::PointerDown, move |event| {
             if let Event::PointerDown(pointer) = event
-                && pointer.button.is_secondary() {
-                    let bounds = id.layout_rect();
-                    show(
-                        menu(),
-                        Some(pointer.pos + bounds.origin().to_vec2()),
-                        Some(id),
-                    );
-                    return EventPropagation::Stop;
-                }
+                && pointer.button.is_secondary()
+            {
+                let bounds = id.layout_rect();
+                show(
+                    menu(),
+                    Some(pointer.pos + bounds.origin().to_vec2()),
+                    Some(id),
+                );
+                return EventPropagation::Stop;
+            }
             EventPropagation::Continue
         })
     }

@@ -398,13 +398,14 @@ pub(super) fn editor_tab_header(
         .debug_name("Tab and Active Indicator")
         .on_event_stop(EventListener::DragOver, move |event| {
             if dragging.with_untracked(|dragging| dragging.is_some())
-                && let Event::PointerMove(pointer_event) = event {
-                    let new_left = pointer_event.pos.x
-                        < header_content_size.get_untracked().width / 2.0;
-                    if drag_over_left.get_untracked() != Some(new_left) {
-                        drag_over_left.set(Some(new_left));
-                    }
+                && let Event::PointerMove(pointer_event) = event
+            {
+                let new_left = pointer_event.pos.x
+                    < header_content_size.get_untracked().width / 2.0;
+                if drag_over_left.get_untracked() != Some(new_left) {
+                    drag_over_left.set(Some(new_left));
                 }
+            }
         })
         .on_event(EventListener::Drop, move |event| {
             if let Some((from_index, from_editor_tab_id)) = dragging.get_untracked()

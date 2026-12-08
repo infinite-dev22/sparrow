@@ -334,13 +334,13 @@ pub(crate) fn validate_pack(pack: &Pack) -> Result<(), String> {
     }
     if let Some(suffix) = &pack.suffix
         && !suffix.is_empty()
-            && (!suffix.starts_with('_')
-                || !suffix.chars().all(|c| {
-                    c.is_ascii_lowercase() || c == '_' || c.is_ascii_digit()
-                }))
-        {
-            return Err("Suffix must use lower_snake_case starting with _".into());
-        }
+        && (!suffix.starts_with('_')
+            || !suffix
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c == '_' || c.is_ascii_digit()))
+    {
+        return Err("Suffix must use lower_snake_case starting with _".into());
+    }
     for requirement in pack.compatible_with.values() {
         version_requirement(requirement)?;
     }
@@ -795,9 +795,10 @@ fn plan_pack_at(
             .and_then(|v| v.as_str())
             && !version_requirement(req)?.matches(
                 &semver::Version::parse(version).map_err(|e| e.to_string())?,
-            ) {
-                notes.push(format!("Compatibility warning: {} resolved to {version}; this pack targets {req}. Existing constraints are preserved.",package));
-            }
+            )
+        {
+            notes.push(format!("Compatibility warning: {} resolved to {version}; this pack targets {req}. Existing constraints are preserved.",package));
+        }
     }
     Ok(Plan {
         root: ctx.root.clone(),

@@ -106,12 +106,13 @@ impl State {
                         for (path, text) in &files {
                             w.main_split.docs.with_untracked(|docs| {
                                 if let Some(doc) = docs.get(path)
-                                    && doc.is_pristine() {
-                                        doc.reload(
-                                            lapce_xi_rope::Rope::from(text.clone()),
-                                            true,
-                                        );
-                                    }
+                                    && doc.is_pristine()
+                                {
+                                    doc.reload(
+                                        lapce_xi_rope::Rope::from(text.clone()),
+                                        true,
+                                    );
+                                }
                             });
                         }
                         state.message.set(format!(
@@ -169,9 +170,10 @@ fn run_dart_actions_then_format(
                         action.disabled.is_none()
                     }
                     CodeActionOrCommand::Command(_) => true,
-                }) {
-                    window.main_split.run_code_action(PluginId(0), action);
-                }
+                })
+            {
+                window.main_split.run_code_action(PluginId(0), action);
+            }
             run_dart_actions_then_format(
                 window_for_next,
                 state_for_next,

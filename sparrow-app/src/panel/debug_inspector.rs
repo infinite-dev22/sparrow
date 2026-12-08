@@ -65,12 +65,13 @@ pub(super) fn inspector(
         })
         .on_event_stop(EventListener::PointerMove, move |event| {
             if let Event::PointerMove(event) = event
-                && let Some(start) = drag.get_untracked() {
-                    desired.set(
-                        (width() + event.pos.x - start)
-                            .clamp(80.0, (total.get_untracked() - 120.0).max(80.0)),
-                    );
-                }
+                && let Some(start) = drag.get_untracked()
+            {
+                desired.set(
+                    (width() + event.pos.x - start)
+                        .clamp(80.0, (total.get_untracked() - 120.0).max(80.0)),
+                );
+            }
         })
         .on_event_stop(EventListener::PointerUp, move |_| drag.set(None))
         .style(move |s| {

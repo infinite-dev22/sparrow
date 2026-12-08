@@ -285,30 +285,30 @@ fn toolbar_actions(
                     config,
                     move |file| {
                         if let Some(mut file) = file
-                            && let Some(path) = file.path.pop() {
-                                let content = if path
-                                    .extension()
-                                    .is_some_and(|e| e.eq_ignore_ascii_case("json"))
-                                {
-                                    crate::panel::logcat::archive::encode(&entries)
-                                } else {
-                                    Ok(entries
-                                        .iter()
-                                        .map(|e| e.raw.as_str())
-                                        .collect::<Vec<_>>()
-                                        .join("\n"))
-                                };
-                                if let Err(error) = content.and_then(|text| {
-                                    std::fs::write(path, text)
-                                        .map_err(|e| e.to_string())
-                                }) {
-                                    window.show_alert(
-                                        "Cannot export logs".into(),
-                                        error.to_string(),
-                                        Vec::new(),
-                                    );
-                                }
+                            && let Some(path) = file.path.pop()
+                        {
+                            let content = if path
+                                .extension()
+                                .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+                            {
+                                crate::panel::logcat::archive::encode(&entries)
+                            } else {
+                                Ok(entries
+                                    .iter()
+                                    .map(|e| e.raw.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("\n"))
+                            };
+                            if let Err(error) = content.and_then(|text| {
+                                std::fs::write(path, text).map_err(|e| e.to_string())
+                            }) {
+                                window.show_alert(
+                                    "Cannot export logs".into(),
+                                    error.to_string(),
+                                    Vec::new(),
+                                );
                             }
+                        }
                     },
                 );
             },

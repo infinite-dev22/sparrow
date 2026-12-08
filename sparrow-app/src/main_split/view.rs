@@ -105,64 +105,63 @@ fn split_resize_border(
             })
             .on_event_stop(EventListener::PointerMove, move |event| {
                 if let Event::PointerMove(pointer_event) = event
-                    && let Some(drag_start_point) = drag_start.get_untracked() {
-                        let rects = split.with_untracked(|split| {
-                            split
-                                .children
-                                .iter()
-                                .map(|(_, c)| content_rect(c, false))
-                                .collect::<Vec<Rect>>()
-                        });
-                        let direction = direction(false);
-                        match direction {
-                            SplitDirection::Vertical => {
-                                let left = rects[index - 1].width();
-                                let right = rects[index].width();
-                                let shift = pointer_event.pos.x - drag_start_point.x;
-                                let left = left + shift;
-                                let right = right - shift;
-                                let total_width =
-                                    rects.iter().map(|r| r.width()).sum::<f64>();
-                                split.with_untracked(|split| {
-                                    for (i, (size, _)) in
-                                        split.children.iter().enumerate()
-                                    {
-                                        if i == index - 1 {
-                                            size.set(left / total_width);
-                                        } else if i == index {
-                                            size.set(right / total_width);
-                                        } else {
-                                            size.set(rects[i].width() / total_width);
-                                        }
+                    && let Some(drag_start_point) = drag_start.get_untracked()
+                {
+                    let rects = split.with_untracked(|split| {
+                        split
+                            .children
+                            .iter()
+                            .map(|(_, c)| content_rect(c, false))
+                            .collect::<Vec<Rect>>()
+                    });
+                    let direction = direction(false);
+                    match direction {
+                        SplitDirection::Vertical => {
+                            let left = rects[index - 1].width();
+                            let right = rects[index].width();
+                            let shift = pointer_event.pos.x - drag_start_point.x;
+                            let left = left + shift;
+                            let right = right - shift;
+                            let total_width =
+                                rects.iter().map(|r| r.width()).sum::<f64>();
+                            split.with_untracked(|split| {
+                                for (i, (size, _)) in
+                                    split.children.iter().enumerate()
+                                {
+                                    if i == index - 1 {
+                                        size.set(left / total_width);
+                                    } else if i == index {
+                                        size.set(right / total_width);
+                                    } else {
+                                        size.set(rects[i].width() / total_width);
                                     }
-                                })
-                            }
-                            SplitDirection::Horizontal => {
-                                let up = rects[index - 1].height();
-                                let down = rects[index].height();
-                                let shift = pointer_event.pos.y - drag_start_point.y;
-                                let up = up + shift;
-                                let down = down - shift;
-                                let total_height =
-                                    rects.iter().map(|r| r.height()).sum::<f64>();
-                                split.with_untracked(|split| {
-                                    for (i, (size, _)) in
-                                        split.children.iter().enumerate()
-                                    {
-                                        if i == index - 1 {
-                                            size.set(up / total_height);
-                                        } else if i == index {
-                                            size.set(down / total_height);
-                                        } else {
-                                            size.set(
-                                                rects[i].height() / total_height,
-                                            );
-                                        }
+                                }
+                            })
+                        }
+                        SplitDirection::Horizontal => {
+                            let up = rects[index - 1].height();
+                            let down = rects[index].height();
+                            let shift = pointer_event.pos.y - drag_start_point.y;
+                            let up = up + shift;
+                            let down = down - shift;
+                            let total_height =
+                                rects.iter().map(|r| r.height()).sum::<f64>();
+                            split.with_untracked(|split| {
+                                for (i, (size, _)) in
+                                    split.children.iter().enumerate()
+                                {
+                                    if i == index - 1 {
+                                        size.set(up / total_height);
+                                    } else if i == index {
+                                        size.set(down / total_height);
+                                    } else {
+                                        size.set(rects[i].height() / total_height);
                                     }
-                                })
-                            }
+                                }
+                            })
                         }
                     }
+                }
             })
             .style(move |s| {
                 let rect = content_rect(&content, true);

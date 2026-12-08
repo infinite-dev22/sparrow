@@ -256,11 +256,12 @@ fn read_project(root: &Path, previous: ProjectInfo) -> ProjectInfo {
             .map(|f| f.path())
             .filter(|p| p.extension().is_some_and(|e| e == "iml"))
             .min()
-            && let Some(name) = module.file_stem() {
-                value
-                    .modules
-                    .insert(android, name.to_string_lossy().into_owned());
-            }
+        && let Some(name) = module.file_stem()
+    {
+        value
+            .modules
+            .insert(android, name.to_string_lossy().into_owned());
+    }
     if !project.is_dart() {
         return value;
     }
@@ -296,18 +297,18 @@ fn read_project(root: &Path, previous: ProjectInfo) -> ProjectInfo {
         if sdk.ends_with("bin/cache/dart-sdk")
             && let Some(flutter) =
                 sdk.ancestors().nth(3).and_then(|p| p.canonicalize().ok())
-            {
-                for library in &mut value.libraries {
-                    if library
-                        .path
-                        .canonicalize()
-                        .ok()
-                        .is_some_and(|p| p.starts_with(&flutter))
-                    {
-                        library.read_only = true;
-                    }
+        {
+            for library in &mut value.libraries {
+                if library
+                    .path
+                    .canonicalize()
+                    .ok()
+                    .is_some_and(|p| p.starts_with(&flutter))
+                {
+                    library.read_only = true;
                 }
             }
+        }
         value.libraries.push(Entry {
             path: sdk.join("lib"),
             name: "Dart SDK".into(),

@@ -171,9 +171,9 @@ impl Pane {
                         if expected.is_empty()
                             && let Some(device) =
                                 catalog.devices.iter().find(|d| d.ready)
-                            {
-                                p.serial.set(device.serial.clone());
-                            }
+                        {
+                            p.serial.set(device.serial.clone());
+                        }
                         if catalog
                             .devices
                             .iter()
@@ -657,9 +657,9 @@ impl State {
         if self.active.get_untracked() == id
             && let Some(first) =
                 self.panes.with_untracked(|p| p.first().map(|p| p.id))
-            {
-                self.active.set(first);
-            }
+        {
+            self.active.set(first);
+        }
         self.save();
     }
 }

@@ -440,9 +440,10 @@ fn preview_splash_plan_with_selection(
             source_image_snapshot = Some(snapshot);
             artwork = Some(web_layout.image_limits(dimensions));
         } else if manages_web_image
-            && let Some(image_file) = web_splash_image_removal(&root)? {
-                files.push(image_file);
-            }
+            && let Some(image_file) = web_splash_image_removal(&root)?
+        {
+            files.push(image_file);
+        }
         files.push(web_splash_file(
             &root,
             &light_color,
@@ -451,30 +452,29 @@ fn preview_splash_plan_with_selection(
             artwork,
         )?);
     }
-    if has_ios
-        && let Some(should_generate) = image_mode {
-            let (image_files, catalog, source, warning) = ios_launch_image_files(
-                &root,
-                ios_image_path.as_deref(),
-                should_generate,
-                manages_ios_image,
-                allow_managed_image_replacement,
-            )?;
-            files.extend(image_files);
-            ios_launch_image_catalog = Some(catalog);
-            if let Some(source) = source {
-                if source_image_snapshot
-                    .as_ref()
-                    .is_some_and(|existing| existing != &source)
-                {
-                    return Err(
+    if has_ios && let Some(should_generate) = image_mode {
+        let (image_files, catalog, source, warning) = ios_launch_image_files(
+            &root,
+            ios_image_path.as_deref(),
+            should_generate,
+            manages_ios_image,
+            allow_managed_image_replacement,
+        )?;
+        files.extend(image_files);
+        ios_launch_image_catalog = Some(catalog);
+        if let Some(source) = source {
+            if source_image_snapshot
+                .as_ref()
+                .is_some_and(|existing| existing != &source)
+            {
+                return Err(
                         "The selected splash image changed while preparing the preview; preview again.".into(),
                     );
-                }
-                source_image_snapshot = Some(source);
             }
-            image_warnings = warning;
+            source_image_snapshot = Some(source);
         }
+        image_warnings = warning;
+    }
 
     let previews = render_previews(
         &files,
@@ -947,16 +947,14 @@ fn ios_launch_image_files(
         let relative_path = Path::new(IOS_LAUNCH_IMAGE_SET).join(filename);
         let target = safe_project_path(root, &relative_path)?;
         let before = read_regular_file_or_missing(&target)?;
-        if !allow_managed_replacement
-            && let Some(bytes) = before.as_deref() {
-                let cleared_dimensions =
-                    allow_cleared_slots.then_some((width, height));
-                validate_empty_flutter_launch_placeholder(
-                    filename,
-                    bytes,
-                    cleared_dimensions,
-                )?;
-            }
+        if !allow_managed_replacement && let Some(bytes) = before.as_deref() {
+            let cleared_dimensions = allow_cleared_slots.then_some((width, height));
+            validate_empty_flutter_launch_placeholder(
+                filename,
+                bytes,
+                cleared_dimensions,
+            )?;
+        }
         let image = source
             .as_ref()
             .map(|source| fit_launch_image(source, width, height))
@@ -1205,7 +1203,9 @@ fn update_ios_background(
         .strip_prefix('#')
         .expect("validated splash colors have a leading hash")
         .as_bytes()
-        .as_chunks::<2>().0.iter()
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|digits| {
             let pair = std::str::from_utf8(digits).expect("hex digits are ASCII");
             u8::from_str_radix(pair, 16)
@@ -1714,18 +1714,16 @@ pub(super) fn revert_last_splash(root: &Path) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(&metadata).map_err(|error| {
         format!("Could not update the splash backup record: {error}")
     })?;
-    revert_project_changes(
-        super::project_changes::ProjectChangeRestore {
-            root: &root,
-            metadata_relative: Path::new(METADATA),
-            backup_directory: Path::new(BACKUPS),
-            backup_id: &metadata.backup_id,
-            entries: &metadata.files,
-            created_directories: &metadata.created_directories,
-            updated_metadata: &bytes,
-            label: "splash",
-        },
-    )
+    revert_project_changes(super::project_changes::ProjectChangeRestore {
+        root: &root,
+        metadata_relative: Path::new(METADATA),
+        backup_directory: Path::new(BACKUPS),
+        backup_id: &metadata.backup_id,
+        entries: &metadata.files,
+        created_directories: &metadata.created_directories,
+        updated_metadata: &bytes,
+        label: "splash",
+    })
 }
 
 fn read_metadata(root: &Path) -> Result<SplashBackupMetadata, String> {

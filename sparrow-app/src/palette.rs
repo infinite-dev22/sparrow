@@ -204,12 +204,12 @@ impl PaletteData {
                     preselect_index,
                 )) = resp.get()
                     && run_id.get_untracked() == filter_run_id
-                        && input.get_untracked().input == filter_input
-                    {
-                        set_filtered_items.set(new_items);
-                        let i = preselect_index.unwrap_or(0);
-                        index.set(i);
-                    }
+                    && input.get_untracked().input == filter_input
+                {
+                    set_filtered_items.set(new_items);
+                    let i = preselect_index.unwrap_or(0);
+                    index.set(i);
+                }
             });
         }
 
@@ -971,12 +971,13 @@ impl PaletteData {
     fn set_run_configs(&self, content: String) {
         let configs: Option<RunDebugConfigs> = toml::from_str(&content).ok();
         if configs.is_none()
-            && let Some(path) = self.workspace.path.as_ref() {
-                let path = path.join(".sparrow").join("run.toml");
-                self.common
-                    .internal_command
-                    .send(InternalCommand::OpenFile { path });
-            }
+            && let Some(path) = self.workspace.path.as_ref()
+        {
+            let path = path.join(".sparrow").join("run.toml");
+            self.common
+                .internal_command
+                .send(InternalCommand::OpenFile { path });
+        }
 
         let executed_run_configs = self.executed_run_configs.borrow();
         let mut items = Vec::new();
@@ -1825,15 +1826,14 @@ impl PaletteData {
                     &input,
                     items,
                     &mut matcher,
-                )
-                    && let Err(err) = resp_tx.send((
-                        current_run_id,
-                        input,
-                        filtered_items,
-                        preselect_index,
-                    )) {
-                        tracing::error!("{:?}", err);
-                    }
+                ) && let Err(err) = resp_tx.send((
+                    current_run_id,
+                    input,
+                    filtered_items,
+                    preselect_index,
+                )) {
+                    tracing::error!("{:?}", err);
+                }
             } else {
                 return;
             }

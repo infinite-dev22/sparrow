@@ -585,9 +585,9 @@ impl SparrowConfig {
                 .create_new(true)
                 .write(true)
                 .open(&path)
-            {
-                tracing::error!("{:?}", err);
-            }
+        {
+            tracing::error!("{:?}", err);
+        }
 
         Some(path)
     }
@@ -600,9 +600,9 @@ impl SparrowConfig {
                 .create_new(true)
                 .write(true)
                 .open(&path)
-            {
-                tracing::error!("{:?}", err);
-            }
+        {
+            tracing::error!("{:?}", err);
+        }
 
         Some(path)
     }

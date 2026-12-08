@@ -31,10 +31,11 @@ pub(super) fn variables_workspace(window: Rc<WindowTabData>) -> impl View {
         .placeholder("Evaluate expression (Enter) or add a watch (Ctrl+Shift+Enter)")
         .on_input_event(EventListener::KeyUp, move |event| {
             if let Event::KeyUp(key) = event
-                && key.key.logical_key == Key::Named(NamedKey::Enter) {
-                    key_submit(key.modifiers.control() && key.modifiers.shift());
-                    return EventPropagation::Stop;
-                }
+                && key.key.logical_key == Key::Named(NamedKey::Enter)
+            {
+                key_submit(key.modifiers.control() && key.modifiers.shift());
+                return EventPropagation::Stop;
+            }
             EventPropagation::Continue
         })
         .into_view()

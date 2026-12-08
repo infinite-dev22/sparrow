@@ -200,12 +200,13 @@ impl State {
                         for (path, text) in &files {
                             w.main_split.docs.with_untracked(|docs| {
                                 if let Some(doc) = docs.get(path)
-                                    && doc.is_pristine() {
-                                        doc.reload(
-                                            lapce_xi_rope::Rope::from(text.clone()),
-                                            true,
-                                        );
-                                    }
+                                    && doc.is_pristine()
+                                {
+                                    doc.reload(
+                                        lapce_xi_rope::Rope::from(text.clone()),
+                                        true,
+                                    );
+                                }
                             });
                         }
                         let count = files.len();
@@ -532,8 +533,8 @@ mod tests {
                 d.path(),
                 options("*.yaml", "value", None, true, false, false),
             )
-                .hits
-                .is_empty()
+            .hits
+            .is_empty()
         );
     }
 

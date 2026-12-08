@@ -143,34 +143,35 @@ pub(crate) fn discover_at(global: Option<&Path>, root: &Path) -> Vec<Entry> {
     scan(&root.join(".sparrow/scaffolds"), "Project", &mut packs);
     let legacy = root.join(".sparrow/templates");
     if !legacy.is_symlink()
-        && let Ok(entries) = fs::read_dir(&legacy) {
-            let mut paths = entries.flatten().map(|e| e.path()).collect::<Vec<_>>();
-            paths.sort();
-            for path in paths {
-                if path.is_file()
-                    && !path.is_symlink()
-                    && path
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .is_some_and(|s| s.ends_with(".dart.tmpl"))
-                {
-                    let stem = path
-                        .file_name()
-                        .unwrap()
-                        .to_string_lossy()
-                        .trim_end_matches(".dart.tmpl")
-                        .to_string();
-                    let id = format!("local.template.{stem}");
-                    let mut e = entry(
-                        id.clone(),
-                        Origin::Legacy(path.clone()),
-                        format!("Legacy: {}", path.display()),
-                    );
-                    e.title = format!("Custom: {stem}");
-                    packs.insert(id, e);
-                }
+        && let Ok(entries) = fs::read_dir(&legacy)
+    {
+        let mut paths = entries.flatten().map(|e| e.path()).collect::<Vec<_>>();
+        paths.sort();
+        for path in paths {
+            if path.is_file()
+                && !path.is_symlink()
+                && path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.ends_with(".dart.tmpl"))
+            {
+                let stem = path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .trim_end_matches(".dart.tmpl")
+                    .to_string();
+                let id = format!("local.template.{stem}");
+                let mut e = entry(
+                    id.clone(),
+                    Origin::Legacy(path.clone()),
+                    format!("Legacy: {}", path.display()),
+                );
+                e.title = format!("Custom: {stem}");
+                packs.insert(id, e);
             }
         }
+    }
     let mut entries = packs
         .into_values()
         .filter(|e| !e.disabled)

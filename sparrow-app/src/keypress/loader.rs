@@ -69,9 +69,10 @@ impl KeyMapLoader {
                 }
                 for i in 1..keymap.key.len() + 1 {
                     if let Some(keymaps) = self.keymaps.get_mut(&keymap.key[..i])
-                        && let Some(index) = keymaps.iter().position(is_keymap) {
-                            keymaps.remove(index);
-                        }
+                        && let Some(index) = keymaps.iter().position(is_keymap)
+                    {
+                        keymaps.remove(index);
+                    }
                 }
             }
         }

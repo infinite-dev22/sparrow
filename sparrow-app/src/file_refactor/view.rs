@@ -216,10 +216,11 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     .on_event_stop(EventListener::PointerDown, |_| {})
     .on_event(EventListener::KeyDown, move |event| {
         if let Event::KeyDown(key) = event
-            && key.key.logical_key == Key::Named(NamedKey::Escape) {
-                state.close(&window);
-                return EventPropagation::Stop;
-            }
+            && key.key.logical_key == Key::Named(NamedKey::Escape)
+        {
+            state.close(&window);
+            return EventPropagation::Stop;
+        }
         EventPropagation::Continue
     })
     .style(move |s| {

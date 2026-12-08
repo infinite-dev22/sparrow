@@ -2,8 +2,7 @@
 
 use super::{
     action_controls::{ActionControlInputs, action_controls},
-    analyzer,
-    language,
+    analyzer, language,
 };
 use crate::scaffold::manager::stage;
 use crate::widgets::sparrow_scroll;

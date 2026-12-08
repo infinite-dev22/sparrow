@@ -168,11 +168,11 @@ impl FlutterHotReloadData {
                     devs.retain(|d| d.id != id);
                 });
                 if let Some(sel) = self.selected_device.get_untracked()
-                    && sel.id == id {
-                        let next =
-                            self.devices.with_untracked(|d| d.first().cloned());
-                        self.selected_device.set(next);
-                    }
+                    && sel.id == id
+                {
+                    let next = self.devices.with_untracked(|d| d.first().cloned());
+                    self.selected_device.set(next);
+                }
             }
             DaemonNotification::DeviceChanged(dev) => {
                 self.devices.update(|devs| {
@@ -181,9 +181,10 @@ impl FlutterHotReloadData {
                     }
                 });
                 if let Some(sel) = self.selected_device.get_untracked()
-                    && sel.id == dev.id {
-                        self.selected_device.set(Some(dev));
-                    }
+                    && sel.id == dev.id
+                {
+                    self.selected_device.set(Some(dev));
+                }
             }
             DaemonNotification::DeviceList(devs) => {
                 if !devs.is_empty() {
@@ -332,11 +333,12 @@ impl FlutterHotReloadData {
         }
 
         if let Some(daemon) = self.daemon.get_untracked()
-            && daemon.is_running() {
-                daemon.get_devices();
-                daemon.get_emulators();
-                return;
-            }
+            && daemon.is_running()
+        {
+            daemon.get_devices();
+            daemon.get_emulators();
+            return;
+        }
 
         if self.is_fetching_devices.get_untracked() {
             return;
@@ -418,10 +420,11 @@ impl FlutterHotReloadData {
     /// Launch a cold emulator by ID using `flutter emulators --launch <id>`.
     pub fn launch_emulator(&self, emulator_id: &str) {
         if let Some(daemon) = self.daemon.get_untracked()
-            && daemon.is_running() {
-                daemon.launch_emulator(emulator_id);
-                return;
-            }
+            && daemon.is_running()
+        {
+            daemon.launch_emulator(emulator_id);
+            return;
+        }
 
         let id = emulator_id.to_string();
         let ws_path = self.common.workspace.path.clone();

@@ -268,13 +268,14 @@ impl FileExplorerData {
     /// Trash the currently selected file, if it exists.
     pub fn trash_selected(&self) {
         if let Some(file) = self.select.get_untracked()
-            && let Some(path) = file.path() {
-                self.common.proxy.trash_path(path.to_path_buf(), |res| {
-                    if let Err(err) = res {
-                        tracing::warn!("Failed to trash path: {:?}", err);
-                    }
-                })
-            }
+            && let Some(path) = file.path()
+        {
+            self.common.proxy.trash_path(path.to_path_buf(), |res| {
+                if let Err(err) = res {
+                    tracing::warn!("Failed to trash path: {:?}", err);
+                }
+            })
+        }
     }
 
     /// Reload the file explorer data via reading the root directory.  
@@ -577,9 +578,10 @@ impl FileExplorerData {
                 } else if *is_dir
                     && nodes.get(index + 1).is_some_and(|child| {
                         child.0.parent() == Some(path.as_path())
-                    }) {
-                        next = Some(index + 1);
-                    }
+                    })
+                {
+                    next = Some(index + 1);
+                }
             }
             Key::Named(NamedKey::ArrowLeft) => {
                 if *is_dir && *open {
@@ -630,9 +632,10 @@ impl FileExplorerData {
                 if root.get_file_node(&path).is_some() {
                     for current_path in path.ancestors() {
                         if let Some(file) = root.get_file_node_mut(current_path)
-                            && file.is_dir {
-                                file.open = true;
-                            }
+                            && file.is_dir
+                        {
+                            file.open = true;
+                        }
                     }
                     root.update_node_count_recursive(&path);
                     true

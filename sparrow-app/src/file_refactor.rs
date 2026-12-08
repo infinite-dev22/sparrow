@@ -150,10 +150,11 @@ impl State {
             .plan
             .get_untracked()
             .filter(|p| !deleting && p.old == old && p.new == new)
-            && !preview {
-                self.apply(window, plan);
-                return;
-            }
+            && !preview
+        {
+            self.apply(window, plan);
+            return;
+        }
         if !window.common.dart_lsp.is_available() {
             self.error
                 .set("Start Dart Analysis before refactoring a Dart file.".into());
@@ -222,14 +223,13 @@ impl State {
                             if path != &completion.old {
                                 w.main_split.docs.with_untracked(|docs| {
                                     if let Some(doc) = docs.get(path)
-                                        && doc.is_pristine() {
-                                            doc.reload(
-                                                lapce_xi_rope::Rope::from(
-                                                    text.clone(),
-                                                ),
-                                                true,
-                                            );
-                                        }
+                                        && doc.is_pristine()
+                                    {
+                                        doc.reload(
+                                            lapce_xi_rope::Rope::from(text.clone()),
+                                            true,
+                                        );
+                                    }
                                 });
                             }
                         }
@@ -276,18 +276,19 @@ impl State {
                             }
                         }
                         if !completion.deleting
-                            && let Some(root) = w.workspace.path.as_deref() {
-                                w.run_configs.update(|configs| {
-                                    for config in configs {
-                                        crate::dart::run_config::rebind_file(
-                                            config,
-                                            root,
-                                            &completion.old,
-                                            &completion.new,
-                                        );
-                                    }
-                                });
-                            }
+                            && let Some(root) = w.workspace.path.as_deref()
+                        {
+                            w.run_configs.update(|configs| {
+                                for config in configs {
+                                    crate::dart::run_config::rebind_file(
+                                        config,
+                                        root,
+                                        &completion.old,
+                                        &completion.new,
+                                    );
+                                }
+                            });
+                        }
                         w.main_split.docs.update(|docs| {
                             docs.remove(&completion.old);
                         });

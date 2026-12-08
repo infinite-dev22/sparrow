@@ -57,9 +57,7 @@ impl Query {
                         now.saturating_sub(e.time) <= age(&t.value).unwrap_or(0)
                             && e.time > 0
                     }
-                    "package" if t.value == "mine" => {
-                        mine.contains(&e.package)
-                    }
+                    "package" if t.value == "mine" => mine.contains(&e.package),
                     "is" => match t.value.as_str() {
                         "crash" => {
                             e.level == 'F'
@@ -158,12 +156,13 @@ fn lex(s: &str) -> Result<Vec<Token>, String> {
     for token in tokens {
         if let Token::Word(value) = &token
             && !value.contains(':')
-                && let Some(Token::Word(previous)) = merged.last_mut()
-                    && !previous.contains(':') {
-                        previous.push(' ');
-                        previous.push_str(value);
-                        continue;
-                    }
+            && let Some(Token::Word(previous)) = merged.last_mut()
+            && !previous.contains(':')
+        {
+            previous.push(' ');
+            previous.push_str(value);
+            continue;
+        }
         merged.push(token);
     }
     Ok(merged)
@@ -248,10 +247,11 @@ impl Parser {
             }
             Token::Word(mut word) => {
                 if word.ends_with(':')
-                    && let Some(Token::Word(value)) = self.tokens.get(self.index) {
-                        word.push_str(value);
-                        self.index += 1;
-                    }
+                    && let Some(Token::Word(value)) = self.tokens.get(self.index)
+                {
+                    word.push_str(value);
+                    self.index += 1;
+                }
                 let (mut key, value) = word
                     .split_once(':')
                     .map(|(k, v)| (k.to_string(), v.to_string()))

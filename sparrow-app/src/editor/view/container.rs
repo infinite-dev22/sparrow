@@ -164,9 +164,9 @@ pub fn editor_container_view(
         if let Some(name) = scratch_doc_name
             && !scratch_docs
                 .with_untracked(|scratch_docs| scratch_docs.contains_key(&name))
-            {
-                doc.scope.dispose();
-            }
+        {
+            doc.scope.dispose();
+        }
     })
     .style(|s| s.flex_col().absolute().size_pct(100.0, 100.0))
     .debug_name("Editor Container")

@@ -20,16 +20,16 @@ impl KeyInput {
             repeat, logical, ..
         } = self
             && *repeat
-                && (matches!(
-                    logical,
-                    Key::Named(NamedKey::Meta)
-                        | Key::Named(NamedKey::Shift)
-                        | Key::Named(NamedKey::Alt)
-                        | Key::Named(NamedKey::Control),
-                ))
-            {
-                return None;
-            }
+            && (matches!(
+                logical,
+                Key::Named(NamedKey::Meta)
+                    | Key::Named(NamedKey::Shift)
+                    | Key::Named(NamedKey::Alt)
+                    | Key::Named(NamedKey::Control),
+            ))
+        {
+            return None;
+        }
 
         Some(match self {
             KeyInput::Pointer(b) => KeyMapKey::Pointer(*b),

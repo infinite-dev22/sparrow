@@ -148,19 +148,18 @@ fn open(cancelled: Arc<AtomicBool>) -> Result<(Process, Cdp), String> {
         }
         if let Ok(port) = std::fs::read_to_string(
             preview._profile.path().join("DevToolsActivePort"),
-        )
-            && let Some(port) =
-                port.lines().next().and_then(|p| p.parse::<u16>().ok())
+        ) && let Some(port) =
+            port.lines().next().and_then(|p| p.parse::<u16>().ok())
+        {
+            let base = format!("http://127.0.0.1:{port}");
+            if let Ok(response) = client.get(format!("{base}/json/list")).send()
+                && let Ok(tabs) = response.json::<Vec<Value>>()
+                && let Some(page) = tabs.iter().find(|tab| tab["type"] == "page")
             {
-                let base = format!("http://127.0.0.1:{port}");
-                if let Ok(response) = client.get(format!("{base}/json/list")).send()
-                    && let Ok(tabs) = response.json::<Vec<Value>>()
-                    && let Some(page) = tabs.iter().find(|tab| tab["type"] == "page")
-                {
-                    let cdp = connect(page, cancelled)?;
-                    return Ok((preview, cdp));
-                }
+                let cdp = connect(page, cancelled)?;
+                return Ok((preview, cdp));
             }
+        }
         if preview
             .child
             .try_wait()

@@ -51,9 +51,10 @@ fn file_tree(files: &[ChangedFile], closed: &BTreeSet<PathBuf>) -> Vec<FileRow> 
         for file in files {
             if let Ok(relative) = file.path.strip_prefix(prefix)
                 && relative.components().count() > 1
-                    && let Some(first) = relative.components().next() {
-                        directories.insert(prefix.join(first.as_os_str()));
-                    }
+                && let Some(first) = relative.components().next()
+            {
+                directories.insert(prefix.join(first.as_os_str()));
+            }
         }
         for path in directories {
             let count = files
@@ -561,23 +562,23 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                 && matches!(
                     key.key.logical_key,
                     Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown)
-                ) {
-                    let rows = filtered.get_untracked();
-                    let at = rows
-                        .iter()
-                        .position(|row| row.hash == selected.get_untracked())
-                        .unwrap_or(0);
-                    let next =
-                        if key.key.logical_key == Key::Named(NamedKey::ArrowUp) {
-                            at.saturating_sub(1)
-                        } else {
-                            (at + 1).min(rows.len().saturating_sub(1))
-                        };
-                    if let Some(row) = rows.get(next) {
-                        selected.set(row.hash.clone());
-                    }
-                    return EventPropagation::Stop;
+                )
+            {
+                let rows = filtered.get_untracked();
+                let at = rows
+                    .iter()
+                    .position(|row| row.hash == selected.get_untracked())
+                    .unwrap_or(0);
+                let next = if key.key.logical_key == Key::Named(NamedKey::ArrowUp) {
+                    at.saturating_sub(1)
+                } else {
+                    (at + 1).min(rows.len().saturating_sub(1))
+                };
+                if let Some(row) = rows.get(next) {
+                    selected.set(row.hash.clone());
                 }
+                return EventPropagation::Stop;
+            }
             EventPropagation::Continue
         });
 

@@ -140,13 +140,14 @@ impl Registry {
         if let (Reply::Data(bytes), Some(path), true) =
             (&reply, &disk, fetched && !failed)
             && let Some(dir) = path.parent()
-                && std::fs::create_dir_all(dir).is_ok()
-                    && let Ok(mut tmp) = tempfile::NamedTempFile::new_in(dir) {
-                        use std::io::Write;
-                        if tmp.write_all(bytes).is_ok() {
-                            let _ = tmp.persist(path);
-                        }
-                    }
+            && std::fs::create_dir_all(dir).is_ok()
+            && let Ok(mut tmp) = tempfile::NamedTempFile::new_in(dir)
+        {
+            use std::io::Write;
+            if tmp.write_all(bytes).is_ok() {
+                let _ = tmp.persist(path);
+            }
+        }
         let mut cache = self.memory.lock().unwrap();
         if cache.len() >= 256 {
             cache.clear();
@@ -431,34 +432,35 @@ fn usable(release: &Release, doc: &Yaml, env: &Environment) -> Result<(), String
             .get("environment")
             .and_then(|e| e.get(key))
             .and_then(serde_json::Value::as_str)
-            && let Some(constraint) = Constraint::parse(required) {
-                if key == "sdk"
-                    && actual.as_ref().is_some_and(|v| v.major >= 3)
-                    && !constraint.null_safe()
-                {
-                    return Err(format!(
-                        "requires a null-safe Dart SDK lower bound (package declares {required})"
-                    ));
-                }
-                let constraint = if key == "sdk" {
-                    constraint.dart_sdk()
-                } else {
-                    constraint.flutter_sdk()
-                };
-                if declared.as_ref().is_some_and(|v| !v.overlaps(&constraint)) {
-                    return Err(format!(
-                        "requires {} {required}, outside the declared SDK range",
-                        if key == "sdk" { "Dart" } else { "Flutter" }
-                    ));
-                }
-                if actual.as_ref().is_some_and(|v| !constraint.contains(v)) {
-                    return Err(format!(
-                        "requires {} {required}; selected SDK is {}",
-                        if key == "sdk" { "Dart" } else { "Flutter" },
-                        actual.as_ref().unwrap()
-                    ));
-                }
+            && let Some(constraint) = Constraint::parse(required)
+        {
+            if key == "sdk"
+                && actual.as_ref().is_some_and(|v| v.major >= 3)
+                && !constraint.null_safe()
+            {
+                return Err(format!(
+                    "requires a null-safe Dart SDK lower bound (package declares {required})"
+                ));
             }
+            let constraint = if key == "sdk" {
+                constraint.dart_sdk()
+            } else {
+                constraint.flutter_sdk()
+            };
+            if declared.as_ref().is_some_and(|v| !v.overlaps(&constraint)) {
+                return Err(format!(
+                    "requires {} {required}, outside the declared SDK range",
+                    if key == "sdk" { "Dart" } else { "Flutter" }
+                ));
+            }
+            if actual.as_ref().is_some_and(|v| !constraint.contains(v)) {
+                return Err(format!(
+                    "requires {} {required}; selected SDK is {}",
+                    if key == "sdk" { "Dart" } else { "Flutter" },
+                    actual.as_ref().unwrap()
+                ));
+            }
+        }
     }
     if let Some(required) = release
         .pubspec
@@ -483,13 +485,13 @@ fn usable(release: &Release, doc: &Yaml, env: &Environment) -> Result<(), String
             if let (Some(a), Some(b)) = (
                 Constraint::parse(&dep.requirement),
                 Constraint::parse(other),
-            )
-                && !a.overlaps(&b) {
-                    return Err(format!(
-                        "requires {} {other}, conflicting with {}",
-                        dep.name, dep.requirement
-                    ));
-                }
+            ) && !a.overlaps(&b)
+            {
+                return Err(format!(
+                    "requires {} {other}, conflicting with {}",
+                    dep.name, dep.requirement
+                ));
+            }
         }
     }
     Ok(())
@@ -809,9 +811,10 @@ fn reports_at(
                 fix: None,
             });
         } else if let Some(release) = recommended
-            && !requirement.contains(&release_version(release).unwrap()) {
-                result.push(Report{range,message:format!("{} {} is available outside this constraint (SDK/direct checks passed; run Pub to resolve transitive dependencies).",dep.name,release.version),severity:DiagnosticSeverity::HINT,fix});
-            }
+            && !requirement.contains(&release_version(release).unwrap())
+        {
+            result.push(Report{range,message:format!("{} {} is available outside this constraint (SDK/direct checks passed; run Pub to resolve transitive dependencies).",dep.name,release.version),severity:DiagnosticSeverity::HINT,fix});
+        }
     }
     result
 }

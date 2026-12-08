@@ -257,11 +257,11 @@ impl CodeActionData {
         if let crate::code_action_preview::Preview::Ready(prepared) =
             self.preview.get_untracked()
         {
-            self.common
-                .internal_command
-                .send(InternalCommand::ApplyCodeActionPreview {
+            self.common.internal_command.send(
+                InternalCommand::ApplyCodeActionPreview {
                     prepared: *prepared,
-                });
+                },
+            );
             self.cancel();
         }
     }

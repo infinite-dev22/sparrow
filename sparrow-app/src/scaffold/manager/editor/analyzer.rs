@@ -975,8 +975,7 @@ impl Session {
                 }
             },
         );
-        self.service
-            .resolve_completion(item, cb);
+        self.service.resolve_completion(item, cb);
     }
 }
 

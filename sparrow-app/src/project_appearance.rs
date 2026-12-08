@@ -41,20 +41,21 @@ pub(crate) fn workspace_color(source: &str) -> Option<[u8; 3]> {
 pub(crate) fn color(root: &Path) -> [u8; 3] {
     if let Ok(text) = std::fs::read_to_string(root.join(".sparrow/settings.toml"))
         && let Ok(settings) = toml::from_str::<toml::Value>(&text)
-            && let Some(color) = settings
-                .get("project")
-                .and_then(|v| v.get("color"))
-                .and_then(|v| v.as_str())
-                .and_then(hex)
-            {
-                return color;
-            }
+        && let Some(color) = settings
+            .get("project")
+            .and_then(|v| v.get("color"))
+            .and_then(|v| v.as_str())
+            .and_then(hex)
+    {
+        return color;
+    }
     let workspace = root.join(".sparrow/workspace.json");
     if std::fs::metadata(&workspace).is_ok_and(|m| m.len() <= 2 * 1024 * 1024)
         && let Ok(text) = std::fs::read_to_string(workspace)
-            && let Some(color) = workspace_color(&text) {
-                return color;
-            }
+        && let Some(color) = workspace_color(&text)
+    {
+        return color;
+    }
     let hash = root
         .to_string_lossy()
         .bytes()

@@ -341,9 +341,8 @@ fn run_daemon_worker(
                 for line in reader.lines().map_while(std::result::Result::ok) {
                     let trimmed = line.trim();
                     if !trimmed.is_empty() {
-                        let _ = notif_tx_err.send(DaemonNotification::Error(
-                            trimmed.to_string(),
-                        ));
+                        let _ = notif_tx_err
+                            .send(DaemonNotification::Error(trimmed.to_string()));
                     }
                 }
             })
@@ -469,16 +468,16 @@ fn run_daemon_worker(
                         Ok(val) => {
                             if let Some(started) =
                                 val.get("started").and_then(|s| s.as_bool())
-                                && !started {
-                                    let message = val
-                                        .get("message")
-                                        .and_then(|m| m.as_str())
-                                        .unwrap_or("Failed to start app");
-                                    let _ =
-                                        notif_tx.send(DaemonNotification::Error(
-                                            message.to_string(),
-                                        ));
-                                }
+                                && !started
+                            {
+                                let message = val
+                                    .get("message")
+                                    .and_then(|m| m.as_str())
+                                    .unwrap_or("Failed to start app");
+                                let _ = notif_tx.send(DaemonNotification::Error(
+                                    message.to_string(),
+                                ));
+                            }
                         }
                         Err(err) => {
                             let _ = notif_tx.send(DaemonNotification::Error(err));

@@ -212,12 +212,13 @@ impl Snippet {
         while let Some(char) = chars_iter.next() {
             if char == '\\'
                 && let Some(&next) = chars_iter.peek()
-                    && escs.iter().chain(loose_escs.iter()).any(|c| *c == next) {
-                        chars_iter.next();
-                        ele.push(next);
-                        end += 1 + next.len_utf8();
-                        continue;
-                    }
+                && escs.iter().chain(loose_escs.iter()).any(|c| *c == next)
+            {
+                chars_iter.next();
+                ele.push(next);
+                end += 1 + next.len_utf8();
+                continue;
+            }
             if escs.contains(&char) {
                 break;
             }

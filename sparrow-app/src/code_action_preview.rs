@@ -212,12 +212,13 @@ pub(crate) fn prepare(
         if let Some((path, rev)) = &origin
             && window.main_split.docs.with_untracked(|docs| {
                 docs.get(path).is_none_or(|doc| doc.rev() != *rev)
-            }) {
-                preview.set(Preview::Blocked(
-                    "The source changed. Reopen quick fixes.".into(),
-                ));
-                return;
-            }
+            })
+        {
+            preview.set(Preview::Blocked(
+                "The source changed. Reopen quick fixes.".into(),
+            ));
+            return;
+        }
         let mut snapshots = Vec::new();
         for ((file, doc), revision) in files.iter().zip(&docs).zip(&revisions) {
             if doc.content.with(|c| c.read_only()) {
@@ -344,12 +345,13 @@ pub fn apply(window: &WindowTabData, prepared: Prepared) -> Result<(), String> {
     if let Some((path, rev)) = &prepared.origin
         && window.main_split.docs.with_untracked(|docs| {
             docs.get(path).is_none_or(|doc| doc.rev() != *rev)
-        }) {
-            return Err(
-                "The source changed. No changes were applied; reopen quick fixes."
-                    .into(),
-            );
-        }
+        })
+    {
+        return Err(
+            "The source changed. No changes were applied; reopen quick fixes."
+                .into(),
+        );
+    }
     for file in &prepared.files {
         let valid = window.main_split.docs.with_untracked(|docs| {
             docs.get(&file.path).is_some_and(|doc| {

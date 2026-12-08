@@ -94,9 +94,9 @@ pub(super) fn parts(line: &str, root: Option<&Path>) -> Vec<Part> {
                 .map(|_| Target::Web(token.into()))
         } else if let Some(query) = token.strip_prefix("settings://") {
             let query = query.trim_matches('/');
-            Some(Target::Settings((!query.is_empty()).then(|| {
-                query.replace(['-', '_', '/'], " ")
-            })))
+            Some(Target::Settings(
+                (!query.is_empty()).then(|| query.replace(['-', '_', '/'], " ")),
+            ))
         } else {
             super::flutter_run_view::parse_stack_trace_link(token, root)
                 .map(Target::File)
@@ -135,9 +135,9 @@ pub(super) fn row(line: String, window: Rc<WindowTabData>) -> impl View {
                             .preview_files
                             && let Some(editor) =
                                 window.main_split.active_editor.get_untracked()
-                            {
-                                editor.confirmed.set(true);
-                            }
+                        {
+                            editor.confirmed.set(true);
+                        }
                     }
                     Some(Target::Web(uri)) => {
                         if let Err(error) = open::that(uri) {

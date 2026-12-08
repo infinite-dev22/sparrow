@@ -197,30 +197,31 @@ pub(super) fn row(
                     excluded.update(|issues| issues.push(exclude_issue.clone()))
                 }));
         }
-        if tab.get_untracked() == Tab::Inspection && window.workspace.kind.is_local()
+        if tab.get_untracked() == Tab::Inspection
+            && window.workspace.kind.is_local()
             && let Some(path) = window
                 .workspace
                 .path
                 .as_ref()
                 .map(|root| root.join("analysis_options.yaml"))
                 .filter(|path| path.is_file())
-            {
-                let window = window.clone();
-                menu = menu.separator().entry(
-                    MenuItem::new("Open Analysis Options").action(move || {
-                        window.main_split.jump_to_location(
-                            EditorLocation {
-                                path: path.clone(),
-                                position: None,
-                                scroll_offset: None,
-                                ignore_unconfirmed: false,
-                                same_editor_tab: false,
-                            },
-                            None,
-                        );
-                    }),
-                );
-            }
+        {
+            let window = window.clone();
+            menu = menu.separator().entry(
+                MenuItem::new("Open Analysis Options").action(move || {
+                    window.main_split.jump_to_location(
+                        EditorLocation {
+                            path: path.clone(),
+                            position: None,
+                            scroll_offset: None,
+                            ignore_unconfirmed: false,
+                            same_editor_tab: false,
+                        },
+                        None,
+                    );
+                }),
+            );
+        }
         show_context_menu(menu, None);
     });
     crate::widgets::tooltip_label(config, view, move || description.clone())

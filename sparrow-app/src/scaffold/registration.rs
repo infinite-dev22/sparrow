@@ -99,9 +99,9 @@ fn run(
                     serde_json::from_str::<serde_json::Value>(&output)
                     && let Some(error) =
                         response.get("error").and_then(|v| v.as_str())
-                    {
-                        return Err(error.to_string());
-                    }
+                {
+                    return Err(error.to_string());
+                }
                 return Err(format!(
                     "Scaffold analyzer failed: {} {}",
                     output,

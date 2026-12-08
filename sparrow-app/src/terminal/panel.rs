@@ -207,15 +207,17 @@ impl TerminalPanelData {
         keypress: &KeyPressData,
     ) -> Option<KeyPressHandle> {
         let handle = keypress.key_down(event, &terminal);
-        if !handle.handled && terminal.get_mode() == Mode::Terminal
+        if !handle.handled
+            && terminal.get_mode() == Mode::Terminal
             && let EventRef::Keyboard(key_event) = event.into()
-                && terminal.send_keypress(key_event) {
-                    return Some(KeyPressHandle {
-                        handled: true,
-                        keymatch: handle.keymatch,
-                        keypress: handle.keypress,
-                    });
-                }
+            && terminal.send_keypress(key_event)
+        {
+            return Some(KeyPressHandle {
+                handled: true,
+                keymatch: handle.keymatch,
+                keypress: handle.keypress,
+            });
+        }
         Some(handle)
     }
 
@@ -781,12 +783,13 @@ impl TerminalPanelData {
         if let Some(terminal) = self.get_terminal(term_id) {
             terminal.run_debug.with_untracked(|run_debug| {
                 if let Some(run_debug) = run_debug.as_ref()
-                    && run_debug.config.debug_command.is_some() {
-                        let dap_id = run_debug.config.dap_id;
-                        self.common
-                            .proxy
-                            .dap_process_id(dap_id, process_id, *term_id);
-                    }
+                    && run_debug.config.debug_command.is_some()
+                {
+                    let dap_id = run_debug.config.dap_id;
+                    self.common
+                        .proxy
+                        .dap_process_id(dap_id, process_id, *term_id);
+                }
             });
         }
     }

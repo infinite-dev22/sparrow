@@ -119,13 +119,14 @@ fn declared(root: &Path, path: &str, resolution_aware: bool) -> Vec<PathBuf> {
                         .file_name()
                         .to_str()
                         .is_some_and(|name| resolution_scale(name).is_some())
-                    && let Ok(variants) = std::fs::read_dir(entry.path()) {
-                        for variant in variants.flatten() {
-                            if variant.file_type().is_ok_and(|kind| kind.is_file()) {
-                                files.push(variant.path());
-                            }
+                    && let Ok(variants) = std::fs::read_dir(entry.path())
+                {
+                    for variant in variants.flatten() {
+                        if variant.file_type().is_ok_and(|kind| kind.is_file()) {
+                            files.push(variant.path());
                         }
                     }
+                }
             }
         }
     } else {
@@ -135,24 +136,25 @@ fn declared(root: &Path, path: &str, resolution_aware: bool) -> Vec<PathBuf> {
         if resolution_aware
             && let (Some(parent), Some(file_name)) =
                 (path.parent(), path.file_name())
-                && let Ok(entries) = std::fs::read_dir(parent) {
-                    for entry in entries.flatten() {
-                        if !entry.file_type().is_ok_and(|kind| kind.is_dir())
-                            || !entry
-                                .file_name()
-                                .to_str()
-                                .is_some_and(|name| resolution_scale(name).is_some())
-                        {
-                            continue;
-                        }
-                        let variant = entry.path().join(file_name);
-                        if std::fs::symlink_metadata(&variant)
-                            .is_ok_and(|metadata| metadata.is_file())
-                        {
-                            files.push(variant);
-                        }
-                    }
+            && let Ok(entries) = std::fs::read_dir(parent)
+        {
+            for entry in entries.flatten() {
+                if !entry.file_type().is_ok_and(|kind| kind.is_dir())
+                    || !entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|name| resolution_scale(name).is_some())
+                {
+                    continue;
                 }
+                let variant = entry.path().join(file_name);
+                if std::fs::symlink_metadata(&variant)
+                    .is_ok_and(|metadata| metadata.is_file())
+                {
+                    files.push(variant);
+                }
+            }
+        }
     }
     files
 }
@@ -395,17 +397,17 @@ fn drawable_svg(path: &Path, depth: usize) -> Option<String> {
             for entry in std::fs::read_dir(res.join("values")).ok()?.flatten() {
                 if let Ok(text) = std::fs::read_to_string(entry.path())
                     && let Ok(doc) = roxmltree::Document::parse(&text)
-                        && let Some(value) = doc
-                            .descendants()
-                            .find(|n| {
-                                n.has_tag_name("color")
-                                    && n.attribute("name") == Some(name)
-                            })
-                            .and_then(|n| n.text())
-                            .and_then(svg_color)
-                        {
-                            return Some(value);
-                        }
+                    && let Some(value) = doc
+                        .descendants()
+                        .find(|n| {
+                            n.has_tag_name("color")
+                                && n.attribute("name") == Some(name)
+                        })
+                        .and_then(|n| n.text())
+                        .and_then(svg_color)
+                {
+                    return Some(value);
+                }
             }
             None
         } else {
@@ -917,9 +919,9 @@ fn edit_pubspec_asset(
             || std::path::Path::new(path)
                 .components()
                 .any(|part| matches!(part, std::path::Component::ParentDir)))
-        {
-            return Err("Choose a project-relative asset path without parent-directory segments.".into());
-        }
+    {
+        return Err("Choose a project-relative asset path without parent-directory segments.".into());
+    }
     if old_path == new_path {
         return Ok(source.to_string());
     }
@@ -1449,11 +1451,12 @@ fn register_font(
                     .and_then(serde_yaml::Value::as_str)
                     .unwrap_or("normal")
                     == style
-        }) {
-            return Err(format!(
-                "Font family {family:?} already has a {weight} {style} font; choose different metadata."
-            ));
-        }
+        })
+    {
+        return Err(format!(
+            "Font family {family:?} already has a {weight} {style} font; choose different metadata."
+        ));
+    }
 
     if let Some(family_index) = matching_items.first().copied() {
         let family_item = &font_items[family_index];

@@ -161,38 +161,38 @@ pub(super) fn diagnostics(draft: &Draft, sample: &str) -> Vec<Diagnostic> {
             }
         }
         if result.is_empty()
-            && let Err(message) = draft.validate(sample) {
-                let field = if message.contains("Suffix") {
-                    "suffix"
-                } else if message.contains("version") || message.contains("Version")
-                {
-                    "version"
-                } else if message.contains("Registration") {
-                    "registration"
-                } else if message.contains("dependency")
-                    || message.contains("Dependency")
-                {
-                    "dependencies"
-                } else if message.contains("path")
-                    || message.contains("Output")
-                    || message.contains("Duplicate output")
-                    || message.contains("replace")
-                {
-                    "path"
-                } else if message.contains("PascalCase") {
-                    ""
-                } else {
-                    "schema"
-                };
-                // Invalid sample names are UI input errors, not manifest diagnostics.
-                if !field.is_empty() {
-                    result.push(Diagnostic {
-                        path: manifest,
-                        range: token_range(text, field),
-                        message,
-                    });
-                }
+            && let Err(message) = draft.validate(sample)
+        {
+            let field = if message.contains("Suffix") {
+                "suffix"
+            } else if message.contains("version") || message.contains("Version") {
+                "version"
+            } else if message.contains("Registration") {
+                "registration"
+            } else if message.contains("dependency")
+                || message.contains("Dependency")
+            {
+                "dependencies"
+            } else if message.contains("path")
+                || message.contains("Output")
+                || message.contains("Duplicate output")
+                || message.contains("replace")
+            {
+                "path"
+            } else if message.contains("PascalCase") {
+                ""
+            } else {
+                "schema"
+            };
+            // Invalid sample names are UI input errors, not manifest diagnostics.
+            if !field.is_empty() {
+                result.push(Diagnostic {
+                    path: manifest,
+                    range: token_range(text, field),
+                    message,
+                });
             }
+        }
     }
     result.sort_by(|a, b| {
         (&a.path, a.range.start, &a.message).cmp(&(

@@ -166,9 +166,10 @@ fn project_initials(name: &str) -> String {
         .map(|c| c.to_uppercase().to_string())
         .unwrap_or_else(|| "S".into());
     if words.len() > 1
-        && let Some(last) = words.last().and_then(|word| word.chars().next()) {
-            initials.extend(last.to_uppercase());
-        }
+        && let Some(last) = words.last().and_then(|word| word.chars().next())
+    {
+        initials.extend(last.to_uppercase());
+    }
     initials
 }
 #[cfg(test)]

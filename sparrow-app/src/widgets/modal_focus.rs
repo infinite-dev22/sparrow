@@ -195,11 +195,11 @@ impl ModalFocus {
             })
             .on_event(EventListener::KeyDown, move |event| {
                 if let Event::KeyDown(key) = event
-                    && key.key.logical_key == Key::Named(NamedKey::Tab) {
-                        navigation
-                            .advance(id, key.modifiers.contains(Modifiers::SHIFT));
-                        return EventPropagation::Stop;
-                    }
+                    && key.key.logical_key == Key::Named(NamedKey::Tab)
+                {
+                    navigation.advance(id, key.modifiers.contains(Modifiers::SHIFT));
+                    return EventPropagation::Stop;
+                }
                 EventPropagation::Continue
             })
     }
@@ -397,13 +397,13 @@ impl ModalFocus {
                 move |event| {
                     if let Event::KeyDown(key) = event
                         && key.key.logical_key == Key::Named(NamedKey::ArrowDown)
-                            && !key
-                                .modifiers
-                                .intersects(Modifiers::CONTROL | Modifiers::META)
-                        {
-                            keyboard_open();
-                            return EventPropagation::Stop;
-                        }
+                        && !key
+                            .modifiers
+                            .intersects(Modifiers::CONTROL | Modifiers::META)
+                    {
+                        keyboard_open();
+                        return EventPropagation::Stop;
+                    }
                     EventPropagation::Continue
                 },
             ),

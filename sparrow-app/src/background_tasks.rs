@@ -181,10 +181,11 @@ impl BackgroundTasks {
         let mut entries =
             self.store.entries.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(entry) = entries.get_mut(id)
-            && let Some(cancel) = &entry.cancel {
-                cancel.store(true, Ordering::Relaxed);
-                entry.activity.cancelling = true;
-            }
+            && let Some(cancel) = &entry.cancel
+        {
+            cancel.store(true, Ordering::Relaxed);
+            entry.activity.cancelling = true;
+        }
         let _ = self.notify.send(());
     }
 }
@@ -336,10 +337,9 @@ pub(crate) fn debug_event(
         "progressEnd" | "dart.progressEnd" => reporter.finish(&key),
         "flutter.appStarted" | "dart.debuggerUris" => debug_ready(reporter, id),
         "terminated" | "exited" => reporter.finish_prefix(&prefix),
-        "output"
-            if event["output"].as_str().is_some_and(launch_ready) => {
-                debug_ready(reporter, id);
-            }
+        "output" if event["output"].as_str().is_some_and(launch_ready) => {
+            debug_ready(reporter, id);
+        }
         _ => {}
     }
 }

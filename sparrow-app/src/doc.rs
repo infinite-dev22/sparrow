@@ -889,10 +889,9 @@ impl Doc {
                     progress.begin("Validating YAML and dependency compatibility");
                 let mut diagnostics = yaml::diagnostics(&text);
                 let syntax_valid = diagnostics.is_empty();
-                if syntax_valid
-                    && let Some(path) = &path {
-                        diagnostics.extend(yaml_schema::diagnostics(path, &text));
-                    }
+                if syntax_valid && let Some(path) = &path {
+                    diagnostics.extend(yaml_schema::diagnostics(path, &text));
+                }
                 let mut immediate = diagnostics.clone();
                 if syntax_valid
                     && path.as_ref().is_some_and(|p| {
@@ -909,18 +908,12 @@ impl Doc {
                     });
                 }
                 publish(immediate);
-                if syntax_valid
-                    && let Some(path) = path {
-                        task.report("Checking Pub dependency compatibility", None);
-                        diagnostics.extend(pubdev::diagnostics(
-                            &path,
-                            &text,
-                            || {
-                                atomic_revision.load(atomic::Ordering::Acquire)
-                                    != revision
-                            },
-                        ));
-                    }
+                if syntax_valid && let Some(path) = path {
+                    task.report("Checking Pub dependency compatibility", None);
+                    diagnostics.extend(pubdev::diagnostics(&path, &text, || {
+                        atomic_revision.load(atomic::Ordering::Acquire) != revision
+                    }));
+                }
                 publish_packages(diagnostics);
             });
         });
@@ -1205,19 +1198,18 @@ impl Doc {
                 },
             );
             let path_clone = path.clone();
-            self.common
-                .dart_lsp
-                .semantic_tokens(&path_clone, trigger);
+            self.common.dart_lsp.semantic_tokens(&path_clone, trigger);
             return;
         }
 
         let doc = self.clone();
         let send = create_ext_action(self.scope, move |styles| {
             if let Some(styles) = styles
-                && doc.buffer.with_untracked(|b| b.rev()) == rev {
-                    doc.semantic_styles.set(Some(styles));
-                    doc.clear_style_cache();
-                }
+                && doc.buffer.with_untracked(|b| b.rev()) == rev
+            {
+                doc.semantic_styles.set(Some(styles));
+                doc.clear_style_cache();
+            }
         });
 
         self.common.proxy.get_semantic_tokens(path, move |result| {
@@ -1817,9 +1809,7 @@ impl Doc {
                 doc.check_auto_save();
             }
         });
-        self.common
-            .proxy
-            .save(rev, path, true, send);
+        self.common.proxy.save(rev, path, true, send);
     }
 
     pub(crate) fn save_until_pristine(
@@ -1831,10 +1821,7 @@ impl Doc {
         ))));
     }
 
-    fn save_until_pristine_with_callback(
-        &self,
-        after_action: SaveCompletion,
-    ) {
+    fn save_until_pristine_with_callback(&self, after_action: SaveCompletion) {
         if self.is_pristine() {
             if let Some(after_action) = after_action.borrow_mut().take() {
                 after_action(Ok(()));
@@ -1994,30 +1981,28 @@ impl Doc {
             if doc.buffer.with_untracked(|b| b.rev()) == rev
                 && let DocumentHighlightsStatus::Busy(offset) =
                     doc.get_highlights_status.get_untracked()
-                    && let Ok(ProxyResponse::GetDocumentHighlights {
-                        highlights: Some(highlights),
-                    }) = response
-                    {
-                        new_highlights = doc.buffer.with_untracked(move |buffer| {
-                            let mut result = highlights
-                                .iter()
-                                .map(|highlight| DocumentHighlight {
-                                    start: buffer
-                                        .offset_of_position(&highlight.range.start),
-                                    end: buffer
-                                        .offset_of_position(&highlight.range.end),
-                                })
-                                .collect::<Vec<_>>();
-                            DocumentHighlight::sort(&mut result);
+                && let Ok(ProxyResponse::GetDocumentHighlights {
+                    highlights: Some(highlights),
+                }) = response
+            {
+                new_highlights = doc.buffer.with_untracked(move |buffer| {
+                    let mut result = highlights
+                        .iter()
+                        .map(|highlight| DocumentHighlight {
+                            start: buffer.offset_of_position(&highlight.range.start),
+                            end: buffer.offset_of_position(&highlight.range.end),
+                        })
+                        .collect::<Vec<_>>();
+                    DocumentHighlight::sort(&mut result);
 
-                            // This is a kind of debouncing - if cursor moves before we got response from LSP,
-                            // check if cursor is still in the region.
-                            // In case cursor moved too far we may want to issue LSP request again, for new offset
-                            // but it is easily recoverable by the user - just move cursor a bit to update highlights.
-                            DocumentHighlight::find_for_offset(&result, offset)
-                                .map(|_| result)
-                        });
-                    }
+                    // This is a kind of debouncing - if cursor moves before we got response from LSP,
+                    // check if cursor is still in the region.
+                    // In case cursor moved too far we may want to issue LSP request again, for new offset
+                    // but it is easily recoverable by the user - just move cursor a bit to update highlights.
+                    DocumentHighlight::find_for_offset(&result, offset)
+                        .map(|_| result)
+                });
+            }
 
             doc.highlights.update(|value| *value = new_highlights);
             doc.get_highlights_status
@@ -2194,19 +2179,20 @@ impl DocumentPhantom for Doc {
                         }
                     };
                     if affinity.is_none()
-                        && let Some(next_char) = next_char {
-                            let c = get_char_property(next_char);
-                            if c == CharClassification::Other {
-                                affinity = Some(CursorAffinity::Forward)
-                            } else if matches!(
-                                c,
-                                CharClassification::Lf
-                                    | CharClassification::Cr
-                                    | CharClassification::Space
-                            ) {
-                                affinity = Some(CursorAffinity::Backward)
-                            }
+                        && let Some(next_char) = next_char
+                    {
+                        let c = get_char_property(next_char);
+                        if c == CharClassification::Other {
+                            affinity = Some(CursorAffinity::Forward)
+                        } else if matches!(
+                            c,
+                            CharClassification::Lf
+                                | CharClassification::Cr
+                                | CharClassification::Space
+                        ) {
+                            affinity = Some(CursorAffinity::Backward)
                         }
+                    }
 
                     let (_, col) = b.offset_to_line_col(interval.start);
                     (col, affinity)
@@ -2235,24 +2221,24 @@ impl DocumentPhantom for Doc {
         let mut text: SmallVec<[PhantomText; 6]> = hints.collect();
         if let Some(values) = self.common.debug_inline_values.get_untracked()
             && values.line == line
-                && self
-                    .content
-                    .with_untracked(|c| c.path() == Some(&values.path))
-            {
-                let col = self.buffer.with_untracked(|b| {
-                    b.line_content(line).trim_end_matches(['\r', '\n']).len()
-                });
-                text.push(PhantomText {
-                    kind: PhantomTextKind::InlayHint,
-                    col,
-                    text: format!("  {}", values.text),
-                    affinity: Some(CursorAffinity::Forward),
-                    fg: Some(config.color(SparrowColor::INLAY_HINT_FOREGROUND)),
-                    font_size: Some(config.editor.inlay_hint_font_size()),
-                    bg: None,
-                    under_line: None,
-                });
-            }
+            && self
+                .content
+                .with_untracked(|c| c.path() == Some(&values.path))
+        {
+            let col = self.buffer.with_untracked(|b| {
+                b.line_content(line).trim_end_matches(['\r', '\n']).len()
+            });
+            text.push(PhantomText {
+                kind: PhantomTextKind::InlayHint,
+                col,
+                text: format!("  {}", values.text),
+                affinity: Some(CursorAffinity::Forward),
+                fg: Some(config.color(SparrowColor::INLAY_HINT_FOREGROUND)),
+                font_size: Some(config.editor.inlay_hint_font_size()),
+                bg: None,
+                under_line: None,
+            });
+        }
 
         // If error lens is enabled, and the diagnostics field is filled, then get the diagnostics
         // that end on this line which have a severity worse than HINT and convert them into
@@ -2501,12 +2487,12 @@ impl DocStyling {
         {
             for bracket_style in bracket_styles.iter() {
                 if let Some(fg_color) = bracket_style.style.fg_color.as_ref()
-                    && let Some(fg_color) = config.style_color(fg_color) {
-                        let start = phantom_text.col_at(bracket_style.start);
-                        let end = phantom_text.col_at(bracket_style.end);
-                        attrs_list
-                            .add_span(start..end, attrs.clone().color(fg_color));
-                    }
+                    && let Some(fg_color) = config.style_color(fg_color)
+                {
+                    let start = phantom_text.col_at(bracket_style.start);
+                    let end = phantom_text.col_at(bracket_style.end);
+                    attrs_list.add_span(start..end, attrs.clone().color(fg_color));
+                }
             }
         }
     }
@@ -2587,11 +2573,12 @@ impl Styling for DocStyling {
         let phantom_text = self.doc.phantom_text(edid, style, line);
         for line_style in self.doc.line_style(line).iter() {
             if let Some(fg_color) = line_style.style.fg_color.as_ref()
-                && let Some(fg_color) = config.style_color(fg_color) {
-                    let start = phantom_text.col_at(line_style.start);
-                    let end = phantom_text.col_at(line_style.end);
-                    attrs_list.add_span(start..end, default.clone().color(fg_color));
-                }
+                && let Some(fg_color) = config.style_color(fg_color)
+            {
+                let start = phantom_text.col_at(line_style.start);
+                let end = phantom_text.col_at(line_style.end);
+                attrs_list.add_span(start..end, default.clone().color(fg_color));
+            }
         }
         let (line_start, line_end) = self.doc.buffer.with_untracked(|b| {
             (b.offset_of_line(line), b.offset_of_line(line + 1))

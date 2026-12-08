@@ -326,9 +326,10 @@ pub(super) fn native_button_keyboard(view: impl View + 'static) -> impl View {
                 PhysicalKey::Code(
                     KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space
                 )
-            ) {
-                return EventPropagation::Stop;
-            }
+            )
+        {
+            return EventPropagation::Stop;
+        }
         EventPropagation::Continue
     })
 }

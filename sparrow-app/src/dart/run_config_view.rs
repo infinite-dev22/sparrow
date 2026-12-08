@@ -285,9 +285,10 @@ impl Dialog {
         let visible = self.window.run_config_modal_visible;
         floem::action::exec_after(std::time::Duration::from_millis(30), move |_| {
             if visible.get_untracked()
-                && let Some(id) = name.get_untracked() {
-                    id.request_focus();
-                }
+                && let Some(id) = name.get_untracked()
+            {
+                id.request_focus();
+            }
         });
     }
     fn duplicate(&self) {

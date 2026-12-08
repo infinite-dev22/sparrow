@@ -307,9 +307,10 @@ impl AppData {
                 }
                 let db: Arc<SparrowDb> = use_context().unwrap();
                 if self.windows.with_untracked(|w| w.len()) == 1
-                    && let Err(err) = db.insert_app(self.clone()) {
-                        tracing::error!("{:?}", err);
-                    }
+                    && let Err(err) = db.insert_app(self.clone())
+                {
+                    tracing::error!("{:?}", err);
+                }
                 let window_data = self
                     .windows
                     .try_update(|windows| windows.remove(&window_id))
@@ -650,63 +651,90 @@ impl AppData {
                 if let Event::KeyUp(key) = event
                     && key.key.logical_key
                         == floem::keyboard::Key::Named(
-                        floem::keyboard::NamedKey::Escape,
-                    )
+                            floem::keyboard::NamedKey::Escape,
+                        )
+                {
+                    if crate::widgets::modal_focus::consume_popup_escape()
+                        || crate::editor::view::diff_markers::dismiss_hunk_popover(
+                            view_id,
+                        )
+                        || crate::widgets::popup_menu::dismiss_on_escape(view_id)
+                        || crate::widgets::modal_focus::external_dialog_active()
                     {
-                        if crate::widgets::modal_focus::consume_popup_escape()
-                            || crate::editor::view::diff_markers::dismiss_hunk_popover(view_id)
-                            || crate::widgets::popup_menu::dismiss_on_escape(view_id)
-                            || crate::widgets::modal_focus::external_dialog_active()
+                        return EventPropagation::Stop;
+                    }
+                    let active = key_up_window_data.active.get_untracked();
+                    if let Some((_, tab)) = key_up_window_data
+                        .window_tabs
+                        .with_untracked(|tabs| tabs.get(active).cloned())
+                    {
+                        if tab
+                            .file_explorer
+                            .naming
+                            .with_untracked(|naming| naming.state().is_some())
                         {
+                            tab.file_explorer.cancel_naming();
                             return EventPropagation::Stop;
                         }
-                        let active = key_up_window_data.active.get_untracked();
-                        if let Some((_, tab)) = key_up_window_data
-                            .window_tabs
-                            .with_untracked(|tabs| tabs.get(active).cloned())
-                        {
-                            if tab.file_explorer.naming.with_untracked(|naming| naming.state().is_some()) {
-                                tab.file_explorer.cancel_naming();
-                                return EventPropagation::Stop;
-                            }
-                            let modal = if tab.alert_data.active.get_untracked() {
-                                Some(tab.alert_data.active)
-                            } else if tab.log_viewer_visible.get_untracked() {
-                                Some(tab.log_viewer_visible)
-                            } else if tab.settings_modal_visible.get_untracked()
+                        let modal = if tab.alert_data.active.get_untracked() {
+                            Some(tab.alert_data.active)
+                        } else if tab.log_viewer_visible.get_untracked() {
+                            Some(tab.log_viewer_visible)
+                        } else if tab.settings_modal_visible.get_untracked() {
+                            if !tab
+                                .settings_search_query
+                                .with_untracked(String::is_empty)
                             {
-                                if !tab.settings_search_query.with_untracked(String::is_empty) {
-                                    tab.settings_search_query.set(String::new());
-                                    if let Some(input) = tab.settings_search_input.get_untracked() {
-                                        input.request_focus();
-                                    }
-                                    return EventPropagation::Stop;
+                                tab.settings_search_query.set(String::new());
+                                if let Some(input) =
+                                    tab.settings_search_input.get_untracked()
+                                {
+                                    input.request_focus();
                                 }
-                                Some(tab.settings_modal_visible)
-                            } else if tab.run_config_modal_visible.get_untracked() {
-                                Some(tab.run_config_modal_visible)
-                            } else if tab.flutter_project.active.get_untracked()
-                                && !tab.flutter_project.is_busy()
-                            {
-                                Some(tab.flutter_project.active)
-                            } else if tab.file_refactor.active.get_untracked()&&!tab.file_refactor.is_busy(){Some(tab.file_refactor.active)
-                            } else if tab.scaffold.active.get_untracked(){Some(tab.scaffold.active)
-                            } else if tab.formatting.active.get_untracked()&&!tab.formatting.is_busy(){Some(tab.formatting.active)
-                            } else if tab.search_everywhere.active.get_untracked() {
-                                Some(tab.search_everywhere.active)
-                            } else if tab.project_search.active.get_untracked()&&!tab.project_search.is_busy(){Some(tab.project_search.active)
-                            } else if tab.git_actions.active.get_untracked()&&!tab.git_actions.is_busy(){Some(tab.git_actions.active)
-                            } else {
-                                None
-                            };
-                            if modal.is_none()&&tab.git_actions.active.get_untracked(){tab.git_actions.cancel_command();return EventPropagation::Stop;}
-                            if let Some(modal) = modal {
-                                modal.set(false);
-                                view_id.request_focus();
                                 return EventPropagation::Stop;
                             }
+                            Some(tab.settings_modal_visible)
+                        } else if tab.run_config_modal_visible.get_untracked() {
+                            Some(tab.run_config_modal_visible)
+                        } else if tab.flutter_project.active.get_untracked()
+                            && !tab.flutter_project.is_busy()
+                        {
+                            Some(tab.flutter_project.active)
+                        } else if tab.file_refactor.active.get_untracked()
+                            && !tab.file_refactor.is_busy()
+                        {
+                            Some(tab.file_refactor.active)
+                        } else if tab.scaffold.active.get_untracked() {
+                            Some(tab.scaffold.active)
+                        } else if tab.formatting.active.get_untracked()
+                            && !tab.formatting.is_busy()
+                        {
+                            Some(tab.formatting.active)
+                        } else if tab.search_everywhere.active.get_untracked() {
+                            Some(tab.search_everywhere.active)
+                        } else if tab.project_search.active.get_untracked()
+                            && !tab.project_search.is_busy()
+                        {
+                            Some(tab.project_search.active)
+                        } else if tab.git_actions.active.get_untracked()
+                            && !tab.git_actions.is_busy()
+                        {
+                            Some(tab.git_actions.active)
+                        } else {
+                            None
+                        };
+                        if modal.is_none() && tab.git_actions.active.get_untracked()
+                        {
+                            tab.git_actions.cancel_command();
+                            return EventPropagation::Stop;
+                        }
+                        if let Some(modal) = modal {
+                            modal.set(false);
+                            view_id.request_focus();
+                            return EventPropagation::Stop;
                         }
                     }
+                }
                 EventPropagation::Continue
             })
             .on_event(EventListener::KeyDown, move |event| {
@@ -715,7 +743,9 @@ impl AppData {
                 }
                 if let Event::KeyDown(key) = event
                     && key.key.logical_key
-                        == floem::keyboard::Key::Named(floem::keyboard::NamedKey::Escape)
+                        == floem::keyboard::Key::Named(
+                            floem::keyboard::NamedKey::Escape,
+                        )
                     && crate::widgets::popup_menu::dismiss_on_escape(view_id)
                 {
                     crate::widgets::modal_focus::note_popup_escape();
@@ -727,11 +757,14 @@ impl AppData {
                 {
                     // The commit message editor uses Sparrow's keymaps while
                     // retaining Floem focus for Tab navigation to its actions.
-                    if tab.file_explorer.naming.with_untracked(|naming| naming.state().is_none())
+                    if tab
+                        .file_explorer
+                        .naming
+                        .with_untracked(|naming| naming.state().is_none())
                         && tab.common.focus.get_untracked()
-                        != crate::window_tab::Focus::Panel(
-                        crate::panel::kind::PanelKind::SourceControl,
-                    )
+                            != crate::window_tab::Focus::Panel(
+                                crate::panel::kind::PanelKind::SourceControl,
+                            )
                     {
                         view_id.request_focus();
                     }
@@ -752,7 +785,9 @@ impl AppData {
                     }
                 }
             })
-            .on_event_stop(EventListener::WindowLostFocus, move |_| { crate::ui_test_guard::focus(false); })
+            .on_event_stop(EventListener::WindowLostFocus, move |_| {
+                crate::ui_test_guard::focus(false);
+            })
             .on_event_stop(EventListener::WindowResized, move |event| {
                 if let Event::WindowResized(size) = event {
                     window_size.set(*size);
@@ -776,7 +811,9 @@ impl AppData {
             })
             .on_event_stop(EventListener::WindowClosed, move |_| {
                 #[cfg(target_os = "linux")]
-                crate::widgets::file_picker::wayland_activation::detach_owner(window_id);
+                crate::widgets::file_picker::wayland_activation::detach_owner(
+                    window_id,
+                );
                 app_command.send(AppCommand::WindowClosed(window_id));
             })
             .on_event_stop(EventListener::DroppedFile, move |event: &Event| {
@@ -1297,11 +1334,12 @@ pub fn launch() {
                         );
                         if let Some(path) = Directory::local_socket()
                             && path.exists()
-                                && let Err(rm) = std::fs::remove_file(&path) {
-                                    tracing::warn!(
-                                        "could not remove stale socket {path:?}: {rm}"
-                                    );
-                                }
+                            && let Err(rm) = std::fs::remove_file(&path)
+                        {
+                            tracing::warn!(
+                                "could not remove stale socket {path:?}: {rm}"
+                            );
+                        }
                     }
                     _ => {
                         // Genuinely unexpected — permission denied, disk
@@ -1346,21 +1384,25 @@ pub fn launch() {
         .context("Failed to spawn file watcher")
         .unwrap();
     if let Some(path) = SparrowConfig::settings_file()
-        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
-            tracing::error!("{:?}", err);
-        }
+        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive)
+    {
+        tracing::error!("{:?}", err);
+    }
     if let Some(path) = Directory::themes_directory()
-        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
-            tracing::error!("{:?}", err);
-        }
+        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive)
+    {
+        tracing::error!("{:?}", err);
+    }
     if let Some(path) = SparrowConfig::keymaps_file()
-        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
-            tracing::error!("{:?}", err);
-        }
+        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive)
+    {
+        tracing::error!("{:?}", err);
+    }
     if let Some(path) = Directory::plugins_directory()
-        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
-            tracing::error!("{:?}", err);
-        }
+        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive)
+    {
+        tracing::error!("{:?}", err);
+    }
 
     let windows = scope.create_rw_signal(im::HashMap::new());
     let config =
@@ -1489,9 +1531,10 @@ pub fn launch() {
             .spawn(move || {
                 loop {
                     if let Ok(release) = crate::update::get_latest_release()
-                        && let Err(err) = tx.send(release) {
-                            tracing::error!("{:?}", err);
-                        }
+                        && let Err(err) = tx.send(release)
+                    {
+                        tracing::error!("{:?}", err);
+                    }
                     std::thread::sleep(std::time::Duration::from_secs(60 * 60));
                 }
             })
@@ -1504,14 +1547,15 @@ pub fn launch() {
         let app_data = app_data.clone();
         create_effect(move |_| {
             if let Some(CoreNotification::OpenPaths { paths }) = notification.get()
-                && let Some(window) = app_data.active_window() {
-                    window.run_window_command(
-                        crate::command::WindowCommand::OpenPaths(paths),
-                    );
-                    if !crate::widgets::file_picker::focus_existing() {
-                        floem::action::focus_window();
-                    }
+                && let Some(window) = app_data.active_window()
+            {
+                window.run_window_command(crate::command::WindowCommand::OpenPaths(
+                    paths,
+                ));
+                if !crate::widgets::file_picker::focus_existing() {
+                    floem::action::focus_window();
                 }
+            }
         });
         std::thread::Builder::new()
             .name("ListenLocalSocket".to_owned())
@@ -1606,12 +1650,13 @@ fn apply_shell_env(env: String) {
         .for_each(|(key, value)| unsafe {
             let value = value.trim_matches('\r');
             if let Ok(v) = std::env::var(key)
-                && v != value {
-                    tracing::debug!(
-                        variable = key,
-                        "Shell environment overrides an existing variable"
-                    );
-                };
+                && v != value
+            {
+                tracing::debug!(
+                    variable = key,
+                    "Shell environment overrides an existing variable"
+                );
+            };
             std::env::set_var(key, value);
         })
 }
@@ -1656,9 +1701,10 @@ fn listen_local_socket(tx: SyncSender<CoreNotification>) -> Result<()> {
     let local_socket = Directory::local_socket()
         .ok_or_else(|| anyhow!("can't get local socket folder"))?;
     if local_socket.exists()
-        && let Err(err) = std::fs::remove_file(&local_socket) {
-            tracing::error!("{:?}", err);
-        }
+        && let Err(err) = std::fs::remove_file(&local_socket)
+    {
+        tracing::error!("{:?}", err);
+    }
     let socket =
         interprocess::local_socket::LocalSocketListener::bind(local_socket)?;
 

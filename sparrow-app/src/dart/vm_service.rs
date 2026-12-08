@@ -294,9 +294,10 @@ impl VmServiceClient {
         let mut params =
             json!({ "enabled": if enabled { "true" } else { "false" } });
         if let Some(id) = isolate_id
-            && let Some(map) = params.as_object_mut() {
-                map.insert("isolateId".to_string(), json!(id));
-            }
+            && let Some(map) = params.as_object_mut()
+        {
+            map.insert("isolateId".to_string(), json!(id));
+        }
         self.call_service_extension("ext.flutter.debugPaint", params);
     }
 
@@ -305,9 +306,10 @@ impl VmServiceClient {
         let mut params =
             json!({ "enabled": if enabled { "true" } else { "false" } });
         if let Some(id) = isolate_id
-            && let Some(map) = params.as_object_mut() {
-                map.insert("isolateId".to_string(), json!(id));
-            }
+            && let Some(map) = params.as_object_mut()
+        {
+            map.insert("isolateId".to_string(), json!(id));
+        }
         self.call_service_extension("ext.flutter.showPerformanceOverlay", params);
     }
 
@@ -316,9 +318,10 @@ impl VmServiceClient {
         let mut params =
             json!({ "timeDilation": if enabled { "5.0" } else { "1.0" } });
         if let Some(id) = isolate_id
-            && let Some(map) = params.as_object_mut() {
-                map.insert("isolateId".to_string(), json!(id));
-            }
+            && let Some(map) = params.as_object_mut()
+        {
+            map.insert("isolateId".to_string(), json!(id));
+        }
         self.call_service_extension("ext.flutter.timeDilation", params);
     }
 
@@ -327,9 +330,10 @@ impl VmServiceClient {
         let mut params =
             json!({ "enabled": if enabled { "true" } else { "false" } });
         if let Some(id) = isolate_id
-            && let Some(map) = params.as_object_mut() {
-                map.insert("isolateId".to_string(), json!(id));
-            }
+            && let Some(map) = params.as_object_mut()
+        {
+            map.insert("isolateId".to_string(), json!(id));
+        }
         self.call_service_extension("ext.flutter.repaintRainbow", params);
     }
 
@@ -337,9 +341,10 @@ impl VmServiceClient {
     pub fn reassemble(&self, isolate_id: Option<&str>) {
         let mut params = json!({});
         if let Some(id) = isolate_id
-            && let Some(map) = params.as_object_mut() {
-                map.insert("isolateId".to_string(), json!(id));
-            }
+            && let Some(map) = params.as_object_mut()
+        {
+            map.insert("isolateId".to_string(), json!(id));
+        }
         self.call_service_extension("ext.flutter.reassemble", params);
     }
 }
@@ -1330,9 +1335,11 @@ impl FlutterInspectorData {
     pub fn on_vm_url(&self, term_id: TermId, url: String) {
         // Ignore if we already have this exact URL for this term.
         if let Some((existing_term, existing_url)) = self.vm_url.get_untracked()
-            && existing_term == term_id && existing_url == url {
-                return;
-            }
+            && existing_term == term_id
+            && existing_url == url
+        {
+            return;
+        }
         self.root.set(None);
         self.select_widget(None);
         self.vm_url.set(Some((term_id, url.clone())));
@@ -1470,15 +1477,16 @@ impl FlutterInspectorData {
                 layout,
                 result,
             } if self.is_current(*generation)
-                && self.requested_widget.get_untracked().as_ref() == Some(widget_id)
-                => {
-                    let target = if *layout {
-                        self.widget_layout
-                    } else {
-                        self.widget_details
-                    };
-                    target.set(result.clone());
-                }
+                && self.requested_widget.get_untracked().as_ref()
+                    == Some(widget_id) =>
+            {
+                let target = if *layout {
+                    self.widget_layout
+                } else {
+                    self.widget_details
+                };
+                target.set(result.clone());
+            }
             _ => {}
         }
     }

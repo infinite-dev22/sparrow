@@ -173,9 +173,10 @@ where
     for (index, file) in files.iter().enumerate() {
         let backup_file = format!("before-{index}.bin");
         if let Some(before) = &file.before
-            && let Err(error) = fs::write(backup_root.join(&backup_file), before) {
-                return Err(format!("Could not save a {label} backup: {error}"));
-            }
+            && let Err(error) = fs::write(backup_root.join(&backup_file), before)
+        {
+            return Err(format!("Could not save a {label} backup: {error}"));
+        }
         entries.push(BackupEntry {
             relative_path: path_to_manifest(&file.relative_path),
             backup_file,
@@ -1015,18 +1016,16 @@ mod tests {
             "created_directories": &directories,
         }))
         .unwrap();
-        revert_project_changes(
-            ProjectChangeRestore {
-                root,
-                metadata_relative: Path::new(METADATA),
-                backup_directory: Path::new(BACKUPS),
-                backup_id: "test-1",
-                entries: &entries,
-                created_directories: &directories,
-                updated_metadata: &updated_metadata,
-                label: "test files",
-            },
-        )
+        revert_project_changes(ProjectChangeRestore {
+            root,
+            metadata_relative: Path::new(METADATA),
+            backup_directory: Path::new(BACKUPS),
+            backup_id: "test-1",
+            entries: &entries,
+            created_directories: &directories,
+            updated_metadata: &updated_metadata,
+            label: "test files",
+        })
         .unwrap();
         assert_eq!(fs::read(root.join("existing/old.txt")).unwrap(), b"before");
         assert!(!root.join("new/nested/file.txt").exists());
@@ -1060,18 +1059,16 @@ mod tests {
             "created_directories": &directories,
         }))
         .unwrap();
-        revert_project_changes(
-            ProjectChangeRestore {
-                root,
-                metadata_relative: Path::new(METADATA),
-                backup_directory: Path::new(BACKUPS),
-                backup_id: "test-1",
-                entries: &entries,
-                created_directories: &directories,
-                updated_metadata: &updated_metadata,
-                label: "test files",
-            },
-        )
+        revert_project_changes(ProjectChangeRestore {
+            root,
+            metadata_relative: Path::new(METADATA),
+            backup_directory: Path::new(BACKUPS),
+            backup_id: "test-1",
+            entries: &entries,
+            created_directories: &directories,
+            updated_metadata: &updated_metadata,
+            label: "test files",
+        })
         .unwrap();
 
         assert_eq!(
@@ -1097,18 +1094,16 @@ mod tests {
         apply(root, &files, &mut entries, &mut directories).unwrap();
         fs::write(root.join("assets/icon.png"), b"user recreated it").unwrap();
 
-        let error = revert_project_changes(
-            ProjectChangeRestore {
-                root,
-                metadata_relative: Path::new(METADATA),
-                backup_directory: Path::new(BACKUPS),
-                backup_id: "test-1",
-                entries: &entries,
-                created_directories: &directories,
-                updated_metadata: b"{}",
-                label: "test files",
-            },
-        )
+        let error = revert_project_changes(ProjectChangeRestore {
+            root,
+            metadata_relative: Path::new(METADATA),
+            backup_directory: Path::new(BACKUPS),
+            backup_id: "test-1",
+            entries: &entries,
+            created_directories: &directories,
+            updated_metadata: b"{}",
+            label: "test files",
+        })
         .unwrap_err();
 
         assert!(error.contains("changed after test files deletion"));
@@ -1246,18 +1241,16 @@ mod tests {
         let mut directories = Vec::new();
         apply(root, &files, &mut entries, &mut directories).unwrap();
         fs::write(root.join("generated/file.txt"), b"user edit").unwrap();
-        let result = revert_project_changes(
-            ProjectChangeRestore {
-                root,
-                metadata_relative: Path::new(METADATA),
-                backup_directory: Path::new(BACKUPS),
-                backup_id: "test-1",
-                entries: &entries,
-                created_directories: &directories,
-                updated_metadata: b"{}",
-                label: "test files",
-            },
-        );
+        let result = revert_project_changes(ProjectChangeRestore {
+            root,
+            metadata_relative: Path::new(METADATA),
+            backup_directory: Path::new(BACKUPS),
+            backup_id: "test-1",
+            entries: &entries,
+            created_directories: &directories,
+            updated_metadata: b"{}",
+            label: "test files",
+        });
         assert!(result.unwrap_err().contains("refusing to overwrite"));
         assert_eq!(
             fs::read(root.join("generated/file.txt")).unwrap(),

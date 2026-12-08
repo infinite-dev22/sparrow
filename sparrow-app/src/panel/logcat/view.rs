@@ -145,9 +145,10 @@ pub(super) fn panel(state: State) -> impl View {
                     config,
                     move |file| {
                         if let Some(mut file) = file
-                            && let Some(path) = file.path.pop() {
-                                state.import(path);
-                            }
+                            && let Some(path) = file.path.pop()
+                        {
+                            state.import(path);
+                        }
                     },
                 );
             })
@@ -189,25 +190,24 @@ pub(super) fn panel(state: State) -> impl View {
                     .style(|s| s.padding(16.0))
                     .into_any();
             };
-            if split
-                && let Some(other) = panes.into_iter().find(|p| p.id != active) {
-                    return stack((
-                        pane_view(body_state.clone(), pane).style(|s| {
-                            s.width_pct(50.0).min_width(0.0).height_full()
-                        }),
-                        Divider::new(config)
-                            .variant(DividerVariant::Vertical)
-                            .into_view(),
-                        pane_view(body_state.clone(), other).style(|s| {
-                            s.flex_grow(1.0_f32)
-                                .flex_basis(0)
-                                .min_width(0.0)
-                                .height_full()
-                        }),
-                    ))
-                    .style(|s| s.size_full())
-                    .into_any();
-                }
+            if split && let Some(other) = panes.into_iter().find(|p| p.id != active)
+            {
+                return stack((
+                    pane_view(body_state.clone(), pane)
+                        .style(|s| s.width_pct(50.0).min_width(0.0).height_full()),
+                    Divider::new(config)
+                        .variant(DividerVariant::Vertical)
+                        .into_view(),
+                    pane_view(body_state.clone(), other).style(|s| {
+                        s.flex_grow(1.0_f32)
+                            .flex_basis(0)
+                            .min_width(0.0)
+                            .height_full()
+                    }),
+                ))
+                .style(|s| s.size_full())
+                .into_any();
+            }
             pane_view(body_state.clone(), pane).into_any()
         },
     )

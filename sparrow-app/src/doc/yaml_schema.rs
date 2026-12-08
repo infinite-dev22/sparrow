@@ -125,23 +125,23 @@ fn validate(s: &Json, value: &Yaml, path: &mut Vec<Part>, issues: &mut Vec<Issue
         && !choices
             .iter()
             .any(|c| serde_yaml::to_value(c).ok().as_ref() == Some(value))
-        {
-            let fix = value
-                .as_str()
-                .and_then(|v| nearest(v, choices.iter().filter_map(Json::as_str)))
-                .map(str::to_owned);
-            report(
-                format!(
-                    "Expected one of: {}.",
-                    choices
-                        .iter()
-                        .map(Json::to_string)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-                fix,
-            );
-        }
+    {
+        let fix = value
+            .as_str()
+            .and_then(|v| nearest(v, choices.iter().filter_map(Json::as_str)))
+            .map(str::to_owned);
+        report(
+            format!(
+                "Expected one of: {}.",
+                choices
+                    .iter()
+                    .map(Json::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            fix,
+        );
+    }
     if s["format"] == "semver"
         && value
             .as_str()
@@ -155,21 +155,22 @@ fn validate(s: &Json, value: &Yaml, path: &mut Vec<Part>, issues: &mut Vec<Issue
     if let Some(pattern) = s["pattern"].as_str()
         && value.as_str().is_some_and(|v| {
             regex::Regex::new(pattern).is_ok_and(|r| !r.is_match(v))
-        }) {
-            report("Use a lower_case_with_underscores package name that does not begin with a digit.".into(),None);
-        }
+        })
+    {
+        report("Use a lower_case_with_underscores package name that does not begin with a digit.".into(),None);
+    }
     if let Some(n) = value.as_f64()
         && (s["minimum"].as_f64().is_some_and(|min| n < min)
             || s["maximum"].as_f64().is_some_and(|max| n > max))
-        {
-            report(
-                format!(
-                    "Value is outside the allowed range (minimum {}, maximum {}).",
-                    s["minimum"], s["maximum"]
-                ),
-                None,
-            );
-        }
+    {
+        report(
+            format!(
+                "Value is outside the allowed range (minimum {}, maximum {}).",
+                s["minimum"], s["maximum"]
+            ),
+            None,
+        );
+    }
     if let Some(map) = value.as_mapping() {
         if let Some(required) = s["required"].as_array() {
             for key in required.iter().filter_map(Json::as_str) {
@@ -788,21 +789,22 @@ pub(super) fn completion_context(
     for replacement in [CURSOR.to_owned(), format!("{CURSOR}: null")] {
         let probe = format!("{}{replacement}{}", &text[..start], &text[end..]);
         if let Ok(value) = serde_yaml::from_str::<Yaml>(&probe)
-            && let Some((path, key)) = cursor_path(&value, &mut vec![]) {
-                // An unfinished mapping key can parse as its parent's scalar
-                // value. Try the key probe before accepting that interpretation.
-                if !key
-                    && at_path(root, &path).is_some_and(|s| {
-                        types(s).contains(&"object")
-                            && !types(s).contains(&"string")
-                            && !types(s).contains(&"array")
-                    })
-                {
-                    continue;
-                }
-                found = Some((value, path, key));
-                break;
+            && let Some((path, key)) = cursor_path(&value, &mut vec![])
+        {
+            // An unfinished mapping key can parse as its parent's scalar
+            // value. Try the key probe before accepting that interpretation.
+            if !key
+                && at_path(root, &path).is_some_and(|s| {
+                    types(s).contains(&"object")
+                        && !types(s).contains(&"string")
+                        && !types(s).contains(&"array")
+                })
+            {
+                continue;
             }
+            found = Some((value, path, key));
+            break;
+        }
     }
     let (document, context, key) = found?;
     Some((start, end, document, context, key))

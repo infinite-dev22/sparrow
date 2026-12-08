@@ -147,10 +147,12 @@ pub fn discover_tests(source: &str) -> Vec<DartTestLocation> {
         if t.text == "(" && !t.literal {
             opens.push(i);
         }
-        if t.text == ")" && !t.literal
-            && let Some(open) = opens.pop() {
-                ends.insert(open, t.end);
-            }
+        if t.text == ")"
+            && !t.literal
+            && let Some(open) = opens.pop()
+        {
+            ends.insert(open, t.end);
+        }
     }
     for (i, t) in ts.iter().enumerate() {
         if t.literal || !matches!(t.text.as_str(), "test" | "testWidgets" | "group")

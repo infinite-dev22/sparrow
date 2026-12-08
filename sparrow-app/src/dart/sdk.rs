@@ -109,15 +109,16 @@ pub fn find_dart_sdk(workspace_root: Option<&Path>) -> Option<DartSdk> {
     // A standalone Dart project may explicitly choose its own SDK.
     let flutter_project = workspace_root.is_some_and(super::is_flutter_project);
     if !flutter_project
-        && let Some(root) = configured_sdk_root(workspace_root, "dart-sdk-path") {
-            let dart_bin = resolve_binary(&root.join("bin"), "dart")?;
-            return Some(DartSdk {
-                version: query_dart_version(&dart_bin),
-                dart_bin,
-                root: Some(root),
-                is_from_flutter: false,
-            });
-        }
+        && let Some(root) = configured_sdk_root(workspace_root, "dart-sdk-path")
+    {
+        let dart_bin = resolve_binary(&root.join("bin"), "dart")?;
+        return Some(DartSdk {
+            version: query_dart_version(&dart_bin),
+            dart_bin,
+            root: Some(root),
+            is_from_flutter: false,
+        });
+    }
     // If a Flutter SDK is found, prefer its bundled Dart SDK for Flutter consistency
     if let Some(flutter_sdk) = find_flutter_sdk(workspace_root) {
         let version = query_dart_version(&flutter_sdk.dart_bin);
@@ -161,15 +162,16 @@ pub fn find_dart_sdk(workspace_root: Option<&Path>) -> Option<DartSdk> {
 pub fn find_dart_binary(workspace_root: Option<&Path>) -> Option<PathBuf> {
     // Executing a tool does not require optional version/channel metadata.
     if !workspace_root.is_some_and(super::is_flutter_project)
-        && let Some(root) = configured_sdk_root(workspace_root, "dart-sdk-path") {
-            return resolve_binary(&root.join("bin"), "dart");
-        }
+        && let Some(root) = configured_sdk_root(workspace_root, "dart-sdk-path")
+    {
+        return resolve_binary(&root.join("bin"), "dart");
+    }
     if let Some(root) = configured_sdk_root(workspace_root, "flutter-sdk-path")
         && let Some(dart) = resolve_dart_from_flutter_root(&root)
             .or_else(|| resolve_binary(&root.join("bin"), "dart"))
-        {
-            return Some(dart);
-        }
+    {
+        return Some(dart);
+    }
     find_dart_sdk(workspace_root).map(|sdk| sdk.dart_bin)
 }
 
@@ -179,9 +181,9 @@ pub fn find_flutter_binary(workspace_root: Option<&Path>) -> Option<PathBuf> {
         && resolve_dart_from_flutter_root(&root)
             .or_else(|| resolve_binary(&root.join("bin"), "dart"))
             .is_some()
-        {
-            return resolve_binary(&root.join("bin"), "flutter");
-        }
+    {
+        return resolve_binary(&root.join("bin"), "flutter");
+    }
     find_flutter_sdk(workspace_root).map(|sdk| sdk.flutter_bin)
 }
 
@@ -266,26 +268,27 @@ fn check_flutter_version_managers(
         ];
         for dir in candidates {
             if let Some(flutter_bin) = resolve_binary(&dir, "flutter")
-                && verify_executable(&flutter_bin, &["--version"]) {
-                    let root = flutter_bin
-                        .parent()
-                        .and_then(|p| p.parent())
-                        .unwrap_or(&dir)
-                        .to_path_buf();
-                    let dart_bin = resolve_dart_from_flutter_root(&root)
-                        .unwrap_or_else(|| {
-                            resolve_binary(&dir, "dart")
-                                .unwrap_or_else(|| flutter_bin.clone())
-                        });
-                    let (version, channel) = query_flutter_info(&flutter_bin);
-                    return Some(FlutterSdk {
-                        flutter_bin,
-                        dart_bin,
-                        root,
-                        version,
-                        channel,
+                && verify_executable(&flutter_bin, &["--version"])
+            {
+                let root = flutter_bin
+                    .parent()
+                    .and_then(|p| p.parent())
+                    .unwrap_or(&dir)
+                    .to_path_buf();
+                let dart_bin =
+                    resolve_dart_from_flutter_root(&root).unwrap_or_else(|| {
+                        resolve_binary(&dir, "dart")
+                            .unwrap_or_else(|| flutter_bin.clone())
                     });
-                }
+                let (version, channel) = query_flutter_info(&flutter_bin);
+                return Some(FlutterSdk {
+                    flutter_bin,
+                    dart_bin,
+                    root,
+                    version,
+                    channel,
+                });
+            }
         }
     }
 
@@ -301,19 +304,20 @@ fn check_dart_version_managers(_workspace_root: Option<&Path>) -> Option<DartSdk
         ];
         for dir in candidates {
             if let Some(dart_bin) = resolve_binary(&dir, "dart")
-                && verify_executable(&dart_bin, &["--version"]) {
-                    let version = query_dart_version(&dart_bin);
-                    let root = dart_bin
-                        .parent()
-                        .and_then(|p| p.parent())
-                        .map(|p| p.to_path_buf());
-                    return Some(DartSdk {
-                        dart_bin,
-                        root,
-                        version,
-                        is_from_flutter: false,
-                    });
-                }
+                && verify_executable(&dart_bin, &["--version"])
+            {
+                let version = query_dart_version(&dart_bin);
+                let root = dart_bin
+                    .parent()
+                    .and_then(|p| p.parent())
+                    .map(|p| p.to_path_buf());
+                return Some(DartSdk {
+                    dart_bin,
+                    root,
+                    version,
+                    is_from_flutter: false,
+                });
+            }
         }
     }
     None
@@ -412,15 +416,16 @@ fn check_dart_standard_paths() -> Option<DartSdk> {
     for root in candidate_roots {
         let bin = resolve_binary(&root.join("bin"), "dart");
         if let Some(dart_bin) = bin
-            && verify_executable(&dart_bin, &["--version"]) {
-                let version = query_dart_version(&dart_bin);
-                return Some(DartSdk {
-                    dart_bin,
-                    root: Some(root),
-                    version,
-                    is_from_flutter: false,
-                });
-            }
+            && verify_executable(&dart_bin, &["--version"])
+        {
+            let version = query_dart_version(&dart_bin);
+            return Some(DartSdk {
+                dart_bin,
+                root: Some(root),
+                version,
+                is_from_flutter: false,
+            });
+        }
     }
 
     None
@@ -629,19 +634,18 @@ fn query_flutter_info(flutter_bin: &Path) -> (Option<String>, Option<String>) {
 
     if let Some(out) = output
         && out.status.success()
-            && let Ok(json) =
-                serde_json::from_slice::<serde_json::Value>(&out.stdout)
-            {
-                let version = json
-                    .get("frameworkVersion")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let channel = json
-                    .get("channel")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                return (version, channel);
-            }
+        && let Ok(json) = serde_json::from_slice::<serde_json::Value>(&out.stdout)
+    {
+        let version = json
+            .get("frameworkVersion")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let channel = json
+            .get("channel")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        return (version, channel);
+    }
 
     (None, None)
 }

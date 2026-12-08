@@ -480,9 +480,12 @@ pub fn apply(
                 } else {
                     file.before.clone()
                 }
-            {
-                return Err("An editor buffer changed since preview; request the action again.".into());
-            }
+        {
+            return Err(
+                "An editor buffer changed since preview; request the action again."
+                    .into(),
+            );
+        }
     }
     for file in &preview.files {
         if let Some(doc) = documents.get(&file.source) {

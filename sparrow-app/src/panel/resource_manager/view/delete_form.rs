@@ -16,7 +16,10 @@ use floem::{
     },
     views::{Decorators, label, stack},
 };
-use std::{path::{Path, PathBuf}, rc::Rc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PubGetState {
@@ -160,10 +163,7 @@ impl DeleteForm {
                         }
                     },
                 );
-            crate::dart::run_pub_get(
-                &root,
-                Some(Box::new(send)),
-            );
+            crate::dart::run_pub_get(&root, Some(Box::new(send)));
         };
 
         let remove_description =

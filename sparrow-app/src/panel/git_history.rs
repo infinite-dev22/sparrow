@@ -372,7 +372,9 @@ fn files(text: &str) -> Vec<ChangedFile> {
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>();
     fields
-        .as_chunks::<2>().0.iter()
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|parts| ChangedFile {
             status: parts[0].into(),
             path: PathBuf::from(parts[1]),

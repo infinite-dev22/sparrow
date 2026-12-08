@@ -498,9 +498,10 @@ impl Draft {
                 && let Some(index) = args.iter().position(|a| {
                     !a.starts_with('-')
                         && (a.is_empty() || a.ends_with(".dart") || a == "test")
-                }) {
-                    d.entry = args.remove(index);
-                }
+                })
+            {
+                d.entry = args.remove(index);
+            }
             let mut rest = Vec::new();
             let mut iter = args.into_iter();
             while let Some(a) = iter.next() {
@@ -522,7 +523,8 @@ impl Draft {
             }
             args = rest;
         }
-        if !d.flutter() && c.ty.as_deref() != Some("flutter-test")
+        if !d.flutter()
+            && c.ty.as_deref() != Some("flutter-test")
             && let Some(index) = args
                 .iter()
                 .position(|argument| argument.ends_with(".dart"))
@@ -531,12 +533,12 @@ impl Draft {
                         && args.get(1).is_some_and(String::is_empty))
                     .then_some(1)
                 })
-            {
-                d.dart_entry = true;
-                d.entry = args[index].clone();
-                d.dart_prefix = args[..index].to_vec();
-                args = args[index + 1..].to_vec();
-            }
+        {
+            d.dart_entry = true;
+            d.entry = args[index].clone();
+            d.dart_prefix = args[..index].to_vec();
+            args = args[index + 1..].to_vec();
+        }
         d.args = join_args(&args);
         let mut env = c.env.unwrap_or_default().into_iter().collect::<Vec<_>>();
         env.sort();
@@ -788,14 +790,15 @@ fn load_with_local(
         .and_then(|path| std::fs::read_to_string(path).ok())
         .and_then(|text| toml::from_str::<LocalConfigs>(&text).ok())
         .map(|local| local.configuration_order)
-        && let Some(configs) = &mut configs {
-            configs.sort_by_key(|config| {
-                order
-                    .iter()
-                    .position(|name| name == &config.name)
-                    .unwrap_or(usize::MAX)
-            });
-        }
+        && let Some(configs) = &mut configs
+    {
+        configs.sort_by_key(|config| {
+            order
+                .iter()
+                .position(|name| name == &config.name)
+                .unwrap_or(usize::MAX)
+        });
+    }
     configs
 }
 fn load_from(project: &Path, local: Option<&Path>) -> Option<Vec<RunDebugConfig>> {
@@ -1658,12 +1661,13 @@ pub fn execute_task_snapshot(json: &str) -> Result<i32, String> {
 pub fn task_title(program: &str, args: &str) -> String {
     if program == "${sparrow}"
         && let Ok(args) = split_args(args)
-            && args.first().is_some_and(|a| a == "--run-config-task")
-                && let Some(config) = args.get(1).and_then(|json| {
-                    serde_json::from_str::<RunDebugConfig>(json).ok()
-                }) {
-                    return format!("Run configuration: {}", config.name);
-                }
+        && args.first().is_some_and(|a| a == "--run-config-task")
+        && let Some(config) = args
+            .get(1)
+            .and_then(|json| serde_json::from_str::<RunDebugConfig>(json).ok())
+    {
+        return format!("Run configuration: {}", config.name);
+    }
     format!("{program} {args}")
 }
 

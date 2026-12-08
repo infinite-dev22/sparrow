@@ -228,7 +228,9 @@ impl SparrowDb {
         workspace: &SparrowWorkspace,
     ) -> Result<()> {
         self.save_tx
-            .send(SaveEvent::RemoveRecentWorkspace(Box::new(workspace.clone())))?;
+            .send(SaveEvent::RemoveRecentWorkspace(Box::new(
+                workspace.clone(),
+            )))?;
         Ok(())
     }
 
@@ -294,15 +296,16 @@ impl SparrowDb {
         workspace: &SparrowWorkspace,
     ) -> Result<WorkspaceInfo> {
         if workspace.kind.is_local()
-            && let Some(root) = workspace.path.as_deref() {
-                match crate::project_session::read(root) {
-                    Ok(Some(info)) => return Ok(info),
-                    Ok(None) => {}
-                    Err(error) => tracing::warn!(
-                        "Project session could not be restored: {error}"
-                    ),
+            && let Some(root) = workspace.path.as_deref()
+        {
+            match crate::project_session::read(root) {
+                Ok(Some(info)) => return Ok(info),
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!("Project session could not be restored: {error}")
                 }
             }
+        }
         let info = std::fs::read_to_string(
             self.workspace_folder
                 .join(workspace_folder_name(workspace))
@@ -325,11 +328,10 @@ impl SparrowDb {
         std::fs::write(folder.join(WORKSPACE_INFO), workspace_info)?;
         if workspace.kind.is_local()
             && let Some(root) = workspace.path.as_deref()
-                && let Err(error) = crate::project_session::write(root, info) {
-                    tracing::warn!(
-                        "Could not save project-local workspace: {error}"
-                    );
-                }
+            && let Err(error) = crate::project_session::write(root, info)
+        {
+            tracing::warn!("Could not save project-local workspace: {error}");
+        }
         Ok(())
     }
 

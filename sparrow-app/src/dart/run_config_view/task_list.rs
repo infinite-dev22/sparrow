@@ -85,10 +85,11 @@ pub(super) fn task_list(d: Rc<Dialog>) -> impl View {
                                                     | KeyCode::Enter
                                                     | KeyCode::NumpadEnter
                                             )
-                                        ) {
-                                            activate(!is_enabled());
-                                            return EventPropagation::Stop;
-                                        }
+                                        )
+                                    {
+                                        activate(!is_enabled());
+                                        return EventPropagation::Stop;
+                                    }
                                     EventPropagation::Continue
                                 }),
                         ),

@@ -67,15 +67,16 @@ fn diff_rows(file: &PreviewFile) -> Vec<DiffRow> {
             DiffLines::Both(info) => {
                 for (n, (left, right)) in info.left.zip(info.right).enumerate() {
                     if let Some(skip) = &info.skip
-                        && skip.contains(&n) {
-                            if n == skip.start {
-                                rows.push(DiffRow {
-                                    text: "          …".into(),
-                                    kind: 0,
-                                });
-                            }
-                            continue;
+                        && skip.contains(&n)
+                    {
+                        if n == skip.start {
+                            rows.push(DiffRow {
+                                text: "          …".into(),
+                                kind: 0,
+                            });
                         }
+                        continue;
+                    }
                     rows.push(DiffRow {
                         text: format!(
                             "{:>4} {:>4}   {}",

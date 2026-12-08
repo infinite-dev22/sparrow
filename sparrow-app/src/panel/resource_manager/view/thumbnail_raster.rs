@@ -203,7 +203,9 @@ fn raster(variant: &Variant) -> Option<Frame> {
             .into_raw();
     let checker = checkerboard();
     for (rgba, background) in output
-        .as_chunks_mut::<4>().0.iter_mut()
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
         .zip(checker.data().as_chunks::<4>().0.iter())
     {
         for channel in 0..3 {

@@ -902,9 +902,9 @@ impl ExpandedRunDebug {
 
         if program.contains("${workspace}")
             && let Some(workspace) = workspace.path.as_ref().and_then(|x| x.to_str())
-            {
-                program = program.replace("${workspace}", workspace);
-            }
+        {
+            program = program.replace("${workspace}", workspace);
+        }
 
         if let Some(args) = &mut args {
             for arg in args {
@@ -912,9 +912,9 @@ impl ExpandedRunDebug {
                 if arg.contains("${workspace}")
                     && let Some(workspace) =
                         workspace.path.as_ref().and_then(|x| x.to_str())
-                    {
-                        *arg = arg.replace("${workspace}", workspace);
-                    }
+                {
+                    *arg = arg.replace("${workspace}", workspace);
+                }
             }
         }
 
@@ -934,12 +934,12 @@ impl ExpandedRunDebug {
 
         if path.contains("${workspace}")
             && let Some(workspace) = workspace.path.as_ref().and_then(|x| x.to_str())
-            {
-                let path = path.replace("${workspace}", workspace);
-                if let Ok(as_url) = Url::from_file_path(PathBuf::from(path)) {
-                    return Some(as_url);
-                }
+        {
+            let path = path.replace("${workspace}", workspace);
+            if let Ok(as_url) = Url::from_file_path(PathBuf::from(path)) {
+                return Some(as_url);
             }
+        }
 
         Url::from_file_path(PathBuf::from(path)).ok()
     }

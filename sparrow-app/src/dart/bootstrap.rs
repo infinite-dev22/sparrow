@@ -181,10 +181,7 @@ fn complete_resolution(path: &Path, id: u64, result: Result<(), String>) {
     }
 }
 /// Run pub get asynchronously; concurrent requests for the same workspace share a process.
-pub fn run_pub_get(
-    workspace_root: &Path,
-    on_complete: Option<PubGetCallback>,
-) {
+pub fn run_pub_get(workspace_root: &Path, on_complete: Option<PubGetCallback>) {
     run_pub_get_observed(
         workspace_root,
         on_complete.map(|callback| {
@@ -404,18 +401,19 @@ fn parse_pubspec(content: &str, pubspec_path: PathBuf) -> ProjectType {
 
         // Nested lines
         if (in_dependencies || in_dev_dependencies)
-            && let Some((dep_name, _)) = trimmed.split_once(':') {
-                let dep = dep_name.trim().trim_matches(['\'', '"']).to_string();
-                if dep == "flutter"
-                    || dep == "flutter_test"
-                    || dep == "flutter_localizations"
-                {
-                    is_flutter = true;
-                }
-                if !dependencies.contains(&dep) {
-                    dependencies.push(dep);
-                }
+            && let Some((dep_name, _)) = trimmed.split_once(':')
+        {
+            let dep = dep_name.trim().trim_matches(['\'', '"']).to_string();
+            if dep == "flutter"
+                || dep == "flutter_test"
+                || dep == "flutter_localizations"
+            {
+                is_flutter = true;
             }
+            if !dependencies.contains(&dep) {
+                dependencies.push(dep);
+            }
+        }
     }
 
     if project_name.is_empty() {

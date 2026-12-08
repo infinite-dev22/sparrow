@@ -134,9 +134,10 @@ fn read_crash_entry(path: &Path, target: &CrashEntry) -> std::io::Result<Entry> 
     file.take(MAX_BYTES).read_to_end(&mut bytes)?;
     let text = String::from_utf8_lossy(&bytes);
     if text.lines().next() == Some(target.header.as_str())
-        && let Some(entry) = parse_entries(&text).into_iter().next() {
-            return Ok(entry);
-        }
+        && let Some(entry) = parse_entries(&text).into_iter().next()
+    {
+        return Ok(entry);
+    }
     Err(std::io::Error::other(
         "The selected crash entry is no longer in the log.",
     ))

@@ -40,9 +40,10 @@ fn scan(root: &Path) -> Vec<String> {
                             | "woff2"
                     )
                 })
-                && let Ok(relative) = path.strip_prefix(root) {
-                    out.push(relative.to_string_lossy().replace('\\', "/"));
-                }
+                && let Ok(relative) = path.strip_prefix(root)
+            {
+                out.push(relative.to_string_lossy().replace('\\', "/"));
+            }
         }
     }
     let mut out = Vec::new();

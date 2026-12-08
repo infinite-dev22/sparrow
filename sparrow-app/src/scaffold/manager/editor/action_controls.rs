@@ -23,9 +23,8 @@ pub(super) struct ActionControlInputs {
     pub(super) plan: RwSignal<Option<engine::Plan>>,
     pub(super) error: RwSignal<String>,
     pub(super) focus: crate::widgets::modal_focus::ModalFocus,
-    pub(super) config: floem::reactive::ReadSignal<
-        std::sync::Arc<crate::config::SparrowConfig>,
-    >,
+    pub(super) config:
+        floem::reactive::ReadSignal<std::sync::Arc<crate::config::SparrowConfig>>,
 }
 
 pub(super) fn action_controls(inputs: ActionControlInputs) -> impl View + use<> {

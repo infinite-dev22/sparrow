@@ -87,9 +87,9 @@ pub(in crate::panel) fn breakpoints_view(
                                         breakpoints.get_mut(&full_path)
                                         && let Some(breakpoint) =
                                             breakpoints.get_mut(&line)
-                                        {
-                                            breakpoint.active = active;
-                                        }
+                                    {
+                                        breakpoint.active = active;
+                                    }
                                 });
                             })
                             .into_view()

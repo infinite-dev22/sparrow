@@ -135,12 +135,13 @@ pub fn path_references(
         .ancestors()
         .skip(1)
         .find(|root| root.join(".git").exists())
-        && let Ok(relative) = path.strip_prefix(root) {
-            entries.push((
-                "Path From Repository Root",
-                relative.to_string_lossy().replace('\\', "/"),
-            ));
-        }
+        && let Ok(relative) = path.strip_prefix(root)
+    {
+        entries.push((
+            "Path From Repository Root",
+            relative.to_string_lossy().replace('\\', "/"),
+        ));
+    }
     entries
 }
 

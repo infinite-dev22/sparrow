@@ -95,13 +95,13 @@ fn latest_crash_entry(path: &Path) -> io::Result<Option<CrashEntry>> {
                 header.split_once(" ERROR sparrow_app::panic_hook: process ")
                 && let Ok(timestamp) =
                     chrono::DateTime::parse_from_rfc3339(timestamp)
-                {
-                    latest = Some(CrashEntry {
-                        offset,
-                        header: header.into(),
-                        timestamp: timestamp.to_utc(),
-                    });
-                }
+            {
+                latest = Some(CrashEntry {
+                    offset,
+                    header: header.into(),
+                    timestamp: timestamp.to_utc(),
+                });
+            }
         }
         offset += bytes as u64;
     }

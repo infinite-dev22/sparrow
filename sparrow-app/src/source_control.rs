@@ -151,11 +151,12 @@ impl SourceControlData {
             move |message: Option<String>| {
                 if amend.get_untracked()
                     && editor.doc().buffer.with_untracked(|b| b.is_empty())
-                    && let Some(message) = message {
-                        editor
-                            .doc()
-                            .reload(lapce_xi_rope::Rope::from(message), false);
-                    }
+                    && let Some(message) = message
+                {
+                    editor
+                        .doc()
+                        .reload(lapce_xi_rope::Rope::from(message), false);
+                }
             },
         );
         std::thread::spawn(move || {

@@ -30,7 +30,6 @@ pub enum AccountStatus {
     Invalid,
 }
 
-
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[derive(Default)]
@@ -40,7 +39,6 @@ pub enum StorageKind {
     SessionOnly,
 }
 
-
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[derive(Default)]
@@ -49,7 +47,6 @@ pub enum AccountProvider {
     GitHub,
     GenericHttps,
 }
-
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub struct Account {

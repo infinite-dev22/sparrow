@@ -147,7 +147,9 @@ impl RunDebugData {
             .map(|(path, breakpoints)| {
                 (
                     path.to_path_buf(),
-                    breakpoints.values().filter_map(|b| {
+                    breakpoints
+                        .values()
+                        .filter_map(|b| {
                             if b.active && !self.muted.get_untracked() {
                                 Some(SourceBreakpoint {
                                     line: b.line + 1,
@@ -359,23 +361,23 @@ impl DapData {
             let is_main_thread = main_thread_id.as_ref() == Some(thread_id);
             if is_main_thread
                 && let Some(frame) = frames.first()
-                    && let Some(path) =
-                        frame.source.as_ref().and_then(|source| source.path.clone())
-                    {
-                        self.common.internal_command.send(
-                            InternalCommand::DebugJumpToLocation {
-                                location: EditorLocation {
-                                    path,
-                                    position: Some(EditorPosition::Line(
-                                        frame.line.saturating_sub(1),
-                                    )),
-                                    scroll_offset: None,
-                                    ignore_unconfirmed: false,
-                                    same_editor_tab: false,
-                                },
-                            },
-                        );
-                    }
+                && let Some(path) =
+                    frame.source.as_ref().and_then(|source| source.path.clone())
+            {
+                self.common.internal_command.send(
+                    InternalCommand::DebugJumpToLocation {
+                        location: EditorLocation {
+                            path,
+                            position: Some(EditorPosition::Line(
+                                frame.line.saturating_sub(1),
+                            )),
+                            scroll_offset: None,
+                            ignore_unconfirmed: false,
+                            same_editor_tab: false,
+                        },
+                    },
+                );
+            }
             if let Some(current) = current_stack_traces.get_mut(thread_id) {
                 current.frames.set(frames.into());
                 if is_main_thread {

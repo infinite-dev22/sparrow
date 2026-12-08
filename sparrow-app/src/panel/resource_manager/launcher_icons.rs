@@ -2,8 +2,8 @@
 
 use super::project_changes::{
     BackupEntry, GeneratedFileDrift, ProjectChangeRestore, ProjectFileChange,
-    apply_project_changes, preview_generated_file_drift,
-    revert_project_changes, text_diff,
+    apply_project_changes, preview_generated_file_drift, revert_project_changes,
+    text_diff,
 };
 use image::{
     ImageFormat, Rgba, RgbaImage,
@@ -950,18 +950,16 @@ pub(super) fn revert_last_launcher_icons(root: &Path) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(&metadata).map_err(|error| {
         format!("Could not update the icon backup record: {error}")
     })?;
-    revert_project_changes(
-        ProjectChangeRestore {
-            root: &root,
-            metadata_relative: Path::new(BACKUP_METADATA),
-            backup_directory: Path::new(BACKUP_DIRECTORY),
-            backup_id: &metadata.backup_id,
-            entries: &metadata.files,
-            created_directories: &metadata.created_directories,
-            updated_metadata: &bytes,
-            label: "icon",
-        },
-    )
+    revert_project_changes(ProjectChangeRestore {
+        root: &root,
+        metadata_relative: Path::new(BACKUP_METADATA),
+        backup_directory: Path::new(BACKUP_DIRECTORY),
+        backup_id: &metadata.backup_id,
+        entries: &metadata.files,
+        created_directories: &metadata.created_directories,
+        updated_metadata: &bytes,
+        label: "icon",
+    })
 }
 
 #[cfg(test)]
@@ -2043,9 +2041,7 @@ fn path_to_manifest(path: &Path) -> String {
 }
 
 fn validate_backup_entries(metadata: &BackupMetadata) -> Result<(), String> {
-    if !matches!(metadata.version, 1..=9)
-        || metadata.reverted
-    {
+    if !matches!(metadata.version, 1..=9) || metadata.reverted {
         return Err("There is no unreverted launcher icon change to restore.".into());
     }
     if metadata.version < 4

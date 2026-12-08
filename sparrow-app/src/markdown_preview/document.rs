@@ -81,61 +81,57 @@ pub fn preview(
                     rich_text(move || layout.clone())
                         .on_event_stop(EventListener::PointerDown, move |event| {
                             if let Event::PointerDown(pointer) = event
-                                && pointer.button.is_primary() {
-                                    let hit = hit_layout.hit_point(pointer.pos);
-                                    if let Some((_, target)) =
-                                        links.iter().find(|(range, _)| {
-                                            range.contains(&hit.index)
-                                        })
-                                    {
-                                        if let Ok(url) = url::Url::parse(target) {
-                                            if matches!(
-                                                url.scheme(),
-                                                "http" | "https" | "mailto"
-                                            ) {
-                                                let _ = open::that(url.as_str());
-                                            }
-                                        } else if target.starts_with('#') {
-                                            if let Some((range, _)) = links
-                                                .iter()
-                                                .find(|(range, anchor)| {
-                                                    range.is_empty()
-                                                        && anchor == target
-                                                })
-                                            {
-                                                anchor_scroll.set(Some(
-                                                    floem::kurbo::Point::new(
-                                                        0.0,
-                                                        hit_layout
-                                                            .hit_position(
-                                                                range.start,
-                                                            )
-                                                            .point
-                                                            .y,
-                                                    ),
-                                                ));
-                                            }
-                                        } else {
-                                            if let Some(parent) =
-                                                path.get_untracked().and_then(|p| {
-                                                    p.parent().map(Path::to_path_buf)
-                                                })
-                                            {
-                                                let destination = parent.join(
-                                                    target
-                                                        .split('#')
-                                                        .next()
-                                                        .unwrap_or(target),
-                                                );
-                                                internal.send(
-                                                    InternalCommand::OpenFile {
-                                                        path: destination,
-                                                    },
-                                                );
-                                            }
+                                && pointer.button.is_primary()
+                            {
+                                let hit = hit_layout.hit_point(pointer.pos);
+                                if let Some((_, target)) = links
+                                    .iter()
+                                    .find(|(range, _)| range.contains(&hit.index))
+                                {
+                                    if let Ok(url) = url::Url::parse(target) {
+                                        if matches!(
+                                            url.scheme(),
+                                            "http" | "https" | "mailto"
+                                        ) {
+                                            let _ = open::that(url.as_str());
+                                        }
+                                    } else if target.starts_with('#') {
+                                        if let Some((range, _)) =
+                                            links.iter().find(|(range, anchor)| {
+                                                range.is_empty() && anchor == target
+                                            })
+                                        {
+                                            anchor_scroll.set(Some(
+                                                floem::kurbo::Point::new(
+                                                    0.0,
+                                                    hit_layout
+                                                        .hit_position(range.start)
+                                                        .point
+                                                        .y,
+                                                ),
+                                            ));
+                                        }
+                                    } else {
+                                        if let Some(parent) =
+                                            path.get_untracked().and_then(|p| {
+                                                p.parent().map(Path::to_path_buf)
+                                            })
+                                        {
+                                            let destination = parent.join(
+                                                target
+                                                    .split('#')
+                                                    .next()
+                                                    .unwrap_or(target),
+                                            );
+                                            internal.send(
+                                                InternalCommand::OpenFile {
+                                                    path: destination,
+                                                },
+                                            );
                                         }
                                     }
                                 }
+                            }
                         })
                         .style(|s| s.width_full().min_width(0.0))
                         .into_any()

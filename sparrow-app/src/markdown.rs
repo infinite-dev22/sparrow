@@ -103,17 +103,16 @@ fn parse_markdown_inner(
                         &code_font_family,
                         config,
                     ) {
-                        if document
-                            && let Tag::Heading { level, .. } = &tag {
-                                attrs = attrs.font_size(
-                                    config.ui.font_size() as f32
-                                        * match level {
-                                            pulldown_cmark::HeadingLevel::H1 => 2.3,
-                                            pulldown_cmark::HeadingLevel::H2 => 1.85,
-                                            _ => 1.5,
-                                        },
-                                );
-                            }
+                        if document && let Tag::Heading { level, .. } = &tag {
+                            attrs = attrs.font_size(
+                                config.ui.font_size() as f32
+                                    * match level {
+                                        pulldown_cmark::HeadingLevel::H1 => 2.3,
+                                        pulldown_cmark::HeadingLevel::H2 => 1.85,
+                                        _ => 1.5,
+                                    },
+                            );
+                        }
                         attr_list
                             .add_span(start_offset..pos.max(start_offset), attrs);
                     }
@@ -228,9 +227,10 @@ fn parse_markdown_inner(
             }
             Event::Text(text) => {
                 if let Some((_, tag)) = tag_stack.last()
-                    && should_skip_text_in_tag(tag) {
-                        continue;
-                    }
+                    && should_skip_text_in_tag(tag)
+                {
+                    continue;
+                }
                 current_text.push_str(&text);
                 pos += text.len();
                 last_text = text;

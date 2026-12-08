@@ -105,9 +105,10 @@ fn jump(window: &WindowTabData, issue: &Issue, preview_tab: bool) {
         .main_split
         .jump_to_location(issue.location(preview_tab), None);
     if !preview_tab
-        && let Some(editor) = window.main_split.active_editor.get_untracked() {
-            editor.confirmed.set(true);
-        }
+        && let Some(editor) = window.main_split.active_editor.get_untracked()
+    {
+        editor.confirmed.set(true);
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -759,9 +760,10 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
             floem::action::exec_after(std::time::Duration::ZERO, move |_| {
                 if focus.try_get_untracked()
                     == Some(Focus::Panel(PanelKind::Problems))
-                    && let Some(Some(id)) = view_id.try_get_untracked() {
-                        id.request_focus();
-                    }
+                    && let Some(Some(id)) = view_id.try_get_untracked()
+                {
+                    id.request_focus();
+                }
             });
         }
     });
