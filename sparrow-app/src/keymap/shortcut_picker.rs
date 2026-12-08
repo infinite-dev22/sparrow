@@ -122,15 +122,14 @@ pub(super) fn keyboard_picker_view(
         .on_event_stop(EventListener::PointerDown, |_| {})
         .style(move |s| {
             let config = config.get();
-            s.items_center()
-                .flex_col()
-                .padding(20.0)
-                .width(400.0)
-                .max_width_full()
-                .border(1.0)
-                .border_radius(6.0)
-                .border_color(config.color(SparrowColor::SPARROW_BORDER))
-                .background(config.color(SparrowColor::PANEL_BACKGROUND))
+            crate::widgets::dialog_surface(
+                s.items_center()
+                    .flex_col()
+                    .padding(20.0)
+                    .width(400.0)
+                    .max_width_full(),
+                &config,
+            )
         }),
     )
     .keyboard_navigable()

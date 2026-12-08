@@ -23,17 +23,20 @@ use floem::{
     event::{Event, EventListener, EventPropagation},
     prop, prop_extractor,
     peniko::Brush,
-    style::{BorderTopColor, CustomStylable, CustomStyle, Style, StyleClass, StyleClassRef, TextColor, Width},
+    style::{Background, BorderTopColor, CustomStylable, CustomStyle, Style, StyleClass, StyleClassRef, StyleSelector, TextColor, Width},
     style_class,
     unit::PxPctAuto,
     views::{Decorators, container, empty, stack, svg, text},
 };
 
-use floem::views::{list, scroll::ScrollClass};
+use floem::views::{
+    ListItemClass, list,
+    scroll::{Handle, ScrollClass},
+};
 
 use crate::config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons};
-use crate::widgets::motion::{MotionToken, motion_progress, surface_border};
-use crate::widgets::sparrow_scroll;
+use crate::widgets::motion::{PopupAppearance, PopupLifetime};
+use crate::widgets::sparrow_scroll::popup_scrollbar_style;
 
 // Floem's OverlayView moves overlays inside a five-pixel window margin at
 // paint time. Keep our frame inside that margin so paint and hit-testing
@@ -47,7 +50,10 @@ fn overlay_frame_size(window: Size) -> Size {
 
 type ChildFn<T> = dyn Fn(T) -> (AnyView, Scope);
 type PopupSelectionFn = Rc<dyn Fn() -> Option<usize>>;
-type ListViewFn<T> = Rc<dyn Fn(&dyn Fn(T) -> AnyView, PopupSelectionFn) -> (AnyView, ViewId)>;
+type ListViewFn<T> = Rc<
+    dyn Fn(&dyn Fn(T) -> AnyView, PopupSelectionFn, ViewId, PopupLifetime, PopupAppearance, &Style)
+        -> (AnyView, ViewId),
+>;
 type SelectedIndexFn<T> = Rc<dyn Fn(&T, &[T]) -> Option<usize>>;
 
 fn selected_option_index<T>(
@@ -248,7 +254,8 @@ pub struct Dropdown<T: 'static> {
     list_view: ListViewFn<T>,
     list_item_fn: Rc<dyn Fn(T) -> AnyView>,
     list_style: Style,
-    overlay_id: Option<ViewId>,
+    overlay: Option<(ViewId, PopupLifetime)>,
+    closing_overlay: Rc<std::cell::Cell<Option<ViewId>>>,
     window_origin: Option<Point>,
     on_accept: Option<Rc<dyn Fn(T)>>,
     on_open: Option<Box<dyn Fn(bool)>>,
@@ -258,9 +265,9 @@ pub struct Dropdown<T: 'static> {
 enum Message {
     OpenState(bool),
     ActiveElement(Box<dyn Any>),
-    ListFocusLost,
-    DismissWithFocus,
-    ListSelect(Box<dyn Any>),
+    ListFocusLost(ViewId),
+    DismissWithFocus(ViewId),
+    ListSelect(ViewId, Box<dyn Any>),
 }
 
 impl<T: 'static + Clone> View for Dropdown<T> {
@@ -311,12 +318,12 @@ impl<T: 'static + Clone> View for Dropdown<T> {
             match *state {
                 Message::OpenState(true) => self.open_dropdown(cx),
                 Message::OpenState(false) => self.close_dropdown(),
-                Message::ListFocusLost => self.close_dropdown(),
-                Message::DismissWithFocus => {
+                Message::ListFocusLost(id) if self.is_current_overlay(id) => self.close_dropdown(),
+                Message::DismissWithFocus(id) if self.is_current_overlay(id) => {
                     self.close_dropdown();
                     self.id.request_focus();
                 }
-                Message::ListSelect(val) => {
+                Message::ListSelect(id, val) if self.is_current_overlay(id) => {
                     if let Ok(val) = val.downcast::<T>() {
                         self.accept_selection(*val);
                     }
@@ -338,6 +345,7 @@ impl<T: 'static + Clone> View for Dropdown<T> {
                         self.id.request_all();
                     }
                 }
+                _ => {}
             }
         }
     }
@@ -465,16 +473,36 @@ impl<T: Clone> Dropdown<T> {
         let options: Vec<T> = iterator.clone().into_iter().collect();
 
         let list_view = Rc::new(
-            move |list_item_fn: &dyn Fn(T) -> AnyView, selected_index: PopupSelectionFn| {
+            move |list_item_fn: &dyn Fn(T) -> AnyView, selected_index: PopupSelectionFn, overlay: ViewId, lifetime: PopupLifetime, appearance: PopupAppearance, popup_style: &Style| {
                 let iterator = iterator.clone();
                 let iter_clone = iterator.clone();
                 let mut rows = Vec::new();
+                let selection_background = popup_style.clone()
+                    .apply_class(ListItemClass)
+                    .apply_selectors(&[StyleSelector::Selected])
+                    .get(Background);
+                let selection_color = match selection_background {
+                    Some(Brush::Solid(color)) => Some(color),
+                    _ => None,
+                };
                 let inner_list = list(iterator.into_iter().map(|value| {
                     let selected = value.clone();
                     let row = list_item_fn(value);
                     rows.push(row.id());
-                    row.on_click_stop(move |_| {
-                        dropdown_id.update_state(Message::ListSelect(Box::new(
+                    row.style(move |s| {
+                        let selected = match (selection_color, appearance.open.get()) {
+                            (Some(color), true) => color,
+                            (None, true) => return s,
+                            (color, false) => appearance.color(color.unwrap_or_else(|| {
+                                floem::peniko::Color::from_rgb8(212, 212, 212)
+                            })),
+                        };
+                        // Explicitly cover Floem's focused and hovered selection styles.
+                        s.selected(|s| {
+                            s.background(selected).hover(|s| s.background(selected))
+                        })
+                    }).on_click_stop(move |_| {
+                        dropdown_id.update_state(Message::ListSelect(overlay, Box::new(
                             selected.clone(),
                         )));
                     })
@@ -487,7 +515,7 @@ impl<T: Clone> Dropdown<T> {
                     if let Some(idx) = opt_idx {
                         if let Some(val) = iter_clone.clone().into_iter().nth(idx) {
                             dropdown_id
-                                .update_state(Message::ListSelect(Box::new(val)));
+                                .update_state(Message::ListSelect(overlay, Box::new(val)));
                         }
                     }
                 })
@@ -496,19 +524,19 @@ impl<T: Clone> Dropdown<T> {
                 .style(|s| s.width_full())
                 .keyboard_navigable()
                 .on_event(EventListener::KeyDown, move |event| {
-                    if matches!(event, Event::KeyDown(key) if key.key.logical_key == Key::Named(NamedKey::Escape)) {
+                    if lifetime.is_open() && matches!(event, Event::KeyDown(key) if key.key.logical_key == Key::Named(NamedKey::Escape)) {
                         crate::widgets::modal_focus::note_popup_escape();
-                        dropdown_id.update_state(Message::DismissWithFocus);
+                        dropdown_id.update_state(Message::DismissWithFocus(overlay));
                         EventPropagation::Stop
                     } else {
                         EventPropagation::Continue
                     }
                 })
                 .on_event_stop(EventListener::FocusLost, move |_| {
-                    dropdown_id.update_state(Message::ListFocusLost);
+                    dropdown_id.update_state(Message::ListFocusLost(overlay));
                 })
                 .on_event_stop(EventListener::PointerMove, |_| {});
-                let scroll = sparrow_scroll(inner_list).scroll_to_view(move || {
+                let scroll = crate::widgets::sparrow_scroll(inner_list).scroll_to_view(move || {
                     selection.get().and_then(|index| rows.get(index).copied())
                 });
                 (scroll.into_any(), inner_list_id)
@@ -545,7 +573,8 @@ impl<T: Clone> Dropdown<T> {
             list_view,
             list_item_fn,
             list_style: Style::new(),
-            overlay_id: None,
+            overlay: None,
+            closing_overlay: Rc::new(std::cell::Cell::new(None)),
             window_origin: None,
             on_accept: None,
             on_open: None,
@@ -712,7 +741,7 @@ impl<T: Clone> Dropdown<T> {
     }
 
     fn swap_state(&self) {
-        if self.overlay_id.is_some() {
+        if self.overlay.is_some() {
             self.id.update_state(Message::OpenState(false));
         } else {
             self.id.request_layout();
@@ -721,7 +750,7 @@ impl<T: Clone> Dropdown<T> {
     }
 
     fn open_dropdown(&mut self, cx: &mut floem::context::UpdateCx) {
-        if self.overlay_id.is_none() {
+        if self.overlay.is_none() {
             self.id.request_layout();
             cx.app_state_mut().compute_layout();
             if let Some(layout) = self.id.get_layout() {
@@ -738,12 +767,17 @@ impl<T: Clone> Dropdown<T> {
     }
 
     fn close_dropdown(&mut self) {
-        if let Some(id) = self.overlay_id.take() {
-            remove_overlay(id);
+        if let Some((id, lifetime)) = self.overlay.take() {
+            self.closing_overlay.set(Some(id));
+            lifetime.dismiss();
             if let Some(on_open) = &self.on_open {
                 on_open(false);
             }
         }
+    }
+
+    fn is_current_overlay(&self, id: ViewId) -> bool {
+        self.overlay.as_ref().is_some_and(|(current, _)| *current == id)
     }
 
     fn resolved_list_style(&self, width: f64) -> Style {
@@ -755,6 +789,9 @@ impl<T: Clone> Dropdown<T> {
     }
 
     fn create_overlay(&mut self, point: Point, list_style: Style) {
+        if let Some(closing) = self.closing_overlay.take() {
+            remove_overlay(closing);
+        }
         let list = self.list_view.clone();
         let list_item_fn = self.list_item_fn.clone();
         let active_item = self.active_item.clone();
@@ -773,36 +810,59 @@ impl<T: Clone> Dropdown<T> {
         }
         let size = root.get_size().unwrap_or_default();
         let frame_size = overlay_frame_size(size);
-        self.overlay_id = Some(add_overlay(Point::ZERO, move |_| {
-            let (menu, list_id) = list(&*list_item_fn.clone(), active_index.clone());
-            let progress = motion_progress(MotionToken::Standard, || true, false);
+        let lifetime = PopupLifetime::default();
+        let view_lifetime = lifetime.clone();
+        let closing_overlay = self.closing_overlay.clone();
+        let overlay = add_overlay(Point::ZERO, move |overlay| {
+            let appearance = view_lifetime.mount(move || {
+                if closing_overlay.get() == Some(overlay) {
+                    closing_overlay.set(None);
+                }
+                remove_overlay(overlay);
+            });
+            let (menu, list_id) = list(
+                &*list_item_fn, active_index, overlay, view_lifetime.clone(), appearance, &list_style,
+            );
             let menu = menu.style(move |s| {
                 let border = list_style.get(BorderTopColor);
                 let text = list_style.get(TextColor);
-                let progress = progress.get();
-                let s = s.apply(list_style.clone())
+                let background = list_style.get(floem::style::Background);
+                let progress = appearance.progress.get();
+                let mut s = s.apply(list_style.clone())
                     .absolute()
                     .inset_left(point.x)
                     .inset_top(point.y)
                     .z_index(401);
-                if progress < 1.0
-                    && let (Brush::Solid(border), Some(text)) = (border, text)
-                {
-                    return s.border_color(surface_border(border, text, progress));
+                s = popup_scrollbar_style(s, appearance);
+                if progress < 1.0 {
+                    if let Some(text) = text {
+                        s = s.color(appearance.color(text));
+                        if let Brush::Solid(border) = border {
+                            s = s.border_color(appearance.border(border, text));
+                        }
+                    }
+                    if let Some(Brush::Solid(background)) = background {
+                        s = s.background(appearance.color(background));
+                    }
                 }
                 s
             }).on_event_stop(EventListener::PointerDown, |_| {});
-            list_id.request_focus();
+            if view_lifetime.is_open() {
+                list_id.request_focus();
+            }
             stack((
                 empty()
                     .style(move |s| s.absolute().size(size.width, size.height))
                     .on_event_stop(EventListener::PointerDown, move |_| {
-                        dropdown_id.update_state(Message::DismissWithFocus);
+                        dropdown_id.update_state(Message::DismissWithFocus(overlay));
                     }),
                 menu,
             ))
-            .style(move |s| s.size(frame_size.width, frame_size.height).z_index(400))
-        }));
+            .disabled(move || !appearance.open.get())
+            .style(move |s| s.size(frame_size.width, frame_size.height).z_index(400)
+                .apply_if(!appearance.open.get(), |s| s.pointer_events_none()))
+        });
+        self.overlay = Some((overlay, lifetime));
     }
 
     /// Sets the custom style properties of the `Dropdown`.
@@ -854,7 +914,10 @@ impl DropdownCustomStyle {
 
 impl<T> Drop for Dropdown<T> {
     fn drop(&mut self) {
-        if let Some(id) = self.overlay_id {
+        if let Some((id, _)) = self.overlay.take() {
+            remove_overlay(id)
+        }
+        if let Some(id) = self.closing_overlay.take() {
             remove_overlay(id)
         }
     }
@@ -978,6 +1041,12 @@ where
                     .border(1.0)
                     .border_color(border)
                     .border_radius(4.0)
+                    .class(ListItemClass, |s| s.selected(|s| {
+                        s.background(config.color(SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND))
+                    }))
+                    .class(Handle, |s| {
+                        s.background(config.color(SparrowColor::SPARROW_SCROLL_BAR))
+                    })
             })
     })
 }

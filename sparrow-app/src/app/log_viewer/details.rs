@@ -14,10 +14,7 @@ use floem::{
 
 use crate::{
     config::{SparrowConfig, color::SparrowColor},
-    widgets::{
-        ButtonKind, Divider, empty_state,
-        sparrow_scroll, tab_strip,
-    },
+    widgets::{ButtonKind, Divider, empty_state, sparrow_scroll, tab_strip},
 };
 
 use super::entry::Entry;
@@ -70,10 +67,13 @@ pub(super) fn pane(
     let controls = stack((
         label(|| "Log details").style(|s| s.font_bold().flex_grow(1.0_f32)),
         crate::widgets::M3Button::new(move || match tab.get() {
-                DetailTab::Overview => "Copy summary",
-                DetailTab::Technical => "Copy JSON",
-                DetailTab::Context | DetailTab::Raw => "Copy entry",
-            }).kind(ButtonKind::Plain).colors(move || crate::widgets::m3_from_config(config)).into_view()
+            DetailTab::Overview => "Copy summary",
+            DetailTab::Technical => "Copy JSON",
+            DetailTab::Context | DetailTab::Raw => "Copy entry",
+        })
+        .kind(ButtonKind::Plain)
+        .colors(move || crate::widgets::m3_from_config(config))
+        .into_view()
         .on_click_stop(move |_| {
             if let Some(entry) = selection.get_untracked() {
                 let file = file.get_untracked();

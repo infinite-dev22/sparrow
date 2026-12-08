@@ -1,6 +1,7 @@
 use crate::widgets::file_picker::FileDialogOptions;
 use super::run_config::{self, Draft, TaskDraft};
 use crate::widgets::modal_focus::{ModalChoice, ModalFocus};
+use crate::widgets::dialog_surface;
 use crate::{
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
@@ -715,7 +716,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             .style(|s|s.width_full().flex_grow(1.0_f32).flex_basis(0.0).min_height(0.0)),
         stack((empty().style(|s|s.flex_grow(1.0_f32)),stack((run_action("▷ Run").disabled(move || !has_selected.get() || templates_mode.get()).on_click_stop(move |_|run.launch(RunDebugMode::Run, false)),launch_options)).style(|s|s.gap(0.0)),run_action("OK").on_click_stop(move |_|{if ok.apply(){visible.set(false);}}),run_action("Cancel").on_click_stop(move |_|visible.set(false)),run_action("Apply").on_click_stop(move |_|{apply.apply();}).disabled(move ||!dirty.dirty())))
             .style(move |s|s.height(46.0).width_full().padding_horiz(16.0).gap(12.0).items_center().flex_shrink(0.0_f32).border_top(1.0).border_color(config.get().color(SparrowColor::SPARROW_BORDER))),
-    )).style(|s|s.flex_col().size_full())).style(move |s|s.font_family(config.get().ui.font_family.clone()).font_size(13.0).width(916.0).height(732.0).max_width_pct(96.0).max_height_pct(92.0).flex_col().color(config.get().color(SparrowColor::EDITOR_FOREGROUND)).background(config.get().color(SparrowColor::PANEL_BACKGROUND)).border_radius(8.0)), env_overlay, add_overlay))
+    )).style(|s|s.flex_col().size_full())).style(move |s|dialog_surface(s.font_family(config.get().ui.font_family.clone()).font_size(13.0).width(916.0).height(732.0).max_width_pct(96.0).max_height_pct(92.0).flex_col(),&config.get()).border_radius(8.0)), env_overlay, add_overlay))
         .on_event_stop(EventListener::PointerDown,|_|{})
         .on_event(EventListener::KeyDown,move |event|{if let Event::KeyDown(key)=event{if key.key.logical_key==Key::Named(NamedKey::Escape){if popups.is_open(){popups.close_all();return floem::event::EventPropagation::Stop;}visible.set(false);return floem::event::EventPropagation::Stop;}}floem::event::EventPropagation::Continue})
         .style(move |s|s.absolute().size_full().padding_bottom(100.0).items_center().justify_center().z_index(200).background(floem::peniko::Color::from_rgba8(0,0,0,70)).apply_if(!visible.get(),|s|s.hide()));

@@ -382,14 +382,14 @@ pub(super) fn surface(
             s.absolute()
                 .inset_left(progress_offset(elapsed.get().unwrap_or_default()))
                 .inset_top(0.0)
-                .size(SEGMENT_WIDTH, 2.0)
-                .border_radius(1.0)
+                .size(SEGMENT_WIDTH, 4.0)
+                .border_radius(5.0)
                 .background(palette().accent)
         }),))
         .style(move |s| {
-            s.size(TRACK_WIDTH, 2.0)
+            s.size(TRACK_WIDTH, 4.0)
                 .margin_top(34.0)
-                .border_radius(1.0)
+                .border_radius(5.0)
                 .background(palette().accent.multiply_alpha(0.14))
         }),
         label(status).style(move |s| {
@@ -459,6 +459,18 @@ pub(super) fn first_workbench_frame(
         maximize_requested: None,
     }
     .style(|style| style.flex_col().size_full())
+    .on_event(floem::event::EventListener::KeyUp, move |event| {
+        // Floem sends unhandled keys to the native window's root view.
+        // The startup wrapper remains that root after the splash closes.
+        if let floem::event::Event::KeyUp(key) = event
+            && key.key.logical_key
+                == floem::keyboard::Key::Named(floem::keyboard::NamedKey::Escape)
+            && crate::editor::view::diff_markers::dismiss_hunk_popover(child)
+        {
+            return floem::event::EventPropagation::Stop;
+        }
+        floem::event::EventPropagation::Continue
+    })
 }
 
 impl View for FirstWorkbenchFrame {

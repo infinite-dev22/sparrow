@@ -193,14 +193,10 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         .style(|s| s.flex_col().width_full().padding(12.0).gap(12.0)),
     ))
     .style(move |s| {
-        s.width(420.0)
-            .max_width_pct(95.0)
-            .flex_col()
-            .border(1.0)
-            .border_radius(6.0)
-            .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
-            .color(config.get().color(SparrowColor::EDITOR_FOREGROUND))
-            .background(config.get().color(SparrowColor::PANEL_BACKGROUND))
+        crate::widgets::dialog_surface(
+            s.width(420.0).max_width_pct(95.0).flex_col(),
+            &config.get(),
+        )
     });
     let dialog = stack((
         container(body).style(|s| s.size_full().items_center().justify_center()),

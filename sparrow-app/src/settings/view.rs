@@ -19,7 +19,7 @@ use crate::{
     config::color::SparrowColor, main_split::Editors, plugin::InstalledVoltData,
     widgets::text_input::TextInputBuilder, window_tab::CommonData,
 };
-use crate::widgets::sparrow_scroll;
+use crate::widgets::{sparrow_scroll, sparrow_scroll_with_callback};
 use super::{SettingsData, setting_row::settings_item_view};
 
 pub fn settings_view(
@@ -205,7 +205,7 @@ pub fn settings_view(
             })
             .style(|s| s.padding_horiz(50.0).padding_vert(20.0)),
             container({
-                sparrow_scroll({
+                sparrow_scroll_with_callback({
                     dyn_stack(
                         move || filtered_items_signal.get(),
                         |item| {
@@ -229,8 +229,7 @@ pub fn settings_view(
                             .min_width_pct(100.0)
                             .max_width(400.0)
                     })
-                })
-                .on_scroll(move |rect| {
+                }, move |rect| {
                     scroll_pos.set(rect.origin());
                 })
                 .ensure_visible(move || ensure_visible.get())

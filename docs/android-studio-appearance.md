@@ -4,7 +4,7 @@ The reference is the supplied 1920×1048 Android Studio screenshot. The layout u
 
 The reference layout is the default. Existing workspaces receive a one-time upgrade of theme, font, spacing and panel placement; later personal layout changes are preserved. **Appearance: Apply Android Studio Reference Layout** remains available to reset those changes. It opens Project, hides the right panels, and opens Run only when a Flutter app is running. Idle workspaces use the full editor height. Existing source files and run configurations are preserved.
 
-Inter Regular/Semibold and JetBrains Mono Regular/Italic are bundled under their SIL Open Font Licenses in `extra/fonts`. The standard `vendored-fonts` build feature loads them into Floem's font database. Built-in Dart and Flutter file icons resolve from the embedded icon assets.
+Roboto and JetBrains Mono are the bundled text families under their SIL Open Font Licenses in `extra/fonts`; Roboto supplies the IDE UI and JetBrains Mono supplies code and terminal text. The standard `vendored-fonts` build feature loads them into Floem's font database. Separate Material and Cupertino symbol-font assets remain for rendering Flutter icon previews in the editor gutter.
 
 Visual checks use a separate X11 preview with temporary XDG directories; they do not change the working IDE's settings. Project content, devices, run configurations, logs and open tabs remain real application state, so their text and availability differ between projects.
 

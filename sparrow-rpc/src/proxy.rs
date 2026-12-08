@@ -385,6 +385,8 @@ pub enum ProxyResponse {
     },
     BufferHeadResponse {
         version: String,
+        #[serde(default)]
+        commit_id: Option<String>,
         content: String,
     },
     ReadDirResponse {

@@ -1,5 +1,6 @@
 //! Tool window stripe, icon activation, overflow and docking.
 
+use crate::widgets::motion::{MotionToken, motion_progress};
 use crate::widgets::popup_menu::PopupMenuExt;
 use crate::widgets::popup_menu::{Menu, MenuItem};
 use std::rc::Rc;
@@ -64,8 +65,15 @@ pub fn tool_window_stripe(
             .ide_popout_menu(move || {
                 use strum::IntoEnumIterator;
                 let mut menu = Menu::new("Tool Windows");
+                let hot_reload = overflow_window.flutter_hot_reload.clone();
+                let runtime_tools_available = hot_reload.state.get_untracked()
+                    == crate::dart::FlutterRunState::Running
+                    && hot_reload.ws_uri.get_untracked().is_some();
                 let mut kinds: Vec<_> = PanelKind::iter()
                     .filter(|kind| kind.canonical() == *kind)
+                    .filter(|kind| {
+                        runtime_tool_available(*kind, runtime_tools_available)
+                    })
                     .collect();
                 kinds.sort_by_key(|kind| kind.title());
                 for kind in kinds {
@@ -102,19 +110,27 @@ fn stripe_picker(
 ) -> impl View {
     let panel = window_tab_data.panel.clone();
     let panels = panel.panels;
-    let problems_pinned = panel.section_open(crate::panel::data::PanelSection::ProblemsSidebar);
+    let problems_pinned =
+        panel.section_open(crate::panel::data::PanelSection::ProblemsSidebar);
     let config = window_tab_data.common.config;
     let dragging = window_tab_data.common.dragging;
+    let hot_reload = window_tab_data.flutter_hot_reload.clone();
     dyn_stack(
         move || {
             let active = panel.active_panel_at_position(&position, true);
+            let runtime_tools_available = hot_reload.state.get()
+                == crate::dart::FlutterRunState::Running
+                && hot_reload.ws_uri.get().is_some();
             panel
                 .panels
                 .with(|panels| panels.get(&position).cloned().unwrap_or_default())
                 .into_iter()
                 .filter(|kind| {
-                    active == Some((*kind, true))
-                        || (kind.pinned() && (*kind != PanelKind::Problems || problems_pinned.get()))
+                    runtime_tool_available(*kind, runtime_tools_available)
+                        && (active == Some((*kind, true))
+                            || (panel.is_panel_sticky(*kind)
+                                && (*kind != PanelKind::Problems
+                                    || problems_pinned.get())))
                 })
                 .collect::<Vec<_>>()
         },
@@ -137,6 +153,11 @@ fn stripe_picker(
                 }
             };
             let button_active = is_active.clone();
+            let progress = motion_progress(
+                MotionToken::Micro,
+                is_active.clone(),
+                floem::reactive::untrack(&is_active),
+            );
             container(
                 crate::widgets::icon_button(
                     move || icon,
@@ -146,10 +167,16 @@ fn stripe_picker(
                         size: Some(28.0),
                         icon_size: Some(16.0),
                         radius: Some(6.0),
-                        foreground: button_active().then_some(floem::peniko::Color::WHITE),
-                        background: button_active().then(|| config.get().color(
-                            SparrowColor::SPARROW_BUTTON_PRIMARY_BACKGROUND,
-                        )),
+                        foreground: button_active()
+                            .then_some(floem::peniko::Color::WHITE),
+                        background: (progress.get() > 0.0).then(|| {
+                            config
+                                .get()
+                                .color(
+                                    SparrowColor::SPARROW_BUTTON_PRIMARY_BACKGROUND,
+                                )
+                                .multiply_alpha(progress.get() as f32)
+                        }),
                     },
                 )
                 .on_click_stop(move |_| window_tab_data.toggle_panel_visual(p))
@@ -181,7 +208,11 @@ fn stripe_picker(
                     .margin_vert(2.0)
                     .border_radius(6.0)
                     .apply_if(is_active(), |s| {
-                        s.background(config.color(SparrowColor::SPARROW_BUTTON_PRIMARY_BACKGROUND))
+                        s.background(
+                            config.color(
+                                SparrowColor::SPARROW_BUTTON_PRIMARY_BACKGROUND,
+                            ),
+                        )
                     })
             })
         },
@@ -192,4 +223,29 @@ fn stripe_picker(
             |s| s.hide(),
         )
     })
+}
+
+fn runtime_tool_available(kind: PanelKind, runtime_tools_available: bool) -> bool {
+    !matches!(
+        kind,
+        PanelKind::FlutterInspector | PanelKind::FlutterPerformance
+    ) || runtime_tools_available
+}
+
+#[cfg(test)]
+mod tests {
+    use super::runtime_tool_available;
+    use crate::panel::kind::PanelKind;
+
+    #[test]
+    fn live_flutter_tools_require_a_running_vm_service() {
+        assert!(!runtime_tool_available(PanelKind::FlutterInspector, false));
+        assert!(!runtime_tool_available(
+            PanelKind::FlutterPerformance,
+            false
+        ));
+        assert!(runtime_tool_available(PanelKind::FlutterInspector, true));
+        assert!(runtime_tool_available(PanelKind::FlutterPerformance, true));
+        assert!(runtime_tool_available(PanelKind::DartOutline, false));
+    }
 }

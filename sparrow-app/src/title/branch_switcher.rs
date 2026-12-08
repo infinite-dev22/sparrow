@@ -33,7 +33,7 @@ use crate::{
     command::{CommandKind, SparrowCommand, SparrowWorkbenchCommand},
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     listener::Listener,
-    widgets::{divider::Divider, sparrow_scroll, text_input::TextInputBuilder},
+    widgets::{divider::Divider, sparrow_scroll_with_callback, text_input::TextInputBuilder},
     window_tab::WindowTabData,
 };
 
@@ -1570,14 +1570,13 @@ pub fn branch_switcher(
     )
         .style(|s| s.flex_col().width_full().padding_vert(TREE_PAD as f32));
 
-    let tree_scroll = sparrow_scroll(tree)
-        .on_scroll(move |rect| {
-            if (rect.y0 - ctx.scroll_y.get_untracked()).abs() > f64::EPSILON {
-                ctx.scroll_y.set(rect.y0);
-                ctx.dismiss_submenus();
-            }
-        })
-        .style(|s| s.max_height(TREE_MAX_H).width_full().flex_shrink(1.0_f32));
+    let tree_scroll = sparrow_scroll_with_callback(tree, move |rect| {
+        if (rect.y0 - ctx.scroll_y.get_untracked()).abs() > f64::EPSILON {
+            ctx.scroll_y.set(rect.y0);
+            ctx.dismiss_submenus();
+        }
+    })
+    .style(|s| s.max_height(TREE_MAX_H).width_full().flex_shrink(1.0_f32));
 
     // ── panel ──
     let panel = container(

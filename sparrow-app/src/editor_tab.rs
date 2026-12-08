@@ -150,7 +150,6 @@ pub struct EditorTabChildViewInfo {
     pub name: String,
     pub path: Option<PathBuf>,
     pub confirmed: Option<RwSignal<bool>>,
-    pub is_pristine: bool,
 }
 
 impl EditorTabChild {
@@ -205,26 +204,21 @@ impl EditorTabChild {
                 let editor_data = editors.editor(editor_id);
                 let path = if let Some(editor_data) = editor_data {
                     let doc = editor_data.doc_signal().get();
-                    let (content, is_pristine, confirmed) = (
-                        doc.content.get(),
-                        doc.buffer.with(|b| b.is_pristine()),
-                        editor_data.confirmed,
-                    );
+                    let (content, confirmed) =
+                        (doc.content.get(), editor_data.confirmed);
                     match content {
-                        DocContent::File { path, .. } => {
-                            Some((path, confirmed, is_pristine))
-                        }
+                        DocContent::File { path, .. } => Some((path, confirmed)),
                         DocContent::Local => None,
                         DocContent::History(_) => None,
                         DocContent::Scratch { name, .. } => {
-                            Some((PathBuf::from(name), confirmed, is_pristine))
+                            Some((PathBuf::from(name), confirmed))
                         }
                     }
                 } else {
                     None
                 };
-                let (icon, color, name, confirmed, is_pristine) = match path {
-                    Some((ref path, confirmed, is_pritine)) => {
+                let (icon, color, name, confirmed) = match path {
+                    Some((ref path, confirmed)) => {
                         let (svg, color) = config.file_svg(path);
                         (
                             svg,
@@ -233,25 +227,22 @@ impl EditorTabChild {
                                 .unwrap_or_default()
                                 .to_string_lossy()
                                 .into_owned(),
-                            confirmed,
-                            is_pritine,
-                        )
-                    }
-                    None => (
-                        config.ui_svg(SparrowIcons::FILE),
-                        Some(config.color(SparrowColor::SPARROW_ICON_ACTIVE)),
-                        "local".to_string(),
-                        create_rw_signal(true),
-                        true,
-                    ),
-                };
+                        confirmed,
+                    )
+                }
+                None => (
+                    config.ui_svg(SparrowIcons::FILE),
+                    Some(config.color(SparrowColor::SPARROW_ICON_ACTIVE)),
+                    "local".to_string(),
+                    create_rw_signal(true),
+                ),
+            };
                 EditorTabChildViewInfo {
                     icon,
                     color,
                     name,
                     path: path.map(|opt| opt.0),
                     confirmed: Some(confirmed),
-                    is_pristine,
                 }
             }),
             EditorTabChild::DiffEditor(diff_editor_id) => create_memo(move |_| {
@@ -263,30 +254,19 @@ impl EditorTabChild {
                 let info = diff_editor_data
                     .map(|diff_editor_data| {
                         [diff_editor_data.left, diff_editor_data.right].map(|data| {
-                            let (content, is_pristine) =
-                                data.doc_signal().with(|doc| {
-                                    (
-                                        doc.content.get(),
-                                        doc.buffer.with(|b| b.is_pristine()),
-                                    )
-                                });
+                            let content = data.doc_signal().with(|doc| doc.content.get());
                             match content {
-                                DocContent::File { path, .. } => {
-                                    Some((path, is_pristine))
-                                }
+                                DocContent::File { path, .. } => Some(path),
                                 DocContent::Local => None,
                                 DocContent::History(_) => None,
-                                DocContent::Scratch { name, .. } => {
-                                    Some((PathBuf::from(name), is_pristine))
-                                }
+                                DocContent::Scratch { name, .. } => Some(PathBuf::from(name)),
                             }
                         })
                     })
                     .unwrap_or([None, None]);
 
-                let (icon, color, path, is_pristine) = match info {
-                    [Some((path, is_pristine)), None]
-                    | [None, Some((path, is_pristine))] => {
+                let (icon, color, path) = match info {
+                    [Some(path), None] | [None, Some(path)] => {
                         let (svg, color) = config.file_svg(&path);
                         (
                             svg,
@@ -297,13 +277,9 @@ impl EditorTabChild {
                                     .unwrap_or_default()
                                     .to_string_lossy()
                             ),
-                            is_pristine,
                         )
                     }
-                    [
-                        Some((left_path, left_is_pristine)),
-                        Some((right_path, right_is_pristine)),
-                    ] => {
+                    [Some(left_path), Some(right_path)] => {
                         let (svg, color) =
                             config.files_svg(&[&left_path, &right_path]);
                         let [left_file_name, right_file_name] =
@@ -316,14 +292,12 @@ impl EditorTabChild {
                             svg,
                             color,
                             format!("{left_file_name} - {right_file_name} (Diff)"),
-                            left_is_pristine && right_is_pristine,
                         )
                     }
                     [None, None] => (
                         config.ui_svg(SparrowIcons::FILE),
                         Some(config.color(SparrowColor::SPARROW_ICON_ACTIVE)),
                         "local".to_string(),
-                        true,
                     ),
                 };
                 EditorTabChildViewInfo {
@@ -332,7 +306,6 @@ impl EditorTabChild {
                     name: path,
                     path: None,
                     confirmed,
-                    is_pristine,
                 }
             }),
             EditorTabChild::Settings(_) => create_memo(move |_| {
@@ -343,7 +316,6 @@ impl EditorTabChild {
                     name: "Settings".to_string(),
                     path: None,
                     confirmed: None,
-                    is_pristine: true,
                 }
             }),
             EditorTabChild::ThemeColorSettings(_) => create_memo(move |_| {
@@ -354,7 +326,6 @@ impl EditorTabChild {
                     name: "Theme Colors".to_string(),
                     path: None,
                     confirmed: None,
-                    is_pristine: true,
                 }
             }),
             EditorTabChild::Keymap(_) => create_memo(move |_| {
@@ -365,7 +336,6 @@ impl EditorTabChild {
                     name: "Keyboard Shortcuts".to_string(),
                     path: None,
                     confirmed: None,
-                    is_pristine: true,
                 }
             }),
             EditorTabChild::Volt(_, id) => create_memo(move |_| {
@@ -381,7 +351,6 @@ impl EditorTabChild {
                     name: display_name,
                     path: None,
                     confirmed: None,
-                    is_pristine: true,
                 }
             }),
         }

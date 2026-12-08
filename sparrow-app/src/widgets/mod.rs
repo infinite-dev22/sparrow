@@ -57,11 +57,13 @@ pub use icon_button::{
 };
 pub use menu_button::menu_button;
 pub use panel_title_bar::panel_title_bar;
+pub(crate) use panel_title_bar::panel_title_bar_with_visibility;
 pub use progress_bar::progress_bar;
 pub use radio_group::M3RadioGroup;
 pub(crate) use selectable_row::selectable_row_style;
+pub(crate) use sparrow_scroll::sparrow_scroll_with_callback;
 pub use sparrow_scroll::{horizontal_scroll, sparrow_scroll};
-pub(crate) use tab::tab_close_button;
+pub(crate) use tab::{tab_close_button, tab_strip_with_callback};
 pub use tab::{TabStrip, tab_button, tab_strip};
 pub use text_input::{M3Colors, TextField, TextFieldVariant, m3_from_config};
 pub use toggle_row::toggle_row;

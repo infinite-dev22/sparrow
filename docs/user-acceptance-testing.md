@@ -33,16 +33,17 @@
 ## 2. Dropdowns and Settings
 
 1. In a disposable configuration, open Settings and search for **Tab Close Button**. Set it to **Off** and click **Apply**. Reopen the dropdown and confirm it shows and highlights **Off**. Repeat with **Right** and confirm editor tabs show the close button on the right.
-2. With a disposable project open, make a draft edit in IDE scope. Switch to project scope and make a different draft edit. Switch back and confirm that each scope restores its own draft. Test **Cancel** and **Escape** to discard drafts, and **Apply** and **OK** to persist them.
+2. With a disposable project open, edit a setting on a page marked with the project-settings icon (hover to confirm its tooltip), then navigate to an IDE settings page and make a second draft edit. Return to the project page and confirm both drafts remain. Test **Cancel** and **Escape** to discard drafts, and **Apply** and **OK** to persist them. Confirm project-only pages are absent when no local project is open.
 3. In a disposable profile with enough local color themes to overflow the menu, use **End** then **Enter** in Settings’ **Color Theme** dropdown and click **Apply**. Reopen the menu and verify the saved final theme is fully visible before pressing a key. Press **Up** then **Enter** to verify immediate keyboard focus and selection of the preceding theme. Reopen again, press **Home** then **Escape**, and confirm the popup closes and `settings.toml` still contains the saved final theme.
 4. Select a non-first option and reopen the control in Git History’s date filter, the Resource Manager module picker, and a Dart web run configuration’s Browser picker. Confirm the label and highlighted option agree. If the corresponding fixtures are available, repeat with Run/Debug Configurations and Pull Request filters.
 5. In a disposable project with a root file and a child package containing the same search term, open **Find in Files** and choose **Module**. Confirm **Root module** is checked. Choose the child package with Down and Enter, then confirm only its result remains. Reopen the picker, confirm the child is checked, and press Escape to keep that selection.
 
 ## 3. Autosave
 
-- In a disposable project, edit a writable source file and stop typing. After the configured idle delay (default is about one second), verify the file on disk reflects the edit and the editor no longer indicates unsaved content.
-- Disable autosave in Settings, edit again, wait several seconds, and confirm the file is not written until an explicit save. Re-enable it afterward if desired.
-- Expected: autosave is quiet and reliable, does not repeatedly trigger while typing, and respects the explicit off setting. Note whether formatting-on-save/autosave matches your preference.
+- In a disposable project, edit a writable source file and stop typing. After the configured idle delay (default is about one second), verify the file on disk reflects the edit; editor tabs should not show a dirty/unsaved marker at any point.
+- Disable autosave in Settings, edit again, wait several seconds, and confirm the file is not written yet. Close its editor tab and verify the latest text is saved before the tab disappears. Re-enable autosave afterward if desired.
+- With autosave disabled, repeat using **Close Window** and **Close Workspace**; verify project files are saved before Sparrow replaces or closes their workspace. If a save fails, verify the editor/workspace remains open and Retry is available.
+- Expected: autosave is quiet, does not repeatedly trigger while typing, retries transient write failures, and respects the explicit off setting without skipping save-on-close. Note whether formatting-on-save/autosave matches your preference.
 
 ## 4. Flutter Preview
 

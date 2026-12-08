@@ -23,7 +23,7 @@ use sparrow_rpc::{
 use crate::file_explorer::{
     data::FileExplorerData, node::FileNodeVirtualList, project,
 };
-use crate::widgets::sparrow_scroll;
+use crate::widgets::sparrow_scroll_with_callback;
 use crate::{
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     panel::kind::PanelKind,
@@ -31,11 +31,12 @@ use crate::{
     window_tab::{Focus, WindowTabData},
 };
 
-const TREE_INDENT: f64 = 10.0;
-const CHEVRON_MARGIN: f64 = 10.0;
-const ICON_MARGIN: f64 = 6.0;
-const ROW_END_PADDING: f64 = 15.0;
-const ROOT_LABEL_GAP: f64 = 5.0;
+const TREE_INDENT: f64 = 14.0;
+const CHEVRON_MARGIN: f64 = 4.0;
+const ICON_MARGIN: f64 = 4.0;
+const ROW_END_PADDING: f64 = 10.0;
+const ROOT_LABEL_GAP: f64 = 7.0;
+const ROOT_LOCATION_WIDTH: f64 = 190.0;
 const EMPHASIZED: Weight = Weight(600);
 
 fn root_name(path: &Path) -> String {
@@ -89,7 +90,7 @@ fn expanded_tree_width(
         + TREE_INDENT
         + ROOT_LABEL_GAP
         + measure(&root_name(&root.path), true)
-        + measure(&root_location(&root.path), false);
+        + measure(&root_location(&root.path), false).min(ROOT_LOCATION_WIDTH);
     let mut pending = Vec::new();
     if root.open {
         pending.extend(root.children.values().map(|node| (2, node)));
@@ -160,15 +161,26 @@ fn file_node_text_view(
                             .padding_right(ROOT_LABEL_GAP)
                             .selectable(false)
                     }), config, move || crate::widgets::file_decoration::has_error(&root_path, &diagnostics, true)),
-                    label(move || root_location(&path)).style(move |s| {
-                        s.height(ui_line_height.get())
-                            .color(
-                                config
-                                    .get()
-                                    .color(SparrowColor::PANEL_FOREGROUND_DIM),
+                    crate::widgets::tooltip::tooltip(
+                        {
+                            let path = path.clone();
+                            label(move || root_location(&path)).style(move |s| {
+                                s.height(ui_line_height.get())
+                                    .min_width(0)
+                                    .max_width(ROOT_LOCATION_WIDTH)
+                                    .text_overflow(floem::style::TextOverflow::Ellipsis)
+                                    .color(config.get().color(SparrowColor::PANEL_FOREGROUND_DIM))
+                                    .selectable(false)
+                            })
+                        },
+                        move || {
+                            let path = path.clone();
+                            crate::widgets::tooltip::tooltip_tip(
+                                config,
+                                label(move || path.display().to_string()),
                             )
-                            .selectable(false)
-                    }),
+                        },
+                    ),
                 ))
             } else {
                 let diagnostic_path = path.clone();
@@ -236,7 +248,7 @@ pub(super) fn file_explorer_view(
         })
     });
     let content_id;
-    sparrow_scroll({
+    sparrow_scroll_with_callback({
         let content = stack((
             container(
                 virtual_stack(
@@ -268,9 +280,8 @@ pub(super) fn file_explorer_view(
                             )
                             .style(move |s| {
                                 let config = config.get();
-                                let size = config.ui.icon_size() as f32;
-
-                                s.size(size, size)
+                                let size = config.ui.icon_size().min(13) as f32;
+                                s.size(config.ui.icon_size() as f32, size)
                                     .flex_shrink(0.0f32)
                                     .margin_left(CHEVRON_MARGIN)
                             }),
@@ -343,7 +354,7 @@ pub(super) fn file_explorer_view(
                             move |s| {
                                 let row = s
                                     .padding_right(ROW_END_PADDING)
-                                    .border_radius(6.0)
+                                    .border_radius(4.0)
                                     .min_width_full()
                                     .padding_left(level as f64 * TREE_INDENT)
                                     .align_items(AlignItems::Center)
@@ -425,6 +436,11 @@ pub(super) fn file_explorer_view(
         });
         content_id = content.id();
         content
+    }, move |rect| {
+        scroll_rect.set(rect);
+        if scroll_width.get_untracked() != rect.width() {
+            scroll_width.set(rect.width());
+        }
     })
         .style(|s| s.absolute().size_full().line_height(1.0))
         .on_secondary_click_stop(move |_| {
@@ -432,12 +448,6 @@ pub(super) fn file_explorer_view(
                 if let Some(path) = &secondary_click_data.common.workspace.path {
                     secondary_click_data.secondary_click(path);
                 }
-            }
-        })
-        .on_scroll(move |rect| {
-            scroll_rect.set(rect);
-            if scroll_width.get_untracked() != rect.width() {
-                scroll_width.set(rect.width());
             }
         })
         .on_event(EventListener::PointerWheel, move |event| {

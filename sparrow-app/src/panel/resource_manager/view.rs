@@ -8,6 +8,7 @@ use crate::widgets::{
 use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
     widgets::clickable_icon,
+    widgets::motion::{MotionToken, motion_progress},
     widgets::popup_menu::{Menu, MenuItem, PopupMenuExt},
     window_tab::WindowTabData,
 };
@@ -37,6 +38,7 @@ mod launcher_icon_form;
 mod rename_form;
 mod splash_form;
 mod thumbnail;
+mod thumbnail_raster;
 
 use asset_rename_form::AssetRenameForm;
 use categories::resource_categories;
@@ -47,6 +49,7 @@ use launcher_icon_form::AndroidIconForm;
 use rename_form::RenameForm;
 use splash_form::SplashForm;
 use thumbnail::resource_thumbnail;
+use thumbnail_raster::ThumbnailCache;
 
 fn local_containing_folder(root: Option<&Path>, file: &Path) -> Option<PathBuf> {
     let root = root?;
@@ -111,6 +114,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     let grid = create_rw_signal(false);
     let size = create_rw_signal(48.0f32);
     let selected = create_rw_signal(None::<Resource>);
+    let thumbnails = ThumbnailCache::default();
     let rename_form = RenameForm::new();
     let asset_rename_form = AssetRenameForm::new();
     let import = ImportForm::new();
@@ -385,11 +389,27 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         resource.kind,
                         resource.name.clone(),
                     );
+                    let is_selected = move || {
+                        selected.with(|resource| {
+                            resource.as_ref().is_some_and(|resource| {
+                                resource.module == check.0
+                                    && resource.kind == check.1
+                                    && resource.name == check.2
+                            })
+                        })
+                    };
+                    let initially_selected = floem::reactive::untrack(&is_selected);
+                    let selection = motion_progress(
+                        MotionToken::Micro,
+                        is_selected,
+                        initially_selected,
+                    );
                     stack((
                         resource_thumbnail(
                             resource.variants.first().cloned(),
                             size,
                             config,
+                            thumbnails.clone(),
                         ),
                         stack((
                             label(move || info.name.clone())
@@ -665,26 +685,20 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                             )
                             .apply_if(grid.get(), |s| s.width(170.0).flex_col())
                             .apply_if(!grid.get(), |s| s.width_full())
-                            .apply_if(
-                                selected.with(|r| {
-                                    r.as_ref().is_some_and(|r| {
-                                        (r.module.clone(), r.kind, r.name.clone())
-                                            == check
-                                    })
-                                }),
-                                |s| {
-                                    s.background(config.get().color(
-                                        SparrowColor::PANEL_HOVERED_BACKGROUND,
-                                    ))
-                                },
+                            .background(
+                                config.get().color(SparrowColor::PANEL_HOVERED_BACKGROUND)
+                                    .multiply_alpha(selection.get() as f32),
                             )
                     })
                 },
             )
             .style(move |s| {
-                s.width_full()
-                    .flex_wrap(floem::taffy::FlexWrap::Wrap)
-                    .apply_if(!grid.get(), |s| s.flex_col())
+                let s = s.width_full();
+                if grid.get() {
+                    s.flex_wrap(floem::taffy::FlexWrap::Wrap)
+                } else {
+                    s.flex_col()
+                }
             }),
         )
         .style(|s| s.flex_grow(1.0_f32).min_height(0.0).width_full()),

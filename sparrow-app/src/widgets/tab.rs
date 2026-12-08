@@ -150,19 +150,29 @@ impl TabStrip {
 /// Scrolls an intrinsic-width row only when it exceeds the available width.
 /// Active tabs are fully revealed on selection, layout changes, and viewport resize.
 pub fn tab_strip<V: View + 'static>(build: impl FnOnce(TabStrip) -> V) -> Scroll {
+    tab_strip_with_callback(build, |_| {})
+}
+
+pub(crate) fn tab_strip_with_callback<V: View + 'static>(
+    build: impl FnOnce(TabStrip) -> V,
+    on_scroll: impl Fn(Rect) + 'static,
+) -> Scroll {
     let active = create_rw_signal(None);
     let width = create_rw_signal(0.0);
     let content = build(TabStrip { active });
-    super::horizontal_scroll(content.style(|s| s.items_center()))
-        .scroll_style(|s| s.handle_thickness(3).track_thickness(3))
-        .ensure_visible(move || {
-            width.track();
-            active.get().map_or(Rect::ZERO, |(_, bounds)| bounds)
-        })
-        .on_resize(move |rect| {
-            if width.get_untracked() != rect.width() {
-                width.set(rect.width());
-            }
-        })
-        .style(|s| s.min_width(0.0).flex_shrink(1.0_f32))
+    super::sparrow_scroll::horizontal_scroll_with_callback(
+        content.style(|s| s.items_center()),
+        on_scroll,
+    )
+    .scroll_style(|s| s.handle_thickness(3).track_thickness(3))
+    .ensure_visible(move || {
+        width.track();
+        active.get().map_or(Rect::ZERO, |(_, bounds)| bounds)
+    })
+    .on_resize(move |rect| {
+        if width.get_untracked() != rect.width() {
+            width.set(rect.width());
+        }
+    })
+    .style(|s| s.min_width(0.0).flex_shrink(1.0_f32))
 }

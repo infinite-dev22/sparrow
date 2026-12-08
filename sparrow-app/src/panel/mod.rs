@@ -24,6 +24,8 @@ pub mod flutter_performance_view;
 pub mod flutter_test_view;
 
 pub mod chrome;
+#[cfg(outline_lcd)]
+mod outline_text;
 pub mod dart_analysis_view;
 
 pub mod reference_tools;

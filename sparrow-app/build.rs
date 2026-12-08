@@ -1,6 +1,20 @@
 use std::{env, fs, path::PathBuf};
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(outline_lcd)");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
+        && env::var_os("CARGO_FEATURE_VENDORED_FONTS").is_some()
+        && let Ok(freetype) = pkg_config::probe_library("freetype2")
+    {
+        const SOURCE: &str = "src/panel/outline_lcd.c";
+        println!("cargo:rerun-if-changed={SOURCE}");
+        cc::Build::new()
+            .file(SOURCE)
+            .includes(freetype.include_paths)
+            .compile("sparrow_outline_lcd");
+        println!("cargo:rustc-cfg=outline_lcd");
+    }
+
     // include_dir embeds contents; directory tracking also catches additions and removals.
     println!("cargo:rerun-if-changed=resources/scaffolds");
     println!("cargo:rerun-if-changed=../icons/sparrow/sparrow_logo.svg");

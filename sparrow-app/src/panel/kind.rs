@@ -37,7 +37,7 @@ pub enum PanelKind {
 }
 
 impl PanelKind {
-    /// Saved layouts and old commands may still refer to the pre-Dart outline.
+    /// Saved layouts and old commands may still refer to the legacy symbol outline.
     pub fn canonical(self) -> Self {
         match self {
             Self::DocumentSymbol => Self::DartOutline,
@@ -65,8 +65,8 @@ impl PanelKind {
             Self::CallHierarchy => "Call Hierarchy",
             Self::References => "Find Usages",
             Self::Implementation => "Implementations",
-            Self::WidgetTree => "Flutter Outline",
             Self::DartOutline | Self::DocumentSymbol => "Structure",
+            Self::WidgetTree => "Flutter Outline",
             Self::FlutterInspector => "Flutter Inspector",
             Self::FlutterRun => "Run",
             Self::FlutterTest => "Flutter Tests",
@@ -78,19 +78,18 @@ impl PanelKind {
     /// Auxiliary tools stay in More Tool Windows until opened.
     pub fn pinned(self) -> bool {
         !matches!(
-            self,
+            self.canonical(),
             Self::Plugin
                 | Self::Search
                 | Self::CallHierarchy
                 | Self::References
                 | Self::Implementation
                 | Self::FlutterTest
-                | Self::DocumentSymbol
         )
     }
 
     pub fn svg_name(&self) -> &'static str {
-        match &self {
+        match self.canonical() {
             PanelKind::Notifications => "notifications",
             PanelKind::PullRequests => "pull_requests",
             PanelKind::RunningDevices => "running_devices",
@@ -107,11 +106,10 @@ impl PanelKind {
             PanelKind::Problem => "dart_analysis",
             PanelKind::Debug => SparrowIcons::DEBUG,
             PanelKind::CallHierarchy => SparrowIcons::TYPE_HIERARCHY,
-            PanelKind::DocumentSymbol => SparrowIcons::DOCUMENT_SYMBOL,
             PanelKind::References => SparrowIcons::REFERENCES,
             PanelKind::Implementation => SparrowIcons::IMPLEMENTATION,
+            PanelKind::DartOutline | PanelKind::DocumentSymbol => "structure",
             PanelKind::WidgetTree => SparrowIcons::FLUTTER_OUTLINE,
-            PanelKind::DartOutline => "structure",
             PanelKind::FlutterInspector => SparrowIcons::FLUTTER_INSPECTOR,
             PanelKind::FlutterRun => SparrowIcons::FLUTTER_RUN,
             PanelKind::FlutterTest => SparrowIcons::START,
@@ -131,7 +129,7 @@ impl PanelKind {
     }
 
     pub fn default_position(&self) -> PanelPosition {
-        match self {
+        match self.canonical() {
             PanelKind::Problems | PanelKind::Logcat | PanelKind::GitHistory => {
                 PanelPosition::BottomLeft
             }
@@ -149,11 +147,12 @@ impl PanelKind {
             PanelKind::Problem => PanelPosition::BottomLeft,
             PanelKind::Debug => PanelPosition::BottomLeft,
             PanelKind::CallHierarchy => PanelPosition::BottomLeft,
-            PanelKind::DocumentSymbol => PanelPosition::RightTop,
             PanelKind::References => PanelPosition::BottomLeft,
             PanelKind::Implementation => PanelPosition::BottomLeft,
             PanelKind::WidgetTree => PanelPosition::RightTop,
-            PanelKind::DartOutline => PanelPosition::RightTop,
+            PanelKind::DartOutline | PanelKind::DocumentSymbol => {
+                PanelPosition::LeftBottom
+            }
             PanelKind::FlutterInspector => PanelPosition::RightTop,
             PanelKind::FlutterRun => PanelPosition::BottomLeft,
             PanelKind::FlutterTest => PanelPosition::BottomLeft,

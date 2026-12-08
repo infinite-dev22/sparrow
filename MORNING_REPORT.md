@@ -221,6 +221,151 @@ The final `cargo build --locked --offline --bin sparrow --bin sparrow-proxy` and
 - **Second native Flutter run.** The integrated build displayed the forced error, then compiled genuine Flutter, completed navigation and painted Flutter’s loading canvas on retry in the same Wayland window. It reproduced the five-second screenshot timeout before the widget appeared. The third build includes the screenshot allowance.
 - **Final native Flutter recovery.** The final build showed the deliberate SDK launch error and restored **Start previews**. In the same Sparrow process, switching the disposable fixture to the real Flutter 3.50.0 SDK and retrying rendered the named `Real Flutter retry fixture` widget. A canvas click advanced `Tap count: 0` to `Tap count: 1`. Stop cleared the canvas, restored **Start previews**, and removed the Flutter and Chromium process groups within three seconds. Sparrow stayed open. This run used Flutter’s warmed compiler cache and an isolated GNOME Wayland display at 100%. Cold-cache retry in the final build and recovery at other scales remain unverified. [Failure](target/native-fixtures/flutter-preview-recovery/final-intentional-failure.png) · [Rendered widget](target/native-fixtures/flutter-preview-recovery/final-real-widget.png) · [After click](target/native-fixtures/flutter-preview-recovery/final-real-widget-clicked.png) · [Stopped](target/native-fixtures/flutter-preview-recovery/final-real-stopped.png)
 
+## Cold Flutter Preview, panel resize, and motion follow-up
+
+The offline workspace test check and final Sparrow and proxy builds passed. All 12 motion-engine tests passed.
+
+- **Cold Flutter Preview recovery passed.** A fresh disposable Flutter project had no `.widget_preview`, build directory, or Dart compiler cache before retry. It reused only the offline dependency cache. In private GNOME Wayland at 1280 × 900 and 100%, the forced exit-7 failure showed stderr and restored **Start previews** by 3.135 s. The same Sparrow process then ran the genuine Flutter 3.50.0 SDK. It created a 97,187,400-byte DDC cache at 61.896 s and rendered the named preview by 85.076 s. A click advanced the counter from zero to one and typing `cold` echoed inside the widget. Stop cleared the canvas, restored **Start previews**, and removed the tracked Flutter and Chromium processes by the two-second check. [Cold recovery evidence](target/native-fixtures/flutter-preview-recovery/)
+- **Resize investigation.** The existing handler coalesces pointer updates at 16 ms and defers persistence during drag. In the same-binary isolated test, both wrapped and unwrapped editor runs presented 22 frames over 45 drag events. Presentation interval p95 was 341 ms with wrapping and 371 ms without. Disabling wrap did not remove the slowdown.
+- **Resize fix.** A main-thread sample during drag landed in recursive Floem style hashing. Dock sizing and inherited foreground color were assigned to the same view, so each geometry update forced descendant restyling in the pinned Floem revision. The dock now updates geometry on its outer container and keeps foreground and background on the full-size content stack. The resize handle retains its original parent and coordinate system.
+- **Matched resize retest.** Both builds processed 45 pointer motions at 115 ms cadence over about 5.4 s. With identical motion changes, the pre-fix build presented 24 frames with a 395.0 ms p95 interval. The fixed build presented 61 frames with a 127.8 ms p95 interval, a 68% reduction. Median intervals fell from 240.7 to 106.9 ms. These are compositor presentation intervals for a sparse input replay. The result does not measure maximum frame rate or establish the 60 fps target. [Before](target/sparrow-wayland-perf.BZy5lW/resize-control/results.json) · [After](target/sparrow-wayland-perf.BZy5lW/resize-fixed/results.json)
+- **Dock geometry.** Both left dividers settled at x677 with the same separator color. In the fixed build, the right Notifications boundary moved 42 px and the bottom Terminal boundary moved 55 px during drag. Both panels remained usable.
+- **Motion coverage.** Added paint-only feedback for AI Commit opening and generation, Resource Manager selection, tool window stripe selection, and Settings page navigation. Closing Settings fades its backdrop while the dialog releases input immediately. Floating text field labels keep input and layout immediate while focus colors ease. Switches animate on selection and follow the pointer directly during drag. Reduced-motion indeterminate task bars use a static indicator. The task timer only runs while a visible indeterminate bar needs frames. Five focused control tests passed in a source-linked harness.
+- **Settings native check.** The motion build opened Settings with search focused, dimmed the workbench, and returned the sampled background pixel to its baseline color on Cancel. A Project tree click worked after dismissing Settings. The captures verified the open and settled states.
+- **Control native check.** A source-linked Wayland fixture exercised the actual shared switch and progress bar. A click turned the switch on, focused Space turned it off, and the progress bar displayed 20%, 73%, then 20%. Dragging across the midpoint in either direction emitted the correct native toggle callback and left one thumb at the settled endpoint. Reduced-motion control rendering was covered by focused tests and remains unverified in the native fixture.
+- **Open at this checkpoint.** The next pass covers scrollbar fades, popup exits, Settings and thumbnail transitions, and Wayland scale testing.
+
+## Scrollbar, popup exit, and content transitions
+
+The three workstreams ran in parallel. The final offline workspace test check and Sparrow and proxy builds passed, as did all 12 motion-engine tests. Private Mutter verified the requested scales using DisplayConfig. The fixtures used independent Wayland sockets, D-Bus sessions, and Sparrow settings.
+
+The app suite ran in a private loopback-only namespace with 708 passing tests and 18 ignored. After the last Resource Manager fixes, the final rebuild passed 183 focused Resource Manager, Settings, and popup motion tests. [App test log](target/motion-scale-qa/app-tests.log) · [Final focused test log](target/motion-scale-qa/app-focused-final.log)
+
+- **Popup exits.** Shared menus, dropdowns, and modal popovers now separate logical dismissal from visual removal. Focus returns immediately, and a retiring surface ignores input. Dropdown events carry the overlay identity so late events cannot apply to a reopened dropdown. Four motion tests passed. At 100% and 200%, the source-linked Wayland dropdown preserved its saved row on Escape, reopened on Enter, and committed the first row on Home and Enter. At both scales the IDE menu reopened promptly and ran its action exactly once. Full Sparrow opened and dismissed the Find in Files scope popover at both scales. At 200%, Escape returned focus to the scope button, Down reopened the popover with **Project Files** checked, and End and Enter selected **Open Files**. [200% modal selection](target/motion-scale-qa/popups/modal-selection-200.png)
+
+- **Scrollbar fading.** Sparrow keeps Floem's native scroll views and composes existing viewport callbacks with thumb activity tracking. In the dark theme at 100%, the thumb sampled RGB `(61, 62, 63)` during wheel activity, `(59, 60, 61)` during the fade, and `(38, 39, 40)` after it settled. At 200%, the native drag moved the thumb 184 physical pixels for 92 logical pixels of pointer movement. The thumb stayed bright while held and returned to the idle color at the new position after release. Testing also exposed a caret jump when a scrollbar style update re-read the editor's unchanged caret margin. The editor now reacts only when that margin value changes. [100% intermediate thumb](target/scrollbar-wayland-qa/dark1/mid.png) · [200% held thumb](target/scrollbar-wayland-qa/dark2/held.png)
+- **Page and thumbnail transitions.** Settings uses a paint-only dissolve through its themed backdrop on navigation. It keeps the existing live page body and skips animation while searching. Raster thumbnails with changed files blend from the last painted image to the new image. Two focused tests cover interpolation endpoints, rapid replacement from the last visible frame, and the cache bound. Floem's default renderer does not expose working whole-view opacity, so the Settings transition uses a fade-through. SVGs and file icons keep their native rendering and reveal through the checkerboard on appearance.
+
+The corrected editor kept the new wheel-scroll position through the fade at both scales. At 200%, clicking a Git overview marker still opened the changed line at `150:1`, and with Reduce Motion on, the thumb kept its full themed color throughout scrolling and idle. At 100% and 200%, Settings compositor frames show the incoming page dimming and settling. At 100%, Back, Forward, wheel scrolling, and clearing a typed search query also worked. At 200%, the final Settings body reached the exact theme foreground with the pointer stationary and was pixel-identical after pointer movement. In Resource Manager, a file rewrite refreshed the selected thumbnail automatically. A separate refresh run at 100% captured the green-to-blue blend. [Settings at 100%](target/motion-scale-qa/content/contact-settings-100.png) · [Settings Back](target/motion-scale-qa/content/contact-settings-back-100.png) · [Settings settled at 200%](target/motion-scale-qa/content/settings-idle-final-200.png) · [Thumbnail blend](target/motion-scale-qa/content/contact-resource-100.png)
+
+The light-theme editor and Project tree also passed at 200%. A 69-logical-pixel editor drag moved the thumb 138 physical pixels, and releasing it kept the new position. The light file picker opened with its themed idle thumbs. Picker-specific fade timing has not been sampled. [Light Project tree](target/scrollbar-wayland-qa/final-light2/tree-settled.png) · [Light file picker](target/scrollbar-wayland-qa/final-light2/picker.png)
+
+The Resource Manager list now wraps only in Grid mode. Previously, List mode could wrap the remaining rows into unseen columns. At 100% and 200%, wheel scrolling reached the 34th entry, `assets/z-last.png`, and the row could be selected. Native testing also caught a thumbnail that stopped at an intermediate color until the pointer moved. While a thumbnail is transitioning, Sparrow now requests native redraws and forces the exact final frame by a bounded 600 ms deadline. On the rebuilt app at 200%, editing the selected red image with the pointer parked outside Resource Manager produced exact blue pixels in two successive idle captures, without clicking Refresh or reselecting. [Last resource row at 100%](target/motion-scale-qa/content/resource-last-row-100.png) · [Last row at 200%](target/motion-scale-qa/content/resource-last-row-200.png) · [200% automatic refresh](target/motion-scale-qa/content/resource-automatic-idle-final-200.png)
+
+### Popup exit frame capture
+
+Two isolated Mutter Wayland sessions used a 2560 × 1800 virtual display, with 100% and 200% scale confirmed through DisplayConfig. The fixture ran Sparrow's production dropdown and motion code with timestamp logging added to the fixture copy of the motion adapter. Capture used repeated compositor region screenshots. Each contact sheet shows the open popup, intermediate exit frames, and the settled workbench background.
+
+| Scale | Visible fade | Focus and reopen |
+|---|---|---|
+| 100% | An interior pixel changed from RGB `(44, 47, 51)` to `(27, 30, 35)` to `(23, 26, 31)`. | The trigger received focus 0.7–1.0 ms after Escape reached the widget. A separate Escape and Enter run reopened after 165 ms, with the last sampled outgoing opacity still at 0.18. End and Enter selected row 29. [Contact sheet](target/popup-exit-qa/100/exit-contact-sheet.png) · [Trace](target/popup-exit-qa/100/sparrow.log) |
+| 200% | The same interior pixel showed the same three RGB values. | The trigger received focus 0.6 ms after Escape reached the widget. A separate Escape and Enter run reopened after 156 ms, with the last sampled outgoing opacity still at 0.22. End and Enter selected row 29. [Contact sheet](target/popup-exit-qa/200/exit-contact-sheet.png) · [Trace](target/popup-exit-qa/200/sparrow.log) |
+
+The focus figures measure the interval between the widget's Escape handler and its trigger's `FocusGained` event. The initial contact sheets showed the selected-row highlight and scrollbar thumb persisting after the background and text faded. The full-app modal and IDE menu interaction checks are recorded above.
+
+### Selected row and scrollbar exit retest
+
+The selected-row color and popup scrollbar now use the popup's exit opacity. The isolated Wayland retest ran the production dropdown and scrollbar code in the instrumented fixture. Each pixel sequence shows the open popup, a compositor-captured intermediate frame, and the settled background.
+
+| Scale | Selected-row pixel | Scrollbar thumb pixel | Focus and rapid reopen |
+|---|---|---|---|
+| 100% | `(53, 80, 136)` → `(32, 39, 53)` → `(23, 26, 31)` | `(110, 115, 123)` → `(44, 48, 53)` → `(23, 26, 31)` | Escape returned focus within 6 ms. Enter reopened after 270 ms, before the old fade settled. End and Enter selected row 29. [Contact sheet](target/popup-exit-qa/fixed/100/exit-contact-sheet.png) · [Trace](target/popup-exit-qa/fixed/100/sparrow.log) |
+| 200% | `(53, 80, 136)` → `(34, 43, 60)` → `(23, 26, 31)` | `(110, 115, 123)` → `(55, 62, 77)` → `(23, 26, 31)` | Escape returned focus within 6 ms. Enter reopened after 226 ms, before the old fade settled. Home and Enter selected row 00. A separate outside-click run supplied the exit frames. [Contact sheet](target/popup-exit-qa/fixed/200/exit-contact-sheet.png) · [Trace](target/popup-exit-qa/fixed/200/sparrow.log) |
+
+The offline workspace test check and all 10 dropdown tests passed.
+
+### Full Sparrow popup retest
+
+Rebuilt Sparrow and its proxy offline from `956c2e3f`. The full app ran against a disposable workspace in separate Mutter Wayland sessions. DisplayConfig and Sparrow's startup log confirmed 100% and 200%. The captures below are compositor screenshots of the full app.
+
+| Popup | Exit at 100% and 200% | Focus and rapid reopening |
+|---|---|---|
+| Settings → Color Theme | The selected-row highlight faded at both scales. The sampled pixel moved from `(41, 53, 77)` through `(29, 32, 39)` at 100% and `(32, 37, 49)` at 200%, then settled at `(25, 26, 28)`. [100%](target/popup-exit-qa/full/100/settings-exit.png) · [200%](target/popup-exit-qa/full/200/settings-exit.png) | Outside click restored focus and Enter opened the dropdown again with **Islands Dark** still checked. The rapid attempts ended open, but the captures did not show a visible closing surface and subsequent reopening in the same replay. |
+| Main IDE menu | The root menu and File submenu faded at both scales. Mid-exit frames darkened to black over the workbench before clearing. Submenu chevrons remained visible late in the fade. [100%](target/popup-exit-qa/full/100/menu-exit.png) · [200%](target/popup-exit-qa/full/200/menu-exit.png) | Escape followed by Down reopened the menu without a mouse click at both scales. The rapid replay sent Down about 82 ms after Escape and captured the menu dimming, then returning to full visibility at both scales. [200% rapid replay](target/popup-exit-qa/full/200/menu-rapid.png) |
+| Find in Files → Scope | Outside-click captures showed the choices and selection fading at both scales while Find in Files stayed open. [100%](target/popup-exit-qa/full/100/find-exit.png) · [200%](target/popup-exit-qa/full/200/find-exit.png) | Down reopened from the focused scope button, and End then Enter selected **Open Files** at both scales. At 200%, a consecutive Escape and Down replay ended with the popover open, and Home then Enter selected **Project Files**. The capture did not establish reopening during the active fade at either scale. [100% keyboard reopen](target/popup-exit-qa/full/100/find-escape-key-reopen-crop.png) · [200% keyboard selection](target/popup-exit-qa/full/200/find-quick-choice-crop.png) |
+
+The full-app run verified focus using the next keyboard action. It did not instrument focus timestamps. Some synthetic Escape or Down events did not produce a distinct visible state change, so the Settings and Find in Files rapid-reopen results remain inconclusive. [100% input log](target/popup-exit-qa/full/100/input.log) · [200% input log](target/popup-exit-qa/full/200/input.log)
+
+### IDE menu shadow fix and rapid-reopen verification
+
+The IDE menu animated the blur radius of Floem's default opaque black shadow. As the menu became transparent, the shrinking blur exposed a black rectangle. The shadow now keeps its 12-pixel blur and fades the theme's dropdown shadow color using the same opacity as the menu.
+
+The rebuilt full app ran in fresh 100% and 200% Mutter Wayland sessions. At the sampled main-menu pixel, the old build reached RGB `(0, 0, 0)` at both scales. The fixed build moved through `(27, 30, 37)` at 100% and `(26, 29, 36)` at 200%, with the workbench color `(25, 26, 28)` as the lowest value in each series. The contact sheets also show the File submenu fading over the workbench. Submenu chevrons were still visible late in the fade in this build. [100% menu frames](target/popup-exit-qa/shadow/100/menu-exit.png) · [200% menu frames](target/popup-exit-qa/shadow/200/menu-exit.png) · [Pixel comparison](target/popup-exit-qa/shadow/pixel-comparison.log)
+
+Temporary logging in the full-app test build recorded the old popup's opacity when the replacement opened. All three popups reopened with the keyboard while their outgoing opacity was above zero. The Settings dropdown reopened on Enter with **Islands Dark** checked. Down reopened the IDE menu after Escape and reopened Find in Files Scope after an outside click, with the dialog still open. No pointer click on a trigger was needed after dismissal.
+
+| Popup | 100% delay and outgoing opacity | 200% delay and outgoing opacity |
+|---|---|---|
+| Settings Color Theme | 167 ms · 4.7% | 168 ms · 4.6% |
+| Main IDE menu | 275 ms · 0.9% | 233 ms · 3.0% |
+| Find in Files Scope | 128 ms · 14.3% | 142 ms · 10.3% |
+
+The delays run from logical dismissal to opening the replacement popup. After removing the temporary tracing, the offline workspace test check and Sparrow and proxy builds passed. [100% test log](target/popup-exit-qa/shadow/100/sparrow.log) · [200% test log](target/popup-exit-qa/shadow/200/sparrow.log)
+
+### IDE submenu chevron fade
+
+The IDE menu now renders its submenu chevron SVGs with the same opacity as the menu text and background. The release of focus and input still occurs when dismissal starts.
+
+The rebuilt full app ran in isolated Mutter Wayland sessions at 100% and 200%. The compositor captures showed the chevrons progressively blending into the background with the menu. In the sampled chevron region, the peak summed RGB difference from the adjacent background fell from 330 through 76 and 3 to zero at 100%, and from 537 through 109 and 3 to zero at 200%. [100% exit frames](target/popup-exit-qa/chevrons/100/chevron-exit.png) · [200% exit frames](target/popup-exit-qa/chevrons/200/chevron-exit.png)
+
+At both scales, Right opened the File submenu, Down moved the selection from **New** to **Open**, Left returned to the parent menu, and Enter on **Settings** opened the Settings dialog. The 200% Left check was confirmed in a separate replay using the compositor's keysym input. Escape followed by Down reopened the menu without a click at both scales. The input trace placed Down 107 ms after Escape, and the compositor captured the outgoing chevrons dimming before the reopened menu regained full visibility. [200% Left check](target/popup-exit-qa/chevrons/200/left-key-return.png) · [100% rapid reopen](target/popup-exit-qa/chevrons/100/chevron-reopen.png) · [200% rapid reopen](target/popup-exit-qa/chevrons/200/chevron-reopen.png)
+
+The offline Sparrow and proxy builds and the workspace test check passed.
+
+### IDE menu separator fade
+
+The IDE menu now applies the popup's opacity to the themed separator color. The existing Divider widget still supplies the separator spacing and layout.
+
+The rebuilt full app ran on independent 2560 × 1800 Mutter Wayland sessions at 100% and 200%. All three sampled File submenu separators moved from RGB `(49, 50, 54)` to the workbench color `(25, 26, 28)`. At 100%, captures show intermediate colors `(45, 47, 51)` and `(26, 27, 29)`. At 200%, the sampled intermediate color was `(28, 30, 32)`. [100% exit frames](target/popup-exit-qa/separators/100/separator-exit.png) · [200% exit frames](target/popup-exit-qa/separators/200/separator-exit.png)
+
+At both scales, Right opened File, arrow-key navigation crossed the separator between **Recent Projects** and **Close Project**, Left returned to the main menu, and Enter on **Settings** opened the dialog. At 100%, a separate capture shows **Recent Projects** and **Close Project** on successive Down presses. At both scales, Down was sent 107 ms after Escape. The compositor captured the outgoing menu fading and the replacement appearing without a pointer click. [100% separator skip](target/popup-exit-qa/separators/100/after-separator.png) · [100% rapid reopen](target/popup-exit-qa/separators/100/rapid-reopen.png) · [200% rapid reopen](target/popup-exit-qa/separators/200/rapid-reopen.png)
+
+The offline Sparrow and proxy builds and the workspace test check passed.
+
+### Independent IDE submenu exit
+
+Pressing Left returns keyboard navigation to the parent immediately while the child submenu fades in place. The fading submenu stops accepting pointer input at dismissal. Pressing Right again opens an interactive submenu at the same position.
+
+The full app ran in isolated Mutter Wayland at 100% and 200%. At both scales, the File submenu faded with the parent still visible, Right reopened it about 107 ms after Left, and Enter on **Settings** opened the dialog after reopening. [100% exit](target/popup-exit-qa/submenus/100/submenu-exit.png) · [200% exit](target/popup-exit-qa/submenus/200/submenu-exit.png) · [100% rapid reopen](target/popup-exit-qa/submenus/100/submenu-reopen.png) · [200% rapid reopen](target/popup-exit-qa/submenus/200/submenu-reopen.png)
+
+The final build added cleanup of each retired submenu's reactive state. A separate 200% run confirmed that Left closed the submenu and Right reopened it. The locked offline Sparrow and proxy build and workspace test compilation passed. [Final build smoke check](target/popup-exit-qa/submenus/200/final-smoke.png)
+
+### Rapid mouse switching between IDE submenus
+
+The baseline removed the File submenu immediately when the pointer moved to Edit. Sparrow now keeps retiring submenu columns behind the incoming column until their fade finishes. Dismissal disables input for the retiring columns immediately.
+
+The patched full app ran in independent 2560 × 1800 Mutter Wayland sessions at 100% and 200%. Frame captures show File fading while Edit appears. At both scales, clicking the exposed part of the outgoing File submenu about 118 ms after the switch dismissed the menu as an outside click. The old **New** row did not open its submenu. [100% fade](target/popup-exit-qa/submenu-mouse/100/hover-fade.png) · [200% fade](target/popup-exit-qa/submenu-mouse/200/hover-fade.png) · [100% outgoing click](target/popup-exit-qa/submenu-mouse/100/after-old-click.png) · [200% outgoing click](target/popup-exit-qa/submenu-mouse/200/after-old-click.png)
+
+Clicking **Find in Files** in the incoming Edit submenu 118–119 ms after the switch opened the dialog with its search field focused at both scales. The 100% pass used a corrected click position after the first replay landed above the row. The locked offline Sparrow and proxy build and workspace test compilation passed. [100% successful click](target/popup-exit-qa/submenu-mouse/100/final-new-action.png) · [200% successful click](target/popup-exit-qa/submenu-mouse/200/after-new-click.png)
+
+### Rapid File → Edit → View → File hover cycle
+
+The full app ran in independent 2560 × 1800 Mutter Wayland sessions at 100% and 200%. Pointer input moved from File to Edit, then to View about 56 ms later, and back to File about 111 ms after the first switch. Captures show the outgoing columns during the transition and only the reopened File column after settling. The settled menu crop matched the initial File crop exactly at 100%. At 200%, the largest pixel difference was one RGB channel level. [100% sequence](target/popup-exit-qa/submenu-chain/100/switch-sequence.png) · [200% sequence](target/popup-exit-qa/submenu-chain/200/switch-sequence.png)
+
+At both scales, clicking in the exposed area of the outgoing Edit column about 76 ms after returning to File was handled as an outside click. The menu dismissed without running an Edit action. [100% outside click](target/popup-exit-qa/submenu-chain/100/after-retired-click.png) · [200% outside click](target/popup-exit-qa/submenu-chain/200/after-retired-click.png)
+
+Clicking **Settings** in the active File column about 76–77 ms after returning to it opened the Settings dialog at both scales. A fresh 100% run captured the settled dialog after the first capture landed mid-transition. These checks used the existing build. [100% Settings](target/popup-exit-qa/submenu-chain/100/fresh-settings.png) · [200% Settings](target/popup-exit-qa/submenu-chain/200/after-active-click.png)
+
+### Rapid switching between File → New and File → Recent Projects
+
+The full app ran in separate 2560 × 1800 Mutter Wayland sessions at 100% and 200%. The replay changed nested submenus three times in about 131 ms. Both captures show the retiring **New** column fading while **Recent Projects** appears, then only the active nested column remains. [100% fade](target/popup-exit-qa/nested-menu/100/fade.png) · [200% fade](target/popup-exit-qa/nested-menu/200/fade.png)
+
+At both scales, a click on the exposed **Flutter Project** row 86–88 ms after switching away from **New** dismissed the menu as an outside click. The Flutter project wizard stayed closed. Clicking **Browse Recent Projects** in the overlap about 86 ms after the final switch opened the recent-project picker instead of triggering the outgoing **Scratch File** row. The reverse sequence also worked. Clicking **File…** in the reopened **New** submenu opened the New File dialog. [100% outside click](target/popup-exit-qa/nested-menu/100/outside-workbench.png) · [200% outside click](target/popup-exit-qa/nested-menu/200/outside-workbench.png) · [100% Browse](target/popup-exit-qa/nested-menu/100/browse-result.png) · [200% Browse](target/popup-exit-qa/nested-menu/200/browse-result.png) · [100% New File](target/popup-exit-qa/nested-menu/100/new-file-result.png) · [200% New File](target/popup-exit-qa/nested-menu/200/new-file-result.png)
+
+### Escape during a rapid nested submenu switch
+
+The full app ran in isolated Mutter Wayland sessions at 100% and 200%. In the successful replay, Escape was sent about 84 ms after the pointer returned to **Recent Projects**. The root menu, File column, and both nested submenu visuals cleared in the exit sequence. No menu columns remained after settling. [100% exit](target/popup-exit-qa/nested-escape/100/verified-exit-sequence.png) · [200% exit](target/popup-exit-qa/nested-escape/200/verified-exit-sequence.png)
+
+A single Down press about 107 ms after Escape reopened the root menu at both scales without a pointer click. **File → New** then opened normally, with the previous Recent Projects column absent. This verifies focus had returned before the exit finished. The initial replay did not consistently dismiss the menu at the shorter injected delay, so the report uses the confirmed captures. [100% input trace](target/popup-exit-qa/nested-escape/100/verified-input.log) · [200% input trace](target/popup-exit-qa/nested-escape/200/verified-input.log) · [100% reopened](target/popup-exit-qa/nested-escape/100/verified-new.png) · [200% reopened](target/popup-exit-qa/nested-escape/200/verified-new.png)
+
+### Short-delay Escape fix
+
+The workbench now handles Escape for an open IDE menu in its own window when Floem routes the event to the workbench. It uses the same dismissal and focus restoration as the menu handler and consumes the matching release before it can dismiss another dialog.
+
+The rebuilt full app was tested in isolated Mutter Wayland at 100% and 200% with the original short replay. Escape was sent about 54 ms after the last hover switch and held for 25 ms. Four captured dismissal trials at each scale showed the menu open before the switch and all columns gone after the fade. The first trial at each scale had no open menu in its starting frame and was excluded. [100% fade](target/popup-exit-qa/nested-escape-short/100/short-exit.png) · [200% fade](target/popup-exit-qa/nested-escape-short/200/short-exit.png)
+
+In a separate replay at each scale, a single Down press about 67 ms after Escape reopened the root menu without a click. **File → New** then opened cleanly. The locked offline Sparrow and proxy builds, workspace test compilation, and whitespace check passed. [100% reopened](target/popup-exit-qa/nested-escape-short/100/new.png) · [200% reopened](target/popup-exit-qa/nested-escape-short/200/new.png)
+
 ## Flutter Preview verification in isolated Wayland
 
 On the current checkout, a fresh app test build passed 20 focused startup, picker, and Flutter Preview tests in a

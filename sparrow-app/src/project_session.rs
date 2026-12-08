@@ -176,6 +176,7 @@ mod tests {
                 layout_version: 1,
                 panels: default_panel_order(),
                 styles: Default::default(),
+                sticky_panels: Vec::new(),
                 sections: Default::default(),
                 size: PanelSize {
                     left: 300.0,

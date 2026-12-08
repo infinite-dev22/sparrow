@@ -1,9 +1,8 @@
 use std::{
     borrow::Cow,
-    ffi::OsString,
     fs,
     fs::File,
-    io::{Read, Write},
+    io::{Read, Seek, Write},
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -70,47 +69,60 @@ impl Buffer {
         if self.rev != rev {
             return Err(anyhow!("not the right rev"));
         }
-        let bak_extension = self.path.extension().map_or_else(
-            || OsString::from("bak"),
-            |ext| {
-                let mut ext = ext.to_os_string();
-                ext.push(".bak");
-                ext
-            },
-        );
         let path = if self.path.is_symlink() {
             self.path.canonicalize()?
         } else {
             self.path.clone()
         };
-        let new_file = !path.exists();
-
-        let bak_file_path = &path.with_extension(bak_extension);
-        if !new_file {
-            fs::copy(&path, bak_file_path)?;
+        if create_parents && let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
         }
 
-        if create_parents {
-            if let Some(parent) = path.parent() {
-                fs::create_dir_all(parent)?;
+        match fs::OpenOptions::new().read(true).write(true).open(&path) {
+            Ok(mut file) => {
+                // Keep the original inode, permissions, and file watch. Use a
+                // private recovery copy so project watchers never see a .bak file.
+                let mut backup = tempfile::tempfile()?;
+                std::io::copy(&mut file, &mut backup)?;
+                file.rewind()?;
+                if let Err(write_error) = self.write(&mut file) {
+                    let rollback = file
+                        .rewind()
+                        .and_then(|_| backup.rewind())
+                        .and_then(|_| std::io::copy(&mut backup, &mut file))
+                        .and_then(|len| file.set_len(len));
+                    if let Err(error) = rollback {
+                        return Err(anyhow!(
+                            "Save failed: {write_error}. Restoring the previous file also failed: {error}"
+                        ));
+                    }
+                    self.mod_time = get_mod_time(&path);
+                    return Err(write_error.into());
+                }
             }
-        }
-
-        let mut f = fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(&path)?;
-        for chunk in self.rope.iter_chunks(..self.rope.len()) {
-            f.write_all(chunk.as_bytes())?;
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let mut file = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&path)?;
+                if let Err(error) = self.write(&mut file) {
+                    drop(file);
+                    let _ = fs::remove_file(&path);
+                    return Err(error.into());
+                }
+            }
+            Err(error) => return Err(error.into()),
         }
 
         self.mod_time = get_mod_time(&path);
-        if !new_file {
-            fs::remove_file(bak_file_path)?;
-        }
-
         Ok(())
+    }
+
+    fn write(&self, file: &mut File) -> std::io::Result<()> {
+        for chunk in self.rope.iter_chunks(..self.rope.len()) {
+            file.write_all(chunk.as_bytes())?;
+        }
+        file.set_len(self.rope.len() as u64)
     }
 
     pub fn update(
@@ -352,11 +364,31 @@ mod synchronization_tests {
         fs::write(&path, "original: true\n").unwrap();
         let mut buffer = Buffer::new(BufferId::next(), path.clone());
         let rev = buffer.rev + 1;
-        buffer.synchronize(rev, "unsaved: preserved\n".into()).unwrap();
+        buffer
+            .synchronize(rev, "unsaved: preserved\n".into())
+            .unwrap();
         fs::remove_file(&path).unwrap();
         buffer.save(rev, false).unwrap();
         assert_eq!(fs::read_to_string(path).unwrap(), "unsaved: preserved\n");
     }
+    #[test]
+    fn saving_preserves_existing_backup_and_truncates_shorter_revisions() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("main.dart");
+        let backup = path.with_extension("dart.bak");
+        fs::write(&path, "original contents\n").unwrap();
+        fs::write(&backup, "existing backup\n").unwrap();
+        let mut buffer = Buffer::new(BufferId::next(), path.clone());
+        let rev = buffer.rev + 1;
+        buffer.synchronize(rev, "short\n".into()).unwrap();
+        assert!(buffer.save(rev - 1, false).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "original contents\n");
+        buffer.save(rev, false).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "short\n");
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "existing backup\n");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
     #[test]
     fn delayed_snapshot_cannot_replace_newer_edits() {
         let dir = tempfile::tempdir().unwrap();

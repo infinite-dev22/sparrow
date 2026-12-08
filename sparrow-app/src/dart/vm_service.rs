@@ -29,12 +29,12 @@
 //!   thread. The UI just calls `connect(url)` or `disconnect()`.
 
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     io,
     net::TcpStream,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -42,6 +42,7 @@ use std::{
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError, unbounded};
 use floem::reactive::{ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sparrow_rpc::terminal::TermId;
 use tungstenite::{Message, WebSocket};
@@ -50,6 +51,15 @@ use crate::window_tab::CommonData;
 
 type NotifSender = std::sync::mpsc::Sender<Notification>;
 type NotifReceiver = std::sync::mpsc::Receiver<Notification>;
+
+const WIDGET_DETAILS: &str = "ext.flutter.inspector.getDetailsSubtree";
+const WIDGET_PREVIEWS: &str =
+    "ext.flutter.inspector.getRootWidgetSummaryTreeWithPreviews";
+const WIDGET_LAYOUT: &str = "ext.flutter.inspector.getLayoutExplorerNode";
+const OBJECT_GROUP: &str = "sparrow";
+const ADD_PROJECT_ROOTS: &str = "ext.flutter.inspector.addPubRootDirectories";
+const LEGACY_PROJECT_ROOTS: &str = "ext.flutter.inspector.setPubRootDirectories";
+const MAX_VM_JSON_DEPTH: usize = 512;
 
 const COMMAND_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const SERVICE_EXTENSION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -63,6 +73,7 @@ const SERVICE_EXTENSION_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct VmServiceClient {
     tx: Sender<Command>,
     ready_generation: Arc<AtomicU64>,
+    implementation_widgets: Arc<AtomicBool>,
     generation: Arc<AtomicU64>,
 }
 
@@ -76,6 +87,9 @@ pub struct RuntimeFlags {
     pub performance_overlay: bool,
     pub slow_animations: bool,
     pub repaint_rainbow: bool,
+    pub oversized_images: bool,
+    pub baselines: bool,
+    pub select_widget: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -84,6 +98,9 @@ pub(crate) struct RuntimeSwitches {
     pub performance_overlay: RwSignal<bool>,
     pub slow_animations: RwSignal<bool>,
     pub repaint_rainbow: RwSignal<bool>,
+    pub oversized_images: RwSignal<bool>,
+    pub baselines: RwSignal<bool>,
+    pub select_widget: RwSignal<bool>,
 }
 
 impl RuntimeSwitches {
@@ -93,6 +110,9 @@ impl RuntimeSwitches {
             performance_overlay: cx.create_rw_signal(false),
             slow_animations: cx.create_rw_signal(false),
             repaint_rainbow: cx.create_rw_signal(false),
+            oversized_images: cx.create_rw_signal(false),
+            baselines: cx.create_rw_signal(false),
+            select_widget: cx.create_rw_signal(false),
         }
     }
 
@@ -102,6 +122,9 @@ impl RuntimeSwitches {
             self.performance_overlay.set(flags.performance_overlay);
             self.slow_animations.set(flags.slow_animations);
             self.repaint_rainbow.set(flags.repaint_rainbow);
+            self.oversized_images.set(flags.oversized_images);
+            self.baselines.set(flags.baselines);
+            self.select_widget.set(flags.select_widget);
         });
     }
 }
@@ -119,7 +142,13 @@ pub enum Notification {
     /// Transport / protocol failure. Auto-reconnect is not attempted.
     Error(u64, String),
     /// Fresh widget tree from `ext.flutter.inspector.getRootWidgetSummaryTree`.
-    WidgetTree(InspectorNode),
+    WidgetTree(u64, InspectorNode),
+    WidgetDetails {
+        generation: u64,
+        widget_id: String,
+        layout: bool,
+        result: Value,
+    },
     /// Extension event (`Flutter.Frame`, `Flutter.ServiceExtensionStateChanged`,
     /// etc.). Not currently consumed but plumbed through for future use.
     Event {
@@ -134,25 +163,38 @@ pub struct InspectorNode {
     pub description: String,
     pub type_name: String,
     pub value_id: String,
+    pub source: Option<InspectorSource>,
+    pub text_preview: Option<String>,
     pub properties: Vec<(String, String)>,
     pub children: Vec<InspectorNode>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InspectorSource {
+    pub file: String,
+    pub line: u32,
+    pub column: u32,
+}
+
 impl VmServiceClient {
-    pub fn new() -> (Self, NotifReceiver) {
+    fn new(project_root_uri: Option<String>) -> (Self, NotifReceiver) {
         let (tx, rx) = unbounded();
         let (notif_tx, notif_rx) = std::sync::mpsc::channel(); // was: unbounded()
         let ready_generation = Arc::new(AtomicU64::new(0));
         let generation = Arc::new(AtomicU64::new(0));
+        let implementation_widgets = Arc::new(AtomicBool::new(false));
 
         let worker = ConnectionWorker {
             rx,
             notif_tx,
+            project_root_uri,
             ready_generation: ready_generation.clone(),
+            implementation_widgets: implementation_widgets.clone(),
             generation: generation.clone(),
         };
         thread::Builder::new()
             .name("DartVmService".into())
+            .stack_size(4 * 1024 * 1024)
             .spawn(move || worker.run())
             .expect("spawn DartVmService worker");
 
@@ -160,6 +202,7 @@ impl VmServiceClient {
             Self {
                 tx,
                 ready_generation,
+                implementation_widgets,
                 generation,
             },
             notif_rx,
@@ -185,6 +228,23 @@ impl VmServiceClient {
         let _ = self.tx.send(Command::Disconnect);
     }
 
+    /// Fetch the current widget hierarchy without reconnecting to the VM service.
+    pub fn refresh_widget_tree(&self) {
+        let generation = self.generation.load(Ordering::SeqCst);
+        if generation == 0
+            || self.ready_generation.load(Ordering::Acquire) != generation
+        {
+            return;
+        }
+        let _ = self.tx.send(Command::RefreshWidgetTree { generation });
+    }
+
+    pub(crate) fn show_implementation_widgets(&self, enabled: bool) {
+        self.implementation_widgets
+            .store(enabled, Ordering::Release);
+        self.refresh_widget_tree();
+    }
+
     pub fn is_connected(&self) -> bool {
         let generation = self.generation.load(Ordering::SeqCst);
         generation != 0
@@ -204,6 +264,20 @@ impl VmServiceClient {
             method: method.into(),
             params,
         });
+    }
+
+    pub(crate) fn inspect_widget(&self, id: &str) {
+        if id.is_empty() {
+            return;
+        }
+        self.call_service_extension(
+            WIDGET_DETAILS,
+            json!({ "arg": id, "objectGroup": OBJECT_GROUP, "subtreeDepth": "0" }),
+        );
+        self.call_service_extension(
+            WIDGET_LAYOUT,
+            json!({ "id": id, "groupName": OBJECT_GROUP, "subtreeDepth": "1" }),
+        );
     }
 
     pub(crate) fn sample_performance(&self, sample: Sample) -> bool {
@@ -282,6 +356,9 @@ impl VmServiceClient {
 enum Command {
     Connect(Connection),
     Disconnect,
+    RefreshWidgetTree {
+        generation: u64,
+    },
     SamplePerformance {
         generation: u64,
         sample: Sample,
@@ -307,7 +384,9 @@ struct Connection {
 struct ConnectionWorker {
     rx: Receiver<Command>,
     notif_tx: NotifSender,
+    project_root_uri: Option<String>,
     ready_generation: Arc<AtomicU64>,
+    implementation_widgets: Arc<AtomicBool>,
     generation: Arc<AtomicU64>,
 }
 
@@ -322,6 +401,7 @@ impl ConnectionWorker {
                     Ok(Command::Connect(url)) => url,
                     Ok(
                         Command::Disconnect
+                        | Command::RefreshWidgetTree { .. }
                         | Command::CallServiceExtension { .. }
                         | Command::SamplePerformance { .. },
                     ) => continue,
@@ -354,6 +434,19 @@ impl ConnectionWorker {
         let ws_url = to_ws_url(&connection.url)?;
         let (mut socket, isolate_id, extensions) =
             self.open_and_handshake(&ws_url, connection)?;
+        if let Some(root) = &self.project_root_uri
+            && let Some(method) =
+                [ADD_PROJECT_ROOTS, LEGACY_PROJECT_ROOTS].into_iter().find(
+                    |method| extensions.iter().any(|extension| extension == method),
+                )
+        {
+            self.send_blocking(
+                &mut socket,
+                next_request_id(),
+                method,
+                json!({ "isolateId": isolate_id, "arg0": root }),
+            )?;
+        }
         let flags =
             self.read_runtime_flags(&mut socket, &isolate_id, &extensions)?;
         socket
@@ -370,8 +463,16 @@ impl ConnectionWorker {
             .notif_tx
             .send(Notification::Connected(connection.generation, flags));
 
+        let previews_supported = extensions
+            .iter()
+            .any(|extension| extension == WIDGET_PREVIEWS);
         // Initial tree fetch, before any frame arrives.
-        self.send_widget_tree_request(&mut socket, 10, &isolate_id)?;
+        self.send_widget_tree_request(
+            &mut socket,
+            10,
+            &isolate_id,
+            previews_supported,
+        )?;
 
         let mut frames = Vec::new();
         let mut last_frame_batch = Instant::now();
@@ -379,7 +480,7 @@ impl ConnectionWorker {
         let mut last_network_timestamp = None;
         let mut last_refresh = Instant::now();
         let mut pending_extensions = VecDeque::new();
-        let mut in_flight: Option<(i64, String, Instant)> = None;
+        let mut in_flight: Option<(i64, String, Option<String>, Instant)> = None;
         loop {
             // Drain pending UI commands.
             loop {
@@ -389,6 +490,18 @@ impl ConnectionWorker {
                         return Ok(None);
                     }
                     Err(TryRecvError::Empty) => break,
+                    Ok(Command::RefreshWidgetTree { generation }) => {
+                        if generation == connection.generation
+                            && generation == self.generation.load(Ordering::SeqCst)
+                        {
+                            self.send_widget_tree_request(
+                                &mut socket,
+                                next_request_id(),
+                                &isolate_id,
+                                previews_supported,
+                            )?;
+                        }
+                    }
                     Ok(Command::SamplePerformance { generation, sample }) => {
                         if generation != connection.generation
                             || generation != self.generation.load(Ordering::SeqCst)
@@ -451,7 +564,7 @@ impl ConnectionWorker {
                 last_frame_batch = Instant::now();
             }
 
-            if let Some((_, method, deadline)) = &in_flight {
+            if let Some((_, method, _, deadline)) = &in_flight {
                 if Instant::now() >= *deadline {
                     return Err(format!(
                         "VM service timed out waiting for {method}"
@@ -465,14 +578,24 @@ impl ConnectionWorker {
                         .or_insert_with(|| json!(isolate_id));
                 }
                 let id = next_request_id();
+                let widget_id = match method.as_str() {
+                    WIDGET_DETAILS => params["arg"].as_str(),
+                    WIDGET_LAYOUT => params["id"].as_str(),
+                    _ => None,
+                }
+                .map(str::to_owned);
                 self.send_nonblocking(&mut socket, id, &method, params)?;
-                in_flight =
-                    Some((id, method, Instant::now() + SERVICE_EXTENSION_TIMEOUT));
+                in_flight = Some((
+                    id,
+                    method,
+                    widget_id,
+                    Instant::now() + SERVICE_EXTENSION_TIMEOUT,
+                ));
             }
 
             match socket.read() {
                 Ok(Message::Text(text)) => {
-                    if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                    if let Some(v) = parse_vm_message(&text) {
                         if v["method"] == "streamNotify"
                             && v["params"]["streamId"] == "Isolate"
                             && v["params"]["event"]["kind"] == "IsolateExit"
@@ -502,11 +625,21 @@ impl ConnectionWorker {
                                 previous_isolate: Some(isolate_id),
                             }));
                         }
-                        if let Some((id, method, _)) = &in_flight
+                        if let Some((id, method, widget_id, _)) = &in_flight
                             && v.get("id").and_then(Value::as_i64) == Some(*id)
                         {
                             if let Some(error) = v.get("error") {
                                 tracing::warn!(%method, %error, "Flutter service extension failed");
+                            }
+                            if let Some(widget_id) = widget_id {
+                                let _ = self.notif_tx.send(
+                                    Notification::WidgetDetails {
+                                        generation: connection.generation,
+                                        widget_id: widget_id.clone(),
+                                        layout: method == WIDGET_LAYOUT,
+                                        result: v["result"]["result"].clone(),
+                                    },
+                                );
                             }
                             in_flight = None;
                             continue;
@@ -546,13 +679,14 @@ impl ConnectionWorker {
                         }
                         if let Some(frame) = Frame::from_event(&v, &isolate_id) {
                             frames.push(frame);
-                            continue;
                         }
                         self.dispatch_message(
                             v,
                             &mut socket,
                             &isolate_id,
                             &mut last_refresh,
+                            connection.generation,
+                            previews_supported,
                         )?;
                     }
                 }
@@ -605,7 +739,7 @@ impl ConnectionWorker {
         let (mut socket, _response) = tungstenite::client(ws_url, stream)
             .map_err(|e| format!("ws handshake: {e}"))?;
 
-        for stream in ["Isolate", "Extension", "Debug"] {
+        for stream in ["Isolate", "Extension", "Debug", "ToolEvent"] {
             self.send_blocking(
                 &mut socket,
                 next_request_id(),
@@ -680,6 +814,21 @@ impl ConnectionWorker {
                 "ext.flutter.repaintRainbow",
                 "enabled",
                 &mut flags.repaint_rainbow,
+            ),
+            (
+                "ext.flutter.inspector.show",
+                "enabled",
+                &mut flags.select_widget,
+            ),
+            (
+                "ext.flutter.debugPaintBaselinesEnabled",
+                "enabled",
+                &mut flags.baselines,
+            ),
+            (
+                "ext.flutter.invertOversizedImages",
+                "enabled",
+                &mut flags.oversized_images,
             ),
         ] {
             if extensions.iter().any(|extension| extension == method) {
@@ -778,22 +927,27 @@ impl ConnectionWorker {
         socket: &mut WebSocket<TcpStream>,
         id: i64,
         isolate_id: &str,
+        previews_supported: bool,
     ) -> Result<(), String> {
-        let req = json!({
-            "jsonrpc": "2.0",
-            "id": id,
-            "method": "ext.flutter.inspector.getRootWidgetSummaryTree",
-            "params": {
-                "isolateId": isolate_id,
-                "objectGroup": "sparrow",
-            },
-        });
-        let text = serde_json::to_string(&req)
-            .map_err(|e| format!("serialize tree req: {e}"))?;
-        socket
-            .send(Message::Text(text.into()))
-            .map_err(|e| format!("send tree req: {e}"))?;
-        Ok(())
+        let (method, params) = if self.implementation_widgets.load(Ordering::Acquire)
+        {
+            (
+                "ext.flutter.inspector.getRootWidgetTree",
+                json!({ "isolateId": isolate_id, "groupName": OBJECT_GROUP,
+                    "isSummaryTree": "false", "withPreviews": previews_supported.to_string() }),
+            )
+        } else if previews_supported {
+            (
+                WIDGET_PREVIEWS,
+                json!({ "isolateId": isolate_id, "groupName": OBJECT_GROUP }),
+            )
+        } else {
+            (
+                "ext.flutter.inspector.getRootWidgetSummaryTree",
+                json!({ "isolateId": isolate_id, "objectGroup": OBJECT_GROUP }),
+            )
+        };
+        self.send_nonblocking(socket, id, method, params)
     }
 
     fn dispatch_message(
@@ -802,18 +956,23 @@ impl ConnectionWorker {
         socket: &mut WebSocket<TcpStream>,
         isolate_id: &str,
         last_refresh: &mut Instant,
+        generation: u64,
+        previews_supported: bool,
     ) -> Result<(), String> {
         // Response to `getRootWidgetSummaryTree`?
         if let Some(result) = v.get("result") {
             if let Some(tree) = parse_summary_tree(result) {
-                let _ = self.notif_tx.send(Notification::WidgetTree(tree));
+                let _ = self
+                    .notif_tx
+                    .send(Notification::WidgetTree(generation, tree));
             }
             return Ok(());
         }
 
         // Extension event?
         if let Some(method) = v.get("method").and_then(|x| x.as_str()) {
-            if method == "Flutter.Frame"
+            if (method == "Flutter.Frame"
+                || v["params"]["event"]["extensionKind"] == "Flutter.Frame")
                 && last_refresh.elapsed() >= Duration::from_millis(500)
             {
                 *last_refresh = Instant::now();
@@ -822,6 +981,7 @@ impl ConnectionWorker {
                     socket,
                     next_request_id(),
                     isolate_id,
+                    previews_supported,
                 )?;
             }
             let _ = self.notif_tx.send(Notification::Event {
@@ -857,6 +1017,47 @@ fn to_ws_url(vm_url: &str) -> Result<String, String> {
     Ok(format!("ws://{base}/ws"))
 }
 
+fn parse_vm_message(text: &str) -> Option<Value> {
+    if let Ok(result) = serde_json::from_str(text) {
+        return Some(result);
+    }
+    // A widget contributes both a JSON object and a children array to the depth.
+    // Bound the nesting before using the deserializer's deeper-tree mode.
+    let mut depth = 0_usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for byte in text.bytes() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else {
+                match byte {
+                    b'\\' => escaped = true,
+                    b'"' => in_string = false,
+                    _ => {}
+                }
+            }
+        } else {
+            match byte {
+                b'"' => in_string = true,
+                b'{' | b'[' => {
+                    depth += 1;
+                    if depth > MAX_VM_JSON_DEPTH {
+                        return None;
+                    }
+                }
+                b'}' | b']' => depth = depth.checked_sub(1)?,
+                _ => {}
+            }
+        }
+    }
+    let mut decoder = serde_json::Deserializer::from_str(text);
+    decoder.disable_recursion_limit();
+    let value = Value::deserialize(&mut decoder).ok()?;
+    decoder.end().ok()?;
+    Some(value)
+}
+
 fn parse_summary_tree(response: &Value) -> Option<InspectorNode> {
     // Flutter wraps the tree in the extension's result, inside the VM reply.
     response
@@ -875,7 +1076,8 @@ fn parse_node(v: &Value) -> Option<InspectorNode> {
         .unwrap_or("")
         .to_string();
     let type_name = root
-        .get("type")
+        .get("widgetRuntimeType")
+        .or_else(|| root.get("type"))
         .and_then(|x| x.as_str())
         .unwrap_or("")
         .to_string();
@@ -889,6 +1091,29 @@ fn parse_node(v: &Value) -> Option<InspectorNode> {
         .and_then(|x| x.as_array())
         .map(|arr| arr.iter().filter_map(parse_node).collect())
         .unwrap_or_default();
+    let properties = diagnostic_properties(root);
+    let location = &root["creationLocation"];
+    let source = location["file"].as_str().map(|file| InspectorSource {
+        file: file.to_owned(),
+        line: location["line"].as_u64().unwrap_or(1) as u32,
+        column: location["column"].as_u64().unwrap_or(1) as u32,
+    });
+
+    if description.is_empty() {
+        return None;
+    }
+    Some(InspectorNode {
+        description,
+        type_name,
+        value_id,
+        source,
+        text_preview: root["textPreview"].as_str().map(str::to_owned),
+        properties,
+        children,
+    })
+}
+
+pub(crate) fn diagnostic_properties(root: &Value) -> Vec<(String, String)> {
     let mut properties = Vec::new();
     if let Some(props) = root.get("properties").and_then(|x| x.as_array()) {
         for prop in props {
@@ -908,16 +1133,7 @@ fn parse_node(v: &Value) -> Option<InspectorNode> {
         }
     }
 
-    if description.is_empty() {
-        return None;
-    }
-    Some(InspectorNode {
-        description,
-        type_name,
-        value_id,
-        properties,
-        children,
-    })
+    properties
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -938,20 +1154,136 @@ pub struct InspectorNodeData {
     pub children: Vec<RwSignal<InspectorNodeData>>,
 }
 
-impl InspectorNodeData {
-    fn from_node(cx: Scope, node: InspectorNode) -> RwSignal<InspectorNodeData> {
-        let children: Vec<RwSignal<InspectorNodeData>> = node
-            .children
-            .clone()
-            .into_iter()
-            .map(|c| Self::from_node(cx, c))
-            .collect();
-        cx.create_rw_signal(InspectorNodeData {
-            node,
-            open: cx.create_rw_signal(true),
-            children,
-        })
+type InspectorPath = Vec<String>;
+
+fn inspector_node_segment(node: &InspectorNode, sibling_index: usize) -> String {
+    if node.value_id.is_empty() {
+        format!("{}:{}:{sibling_index}", node.type_name, node.description)
+    } else {
+        format!("id:{}", node.value_id)
     }
+}
+
+fn collect_inspector_nodes(
+    node: RwSignal<InspectorNodeData>,
+    path: InspectorPath,
+    selected: Option<RwSignal<InspectorNodeData>>,
+    nodes: &mut HashMap<InspectorPath, RwSignal<InspectorNodeData>>,
+    selected_path: &mut Option<InspectorPath>,
+) {
+    if selected == Some(node) {
+        *selected_path = Some(path.clone());
+    }
+    let data = node.get_untracked();
+    nodes.insert(path.clone(), node);
+    for (index, child) in data.children.iter().enumerate() {
+        let child_data = child.get_untracked();
+        let mut child_path = path.clone();
+        child_path.push(inspector_node_segment(&child_data.node, index));
+        collect_inspector_nodes(*child, child_path, selected, nodes, selected_path);
+    }
+}
+
+fn reconcile_inspector_node(
+    cx: Scope,
+    node: InspectorNode,
+    path: InspectorPath,
+    previous: &HashMap<InspectorPath, RwSignal<InspectorNodeData>>,
+    current: &mut HashMap<InspectorPath, RwSignal<InspectorNodeData>>,
+) -> RwSignal<InspectorNodeData> {
+    let previous_node = previous.get(&path).copied();
+    let open = previous_node
+        .map(|node| node.get_untracked().open)
+        .unwrap_or_else(|| cx.create_rw_signal(true));
+    let children = node
+        .children
+        .iter()
+        .enumerate()
+        .map(|(index, child)| {
+            let mut child_path = path.clone();
+            child_path.push(inspector_node_segment(child, index));
+            reconcile_inspector_node(
+                cx,
+                child.clone(),
+                child_path,
+                previous,
+                current,
+            )
+        })
+        .collect();
+    let node_data = InspectorNodeData {
+        node,
+        open,
+        children,
+    };
+    let signal = if let Some(previous_node) = previous_node {
+        previous_node.set(node_data);
+        previous_node
+    } else {
+        cx.create_rw_signal(node_data)
+    };
+    current.insert(path, signal);
+    signal
+}
+
+fn replace_inspector_tree(
+    cx: Scope,
+    root_signal: RwSignal<Option<RwSignal<InspectorNodeData>>>,
+    selected_signal: RwSignal<Option<RwSignal<InspectorNodeData>>>,
+    tree: InspectorNode,
+) {
+    let previous_root = root_signal.get_untracked();
+    let selected = selected_signal.get_untracked();
+    let mut previous_nodes = HashMap::new();
+    let mut selected_path = None;
+    if let Some(root) = previous_root {
+        let root_data = root.get_untracked();
+        let root_path = vec![inspector_node_segment(&root_data.node, 0)];
+        collect_inspector_nodes(
+            root,
+            root_path,
+            selected,
+            &mut previous_nodes,
+            &mut selected_path,
+        );
+    }
+
+    let root_path = vec![inspector_node_segment(&tree, 0)];
+    let mut current_nodes = HashMap::new();
+    let root = reconcile_inspector_node(
+        cx,
+        tree,
+        root_path,
+        &previous_nodes,
+        &mut current_nodes,
+    );
+    root_signal.set(Some(root));
+    let selected = selected_path
+        .and_then(|path| current_nodes.get(&path).copied())
+        .or_else(|| previous_root.is_none().then_some(root));
+    selected_signal.set(selected);
+}
+
+fn find_widget_at_source(
+    node: RwSignal<InspectorNodeData>,
+    location: &Value,
+) -> Option<(
+    RwSignal<InspectorNodeData>,
+    Vec<RwSignal<InspectorNodeData>>,
+)> {
+    let data = node.get_untracked();
+    if data.node.source.as_ref().is_some_and(|source| {
+        location["fileUri"] == source.file
+            && location["line"].as_u64() == Some(u64::from(source.line))
+            && location["column"].as_u64() == Some(u64::from(source.column))
+    }) {
+        return Some((node, Vec::new()));
+    }
+    data.children.into_iter().find_map(|child| {
+        let (selected, mut ancestors) = find_widget_at_source(child, location)?;
+        ancestors.push(node);
+        Some((selected, ancestors))
+    })
 }
 
 #[derive(Clone)]
@@ -962,6 +1294,9 @@ pub struct FlutterInspectorData {
     pub root: RwSignal<Option<RwSignal<InspectorNodeData>>>,
     pub selected_node: RwSignal<Option<RwSignal<InspectorNodeData>>>,
     pub updates: ReadSignal<Option<Notification>>,
+    requested_widget: RwSignal<Option<String>>,
+    pub(crate) widget_details: RwSignal<Value>,
+    pub(crate) widget_layout: RwSignal<Value>,
     pub(crate) runtime_switches: RuntimeSwitches,
     pub(crate) performance: PerformanceData,
     pub common: std::rc::Rc<CommonData>,
@@ -970,7 +1305,13 @@ pub struct FlutterInspectorData {
 
 impl FlutterInspectorData {
     pub fn new(cx: Scope, common: std::rc::Rc<CommonData>) -> Self {
-        let (client, rx) = VmServiceClient::new();
+        let project_root_uri = common
+            .workspace
+            .path
+            .as_ref()
+            .and_then(|path| url::Url::from_directory_path(path).ok())
+            .map(|url| url.to_string());
+        let (client, rx) = VmServiceClient::new(project_root_uri);
         let updates = floem::ext_event::create_signal_from_channel(rx);
         Self {
             client,
@@ -979,6 +1320,9 @@ impl FlutterInspectorData {
             root: cx.create_rw_signal(None),
             selected_node: cx.create_rw_signal(None),
             updates,
+            requested_widget: cx.create_rw_signal(None),
+            widget_details: cx.create_rw_signal(Value::Null),
+            widget_layout: cx.create_rw_signal(Value::Null),
             runtime_switches: RuntimeSwitches::new(cx),
             performance: PerformanceData::new(cx),
             common,
@@ -995,6 +1339,8 @@ impl FlutterInspectorData {
                 return;
             }
         }
+        self.root.set(None);
+        self.select_widget(None);
         self.vm_url.set(Some((term_id, url.clone())));
         self.state.set(InspectorState::Connecting);
         self.runtime_switches.set(RuntimeFlags::default());
@@ -1007,9 +1353,33 @@ impl FlutterInspectorData {
         self.performance.end_session();
         self.vm_url.set(None);
         self.root.set(None);
-        self.selected_node.set(None);
+        self.select_widget(None);
         self.state.set(InspectorState::Disconnected);
         self.runtime_switches.set(RuntimeFlags::default());
+    }
+
+    pub(crate) fn refresh(&self) {
+        self.client.refresh_widget_tree();
+        if let Some(node) = self.selected_node.get_untracked() {
+            let id = node.get_untracked().node.value_id;
+            if !id.is_empty() {
+                self.requested_widget.set(Some(id.clone()));
+                self.client.inspect_widget(&id);
+            }
+        }
+    }
+
+    pub(crate) fn select_widget(&self, node: Option<RwSignal<InspectorNodeData>>) {
+        self.selected_node.set(node);
+        self.widget_details.set(Value::Null);
+        self.widget_layout.set(Value::Null);
+        let id = node
+            .map(|node| node.get_untracked().node.value_id)
+            .filter(|id| !id.is_empty());
+        self.requested_widget.set(id.clone());
+        if let Some(id) = id {
+            self.client.inspect_widget(&id);
+        }
     }
 
     /// Apply a notification received from the connection thread.
@@ -1031,7 +1401,7 @@ impl FlutterInspectorData {
                 self.state.set(InspectorState::Connecting);
                 self.runtime_switches.set(RuntimeFlags::default());
                 self.root.set(None);
-                self.selected_node.set(None);
+                self.select_widget(None);
             }
             Notification::Disconnected(generation)
                 if self.is_current(*generation) =>
@@ -1040,14 +1410,81 @@ impl FlutterInspectorData {
                 self.state.set(InspectorState::Disconnected);
                 self.runtime_switches.set(RuntimeFlags::default());
                 self.root.set(None);
+                self.select_widget(None);
             }
             Notification::Error(generation, e) if self.is_current(*generation) => {
                 tracing::warn!("VM service error: {e}");
                 self.state.set(InspectorState::Disconnected);
             }
-            Notification::WidgetTree(tree) => {
-                let root = InspectorNodeData::from_node(self.cx, tree.clone());
-                self.root.set(Some(root));
+            Notification::WidgetTree(generation, tree)
+                if self.is_current(*generation) =>
+            {
+                let previous = self.selected_node.get_untracked();
+                replace_inspector_tree(
+                    self.cx,
+                    self.root,
+                    self.selected_node,
+                    tree.clone(),
+                );
+                let selected = self.selected_node.get_untracked();
+                if previous != selected {
+                    self.select_widget(selected);
+                }
+            }
+            Notification::Event { method, params } if method == "streamNotify" => {
+                let event = &params["event"];
+                let data = &event["extensionData"];
+                match event["extensionKind"].as_str() {
+                    Some("Flutter.ServiceExtensionStateChanged") => {
+                        let signal = match data["extension"].as_str() {
+                            Some("ext.flutter.inspector.show") => {
+                                Some(self.runtime_switches.select_widget)
+                            }
+                            Some("ext.flutter.debugPaintBaselinesEnabled") => {
+                                Some(self.runtime_switches.baselines)
+                            }
+                            Some("ext.flutter.invertOversizedImages") => {
+                                Some(self.runtime_switches.oversized_images)
+                            }
+                            _ => None,
+                        };
+                        if let Some(signal) = signal {
+                            signal.set(
+                                data["value"]
+                                    .as_bool()
+                                    .unwrap_or_else(|| data["value"] == "true"),
+                            );
+                        }
+                    }
+                    Some("navigate") if data["source"] == "flutter.inspector" => {
+                        if let Some(root) = self.root.get_untracked()
+                            && let Some((node, ancestors)) =
+                                find_widget_at_source(root, data)
+                        {
+                            for ancestor in ancestors {
+                                ancestor.get_untracked().open.set(true);
+                            }
+                            self.select_widget(Some(node));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Notification::WidgetDetails {
+                generation,
+                widget_id,
+                layout,
+                result,
+            } if self.is_current(*generation) => {
+                if self.requested_widget.get_untracked().as_ref() == Some(widget_id)
+                {
+                    let target = if *layout {
+                        self.widget_layout
+                    } else {
+                        self.widget_details
+                    };
+                    target.set(result.clone());
+                }
             }
             _ => {}
         }
@@ -1105,7 +1542,7 @@ mod tests {
         }
 
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let (client, _notifications) = VmServiceClient::new();
+        let (client, notifications) = VmServiceClient::new(None);
         client.connect(format!("http://{}/", listener.local_addr().unwrap()));
         let connect_fixture = |isolate_id: &str| {
             let (stream, _) = listener.accept().unwrap();
@@ -1113,7 +1550,7 @@ mod tests {
                 .set_read_timeout(Some(Duration::from_secs(2)))
                 .unwrap();
             let mut socket = tungstenite::accept(stream).unwrap();
-            for _ in 0..3 {
+            for _ in 0..4 {
                 let listen = request(&mut socket);
                 respond(&mut socket, &listen["id"], json!({ "type": "Success" }));
             }
@@ -1149,6 +1586,14 @@ mod tests {
             json!({ "enabled": "true", "isolateId": "isolates/1" })
         );
         respond(&mut socket, &tree["id"], json!({}));
+        client.refresh_widget_tree();
+        let refresh = request(&mut socket);
+        assert_eq!(
+            refresh["method"],
+            "ext.flutter.inspector.getRootWidgetSummaryTree"
+        );
+        assert_eq!(refresh["params"]["isolateId"], "isolates/1");
+        respond(&mut socket, &refresh["id"], json!({}));
         socket
             .get_ref()
             .set_read_timeout(Some(Duration::from_millis(50)))
@@ -1214,6 +1659,51 @@ mod tests {
             json!({ "enabled": "false" }),
         );
 
+        client.inspect_widget("inspector-12");
+        let details = request(&mut replacement);
+        assert_eq!(details["method"], WIDGET_DETAILS);
+        assert_eq!(details["params"]["arg"], "inspector-12");
+        let detail_payload = json!({
+            "description": "Text",
+            "properties": [{"name": "data", "description": "hello"}]
+        });
+        respond(
+            &mut replacement,
+            &details["id"],
+            json!({ "result": detail_payload }),
+        );
+        let layout = request(&mut replacement);
+        assert_eq!(layout["method"], WIDGET_LAYOUT);
+        assert_eq!(layout["params"]["id"], "inspector-12");
+        let layout_payload =
+            json!({ "size": { "height": "20.0", "width": "70.0" } });
+        respond(
+            &mut replacement,
+            &layout["id"],
+            json!({ "result": layout_payload }),
+        );
+        for (expected_layout, expected_result) in
+            [(false, detail_payload), (true, layout_payload)]
+        {
+            loop {
+                let notification =
+                    notifications.recv_timeout(Duration::from_secs(2)).unwrap();
+                if let Notification::WidgetDetails {
+                    generation,
+                    widget_id,
+                    layout,
+                    result,
+                } = notification
+                {
+                    assert_eq!(generation, client.generation.load(Ordering::SeqCst));
+                    assert_eq!(widget_id, "inspector-12");
+                    assert_eq!(layout, expected_layout);
+                    assert_eq!(result, expected_result);
+                    break;
+                }
+            }
+        }
+
         client.set_debug_paint(None, true);
         let in_flight = request(&mut replacement);
         assert_eq!(in_flight["params"]["isolateId"], "isolates/2");
@@ -1232,6 +1722,25 @@ mod tests {
             Err(tungstenite::Error::Io(e))
                 if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut)
         ));
+    }
+
+    #[test]
+    fn accepts_deep_widget_replies_with_brackets_in_text() {
+        let mut body =
+            json!({ "description": "Text", "textPreview": "{[\\" }).to_string();
+        for _ in 0..77 {
+            body = format!(r#"{{"description":"Widget","children":[{body}]}}"#);
+        }
+        assert!(serde_json::from_str::<Value>(&body).is_err());
+        assert!(
+            parse_vm_message(&body)
+                .as_ref()
+                .and_then(parse_node)
+                .is_some()
+        );
+
+        let excessively_nested = format!("{}0{}", "[".repeat(513), "]".repeat(513));
+        assert!(parse_vm_message(&excessively_nested).is_none());
     }
 
     #[test]
@@ -1295,5 +1804,99 @@ mod tests {
             parse_summary_tree(&alternative).unwrap().description,
             "Root"
         );
+    }
+
+    fn inspector_node(
+        description: &str,
+        type_name: &str,
+        value_id: &str,
+        children: Vec<InspectorNode>,
+    ) -> InspectorNode {
+        InspectorNode {
+            description: description.into(),
+            type_name: type_name.into(),
+            value_id: value_id.into(),
+            source: None,
+            text_preview: None,
+            properties: Vec::new(),
+            children,
+        }
+    }
+
+    #[test]
+    fn widget_tree_refresh_preserves_selection_and_expansion() {
+        let cx = Scope::new();
+        let root = cx.create_rw_signal(None);
+        let selected = cx.create_rw_signal(None);
+        replace_inspector_tree(
+            cx,
+            root,
+            selected,
+            inspector_node(
+                "[root]",
+                "Root",
+                "root-id",
+                vec![inspector_node("Text('first')", "Text", "text-id", vec![])],
+            ),
+        );
+
+        let previous_root = root.get_untracked().unwrap();
+        let previous_child = previous_root.get_untracked().children[0];
+        previous_root.get_untracked().open.set(false);
+        previous_child.get_untracked().open.set(false);
+        selected.set(Some(previous_child));
+
+        replace_inspector_tree(
+            cx,
+            root,
+            selected,
+            inspector_node(
+                "[root]",
+                "Root",
+                "root-id",
+                vec![inspector_node("Text('updated')", "Text", "text-id", vec![])],
+            ),
+        );
+
+        let refreshed_root = root.get_untracked().unwrap();
+        let refreshed_child = refreshed_root.get_untracked().children[0];
+        assert_eq!(refreshed_root, previous_root);
+        assert_eq!(refreshed_child, previous_child);
+        assert_eq!(selected.get_untracked(), Some(previous_child));
+        assert!(!refreshed_root.get_untracked().open.get_untracked());
+        assert!(!refreshed_child.get_untracked().open.get_untracked());
+        assert_eq!(
+            refreshed_child.get_untracked().node.description,
+            "Text('updated')"
+        );
+    }
+
+    #[test]
+    fn widget_tree_refresh_clears_a_removed_selection() {
+        let cx = Scope::new();
+        let root = cx.create_rw_signal(None);
+        let selected = cx.create_rw_signal(None);
+        replace_inspector_tree(
+            cx,
+            root,
+            selected,
+            inspector_node(
+                "[root]",
+                "Root",
+                "root-id",
+                vec![inspector_node("Text", "Text", "text-id", vec![])],
+            ),
+        );
+        let child = root.get_untracked().unwrap().get_untracked().children[0];
+        selected.set(Some(child));
+
+        replace_inspector_tree(
+            cx,
+            root,
+            selected,
+            inspector_node("[root]", "Root", "root-id", vec![]),
+        );
+
+        assert!(selected.get_untracked().is_none());
     }
 }

@@ -88,10 +88,7 @@ fn font_weight(config: &SparrowConfig) -> u16 {
 fn resolve_family(db: &Database, families: &str) -> FamilyOwned {
     // Floem's Attrs keeps only the first family it receives.
     FamilyOwned::parse_list(families)
-        .chain([
-            FamilyOwned::Monospace,
-            FamilyOwned::Name("DejaVu Sans Mono".into()),
-        ])
+        .chain([FamilyOwned::Monospace])
         .find(|family| {
             db.query(&Query {
                 families: &[family.as_family()],
@@ -115,31 +112,25 @@ mod tests {
             )
             .to_vec(),
         );
-        db.load_font_data(
-            include_bytes!("../../../extra/fonts/DejaVu/DejaVuSansMono.ttf")
-                .to_vec(),
-        );
-
         assert_eq!(
-            resolve_family(
-                &db,
-                "Missing Family, 'JetBrains Mono', DejaVu Sans Mono"
-            ),
+            resolve_family(&db, "Missing Family, 'JetBrains Mono'"),
             FamilyOwned::Name("JetBrains Mono".into())
         );
         assert_eq!(
-            resolve_family(&db, "Missing Family, DejaVu Sans Mono, JetBrains Mono"),
-            FamilyOwned::Name("DejaVu Sans Mono".into())
+            resolve_family(&db, "Missing Family"),
+            FamilyOwned::Monospace
         );
     }
 
     #[test]
     fn font_size_and_spacing_updates_recalculate_cell_metrics() {
-        let font_name = "DejaVu Sans Mono";
+        let font_name = "JetBrains Mono";
         {
             let mut system = FONT_SYSTEM.lock();
             system.db_mut().load_font_data(
-                include_bytes!("../../../extra/fonts/DejaVu/DejaVuSansMono.ttf")
+                include_bytes!(
+                    "../../../extra/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf"
+                )
                     .to_vec(),
             );
         }

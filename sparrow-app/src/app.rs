@@ -7,6 +7,7 @@ use std::{
     rc::Rc,
     sync::{
         Arc,
+        atomic::{AtomicU64, Ordering},
         mpsc::{SyncSender, channel, sync_channel},
     },
 };
@@ -62,8 +63,8 @@ use sparrow_rpc::{
 use tracing_subscriber::{filter::Targets, reload::Handle};
 
 mod grammars;
-pub(crate) mod logging;
 mod log_viewer;
+pub(crate) mod logging;
 pub(crate) mod motion_lab;
 mod startup;
 mod startup_logo;
@@ -94,7 +95,7 @@ pub(crate) fn sparrow_window_config() -> WindowConfig {
 #[clap(version=meta::VERSION)]
 #[derive(Debug)]
 struct Cli {
-    #[clap(long,hide=true)]
+    #[clap(long, hide = true)]
     run_config_task: Option<String>,
     #[clap(short = 'n', long = "new", action, hide = true)]
     _new: bool,
@@ -135,7 +136,13 @@ pub struct AppInfo {
 #[derive(Clone)]
 pub enum AppCommand {
     SaveApp,
-    NewWindow { folder: Option<PathBuf> },
+    NewWindow {
+        folder: Option<PathBuf>,
+    },
+    OpenWorkspaceInNewWindow {
+        workspace: SparrowWorkspace,
+        files: Vec<PathObject>,
+    },
     CloseWindow(WindowId),
     WindowGotFocus(WindowId),
     WindowClosed(WindowId),
@@ -143,6 +150,7 @@ pub enum AppCommand {
 
 #[derive(Clone)]
 pub struct AppData {
+    pub scope: Scope,
     pub windows: RwSignal<im::HashMap<WindowId, WindowData>>,
     pub active_window: RwSignal<WindowId>,
     pub window_scale: RwSignal<f64>,
@@ -153,25 +161,41 @@ pub struct AppData {
     pub watcher: Arc<notify::RecommendedWatcher>,
     pub tracing_handle: Handle<Targets>,
     pub config: RwSignal<Arc<SparrowConfig>>,
+    config_reload_revision: Arc<AtomicU64>,
     /// Paths to extra plugins to load
     pub plugin_paths: Arc<Vec<PathBuf>>,
 }
 
 impl AppData {
     pub fn reload_config(&self) {
-        let config = SparrowConfig::load(
-            &SparrowWorkspace::default(),
-            &[],
-            &self.plugin_paths,
+        let revision =
+            self.config_reload_revision.fetch_add(1, Ordering::Relaxed) + 1;
+        let current_revision = self.config_reload_revision.clone();
+        let app = self.clone();
+        let send = create_ext_action(
+            self.scope,
+            move |(revision, config): (u64, SparrowConfig)| {
+                if current_revision.load(Ordering::Relaxed) != revision {
+                    return;
+                }
+                let config = Arc::new(config);
+                app.config.set(config.clone());
+                app.window_scale.set(config.ui.scale());
+
+                for (_, window) in app.windows.get_untracked() {
+                    window.reload_config_with(config.clone());
+                }
+            },
         );
-
-        self.config.set(Arc::new(config));
-        self.window_scale.set(self.config.get().ui.scale());
-
-        let windows = self.windows.get_untracked();
-        for (_, window) in windows {
-            window.reload_config();
-        }
+        let plugin_paths = self.plugin_paths.clone();
+        std::thread::spawn(move || {
+            let config = SparrowConfig::load(
+                &SparrowWorkspace::default(),
+                &[],
+                &plugin_paths,
+            );
+            send((revision, config));
+        });
     }
 
     pub fn active_window_tab(&self) -> Option<Rc<WindowTabData>> {
@@ -197,13 +221,23 @@ impl AppData {
     }
 
     pub fn new_window(&self, folder: Option<PathBuf>) {
-        if let Some(window) = self.active_window() {
-            if let Some(path) = folder {
-                window.request_workspace(SparrowWorkspace { path: Some(path), ..Default::default() }, Vec::new());
-            }
-            return;
-        }
-        let welcome = folder.is_none();
+        self.open_workspace_in_new_window(
+            SparrowWorkspace {
+                path: folder,
+                ..Default::default()
+            },
+            Vec::new(),
+        );
+    }
+
+    pub fn open_workspace_in_new_window(
+        &self,
+        workspace: SparrowWorkspace,
+        files: Vec<PathObject>,
+    ) {
+        let welcome = workspace.path.is_none()
+            && !workspace.kind.is_remote()
+            && files.is_empty();
         let config = self
             .active_window()
             .filter(|_| !welcome)
@@ -237,10 +271,6 @@ impl AppData {
         } else {
             config
         };
-        let workspace = SparrowWorkspace {
-            path: folder,
-            ..Default::default()
-        };
         let app_data = self.clone();
         floem::new_window(
             move |window_id| {
@@ -255,7 +285,7 @@ impl AppData {
                             workspaces: vec![workspace],
                         },
                     },
-                    vec![],
+                    files,
                 )
             },
             Some(config),
@@ -293,11 +323,21 @@ impl AppData {
                 }
             }
             AppCommand::CloseWindow(window_id) => {
-                crate::widgets::file_picker::close_active();
-                floem::close_window(window_id);
+                if let Some(window) = self
+                    .windows
+                    .with_untracked(|windows| windows.get(&window_id).cloned())
+                {
+                    close_window_after_save(window);
+                } else {
+                    crate::widgets::file_picker::close_active();
+                    floem::close_window(window_id);
+                }
             }
             AppCommand::NewWindow { folder } => {
                 self.new_window(folder);
+            }
+            AppCommand::OpenWorkspaceInNewWindow { workspace, files } => {
+                self.open_workspace_in_new_window(workspace, files);
             }
             AppCommand::WindowGotFocus(window_id) => {
                 self.active_window.set(window_id);
@@ -312,27 +352,48 @@ impl AppData {
         inherit_shell: bool,
     ) -> floem::Application {
         let mut info = if paths.is_empty() {
-            db.get_app().ok().and_then(|app| app.windows.into_iter().next())
+            db.get_app()
+                .ok()
+                .and_then(|app| app.windows.into_iter().next())
         } else {
             None
-        }.unwrap_or_else(|| {
+        }
+        .unwrap_or_else(|| {
             let mut window = db.get_window().unwrap_or_else(|_| WindowInfo {
                 size: Size::new(900.0, 640.0),
                 pos: Point::ZERO,
                 maximised: false,
-                tabs: TabsInfo { active_tab: 0, workspaces: Vec::new() },
+                tabs: TabsInfo {
+                    active_tab: 0,
+                    workspaces: Vec::new(),
+                },
             });
             let mut workspace = SparrowWorkspace::default();
-            workspace.path = paths.iter().find(|path| path.is_dir).map(|path| path.path.clone());
+            workspace.path = paths
+                .iter()
+                .find(|path| path.is_dir)
+                .map(|path| path.path.clone());
             #[cfg(windows)]
-            if workspace.path.is_some() && (std::env::var_os("WSL_DISTRO_NAME").is_some() || std::env::var_os("WSL_INTEROP").is_some()) {
-                workspace.kind = crate::workspace::SparrowWorkspaceType::RemoteWSL(crate::workspace::WslHost { host: String::new() });
+            if workspace.path.is_some()
+                && (std::env::var_os("WSL_DISTRO_NAME").is_some()
+                    || std::env::var_os("WSL_INTEROP").is_some())
+            {
+                workspace.kind = crate::workspace::SparrowWorkspaceType::RemoteWSL(
+                    crate::workspace::WslHost {
+                        host: String::new(),
+                    },
+                );
             }
-            window.tabs = TabsInfo { active_tab: 0, workspaces: vec![workspace] };
+            window.tabs = TabsInfo {
+                active_tab: 0,
+                workspaces: vec![workspace],
+            };
             window
         });
         if paths.iter().filter(|path| path.is_dir).count() > 1 {
-            tracing::info!("Multiple project paths were supplied; opening the first");
+            tracing::info!(
+                "Multiple project paths were supplied; opening the first"
+            );
         }
         if let Some(workspace) = info.tabs.workspaces.get_mut(info.tabs.active_tab)
             && !workspace.kind.is_remote()
@@ -340,22 +401,24 @@ impl AppData {
         {
             workspace.path = None;
         }
-        let files: Vec<PathObject> = paths.into_iter().filter(|path| !path.is_dir).collect();
+        let files: Vec<PathObject> =
+            paths.into_iter().filter(|path| !path.is_dir).collect();
         // No project to open → always show the welcome window at its fixed size.
-        let showing_welcome = info
-            .tabs
-            .workspaces
-            .get(info.tabs.active_tab)
-            .is_some_and(|workspace| {
-                workspace.path.is_none() && !workspace.kind.is_remote()
-            })
-            && files.is_empty();
+        let showing_welcome =
+            info.tabs.workspaces.get(info.tabs.active_tab).is_some_and(
+                |workspace| workspace.path.is_none() && !workspace.kind.is_remote(),
+            ) && files.is_empty();
         if showing_welcome {
             info.size = WELCOME_WINDOW_SIZE;
             info.maximised = false;
         }
-        let config = self.default_window_config().size(info.size).position(info.pos);
-        let config = if cfg!(target_os = "macos") || self.config.get_untracked().core.custom_titlebar {
+        let config = self
+            .default_window_config()
+            .size(info.size)
+            .position(info.pos);
+        let config = if cfg!(target_os = "macos")
+            || self.config.get_untracked().core.custom_titlebar
+        {
             config.show_titlebar(false)
         } else {
             config
@@ -365,18 +428,29 @@ impl AppData {
         let ui_scale = self.window_scale.read_only();
         let maximize = info.maximised;
         floem::Application::new().window(
-            move |splash| startup::view(theme, inherit_shell, move || {
-                floem::new_window(
-                    move |id| {
-                        let view = app_data.app_view(id, info, files);
-                        startup::first_workbench_frame(view, theme, ui_scale, maximize, splash)
-                    },
-                    Some(config.with_transparent(true)),
-                );
-            }),
-            Some(sparrow_window_config().title("Sparrow").show_titlebar(false)
-                .undecorated(true).with_transparent(true).resizable(false)
-                .apply_default_theme(false).size((640.0, 440.0))),
+            move |splash| {
+                startup::view(theme, inherit_shell, move || {
+                    floem::new_window(
+                        move |id| {
+                            let view = app_data.app_view(id, info, files);
+                            startup::first_workbench_frame(
+                                view, theme, ui_scale, maximize, splash,
+                            )
+                        },
+                        Some(config.with_transparent(true)),
+                    );
+                })
+            },
+            Some(
+                sparrow_window_config()
+                    .title("Sparrow")
+                    .show_titlebar(false)
+                    .undecorated(true)
+                    .with_transparent(true)
+                    .resizable(false)
+                    .apply_default_theme(false)
+                    .size((640.0, 440.0)),
+            ),
         )
     }
 
@@ -391,13 +465,16 @@ impl AppData {
             window_id,
             app_view_id,
             info,
+            self.config.get_untracked(),
             self.window_scale,
             self.latest_release.read_only(),
             self.plugin_paths.clone(),
             self.app_command,
         );
 
-        {
+        if let Some(workspace) = window_data.initial_workspace.clone() {
+            window_data.request_workspace(workspace, files);
+        } else {
             let cur_window_tab = window_data.active.get_untracked();
             let (_, window_tab) =
                 &window_data.window_tabs.get_untracked()[cur_window_tab];
@@ -539,19 +616,19 @@ impl AppData {
                     },
                 ),
             ))
-                .debug_name("Drag Resize Areas")
-                .style(move |s| {
-                    s.absolute()
-                        .size_full()
-                        .apply_if(
-                            cfg!(target_os = "macos")
-                                || !config.get_untracked().core.custom_titlebar,
-                            |s| s.hide(),
-                        )
-                        .pointer_events_none()
-                }),
+            .debug_name("Drag Resize Areas")
+            .style(move |s| {
+                s.absolute()
+                    .size_full()
+                    .apply_if(
+                        cfg!(target_os = "macos")
+                            || !config.get_untracked().core.custom_titlebar,
+                        |s| s.hide(),
+                    )
+                    .pointer_events_none()
+            }),
         ))
-            .style(|s| s.flex_col().size_full());
+        .style(|s| s.flex_col().size_full());
         let view_id = view.id();
         app_view_id.set(view_id);
 
@@ -571,6 +648,8 @@ impl AppData {
                     )
                     {
                         if crate::widgets::modal_focus::consume_popup_escape()
+                            || crate::editor::view::diff_markers::dismiss_hunk_popover(view_id)
+                            || crate::widgets::popup_menu::dismiss_on_escape(view_id)
                             || crate::widgets::modal_focus::external_dialog_active()
                         {
                             return EventPropagation::Stop;
@@ -626,6 +705,17 @@ impl AppData {
                 EventPropagation::Continue
             })
             .on_event(EventListener::KeyDown, move |event| {
+                if crate::editor::view::diff_markers::hunk_popover_is_open(view_id) {
+                    return EventPropagation::Stop;
+                }
+                if let Event::KeyDown(key) = event
+                    && key.key.logical_key
+                        == floem::keyboard::Key::Named(floem::keyboard::NamedKey::Escape)
+                    && crate::widgets::popup_menu::dismiss_on_escape(view_id)
+                {
+                    crate::widgets::modal_focus::note_popup_escape();
+                    return EventPropagation::Stop;
+                }
                 if let Event::KeyDown(key_event) = event
                     && let Some(tab) = key_down_window_data.active_window_tab()
                     && tab.key_down(key_event)
@@ -714,6 +804,44 @@ impl AppData {
     }
 }
 
+fn close_window_after_save(window: WindowData) {
+    let window_id = window.window_id;
+    let error_window = window.clone();
+    window.save_unsaved_files(move |result| match result {
+        Ok(()) => {
+            crate::widgets::file_picker::close_active();
+            floem::close_window(window_id);
+        }
+        Err(error) => {
+            let Some(tab) = error_window.active_window_tab() else {
+                return;
+            };
+            let alert = tab.alert_data.clone();
+            let retry_alert = alert.clone();
+            let retry_command = error_window.app_command;
+            let retry_window_id = window_id;
+            let keep_open_alert = alert.clone();
+            let alert_active = alert.active;
+            alert.title.set("Unable to save open files".into());
+            alert.msg.set(error);
+            alert.buttons.set(vec![
+                crate::widgets::alert::AlertButton {
+                    text: "Retry".into(),
+                    action: Rc::new(move || {
+                        retry_alert.active.set(false);
+                        retry_command.send(AppCommand::CloseWindow(retry_window_id));
+                    }),
+                },
+                crate::widgets::alert::AlertButton {
+                    text: "Keep Open".into(),
+                    action: Rc::new(move || keep_open_alert.active.set(false)),
+                },
+            ]);
+            alert_active.set(true);
+        }
+    });
+}
+
 pub use crate::widgets::{
     clickable_icon, clickable_icon_base, not_clickable_icon, tooltip_label,
 };
@@ -743,54 +871,91 @@ fn window_tab(
     let log_viewer = window_tab_data.log_viewer_visible;
     let run_modal = window_tab_data.run_config_modal_visible;
     let project_modal = window_tab_data.flutter_project.active;
-    let file_modal=window_tab_data.file_refactor.active;
+    let file_modal = window_tab_data.file_refactor.active;
     let naming = window_tab_data.file_explorer.naming;
     let naming_open = move || naming.with(|naming| naming.state().is_some());
-    let scaffold_modal=window_tab_data.scaffold.active;
-    let formatting_modal=window_tab_data.formatting.active;
-    let search_modal=window_tab_data.project_search.active;
+    let scaffold_modal = window_tab_data.scaffold.active;
+    let formatting_modal = window_tab_data.formatting.active;
+    let search_modal = window_tab_data.project_search.active;
     let everywhere_modal = window_tab_data.search_everywhere.active;
-    let git_modal=window_tab_data.git_actions.active;
-    let symbol_modal=window_tab_data.rename.active;
-    let interaction_layer_open=move || naming_open() ||symbol_modal.get()||file_modal.get()||scaffold_modal.get()||formatting_modal.get()||search_modal.get()||everywhere_modal.get()||git_modal.get();
+    let git_modal = window_tab_data.git_actions.active;
+    let symbol_modal = window_tab_data.rename.active;
+    let interaction_layer_open = move || {
+        naming_open()
+            || symbol_modal.get()
+            || file_modal.get()
+            || scaffold_modal.get()
+            || formatting_modal.get()
+            || search_modal.get()
+            || everywhere_modal.get()
+            || git_modal.get()
+    };
     let alert_open = window_tab_data.alert_data.active;
-    let modal_open =
-        move || alert_open.get() || naming_open() || log_viewer.get() || settings_modal.get() || run_modal.get() || project_modal.get() || file_modal.get() || scaffold_modal.get() || formatting_modal.get() || search_modal.get() || everywhere_modal.get() || git_modal.get();
+    let modal_open = move || {
+        alert_open.get()
+            || naming_open()
+            || log_viewer.get()
+            || settings_modal.get()
+            || run_modal.get()
+            || project_modal.get()
+            || file_modal.get()
+            || scaffold_modal.get()
+            || formatting_modal.get()
+            || search_modal.get()
+            || everywhere_modal.get()
+            || git_modal.get()
+    };
 
-    let no_workspace = window_tab_data.workspace.path.is_none() && !window_tab_data.workspace.kind.is_remote();
+    let no_workspace = window_tab_data.workspace.path.is_none()
+        && !window_tab_data.workspace.kind.is_remote();
     let tabs = window_tab_data.main_split.editor_tabs;
-    let is_welcome = move || no_workspace && !tabs.with(|tabs| {
-        tabs.values().any(|tab| tab.with(|tab| !tab.children.is_empty()))
-    });
+    let is_welcome = move || {
+        no_workspace
+            && !tabs.with(|tabs| {
+                tabs.values()
+                    .any(|tab| tab.with(|tab| !tab.children.is_empty()))
+            })
+    };
     let welcome = if no_workspace {
-        welcome::view(window_tab_data.clone()).style(move |s| s.apply_if(!is_welcome(), |s| s.hide())).into_any()
+        welcome::view(window_tab_data.clone())
+            .style(move |s| s.apply_if(!is_welcome(), |s| s.hide()))
+            .into_any()
     } else {
         empty().style(|s| s.hide()).into_any()
     };
     let project_color = window_tab_data.common.project_color;
     let background_tasks_open = window_tab_data.common.background_tasks.open;
     let about_open = window_tab_data.about_data.visible;
+    let editor_origin = create_rw_signal(Point::ZERO);
+    let editor = crate::main_split::view::main_split(window_tab_data.clone())
+        .on_move(move |origin| editor_origin.set(origin));
+    let editor_id = editor.id();
     let view = stack((
-        stack((
-            crate::project_appearance::glow_view(config, project_color),
-            title(
-                window_tab_data.clone(),
-                window_tabs,
-                project_chip_origin,
-                branch_chip_origin,
-                device_chip_origin,
-            ).style(move |s| s.apply_if(is_welcome(), |s| s.hide())),
-            welcome::title(window_tab_data.clone()).style(move |s| s.apply_if(!is_welcome(), |s| s.hide())),
-            workbench(window_tab_data.clone()).style(move |s| s.apply_if(is_welcome(), |s| s.hide())),
-            welcome,
-            status(
-                window_tab_data.clone(),
-                source_control,
-                workbench_command,
-                status_height,
-                config,
-            ).style(move |s| s.apply_if(is_welcome(), |s| s.hide())),
-        ))
+        workbench::WorkbenchPointerFocus::new(
+            stack((
+                crate::project_appearance::glow_view(config, project_color),
+                title(
+                    window_tab_data.clone(),
+                    window_tabs,
+                    project_chip_origin,
+                    branch_chip_origin,
+                    device_chip_origin,
+                )
+                .style(move |s| s.apply_if(is_welcome(), |s| s.hide())),
+                welcome::title(window_tab_data.clone())
+                    .style(move |s| s.apply_if(!is_welcome(), |s| s.hide())),
+                workbench(window_tab_data.clone(), editor)
+                    .style(move |s| s.apply_if(is_welcome(), |s| s.hide())),
+                welcome,
+                status(
+                    window_tab_data.clone(),
+                    source_control,
+                    workbench_command,
+                    status_height,
+                    config,
+                )
+                .style(move |s| s.apply_if(is_welcome(), |s| s.hide())),
+            ))
             .on_resize(move |rect| {
                 layout_rect.set(rect);
             })
@@ -802,23 +967,50 @@ fn window_tab(
                     config.get().color(SparrowColor::SPARROW_WINDOW_BACKGROUND),
                 )
             })
-            .disabled(modal_open)
-            .debug_name("Base Layer"),
+            .disabled(modal_open),
+            editor_id,
+            editor_origin,
+            window_tab_data.common.focus,
+        )
+        .style(|s| s.size_full())
+        .debug_name("Base Layer"),
         completion(window_tab_data.clone()).disabled(modal_open),
         signature_help(window_tab_data.clone()).disabled(modal_open),
         hover(window_tab_data.clone()).disabled(modal_open),
-        crate::code_action_preview::view(window_tab_data.clone()).disabled(modal_open),
-        stack((rename(window_tab_data.clone()).disabled(modal_open),crate::file_refactor::view(window_tab_data.clone()),crate::file_explorer::view::file_naming_popup(window_tab_data.file_explorer.clone()),crate::scaffold::view(window_tab_data.clone()),crate::formatting::view(window_tab_data.clone()),crate::project_search::view(window_tab_data.clone()),crate::search_everywhere::view(window_tab_data.clone()),crate::git_actions::view(window_tab_data.clone()))).style(move |s|s.absolute().size_full().apply_if(!interaction_layer_open(),|s|s.hide())),
-
+        crate::code_action_preview::view(window_tab_data.clone())
+            .disabled(modal_open),
+        stack((
+            rename(window_tab_data.clone()).disabled(modal_open),
+            crate::file_refactor::view(window_tab_data.clone()),
+            crate::file_explorer::view::file_naming_popup(
+                window_tab_data.file_explorer.clone(),
+            ),
+            crate::scaffold::view(window_tab_data.clone()),
+            crate::formatting::view(window_tab_data.clone()),
+            crate::project_search::view(window_tab_data.clone()),
+            crate::search_everywhere::view(window_tab_data.clone()),
+            crate::git_actions::view(window_tab_data.clone()),
+        ))
+        .style(move |s| {
+            s.absolute()
+                .size_full()
+                .apply_if(!interaction_layer_open(), |s| s.hide())
+        }),
         palette(window_tab_data.clone()).disabled(modal_open),
         stack((
-            crate::background_tasks::panel(window_tab_data.clone()).disabled(modal_open),
+            crate::background_tasks::panel(window_tab_data.clone())
+                .disabled(modal_open),
             about::about_popup(window_tab_data.clone()),
             alert::alert_box(window_tab_data.alert_data.clone()),
-        )).style(move |s| s.absolute().size_full().apply_if(
-            !background_tasks_open.get() && !about_open.get() && !alert_open.get(),
-            |s| s.hide(),
-        )),
+        ))
+        .style(move |s| {
+            s.absolute().size_full().apply_if(
+                !background_tasks_open.get()
+                    && !about_open.get()
+                    && !alert_open.get(),
+                |s| s.hide(),
+            )
+        }),
         crate::dart::project_wizard::view(window_tab_data.clone()),
         run_config_modal(window_tab_data.clone()),
         crate::settings::modal::view(window_tab_data.clone()),
@@ -828,42 +1020,44 @@ fn window_tab(
         branch_switcher(window_tab_data.clone(), branch_chip_origin),
         device_selector_overlay(window_tab_data.clone(), device_chip_origin),
     ))
-        .on_cleanup(move || {
-            inspections.cancel();
-            window_tab_scope.dispose();
-        })
-        .on_event_cont(EventListener::PointerMove, move |event| {
-            if let Event::PointerMove(pointer) = event {
-                crate::widgets::popup_menu::pointer(pointer.pos);
+    .on_cleanup(move || {
+        inspections.cancel();
+        window_tab_scope.dispose();
+    })
+    .on_event_cont(EventListener::PointerMove, move |event| {
+        if let Event::PointerMove(pointer) = event {
+            crate::widgets::popup_menu::pointer(pointer.pos);
+        }
+        if hover_active.get_untracked() {
+            hover_active.set(false);
+        }
+    })
+    .style(move |s| {
+        let config = config.get();
+        let s = s
+            .size_full()
+            .color(config.color(SparrowColor::EDITOR_FOREGROUND))
+            .background(config.color(SparrowColor::EDITOR_BACKGROUND))
+            .font_size(config.ui.font_size() as f32)
+            .line_height(1.4)
+            .apply_if(!config.ui.font_family.is_empty(), |s| {
+                s.font_family(config.ui.font_family.clone())
+            });
+        crate::widgets::sparrow_scroll::scrollbar_theme(
+            s,
+            config.color(SparrowColor::SPARROW_SCROLL_BAR),
+        )
+    })
+    .on_event_cont(EventListener::WindowLostFocus, {
+        let view_id = window_tab_data.common.view_id;
+        move |_| {
+            crate::widgets::tooltip::dismiss_window(view_id.get_untracked());
+            for menu in title_menus {
+                menu.set(false);
             }
-            if hover_active.get_untracked() {
-                hover_active.set(false);
-            }
-        })
-        .style(move |s| {
-            let config = config.get();
-            s.size_full()
-                .color(config.color(SparrowColor::EDITOR_FOREGROUND))
-                .background(config.color(SparrowColor::EDITOR_BACKGROUND))
-                .font_size(config.ui.font_size() as f32)
-                .line_height(1.4)
-                .apply_if(!config.ui.font_family.is_empty(), |s| {
-                    s.font_family(config.ui.font_family.clone())
-                })
-                .class(floem::views::scroll::Handle, |s| {
-                    s.background(config.color(SparrowColor::SPARROW_SCROLL_BAR))
-                })
-        })
-        .on_event_cont(EventListener::WindowLostFocus, {
-            let view_id = window_tab_data.common.view_id;
-            move |_| {
-                crate::widgets::tooltip::dismiss_window(view_id.get_untracked());
-                for menu in title_menus {
-                    menu.set(false);
-                }
-            }
-        })
-        .debug_name("Window Tab");
+        }
+    })
+    .debug_name("Window Tab");
 
     let view_id = view.id();
     window_tab_data.common.view_id.set(view_id);
@@ -886,124 +1080,129 @@ fn window(window_data: WindowData) -> impl View {
     tab(active, items, key, move |(_, window_tab_data)| {
         window_tab(window_tab_data, window_tabs)
     })
-        .window_title(move || {
-            let active = active();
-            let window_tabs = window_tabs.get();
-            let workspace = window_tabs
-                .get(active)
-                .or_else(|| window_tabs.last())
-                .and_then(|(_, window_tab)| window_tab.workspace.display());
-            match workspace {
-                Some(workspace) => format!("{workspace} - Sparrow"),
-                None => "Sparrow".to_string(),
-            }
-        })
-        .on_event_stop(EventListener::ImeEnabled, move |_| {
-            ime_enabled.set(true);
-        })
-        .on_event_stop(EventListener::ImeDisabled, move |_| {
-            ime_enabled.set(false);
-        })
-        .on_event_cont(EventListener::WindowGotFocus, move |_| {
-            window_focus.set(true);
-        })
-        .on_event_cont(EventListener::WindowMaximizeChanged, move |event| {
-            if let Event::WindowMaximizeChanged(maximized) = event {
-                window_maximized.set(*maximized);
-                geometry_revision.update(|revision| {
-                    *revision = revision.wrapping_add(1);
-                });
-            }
-        })
-        .window_menu(move || {
-            window_focus.track();
-            let active = active();
-            let window_tabs = window_tabs.get();
-            let window_tab = window_tabs.get(active).or_else(|| window_tabs.last());
-            if let Some((_, window_tab)) = window_tab {
-                window_tab.common.keypress.track();
-                let workbench_command = window_tab.common.workbench_command;
-                let sparrow_command = window_tab.common.sparrow_command;
-                window_menu(
-                    sparrow_command,
-                    workbench_command,
-                    crate::menus::MenuContext::from_window(window_tab),
-                )
-                    .into_native()
-            } else {
-                Menu::new("Sparrow").into_native()
-            }
-        })
-        .style(|s| s.size_full())
-        .debug_name("Window")
+    .window_title(move || {
+        let active = active();
+        let window_tabs = window_tabs.get();
+        let workspace = window_tabs
+            .get(active)
+            .or_else(|| window_tabs.last())
+            .and_then(|(_, window_tab)| window_tab.workspace.display());
+        match workspace {
+            Some(workspace) => format!("{workspace} - Sparrow"),
+            None => "Sparrow".to_string(),
+        }
+    })
+    .on_event_stop(EventListener::ImeEnabled, move |_| {
+        ime_enabled.set(true);
+    })
+    .on_event_stop(EventListener::ImeDisabled, move |_| {
+        ime_enabled.set(false);
+    })
+    .on_event_cont(EventListener::WindowGotFocus, move |_| {
+        window_focus.set(true);
+    })
+    .on_event_cont(EventListener::WindowMaximizeChanged, move |event| {
+        if let Event::WindowMaximizeChanged(maximized) = event {
+            window_maximized.set(*maximized);
+            geometry_revision.update(|revision| {
+                *revision = revision.wrapping_add(1);
+            });
+        }
+    })
+    .window_menu(move || {
+        window_focus.track();
+        let active = active();
+        let window_tabs = window_tabs.get();
+        let window_tab = window_tabs.get(active).or_else(|| window_tabs.last());
+        if let Some((_, window_tab)) = window_tab {
+            window_tab.common.keypress.track();
+            let workbench_command = window_tab.common.workbench_command;
+            let sparrow_command = window_tab.common.sparrow_command;
+            window_menu(
+                sparrow_command,
+                workbench_command,
+                crate::menus::MenuContext::from_window(window_tab),
+            )
+            .into_native()
+        } else {
+            Menu::new("Sparrow").into_native()
+        }
+    })
+    .style(|s| s.size_full())
+    .debug_name("Window")
 }
 
 pub fn launch() {
     startup_timing::enable(std::time::Instant::now());
     let cli = Cli::parse();
-    if let Some(json)=cli.run_config_task.as_deref(){let code=match crate::dart::run_config::execute_task_snapshot(json){Ok(code)=>code,Err(error)=>{eprintln!("{error}");1}};std::process::exit(code);}
+    if let Some(json) = cli.run_config_task.as_deref() {
+        let code = match crate::dart::run_config::execute_task_snapshot(json) {
+            Ok(code) => code,
+            Err(error) => {
+                eprintln!("{error}");
+                1
+            }
+        };
+        std::process::exit(code);
+    }
 
     let (reload_handle, _guard) = logging::logging();
     if !cli.wait {
         logging::panic_hook();
     }
 
-    tracing::info!(version = sparrow_core::meta::VERSION, process = std::process::id(), "Starting Sparrow");
+    tracing::info!(
+        version = sparrow_core::meta::VERSION,
+        process = std::process::id(),
+        "Starting Sparrow"
+    );
 
     #[cfg(feature = "vendored-fonts")]
     {
         use floem::text::{FONT_SYSTEM, fontdb::Source};
 
         for bytes in [
-            include_bytes!("../../extra/fonts/CupertinoIcons/CupertinoIcons.ttf").as_slice(),
+            include_bytes!("../../extra/fonts/CupertinoIcons/CupertinoIcons.ttf")
+                .as_slice(),
             include_bytes!(
                 "../../extra/fonts/MaterialIcons/MaterialIcons-Regular.otf"
             )
+            .as_slice(),
+            include_bytes!("../../extra/fonts/DevTools/Roboto-Medium.ttf")
                 .as_slice(),
-            include_bytes!("../../extra/fonts/Inter/Inter-Regular.otf").as_slice(),
-            include_bytes!("../../extra/fonts/Inter/Inter-SemiBold.otf").as_slice(),
+            include_bytes!("../../extra/fonts/DevTools/Roboto-Bold.ttf").as_slice(),
+            include_bytes!("../../extra/fonts/DevTools/Roboto-Regular.ttf")
+                .as_slice(),
+            include_bytes!("../../extra/fonts/Roboto/Roboto[wdth,wght].ttf")
+                .as_slice(),
             include_bytes!(
                 "../../extra/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf"
             )
-                .as_slice(),
+            .as_slice(),
             include_bytes!(
                 "../../extra/fonts/JetBrainsMono/JetBrainsMono-Italic.ttf"
             )
-                .as_slice(),
-            include_bytes!("../../extra/fonts/JetBrainsMono/JetBrainsMono-Medium.ttf")
-                .as_slice(),
-            include_bytes!("../../extra/fonts/JetBrainsMono/JetBrainsMono-MediumItalic.ttf")
-                .as_slice(),
+            .as_slice(),
+            include_bytes!(
+                "../../extra/fonts/JetBrainsMono/JetBrainsMono-Medium.ttf"
+            )
+            .as_slice(),
+            include_bytes!(
+                "../../extra/fonts/JetBrainsMono/JetBrainsMono-MediumItalic.ttf"
+            )
+            .as_slice(),
             include_bytes!("../../extra/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf")
                 .as_slice(),
-            include_bytes!("../../extra/fonts/JetBrainsMono/JetBrainsMono-BoldItalic.ttf")
-                .as_slice(),
+            include_bytes!(
+                "../../extra/fonts/JetBrainsMono/JetBrainsMono-BoldItalic.ttf"
+            )
+            .as_slice(),
         ] {
             FONT_SYSTEM
                 .lock()
                 .db_mut()
                 .load_font_source(Source::Binary(Arc::new(bytes)));
         }
-
-        const FONT_DEJAVU_SANS_REGULAR: &[u8] = include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../extra/fonts/DejaVu/DejaVuSans.ttf"
-        ));
-        const FONT_DEJAVU_SANS_MONO_REGULAR: &[u8] = include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../extra/fonts/DejaVu/DejaVuSansMono.ttf"
-        ));
-
-        FONT_SYSTEM
-            .lock()
-            .db_mut()
-            .load_font_source(Source::Binary(Arc::new(FONT_DEJAVU_SANS_REGULAR)));
-        FONT_SYSTEM
-            .lock()
-            .db_mut()
-            .load_font_source(Source::Binary(Arc::new(
-                FONT_DEJAVU_SANS_MONO_REGULAR,
-            )));
     }
 
     if cli.preview_startup_animation {
@@ -1175,6 +1374,7 @@ pub fn launch() {
 
     let config = scope.create_rw_signal(Arc::new(config));
     let app_data = AppData {
+        scope,
         windows,
         active_window: scope.create_rw_signal(WindowId::from_raw(0)),
         window_scale,
@@ -1184,19 +1384,20 @@ pub fn launch() {
         app_command,
         tracing_handle: reload_handle,
         config,
+        config_reload_revision: Arc::new(AtomicU64::new(0)),
         plugin_paths,
     };
 
     #[cfg(all(feature = "ui-automation", debug_assertions, unix))]
-    let ui_automation_server = cli.ui_automation_socket.and_then(|path| {
-        match crate::ui_automation::start(path) {
-            Ok(server) => Some(server),
-            Err(error) => {
-                eprintln!("Failed to start UI automation socket: {error:#}");
-                None
-            }
-        }
-    });
+    let ui_automation_server =
+        cli.ui_automation_socket
+            .and_then(|path| match crate::ui_automation::start(path) {
+                Ok(server) => Some(server),
+                Err(error) => {
+                    eprintln!("Failed to start UI automation socket: {error:#}");
+                    None
+                }
+            });
 
     let app = app_data.create_windows(db.clone(), cli.paths, inherit_shell);
     crate::system_motion::init_workbench_motion(scope, config.read_only());
@@ -1306,7 +1507,9 @@ pub fn launch() {
         create_effect(move |_| {
             if let Some(CoreNotification::OpenPaths { paths }) = notification.get() {
                 if let Some(window) = app_data.active_window() {
-                    window.run_window_command(crate::command::WindowCommand::OpenPaths(paths));
+                    window.run_window_command(
+                        crate::command::WindowCommand::OpenPaths(paths),
+                    );
                     if !crate::widgets::file_picker::focus_existing() {
                         floem::action::focus_window();
                     }
@@ -1407,7 +1610,10 @@ fn apply_shell_env(env: String) {
             let value = value.trim_matches('\r');
             if let Ok(v) = std::env::var(key) {
                 if v != value {
-                    tracing::debug!(variable = key, "Shell environment overrides an existing variable");
+                    tracing::debug!(
+                        variable = key,
+                        "Shell environment overrides an existing variable"
+                    );
                 }
             };
             std::env::set_var(key, value);
@@ -1501,22 +1707,35 @@ pub fn window_menu(
         .entry(MenuItem::new("Flutter Project…").action(move || {
             workbench_command.send(FlutterNewProject);
         }))
-        .entry(MenuItem::new("Project from Version Control…").action(move || {
-            workbench_command.send(CloneRepository);
-        }))
+        .entry(
+            MenuItem::new("Project from Version Control…").action(move || {
+                workbench_command.send(CloneRepository);
+            }),
+        )
         .separator()
-        .entry(MenuItem::new("File…").enabled(context.has_project).action(move || {
-            workbench_command.send(ProjectNewFile);
-        }))
-        .entry(MenuItem::new("Directory…").enabled(context.has_project).action(move || {
-            workbench_command.send(ProjectNewDirectory);
-        }))
+        .entry(MenuItem::new("File…").enabled(context.has_project).action(
+            move || {
+                workbench_command.send(ProjectNewFile);
+            },
+        ))
+        .entry(
+            MenuItem::new("Directory…")
+                .enabled(context.has_project)
+                .action(move || {
+                    workbench_command.send(ProjectNewDirectory);
+                }),
+        )
         .entry(MenuItem::new("Scratch File").action(move || {
             workbench_command.send(NewFile);
         }));
     let mut recent_menu = Menu::new("Recent Projects");
     let window_command = context.window_command;
-    for (workspace, path) in context.recent_projects.iter().filter_map(|ws| ws.path.as_deref().map(|path| (ws, path))).take(12) {
+    for (workspace, path) in context
+        .recent_projects
+        .iter()
+        .filter_map(|ws| ws.path.as_deref().map(|path| (ws, path)))
+        .take(12)
+    {
         let name = path.display().to_string();
         let workspace = workspace.clone();
         recent_menu = recent_menu.entry(MenuItem::new(name).action(move || {
@@ -1525,9 +1744,11 @@ pub fn window_menu(
             });
         }));
     }
-    recent_menu = recent_menu.entry(MenuItem::new("Browse Recent Projects…").action(move || {
-        workbench_command.send(PaletteWorkspace);
-    }));
+    recent_menu = recent_menu.entry(
+        MenuItem::new("Browse Recent Projects…").action(move || {
+            workbench_command.send(PaletteWorkspace);
+        }),
+    );
 
     menu = menu.entry(
         Menu::new("File")
@@ -1600,8 +1821,14 @@ pub fn window_menu(
                     data: None,
                 });
             }))
-            .entry(MenuItem::new("Find in Files…").action(move || workbench_command.send(FindInFiles)))
-            .entry(MenuItem::new("Replace in Files…").action(move || workbench_command.send(ReplaceInFiles)))
+            .entry(
+                MenuItem::new("Find in Files…")
+                    .action(move || workbench_command.send(FindInFiles)),
+            )
+            .entry(
+                MenuItem::new("Replace in Files…")
+                    .action(move || workbench_command.send(ReplaceInFiles)),
+            )
             .entry(MenuItem::new("Find Usages").action(move || {
                 workbench_command.send(FindReferences);
             }))
@@ -1644,13 +1871,22 @@ pub fn window_menu(
     // ── VIEW ────────────────────────────────────────────────────────
     menu = menu.entry(
         Menu::new("View")
-            .entry(
+            .entry({
+                use strum::IntoEnumIterator;
+                let mut tools = Menu::new("Tool Windows");
+                for kind in crate::panel::kind::PanelKind::iter()
+                    .filter(|k| *k != crate::panel::kind::PanelKind::DocumentSymbol)
                 {
-                    use strum::IntoEnumIterator;
-                    let mut tools=Menu::new("Tool Windows");
-                    for kind in crate::panel::kind::PanelKind::iter().filter(|k|*k!=crate::panel::kind::PanelKind::DocumentSymbol){tools=tools.entry(MenuItem::new(kind.title()).action(move ||sparrow_command.send(SparrowCommand{kind:CommandKind::Workbench(ShowPanel),data:serde_json::to_value(kind).ok()})));}tools
+                    tools =
+                        tools.entry(MenuItem::new(kind.title()).action(move || {
+                            sparrow_command.send(SparrowCommand {
+                                kind: CommandKind::Workbench(ShowPanel),
+                                data: serde_json::to_value(kind).ok(),
+                            })
+                        }));
                 }
-            )
+                tools
+            })
             .entry(
                 Menu::new("Appearance")
                     .entry(MenuItem::new("Change Color Theme").action(move || {
@@ -1768,7 +2004,10 @@ pub fn window_menu(
                     data: None,
                 });
             }))
-            .entry(MenuItem::new("Reformat Code Options…").action(move ||workbench_command.send(ReformatCodeOptions)))
+            .entry(
+                MenuItem::new("Reformat Code Options…")
+                    .action(move || workbench_command.send(ReformatCodeOptions)),
+            )
             .entry(
                 MenuItem::new("Optimize Imports")
                     .enabled(context.dart_editor)
@@ -1805,19 +2044,55 @@ pub fn window_menu(
                     .action(move || workbench_command.send(RenameActiveFile)),
             )
             .separator()
-            .entry(MenuItem::new("Extract/Introduce...").enabled(context.dart_editor).action(move ||workbench_command.send(RefactorExtract)))
-            .entry(MenuItem::new("Inline...").enabled(context.dart_editor).action(move ||workbench_command.send(RefactorInline)))
-            .entry(MenuItem::new("Move File...").enabled(context.dart_editor).action(move ||workbench_command.send(MoveActiveFile)))
-            .entry(MenuItem::new("Copy File...").action(move ||workbench_command.send(CopyActiveFile)))
-            .entry(MenuItem::new("Safe Delete...").enabled(context.dart_editor).action(move ||workbench_command.send(SafeDeleteFile))),
+            .entry(
+                MenuItem::new("Extract/Introduce...")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(RefactorExtract)),
+            )
+            .entry(
+                MenuItem::new("Inline...")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(RefactorInline)),
+            )
+            .entry(
+                MenuItem::new("Move File...")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(MoveActiveFile)),
+            )
+            .entry(
+                MenuItem::new("Copy File...")
+                    .action(move || workbench_command.send(CopyActiveFile)),
+            )
+            .entry(
+                MenuItem::new("Safe Delete...")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(SafeDeleteFile)),
+            ),
     );
 
     // ── BUILD ───────────────────────────────────────────────────────
     menu = menu.entry(
         Menu::new("Build")
-            .entry(MenuItem::new("Build Project").action(move ||sparrow_command.send(SparrowCommand{kind:CommandKind::Workbench(FlutterProjectTask),data:Some(serde_json::json!(["build"]))})))
-            .entry(MenuItem::new("Rebuild Project").action(move ||sparrow_command.send(SparrowCommand{kind:CommandKind::Workbench(FlutterProjectTask),data:Some(serde_json::json!(["clean"]))})))
-            .entry(MenuItem::new("Generate App Bundles or APKs").action(move ||sparrow_command.send(SparrowCommand{kind:CommandKind::Workbench(FlutterProjectTask),data:Some(serde_json::json!(["build", "apk"]))})))
+            .entry(MenuItem::new("Build Project").action(move || {
+                sparrow_command.send(SparrowCommand {
+                    kind: CommandKind::Workbench(FlutterProjectTask),
+                    data: Some(serde_json::json!(["build"])),
+                })
+            }))
+            .entry(MenuItem::new("Rebuild Project").action(move || {
+                sparrow_command.send(SparrowCommand {
+                    kind: CommandKind::Workbench(FlutterProjectTask),
+                    data: Some(serde_json::json!(["clean"])),
+                })
+            }))
+            .entry(
+                MenuItem::new("Generate App Bundles or APKs").action(move || {
+                    sparrow_command.send(SparrowCommand {
+                        kind: CommandKind::Workbench(FlutterProjectTask),
+                        data: Some(serde_json::json!(["build", "apk"])),
+                    })
+                }),
+            )
             .entry(MenuItem::new("Analyze APK...").enabled(false)),
     );
 
@@ -1889,7 +2164,7 @@ pub fn window_menu(
                         serde_json::to_value(
                             crate::panel::kind::PanelKind::DeviceManager,
                         )
-                            .expect("panel kind serializes"),
+                        .expect("panel kind serializes"),
                     ),
                 });
             }))
@@ -1908,7 +2183,7 @@ pub fn window_menu(
                                 serde_json::to_value(
                                     crate::panel::kind::PanelKind::WidgetTree,
                                 )
-                                    .expect("panel kind serializes"),
+                                .expect("panel kind serializes"),
                             ),
                         });
                     }))
@@ -1919,7 +2194,7 @@ pub fn window_menu(
                                 serde_json::to_value(
                                     crate::panel::kind::PanelKind::DartOutline,
                                 )
-                                    .expect("panel kind serializes"),
+                                .expect("panel kind serializes"),
                             ),
                         });
                     })),
@@ -1935,20 +2210,55 @@ pub fn window_menu(
                     data: serde_json::to_value(
                         crate::panel::kind::PanelKind::SourceControl,
                     )
-                        .ok(),
+                    .ok(),
                 });
             }))
-            .entry(MenuItem::new("Push...").action(move ||sparrow_command.send(SparrowCommand{kind:CommandKind::Workbench(GitCommand),data:Some(serde_json::json!(["push"]))})))
-            .entry(MenuItem::new("Update Project...").action(move ||sparrow_command.send(SparrowCommand{kind:CommandKind::Workbench(GitCommand),data:Some(serde_json::json!(["pull", "--ff-only"]))})))
-            .entry(MenuItem::new("Pull...").action(move ||sparrow_command.send(SparrowCommand{kind:CommandKind::Workbench(GitCommand),data:Some(serde_json::json!(["pull", "--ff-only"]))})))
-            .entry(MenuItem::new("Fetch...").action(move ||sparrow_command.send(SparrowCommand{kind:CommandKind::Workbench(GitCommand),data:Some(serde_json::json!(["fetch", "--all", "--prune"]))})))
+            .entry(MenuItem::new("Push...").action(move || {
+                sparrow_command.send(SparrowCommand {
+                    kind: CommandKind::Workbench(GitCommand),
+                    data: Some(serde_json::json!(["push"])),
+                })
+            }))
+            .entry(MenuItem::new("Update Project...").action(move || {
+                sparrow_command.send(SparrowCommand {
+                    kind: CommandKind::Workbench(GitCommand),
+                    data: Some(serde_json::json!(["pull", "--ff-only"])),
+                })
+            }))
+            .entry(MenuItem::new("Pull...").action(move || {
+                sparrow_command.send(SparrowCommand {
+                    kind: CommandKind::Workbench(GitCommand),
+                    data: Some(serde_json::json!(["pull", "--ff-only"])),
+                })
+            }))
+            .entry(MenuItem::new("Fetch...").action(move || {
+                sparrow_command.send(SparrowCommand {
+                    kind: CommandKind::Workbench(GitCommand),
+                    data: Some(serde_json::json!(["fetch", "--all", "--prune"])),
+                })
+            }))
             .separator()
-            .entry(MenuItem::new("Merge...").action(move ||sparrow_command.send(SparrowCommand{kind:CommandKind::Workbench(GitCommand),data:Some(serde_json::json!(["merge", "--no-edit", "HEAD"]))})))
-            .entry(MenuItem::new("Rebase...").action(move ||sparrow_command.send(SparrowCommand{kind:CommandKind::Workbench(GitCommand),data:Some(serde_json::json!(["rebase", "HEAD"]))})))
+            .entry(MenuItem::new("Merge...").action(move || {
+                sparrow_command.send(SparrowCommand {
+                    kind: CommandKind::Workbench(GitCommand),
+                    data: Some(serde_json::json!(["merge", "--no-edit", "HEAD"])),
+                })
+            }))
+            .entry(MenuItem::new("Rebase...").action(move || {
+                sparrow_command.send(SparrowCommand {
+                    kind: CommandKind::Workbench(GitCommand),
+                    data: Some(serde_json::json!(["rebase", "HEAD"])),
+                })
+            }))
             .entry(MenuItem::new("Branches...").action(move || {
                 workbench_command.send(PaletteSCMReferences);
             }))
-            .entry(MenuItem::new("Reset HEAD...").action(move ||sparrow_command.send(SparrowCommand{kind:CommandKind::Workbench(GitCommand),data:Some(serde_json::json!(["reset", "--soft", "HEAD"]))})))
+            .entry(MenuItem::new("Reset HEAD...").action(move || {
+                sparrow_command.send(SparrowCommand {
+                    kind: CommandKind::Workbench(GitCommand),
+                    data: Some(serde_json::json!(["reset", "--soft", "HEAD"])),
+                })
+            }))
             .separator()
             .entry(MenuItem::new("Show Git Log").action(move || {
                 sparrow_command.send(SparrowCommand {
@@ -1956,11 +2266,21 @@ pub fn window_menu(
                     data: serde_json::to_value(
                         crate::panel::kind::PanelKind::GitHistory,
                     )
-                        .ok(),
+                    .ok(),
                 });
             }))
-            .entry(MenuItem::new("Manage Remotes...").action(move ||sparrow_command.send(SparrowCommand{kind:CommandKind::Workbench(GitCommand),data:Some(serde_json::json!(["remote", "-v"]))})))
-            .entry(MenuItem::new("Clone...").action(move ||sparrow_command.send(SparrowCommand{kind:CommandKind::Workbench(GitCommand),data:Some(serde_json::json!(["clone"]))}))),
+            .entry(MenuItem::new("Manage Remotes...").action(move || {
+                sparrow_command.send(SparrowCommand {
+                    kind: CommandKind::Workbench(GitCommand),
+                    data: Some(serde_json::json!(["remote", "-v"])),
+                })
+            }))
+            .entry(MenuItem::new("Clone...").action(move || {
+                sparrow_command.send(SparrowCommand {
+                    kind: CommandKind::Workbench(GitCommand),
+                    data: Some(serde_json::json!(["clone"])),
+                })
+            })),
     );
 
     // ── WINDOW ──────────────────────────────────────────────────────
@@ -1986,7 +2306,9 @@ pub fn window_menu(
             })),
     );
 
-    if let Some(actions) = crate::menus::quick_actions_menu(&context.quick_actions, workbench_command) {
+    if let Some(actions) =
+        crate::menus::quick_actions_menu(&context.quick_actions, workbench_command)
+    {
         menu = menu.entry(actions);
     }
 

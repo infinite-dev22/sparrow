@@ -19,7 +19,7 @@ pub fn toolbar(window: Rc<WindowTabData>) -> impl View {
                 .doc_signal()
                 .get()
                 .content
-                .with(|c| c.path().filter(|p| is_markdown(p)).cloned())
+                .with(|c| c.path().filter(|p| is_markdown(p) || crate::file_viewer::is_svg(p)).cloned())
         })
     });
     let [source, split, preview] = [

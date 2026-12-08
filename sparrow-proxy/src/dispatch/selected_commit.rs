@@ -43,7 +43,7 @@ struct PushTarget {
 
 use sparrow_rpc::source_control::FileDiff;
 
-fn git_output(
+pub(super) fn git_output(
     workspace: &Path,
     args: &[impl AsRef<OsStr>],
 ) -> Result<Output, String> {
@@ -58,7 +58,7 @@ fn git_output(
         .map_err(|error| error.to_string())
 }
 
-fn output_error(output: &Output) -> String {
+pub(super) fn output_error(output: &Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
     let rejected = stdout
@@ -84,7 +84,7 @@ fn output_error(output: &Output) -> String {
     }
 }
 
-fn git(workspace: &Path, args: &[impl AsRef<OsStr>]) -> Result<String, String> {
+pub(super) fn git(workspace: &Path, args: &[impl AsRef<OsStr>]) -> Result<String, String> {
     let output = git_output(workspace, args)?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
@@ -93,7 +93,7 @@ fn git(workspace: &Path, args: &[impl AsRef<OsStr>]) -> Result<String, String> {
     }
 }
 
-fn head(workspace: &Path) -> Result<String, String> {
+pub(super) fn head(workspace: &Path) -> Result<String, String> {
     git(workspace, &["rev-parse", "--verify", "HEAD"])
 }
 

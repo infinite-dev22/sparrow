@@ -36,6 +36,8 @@ pub(super) enum Page {
 
 use Page::*;
 
+use std::collections::BTreeSet;
+
 pub(super) const PAGES: &[(Page, &str, &str, Option<Page>)] = &[
     (
         Overview,
@@ -114,13 +116,22 @@ impl Page {
             Menus => "menus and toolbars quick actions",
             Keymap => "keymap keyboard shortcuts key bindings",
             VersionControl => "version control git accounts credentials tokens",
-            AiCommit => "ai commit messages ollama gemini compatible cloud API key commit subject model providers review selected changes",
+            AiCommit => {
+                "ai commit messages ollama gemini compatible cloud API key commit subject model providers review selected changes"
+            }
             Git => "git commit history repository",
             RunConfigurations => "run debug launch configurations",
             Devices => "android devices device manager running devices",
             Logcat => "logcat android device logs",
             _ => self.title(),
         }
+    }
+
+    pub(super) fn is_project_page(self) -> bool {
+        matches!(
+            self,
+            Project | RunConfigurations | Debugger | Dart | Flutter
+        )
     }
 
     pub(super) fn summary(self) -> Option<&'static str> {
@@ -137,9 +148,9 @@ impl Page {
             VersionControl => Some(
                 "Manage remote accounts, configure the diff editor, and open repository tools.",
             ),
-            AiCommit => {
-                Some("Configure local Ollama or a cloud provider for commit messages and change reviews.")
-            }
+            AiCommit => Some(
+                "Configure local Ollama or a cloud provider for commit messages and change reviews.",
+            ),
             Run => Some("Set up launch configurations and debugger behavior."),
             Languages => {
                 Some("Configure the Dart and Flutter SDKs used by this workspace.")
@@ -192,6 +203,33 @@ pub(super) fn owner(kind: &str, field: &str) -> Page {
     }
 }
 
+pub(super) fn project_override_pages(contents: &str) -> BTreeSet<Page> {
+    let Ok(settings) = contents.parse::<toml::Value>() else {
+        return BTreeSet::new();
+    };
+    let mut pages = BTreeSet::new();
+    for kind in ["core", "ai-commit", "editor", "ui", "terminal"] {
+        if let Some(fields) = settings.get(kind).and_then(toml::Value::as_table) {
+            pages.extend(fields.keys().map(|field| owner(kind, field)));
+        }
+    }
+    if settings
+        .get("plugins")
+        .and_then(toml::Value::as_table)
+        .is_some_and(|plugins| !plugins.is_empty())
+    {
+        pages.insert(Plugins);
+    }
+    pages
+}
+
+pub(super) fn is_project_scoped(
+    page: Page,
+    project_override_pages: &BTreeSet<Page>,
+) -> bool {
+    page.is_project_page() || project_override_pages.contains(&page)
+}
+
 pub(super) fn section(page: Page, field: &str) -> &'static str {
     match page {
         Appearance => match field {
@@ -225,8 +263,13 @@ pub(super) fn section(page: Page, field: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{Appearance, owner, section};
+    use super::{
+        Appearance, Dart, Debugger, Flutter, Font, Languages, Plugins, Project, Run,
+        RunConfigurations, is_project_scoped, owner, project_override_pages,
+        section,
+    };
     use crate::config::ui::UIConfig;
+    use std::collections::BTreeSet;
 
     #[test]
     fn reduce_motion_setting_is_exposed_under_appearance_workbench() {
@@ -237,9 +280,28 @@ mod tests {
 
         assert_eq!(owner("ui", "reduce-motion"), Appearance);
         assert_eq!(section(Appearance, "reduce-motion"), "Workbench");
-        assert!(
-            UIConfig::DESCS[field_index]
-                .contains("startup splash")
+        assert!(UIConfig::DESCS[field_index].contains("startup splash"));
+    }
+
+    #[test]
+    fn project_pages_follow_owned_configuration_and_existing_overrides() {
+        let project_overrides = project_override_pages(
+            "[editor]\nfont-size = 13\n[plugins.example]\nenabled = true\n",
         );
+        assert!(is_project_scoped(Font, &project_overrides));
+        assert!(is_project_scoped(Plugins, &project_overrides));
+        assert!(is_project_scoped(Project, &BTreeSet::new()));
+        assert!(is_project_scoped(Dart, &BTreeSet::new()));
+        assert!(is_project_scoped(Flutter, &BTreeSet::new()));
+        assert!(is_project_scoped(Debugger, &BTreeSet::new()));
+        assert!(is_project_scoped(RunConfigurations, &BTreeSet::new()));
+        assert!(!is_project_scoped(Run, &BTreeSet::new()));
+        assert!(!is_project_scoped(Languages, &BTreeSet::new()));
+        assert!(!is_project_scoped(Appearance, &project_overrides));
+    }
+
+    #[test]
+    fn malformed_project_settings_do_not_mark_pages_project_scoped() {
+        assert!(project_override_pages("[editor\nfont-size = 13").is_empty());
     }
 }

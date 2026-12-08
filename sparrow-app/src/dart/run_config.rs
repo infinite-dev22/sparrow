@@ -94,6 +94,119 @@ pub fn is_flutter_target(config: &RunDebugConfig) -> bool {
             .is_some_and(|arg| matches!(arg.as_str(), "run" | "attach"))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlutterDaemonLaunch {
+    pub project_dir: PathBuf,
+    pub device_id: Option<String>,
+    pub mode: String,
+    pub target: Option<String>,
+    pub args: Vec<String>,
+}
+
+/// Convert supported `flutter run` configurations into the daemon protocol.
+/// Configurations that need a PTY, environment overrides, or a paused debugger
+/// startup remain on the existing terminal-backed launch path.
+pub fn daemon_launch(
+    config: &RunDebugConfig,
+    project_dir: PathBuf,
+    selected_device: Option<&str>,
+) -> Option<FlutterDaemonLaunch> {
+    if !is_flutter_run(config)
+        || config.env.is_some()
+        || config.prelaunch.is_some()
+        || !config.before_launch.is_empty()
+    {
+        return None;
+    }
+
+    let args = config.args.as_deref()?;
+    if args.first().map(String::as_str) != Some("run") {
+        return None;
+    }
+
+    let mut device_id = selected_device.map(str::to_owned);
+    let mut mode = "debug".to_owned();
+    let mut target = None;
+    let mut launch_args = Vec::new();
+    let mut has_widget_tracking = false;
+    let mut has_structured_errors = false;
+    let mut index = 1;
+
+    while index < args.len() {
+        let arg = &args[index];
+        match arg.as_str() {
+            "--target" | "-t" => {
+                index += 1;
+                target = Some(args.get(index)?.clone());
+            }
+            "--device-id" | "-d" => {
+                index += 1;
+                device_id = Some(args.get(index)?.clone());
+            }
+            "--profile" => mode = "profile".into(),
+            "--release" => mode = "release".into(),
+            "--debug" | "--machine" => {}
+            "--start-paused" | "--devtools-server-address" => return None,
+            "--" => return None,
+            "--dart-define" => {
+                index += 1;
+                let define = args.get(index)?;
+                has_structured_errors |=
+                    define.starts_with("flutter.inspector.structuredErrors=");
+                launch_args.push(arg.clone());
+                launch_args.push(define.clone());
+            }
+            _ if arg.starts_with("--target=") => {
+                target = Some(arg["--target=".len()..].to_owned());
+            }
+            _ if arg.starts_with("-t=") => {
+                target = Some(arg["-t=".len()..].to_owned());
+            }
+            _ if arg.starts_with("--device-id=") => {
+                device_id = Some(arg["--device-id=".len()..].to_owned());
+            }
+            _ if arg.starts_with("-d=") => {
+                device_id = Some(arg["-d=".len()..].to_owned());
+            }
+            _ if arg.starts_with("--devtools-server-address=") => return None,
+            _ if arg.starts_with("--dart-define=") => {
+                has_structured_errors |= arg
+                    .starts_with("--dart-define=flutter.inspector.structuredErrors=");
+                launch_args.push(arg.clone());
+            }
+            _ if arg.starts_with("-d") && arg.len() > 2 => {
+                device_id = Some(arg[2..].to_owned());
+            }
+            _ if arg.starts_with("-t") && arg.len() > 2 => {
+                target = Some(arg[2..].to_owned());
+            }
+            _ if arg.ends_with(".dart") && !arg.starts_with('-') => {
+                target = Some(arg.clone());
+            }
+            _ => {
+                has_widget_tracking |= arg == "--track-widget-creation";
+                launch_args.push(arg.clone());
+            }
+        }
+        index += 1;
+    }
+
+    if !has_widget_tracking {
+        launch_args.push("--track-widget-creation".into());
+    }
+    if !has_structured_errors {
+        launch_args.push("--dart-define=flutter.inspector.structuredErrors=true".into());
+    }
+
+    Some(FlutterDaemonLaunch {
+        project_dir,
+        device_id,
+        mode,
+        target: Some(target.unwrap_or_else(|| "lib/main.dart".into())),
+        args: launch_args,
+    })
+}
+
 pub fn console_panel(
     mode: crate::debug::RunDebugMode,
 ) -> crate::panel::kind::PanelKind {
@@ -824,6 +937,74 @@ mod tests {
     fn sample() -> RunDebugConfig {
         serde_json::from_value(serde_json::json!({"name":"main.dart","type":"flutter","program":"/sdk/flutter","args":["run","-t","lib/main.dart","--flavor","dev","--dart-define","VALUE=hello world"]})).unwrap()
     }
+
+    #[test]
+    fn daemon_launch_converts_machine_run_arguments_and_adds_inspector_defaults() {
+        let config: RunDebugConfig = serde_json::from_value(serde_json::json!({
+            "name": "main.dart",
+            "type": "flutter",
+            "program": "/sdk/flutter",
+            "args": [
+                "run", "--machine", "--target", "lib/main.dart",
+                "--device-id=linux", "--flavor", "dev",
+                "--dart-define=APP_ENV=test"
+            ]
+        }))
+        .unwrap();
+        let launch = daemon_launch(&config, PathBuf::from("/workspace"), None).unwrap();
+
+        assert_eq!(launch.project_dir, PathBuf::from("/workspace"));
+        assert_eq!(launch.device_id.as_deref(), Some("linux"));
+        assert_eq!(launch.mode, "debug");
+        assert_eq!(launch.target.as_deref(), Some("lib/main.dart"));
+        assert!(launch.args.contains(&"--flavor".into()));
+        assert!(launch.args.contains(&"dev".into()));
+        assert!(launch.args.contains(&"--track-widget-creation".into()));
+        assert!(launch.args.contains(
+            &"--dart-define=flutter.inspector.structuredErrors=true".into()
+        ));
+        assert!(!launch.args.contains(&"--machine".into()));
+        assert!(!launch.args.iter().any(|arg| arg.starts_with("--device-id")));
+    }
+
+    #[test]
+    fn daemon_launch_preserves_inspector_overrides_and_rejects_terminal_only_options() {
+        let mut config = sample();
+        config.args = Some(vec![
+            "run".into(),
+            "--track-widget-creation".into(),
+            "--dart-define=flutter.inspector.structuredErrors=false".into(),
+        ]);
+        let launch = daemon_launch(&config, PathBuf::from("/workspace"), Some("linux"))
+            .unwrap();
+        assert_eq!(
+            launch
+                .args
+                .iter()
+                .filter(|arg| *arg == "--track-widget-creation")
+                .count(),
+            1
+        );
+        assert!(!launch.args.iter().any(|arg| {
+            arg.starts_with("--dart-define=flutter.inspector.structuredErrors=true")
+        }));
+
+        config.args.as_mut().unwrap().push("--start-paused".into());
+        assert!(daemon_launch(&config, PathBuf::from("/workspace"), Some("linux")).is_none());
+        config.args.as_mut().unwrap().pop();
+        config.args.as_mut().unwrap().push(
+            "--devtools-server-address=http://127.0.0.1:9100".into(),
+        );
+        assert!(daemon_launch(&config, PathBuf::from("/workspace"), Some("linux")).is_none());
+    }
+
+    #[test]
+    fn daemon_launch_falls_back_when_run_config_requires_custom_environment() {
+        let mut config = sample();
+        config.env = Some(HashMap::from([("APP_ENV".into(), "test".into())]));
+        assert!(daemon_launch(&config, PathBuf::from("/workspace"), None).is_none());
+    }
+
     #[test]
     fn arguments_roundtrip_and_validation() {
         let args = vec![

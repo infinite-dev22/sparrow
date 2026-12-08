@@ -8,18 +8,18 @@ The first visit opens Appearance. Subsequent visits reopen the last selected pag
 
 Appearance groups themes, UI scale, typography, and workbench controls. System Settings contains Project and Files pages. The Editor branch organizes editing, fonts, tabs, completion, hints, and diagnostics. Tools contains Actions on Save, Android Devices, Logcat, and Terminal. Android device and Logcat pages open their respective tool windows.
 
-Search filters the category tree by page titles, setting names, keys and descriptions. Ancestor rows remain visible, and matching terms are highlighted in setting labels. Native theme/enum choices use dropdown menus, booleans use toggles, and numeric/string settings use editable fields. Invalid numbers are reported before saving. Changes survive category navigation, but are not written until Apply or OK. Cancel, Close and Escape with an empty search discard unapplied edits. Unselected pages with pending changes are marked in the tree, including changes in the other scope. Apply saves without closing.
+Search filters the category tree by page titles, setting names, keys and descriptions. Ancestor rows remain visible, and matching terms are highlighted in setting labels. Native theme/enum choices use dropdown menus, booleans use toggles, and numeric/string settings use editable fields. Invalid numbers are reported before saving. Changes survive category navigation, but are not written until Apply or OK. Cancel, Close and Escape with an empty search discard unapplied edits. Unselected pages with pending changes are marked in the tree. Apply saves without closing.
 
 Saving validates the complete pending draft, preserves unrelated TOML values and comments, and atomically replaces the settings file. Malformed settings files and section conflicts are reported rather than overwritten. Platform-specific terminal profile settings retain their existing storage format.
 
 Keymap embeds Sparrow's shortcut editor. Its shortcut capture confirmation saves directly to the keymap file. Menus and Toolbars edits the ordered Quick Actions list shared by the application menu and toolbar. Build, Execution, Deployment contains Run Configurations and the project Debugger page. Debugger changes are staged until Apply or OK alongside other settings. Run Configurations, Git tools, and the plugin manager open their existing tools. Apply or cancel pending changes before opening one of those tools.
 
-The older Settings editor tab remains available for restoring existing sessions; the standard Open Settings action now opens this modal. The scope picker above the settings page selects the values and destination being edited. Project overrides take precedence over IDE defaults.
+The older Settings editor tab remains available for restoring existing sessions; the standard Open Settings action now opens this modal. A project-settings icon marks pages that edit workspace values; unmarked pages edit IDE values. Project-owned pages include Project, Dart, Flutter, Run Configurations and Debugger. Category groups remain unmarked, while existing workspace overrides on other pages are kept project-scoped and marked. Project overrides take precedence over IDE defaults.
 
 Native rendering and interaction captures are recorded in [the dialog visual check](visual-checks/dialogs.md).
 
 
-The Languages & Frameworks section includes Flutter and Dart SDK directories with folder browsing and validation. An empty path keeps automatic SDK detection. Workspace `.sparrow/settings.toml` overrides user settings. Flutter projects use the selected Flutter SDK's bundled Dart; standalone Dart projects may select a separate Dart SDK. Reopen the project after changing SDK paths to restart its existing analysis process with the new SDK.
+The Languages & Frameworks section includes Flutter and Dart SDK directories with folder browsing and validation. An empty path keeps automatic SDK detection. Workspace `.sparrow/settings.toml` overrides user settings. Flutter projects use the selected Flutter SDK's bundled Dart; standalone Dart projects may select a separate Dart SDK. Reopen the project after changing SDK paths to restart its existing analysis process with the new SDK. Project-only pages are omitted when no local project is open.
 
 Search accepts setting keys such as `font-size` as well as words, and result labels retain their category. Dialog fields accept Enter to validate and save with OK. Tab and Shift+Tab cycle among registered visible controls rather than reaching the editor behind the dialog. Escape clears a nonempty search before it can dismiss Settings.
 
@@ -29,7 +29,7 @@ Current limitations and the native acceptance record are in [the dialog audit](v
 
 Dropdowns support arrow keys, Home/End, letter selection and Enter/Space. Escape dismisses the popup while retaining Settings and the previous value. Native directory choosers block the parent dialog until completion and restore field focus afterward.
 
-IDE and project scopes retain separate drafts when switching. Apply/OK validate and save pending changes from both scopes, then reload effective settings. Cancel discards both drafts. Use IDE value marks a project override for removal on Apply; it does not copy the IDE value into the project file. Project scope requires a local workspace. [Native scope acceptance](visual-checks/configuration-workflows.md).
+IDE and project edits retain separate drafts as you navigate between pages. Apply/OK validate and save pending changes from both scopes, then reload effective settings. Cancel discards both drafts. **Use IDE value** marks a project override for removal on Apply; it does not copy the IDE value into the project file. Project settings require a local workspace. Verify page markers and draft retention with [the configuration workflow acceptance](user-acceptance-testing.md).
 
 ## Source-token regression tests
 
