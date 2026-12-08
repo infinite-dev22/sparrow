@@ -20,7 +20,7 @@ max-diff-chars = 20000
 exclude-globs = "**/.env*,**/*.pem,**/*.key,**/*.p12,**/*.pfx,**/*.keystore,**/id_rsa*,**/id_ed25519*,**/secrets/**,**/.sparrow/**,**/target/**,**/build/**,**/.dart_tool/**,**/*.min.js,**/*.map,**/Cargo.lock,**/pubspec.lock"
 
 [editor]
-font-family = "JetBrains Mono, Noto Sans Mono, monospace"
+font-family = "JetBrains Mono, monospace"
 font-size = 14
 code-glance-font-size = 2
 line-height = 1.5
@@ -48,20 +48,20 @@ highlight-matching-brackets = true
 highlight-selection-occurrences = true
 highlight-scope-lines = false
 autosave-interval = 1000
-format-on-autosave = true
+format-on-autosave = false
 normalize-line-endings = true
 enable-inlay-hints = true
-inlay-hint-font-family = "JetBrains Mono, Noto Sans Mono, monospace"
+inlay-hint-font-family = "JetBrains Mono, monospace"
 inlay-hint-font-size = 12
 enable-error-lens = false
 only-render-error-styling = true
 error-lens-end-of-line = true
-error-lens-font-family = "JetBrains Mono, Noto Sans Mono, monospace"
+error-lens-font-family = "JetBrains Mono, monospace"
 error-lens-font-size = 0
 error-lens-multiline = false
 enable-completion-lens = false
 enable-inline-completion = true
-completion-lens-font-family = "JetBrains Mono, Noto Sans Mono, monospace"
+completion-lens-font-family = "JetBrains Mono, monospace"
 completion-lens-font-size = 0
 blink-interval = 500                                         # ms
 multicursor-case-sensitive = true
@@ -78,7 +78,7 @@ bracket-colorization-limit = 30000
 files-exclude = "**/{.git,.svn,.hg,CVS,.DS_Store,Thumbs.db}" # Glob patterns
 
 [terminal]
-font-family = "JetBrains Mono, Noto Sans Mono, monospace"
+font-family = "JetBrains Mono, monospace"
 font-size = 13
 font-weight = 500
 line-height = 1.4
@@ -99,7 +99,7 @@ default = {}
 
 [ui]
 scale = +1.0
-font-family = "Inter, Noto Sans, sans-serif"
+font-family = "Roboto, sans-serif"
 font-size = 13
 icon-size = 16
 header-height = 32

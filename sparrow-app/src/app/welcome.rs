@@ -16,6 +16,7 @@ use crate::{
 };
 use floem::{
     IntoView, View,
+    ext_event::create_ext_action,
     reactive::{SignalGet, SignalUpdate, SignalWith, create_rw_signal, use_context},
     views::editor::{core::register::Clipboard, text::SystemClipboard},
     views::{Decorators, dyn_stack, empty, label, stack, svg},
@@ -68,12 +69,17 @@ pub(super) fn view(tab: Rc<WindowTabData>) -> impl View {
     let workbench = tab.common.workbench_command;
     let window = tab.common.window_common.window_command;
     let db = use_context::<Arc<SparrowDb>>();
-    let projects = create_rw_signal(
-        db.as_ref()
-            .and_then(|db| db.recent_workspaces().ok())
-            .unwrap_or_default(),
-    );
-    let project_styles = projects::Projects::new();
+    let projects = create_rw_signal(Vec::new());
+    if let Some(db) = db.clone() {
+        let loaded_projects = projects;
+        let send = create_ext_action(tab.scope, move |workspaces| {
+            loaded_projects.set(workspaces);
+        });
+        std::thread::spawn(move || {
+            send(db.recent_workspaces().unwrap_or_default());
+        });
+    }
+    let project_styles = projects::Projects::new(tab.scope);
     let group_form = project_styles.group_form(config);
     let sort_styles = project_styles.clone();
     let query = create_rw_signal(String::new());

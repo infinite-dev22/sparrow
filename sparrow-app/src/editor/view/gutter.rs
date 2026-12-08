@@ -612,7 +612,11 @@ pub(super) fn editor_gutter(
     let screen_lines = ed.screen_lines;
 
     let gutter_rect = create_rw_signal(Rect::ZERO);
+    let hit_bounds = create_rw_signal(Rect::ZERO);
+    let gutter_origin = create_rw_signal(floem::kurbo::Point::ZERO);
+    let hovering_change = create_rw_signal(false);
     let gutter_width = create_memo(move |_| gutter_rect.get().width());
+
 
     let previews = create_memo(move |_| {
         let doc = doc.get();
@@ -672,7 +676,22 @@ pub(super) fn editor_gutter(
                     })
                     .style(|s| s.size_pct(100.0, 100.0)),
 
-                editor_gutter_tests(window_tab_data.clone(), e_data).style(|s|s.inset_right(6.0)),
+                editor_gutter_tests(window_tab_data.clone(), e_data).style(|s| {
+                    s.inset_right(
+                        crate::editor::gutter::CHANGE_MARKER_HIT_WIDTH
+                            + crate::editor::gutter::CODE_ACTION_LANE_WIDTH,
+                    )
+                }),
+                editor_gutter_code_actions(
+                    e_data,
+                    create_memo(move |_| {
+                        gutter_width.get()
+                            - crate::editor::gutter::GUTTER_LEFT_PADDING
+                            - crate::editor::gutter::CHANGE_MARKER_HIT_WIDTH
+                            - 1.0
+                    }),
+                    0.0,
+                ),
             ))
             .style(|s| s.size_pct(100.0, 100.0)),
         )
@@ -680,25 +699,33 @@ pub(super) fn editor_gutter(
         editor_gutter_breakpoints(window_tab_data.clone(), e_data, 3.0)
             .style(move |s|s.margin_left((number_width.get()+lanes.get().breakpoint as f64) as f32)),
     ))
-    .style(move |s| s.height_pct(100.0).padding_left(4.0).border_right(1.0)
-        .border_color(config.get().color(SparrowColor::SPARROW_BORDER)))
+    .style(move |s| s.height_pct(100.0).padding_left(crate::editor::gutter::GUTTER_LEFT_PADDING).border_right(1.0)
+        .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
+        .apply_if(hovering_change.get(), |s| s.cursor(CursorStyle::Pointer)))
+    .on_resize(move |bounds| hit_bounds.set(bounds))
+    .on_move(move |point| gutter_origin.set(point))
+    .on_event_cont(EventListener::PointerMove, move |event| {
+        if let Event::PointerMove(pointer) = event {
+            let hovered = super::diff_markers::gutter_change_at(
+                &e_data.get_untracked(), hit_bounds.get_untracked(), pointer.pos,
+            ).is_some();
+            if hovering_change.get_untracked() != hovered {
+                hovering_change.set(hovered);
+            }
+        }
+    })
+    .on_event_cont(EventListener::PointerLeave, move |_| hovering_change.set(false))
     .on_event(EventListener::PointerDown, move |event| {
         if let Event::PointerDown(pointer) = event {
             if !pointer.button.is_primary() { return EventPropagation::Continue; }
             let editor = e_data.get_untracked();
-            let width = gutter_rect.get_untracked().width();
-            if editor.kind.get_untracked().is_normal() && pointer.pos.x >= width - 7.0
-                && pointer.pos.x <= width {
-                let doc = editor.doc();
-                let items = super::diff_markers::hunks(&doc, &doc.head_changes().get_untracked());
-                let y = pointer.pos.y + viewport.get_untracked().y0;
-                if let Some(index) = items.iter().position(|hunk| {
-                    let (top, bottom) = super::diff_markers::gutter_span(&editor, hunk);
-                    y >= top && y < bottom
-                }) {
-                    super::diff_markers::show_hunk_menu(&editor, &items, index);
-                    return EventPropagation::Stop;
-                }
+            let bounds = hit_bounds.get_untracked();
+            if let Some((changes, index, bottom)) =
+                super::diff_markers::gutter_change_at(&editor, bounds, pointer.pos)
+            {
+                let anchor = gutter_origin.get_untracked() + (bounds.width(), bottom);
+                super::diff_markers::show_hunk_popover(&editor, changes, index, anchor);
+                return EventPropagation::Stop;
             }
             let height = config.get_untracked().editor.line_height() as f64;
             let line = screen_lines.with_untracked(|lines|lines.iter_lines_y()

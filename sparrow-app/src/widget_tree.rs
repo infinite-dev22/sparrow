@@ -1,6 +1,6 @@
 //! Reactive state for the widget-tree panel.
 
-use std::{path::PathBuf, rc::Rc};
+use std::{collections::HashMap, path::PathBuf, rc::Rc};
 use std::sync::{Arc, Mutex};
 use floem::reactive::{ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith};
 
@@ -75,6 +75,11 @@ impl WidgetTreeData {
             return;
         }
         let source = doc.buffer.with_untracked(|b| b.to_string());
+        if self.source_path.with_untracked(|current| {
+            current.as_ref().is_some_and(|current| current != &path)
+        }) {
+            self.roots.set(Vec::new());
+        }
         self.source_path.set(Some(path.clone()));
 
         if lsp.is_available() {
@@ -127,8 +132,16 @@ impl WidgetTreeData {
     /// Push the results of a completed analysis into the tree signal.
     /// Ignores results whose source no longer matches `source_path`.
     pub fn apply_update(&self, for_path: PathBuf, widgets: Vec<FlutterWidgetInfo>) {
-        if self.source_path.with_untracked(|p| p.as_ref() == Some(&for_path)) {
-            let roots = build_tree(self.cx, widgets.into_iter().collect());
+        if self
+            .source_path
+            .with_untracked(|p| p.as_ref() == Some(&for_path))
+        {
+            let previous = self.roots.get_untracked();
+            let roots = build_tree_with_expansion(
+                self.cx,
+                widgets.into_iter().collect(),
+                &previous,
+            );
             self.roots.set(roots);
         }
     }
@@ -148,10 +161,24 @@ impl WidgetTreeData {
 
 /// Convert a flat, depth-annotated widget list into a hierarchical tree
 /// with one `RwSignal` per node (so the panel can toggle expansion).
+#[cfg(test)]
 fn build_tree(
     cx: Scope,
     widgets: im::Vector<FlutterWidgetInfo>,
 ) -> Vec<RwSignal<WidgetNodeData>> {
+    build_tree_with_expansion(cx, widgets, &[])
+}
+
+type WidgetPath = Vec<(String, usize)>;
+
+fn build_tree_with_expansion(
+    cx: Scope,
+    widgets: im::Vector<FlutterWidgetInfo>,
+    previous: &[RwSignal<WidgetNodeData>],
+) -> Vec<RwSignal<WidgetNodeData>> {
+    let mut expansion = HashMap::new();
+    collect_expansion(previous, &mut Vec::new(), &mut expansion);
+
     let mut roots: Vec<RwSignal<WidgetNodeData>> = Vec::new();
     let mut stack: Vec<(usize, RwSignal<WidgetNodeData>)> = Vec::new();
 
@@ -172,7 +199,47 @@ fn build_tree(
         }
         stack.push((depth, node));
     }
+
+    restore_expansion(&roots, &mut Vec::new(), &expansion);
     roots
+}
+
+fn collect_expansion(
+    nodes: &[RwSignal<WidgetNodeData>],
+    path: &mut WidgetPath,
+    expansion: &mut HashMap<WidgetPath, bool>,
+) {
+    let mut occurrences = HashMap::<String, usize>::new();
+    for node in nodes {
+        let data = node.get_untracked();
+        let occurrence =
+            occurrences.entry(data.info.class_name.clone()).or_default();
+        path.push((data.info.class_name.clone(), *occurrence));
+        *occurrence += 1;
+        expansion.insert(path.clone(), data.open.get_untracked());
+        collect_expansion(&data.children, path, expansion);
+        path.pop();
+    }
+}
+
+fn restore_expansion(
+    nodes: &[RwSignal<WidgetNodeData>],
+    path: &mut WidgetPath,
+    expansion: &HashMap<WidgetPath, bool>,
+) {
+    let mut occurrences = HashMap::<String, usize>::new();
+    for node in nodes {
+        let data = node.get_untracked();
+        let occurrence =
+            occurrences.entry(data.info.class_name.clone()).or_default();
+        path.push((data.info.class_name.clone(), *occurrence));
+        *occurrence += 1;
+        if let Some(open) = expansion.get(path) {
+            data.open.set(*open);
+        }
+        restore_expansion(&data.children, path, expansion);
+        path.pop();
+    }
 }
 
 pub fn is_dart_path(path: &std::path::Path) -> bool {
@@ -256,6 +323,71 @@ mod tests {
         let mut flat_out = Vec::new();
         flatten(&roots, 0, &mut flat_out);
         assert_eq!(flat_out, vec![(0, "Outer".into())]);
+    }
+
+    #[test]
+    fn refresh_keeps_collapsed_nodes_collapsed() {
+        let cx = Scope::new();
+        let roots = build_tree(
+            cx,
+            im::vector![dummy("Root", 0), dummy("Outer", 1), dummy("Inner", 2)],
+        );
+        let outer = roots[0].get_untracked().children[0];
+        outer.get_untracked().open.set(false);
+
+        let mut shifted_root = dummy("Root", 0);
+        shifted_root.instantiation_range = Some((10, 20));
+        let mut shifted_outer = dummy("Outer", 1);
+        shifted_outer.instantiation_range = Some((30, 40));
+        let mut shifted_inner = dummy("Inner", 2);
+        shifted_inner.instantiation_range = Some((50, 60));
+        let refreshed = build_tree_with_expansion(
+            cx,
+            im::vector![shifted_root, shifted_outer, shifted_inner],
+            &roots,
+        );
+
+        let refreshed_outer = refreshed[0].get_untracked().children[0];
+        assert!(!refreshed_outer.get_untracked().open.get_untracked());
+        assert!(
+            refreshed_outer.get_untracked().children[0]
+                .get_untracked()
+                .open
+                .get_untracked()
+        );
+    }
+
+    #[test]
+    fn refresh_tracks_repeated_widgets_by_sibling_order() {
+        let cx = Scope::new();
+        let roots = build_tree(
+            cx,
+            im::vector![
+                dummy("Root", 0),
+                dummy("Padding", 1),
+                dummy("Text", 2),
+                dummy("Padding", 1),
+                dummy("Icon", 2),
+            ],
+        );
+        let second_padding = roots[0].get_untracked().children[1];
+        second_padding.get_untracked().open.set(false);
+
+        let refreshed = build_tree_with_expansion(
+            cx,
+            im::vector![
+                dummy("Root", 0),
+                dummy("Padding", 1),
+                dummy("Text", 2),
+                dummy("Padding", 1),
+                dummy("Icon", 2),
+            ],
+            &roots,
+        );
+        let children = refreshed[0].get_untracked().children;
+
+        assert!(children[0].get_untracked().open.get_untracked());
+        assert!(!children[1].get_untracked().open.get_untracked());
     }
 
     #[test]

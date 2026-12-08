@@ -62,6 +62,8 @@ pub(super) fn run_actions(
     let run_state = hot_reload.state;
     let is_running =
         move || run_state.get() == crate::dart::FlutterRunState::Running;
+    let vm_service_uri = hot_reload.ws_uri;
+    let is_inspector_available = move || is_running() && vm_service_uri.get().is_some();
     let debug_sessions = window_tab_data.terminal.clone();
     let debug_target = create_memo(move |_| {
         let selected = debug_sessions.debug.active_term.get();
@@ -379,7 +381,12 @@ pub(super) fn run_actions(
         execution_menu,
         stop_button,
         inspector_button
-            .style(move |s| s.apply_if(!is_flutter_project, |s| s.hide())),
+            .style(move |s| {
+                s.apply_if(
+                    !is_flutter_project || !is_inspector_available(),
+                    |s| s.hide(),
+                )
+            }),
         hot_reload_button
             .style(move |s| s.apply_if(!is_flutter_project, |s| s.hide())),
         hot_restart_button.style(move |s| {

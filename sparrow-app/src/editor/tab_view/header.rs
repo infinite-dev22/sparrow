@@ -33,7 +33,7 @@ use floem::{
 use crate::widgets::clickable_icon;
 use crate::widgets::motion::{MotionToken, motion_progress};
 use crate::widgets::tooltip::tooltip_tip;
-use crate::widgets::{TabStrip, tab_strip};
+use crate::widgets::{TabStrip, tab_strip_with_callback};
 
 use super::context_menu::tab_secondary_click;
 
@@ -95,7 +95,6 @@ pub(super) fn editor_tab_header(
         let source_control = source_control.clone();
         let child_view = {
             let info = child.view_info(editors, diff_editors, plugin, config);
-            let hovered = create_rw_signal(false);
 
             use crate::config::ui::TabCloseButton;
 
@@ -109,14 +108,6 @@ pub(super) fn editor_tab_header(
                             .apply_opt(info.with(|info| info.color), |s, c| {
                                 s.color(c)
                             })
-                            .apply_if(
-                                !info.with(|info| info.is_pristine)
-                                    && config.ui.tab_close_button
-                                        == TabCloseButton::Off,
-                                |s| {
-                                    s.color(config.color(SparrowColor::SPARROW_WARN))
-                                },
-                            )
                     })
             })
             .style(|s| s.padding(4.));
@@ -125,7 +116,9 @@ pub(super) fn editor_tab_header(
             let git_docs = main_split.clone();
             let tab_content = crate::widgets::tooltip::tooltip(
                 crate::widgets::file_decoration::error_underline(label(move || info.with(|info| info.name.clone())).style(move |s| {
-                    s.apply_if(
+                    s.min_width(0)
+                    .text_overflow(floem::style::TextOverflow::Ellipsis)
+                    .apply_if(
                         !info
                             .with(|info| info.confirmed)
                             .map(|confirmed| confirmed.get())
@@ -153,13 +146,7 @@ pub(super) fn editor_tab_header(
             );
 
             let tab_close_button = clickable_icon(
-                move || {
-                    if hovered.get() || info.with(|info| info.is_pristine) {
-                        SparrowIcons::CLOSE
-                    } else {
-                        SparrowIcons::UNSAVED
-                    }
-                },
+                || SparrowIcons::CLOSE,
                 move || {
                     let editor_tab_id =
                         editor_tab.with_untracked(|t| t.editor_tab_id);
@@ -173,13 +160,7 @@ pub(super) fn editor_tab_header(
                 || "Close",
                 config,
             )
-            .on_event_stop(EventListener::PointerDown, |_| {})
-            .on_event_stop(EventListener::PointerEnter, move |_| {
-                hovered.set(true);
-            })
-            .on_event_stop(EventListener::PointerLeave, move |_| {
-                hovered.set(false);
-            });
+            .on_event_stop(EventListener::PointerDown, |_| {});
 
             stack((
                 tab_icon.style(move |s| {
@@ -387,10 +368,10 @@ pub(super) fn editor_tab_header(
             let inactive = config.color(SparrowColor::SPARROW_TAB_INACTIVE_BACKGROUND);
             let selected_background = config.color(SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND);
 
-            // Islands look: the active tab is a rounded pill with a thin blue outline,
-            // inactive tabs are plain text.
+            let edge = config.color(SparrowColor::SPARROW_TAB_ACTIVE_UNDERLINE);
             s.height((config.ui.header_height() as f32 - 8.0).max(24.0))
-                .margin_horiz(2.0)
+                .margin_horiz(1.0)
+                .max_width(260.0)
                 .flex_col()
                 .items_center()
                 .justify_center()
@@ -398,8 +379,10 @@ pub(super) fn editor_tab_header(
                 .cursor(CursorStyle::Pointer)
                 .background(inactive.lerp_rect(selected_background, progress))
                 .apply_if(active, |s| {
-                    let focus_alpha = if is_focused() { 1.0 } else { 0.5 };
-                    s.border(1.0).border_color(border.multiply_alpha(progress * focus_alpha))
+                    let focus_alpha = if is_focused() { 1.0 } else { 0.55 };
+                    s.border(1.0).border_color(border.multiply_alpha(progress * 0.55))
+                        .border_bottom(2.0)
+                        .border_bottom_color(edge.multiply_alpha(progress * focus_alpha))
                 })
                 .hover(|s| {
                     s.background(
@@ -476,7 +459,7 @@ pub(super) fn editor_tab_header(
         })
         .style(|s| s.flex_shrink(0f32)),
         container(
-            tab_strip(|strip| {
+            tab_strip_with_callback(|strip| {
                 dyn_stack(items, key, move |item| view_fn(strip, item))
                     .on_resize(move |rect| {
                         let size = rect.size();
@@ -486,8 +469,7 @@ pub(super) fn editor_tab_header(
                     })
                     .debug_name("Horizontal Tab Stack")
                     .style(|s| s.height_full().items_center())
-            })
-            .on_scroll(move |rect| {
+            }, move |rect| {
                 scroll_offset.set(rect);
             })
             .style(|s| s.absolute().size_full()),
@@ -570,8 +552,8 @@ pub(super) fn editor_tab_header(
             .padding_horiz(4.0)
             .max_width_full()
             .border_bottom(1.0)
-            .border_color(config.color(SparrowColor::SPARROW_WINDOW_BACKGROUND))
-            .background(config.color(SparrowColor::EDITOR_BACKGROUND))
+            .border_color(config.color(SparrowColor::SPARROW_BORDER))
+            .background(config.color(SparrowColor::PANEL_BACKGROUND))
             .height(config.ui.header_height() as i32)
     })
     .debug_name("Editor Tab Header")

@@ -18,7 +18,7 @@ use std::{
 
 use floem::{
     ViewId,
-    action::exec_after,
+    action::{TimerToken, exec_after},
     ext_event::create_ext_action,
     keyboard::Modifiers,
     peniko::Color,
@@ -274,6 +274,9 @@ pub struct Doc {
     pub(crate) editors: Editors,
     pub common: Rc<CommonData>,
 
+    autosave_timer: RwSignal<Option<TimerToken>>,
+    disk_revision_stale: RwSignal<bool>,
+
     get_highlights_status: RwSignal<DocumentHighlightsStatus>,
     pub highlights: RwSignal<Option<Vec<DocumentHighlight>>>,
 }
@@ -325,6 +328,8 @@ impl Doc {
             common,
             code_lens: cx.create_rw_signal(im::HashMap::new()),
             folding_ranges: cx.create_rw_signal(FoldingRanges::default()),
+            autosave_timer: cx.create_rw_signal(None),
+            disk_revision_stale: cx.create_rw_signal(false),
             get_highlights_status: cx
                 .create_rw_signal(DocumentHighlightsStatus::Ready),
             highlights: cx.create_rw_signal(None),
@@ -379,6 +384,8 @@ impl Doc {
             common,
             code_lens: cx.create_rw_signal(im::HashMap::new()),
             folding_ranges: cx.create_rw_signal(FoldingRanges::default()),
+            autosave_timer: cx.create_rw_signal(None),
+            disk_revision_stale: cx.create_rw_signal(false),
             get_highlights_status: cx
                 .create_rw_signal(DocumentHighlightsStatus::Ready),
             highlights: cx.create_rw_signal(None),
@@ -433,6 +440,8 @@ impl Doc {
             common,
             code_lens: cx.create_rw_signal(im::HashMap::new()),
             folding_ranges: cx.create_rw_signal(FoldingRanges::default()),
+            autosave_timer: cx.create_rw_signal(None),
+            disk_revision_stale: cx.create_rw_signal(false),
             get_highlights_status: cx
                 .create_rw_signal(DocumentHighlightsStatus::Ready),
             highlights: cx.create_rw_signal(None),
@@ -565,7 +574,13 @@ impl Doc {
     }
 
     pub fn handle_file_changed(&self, content: Rope) {
-        if self.is_pristine() {
+        let changed = self.is_pristine() && self.buffer.with_untracked(|buffer| {
+            let current = buffer.text();
+            current.len() != content.len()
+                || current.iter_chunks(..).flat_map(str::bytes)
+                    .ne(content.iter_chunks(..).flat_map(str::bytes))
+        });
+        if changed {
             self.reload(content, true);
         }
     }
@@ -719,8 +734,10 @@ impl Doc {
     }
 
     pub fn is_pristine(&self) -> bool {
-        self.buffer.with_untracked(|b| b.is_pristine())
+        !self.disk_revision_stale.get_untracked()
+            && self.buffer.with_untracked(|b| b.is_pristine())
     }
+
 
     /// Get the buffer's current revision. This is used to track whether the buffer has changed.
     pub fn rev(&self) -> u64 {
@@ -850,57 +867,72 @@ impl Doc {
         self.do_raw_edit(&edits, EditType::Completion);
     }
 
-    fn check_auto_save(&self) {
-        let config = self.common.config.get_untracked();
-        if config.editor.autosave_interval > 0 {
-            let Some(path) = self.content.with_untracked(|c| c.path().cloned())
-            else {
-                return;
-            };
-            let rev = self.rev();
-            let doc = self.clone();
-            let scope = self.scope;
-            let proxy = self.common.proxy.clone();
-            let format =
-                config.editor.format_on_save && config.editor.format_on_autosave;
-            exec_after(
-                Duration::from_millis(config.editor.autosave_interval),
-                move |_| {
-                    let current_rev = match doc
-                        .buffer
-                        .try_with_untracked(|b| b.as_ref().map(|b| b.rev()))
-                    {
-                        Some(rev) => rev,
-                        None => return,
-                    };
-
-                    if current_rev != rev || doc.is_pristine() {
-                        return;
-                    }
-
-                    if format {
-                        let send = create_ext_action(scope, move |result| {
-                            let current_rev = doc.rev();
-                            if current_rev != rev {
-                                return;
-                            }
-                            if let Ok(ProxyResponse::GetDocumentFormatting {
-                                edits,
-                            }) = result
-                            {
-                                doc.do_text_edit(&edits);
-                            }
-                            doc.save(|| {});
-                        });
-                        proxy.get_document_formatting(path, move |result| {
-                            send(result);
-                        });
-                    } else {
-                        doc.save(|| {});
-                    }
-                },
-            );
+    pub(crate) fn check_auto_save(&self) {
+        if let Some(timer) = self.autosave_timer.get_untracked() {
+            timer.cancel();
+            self.autosave_timer.set(None);
         }
+        let delay = self.common.config.get_untracked().editor.autosave_interval;
+        let DocContent::File { path, read_only: false } = self.content.get_untracked() else {
+            return;
+        };
+        if delay == 0 || !self.loaded() || self.is_pristine() {
+            return;
+        }
+        let revision = self.rev();
+        let doc = self.clone();
+        let timer = exec_after(Duration::from_millis(delay), move |timer| {
+            if doc.autosave_timer.try_get_untracked() != Some(Some(timer)) {
+                return;
+            }
+            doc.autosave_timer.set(None);
+            doc.auto_save(path, revision);
+        });
+        self.autosave_timer.set(Some(timer));
+    }
+
+    fn can_auto_save(&self, path: &Path, revision: u64) -> bool {
+        self.content.try_with_untracked(|content| {
+            matches!(content, Some(DocContent::File { path: current, read_only: false }) if current == path)
+        }) && self.buffer.try_with_untracked(|buffer| {
+            buffer.is_some_and(|buffer| buffer.rev() == revision)
+        }) && !self.is_pristine() && self.common.config.get_untracked().editor.autosave_interval != 0
+    }
+
+    fn auto_save(&self, path: PathBuf, revision: u64) {
+        if !self.can_auto_save(&path, revision) {
+            return;
+        }
+        let config = self.common.config.get_untracked();
+        if !config.editor.format_on_save || !config.editor.format_on_autosave {
+            self.save(|| {});
+            return;
+        }
+        let doc = self.clone();
+        let format_path = path.clone();
+        let send = create_ext_action(self.scope, move |result| {
+            if !doc.can_auto_save(&path, revision) {
+                return;
+            }
+            let config = doc.common.config.get_untracked();
+            if config.editor.format_on_save
+                && config.editor.format_on_autosave
+                && doc.preedit.preedit.with_untracked(Option::is_none)
+                && let Ok(Ok(ProxyResponse::GetDocumentFormatting { edits })) = result
+            {
+                doc.do_text_edit(&edits);
+            }
+            doc.save(|| {});
+        });
+        let proxy = self.common.proxy.clone();
+        // A slow or unavailable formatter must not prevent saving.
+        std::thread::spawn(move || {
+            let (tx, rx) = crossbeam_channel::bounded(1);
+            proxy.get_document_formatting(format_path, move |result| {
+                let _ = tx.send(result);
+            });
+            send(rx.recv_timeout(Duration::from_secs(1)));
+        });
     }
 
     /// Update the styles after an edit, so the highlights are at the correct positions.
@@ -1509,6 +1541,12 @@ impl Doc {
         })
     }
 
+    pub(crate) fn head_commit_id(&self) -> Option<String> {
+        self.histories.with_untracked(|histories| {
+            histories.get("head").and_then(|history| history.commit_id.clone())
+        })
+    }
+
     /// Retrieve the `head` version of the buffer
     pub fn retrieve_head(&self) {
         if let DocContent::File { path, .. } = self.content.get_untracked() {
@@ -1519,13 +1557,14 @@ impl Doc {
                 let doc = self.clone();
                 create_ext_action(self.scope, move |result| {
                     if let Ok(ProxyResponse::BufferHeadResponse {
-                        content, ..
+                        content, commit_id, ..
                     }) = result
                     {
                         let history = DocumentHistory::new(
                             path.clone(),
                             "head".to_string(),
                             &content,
+                            commit_id,
                         );
                         histories.update(|histories| {
                             histories.insert("head".to_string(), history);
@@ -1611,18 +1650,79 @@ impl Doc {
         };
         let rev = self.rev();
         let buffer = self.buffer;
+        let doc = self.clone();
+        let saved_path = path.clone();
         let display_path = path.display().to_string();
         let send = create_ext_action(self.scope, move |result| {
+            if !doc.content.try_with_untracked(|content| {
+                content.and_then(DocContent::path) == Some(&saved_path)
+            }) {
+                after_action(Err(format!("{display_path}: The document moved while saving.")));
+                return;
+            }
             let current_rev = buffer.with_untracked(|buffer| buffer.rev());
+            let written = matches!(&result, Ok(ProxyResponse::SaveResponse {}));
+            if current_rev != rev && written {
+                // An undo can return to the former pristine revision while
+                // the previous edit is being written. That text needs saving too.
+                doc.disk_revision_stale.set(true);
+                if doc.autosave_timer.get_untracked().is_none() {
+                    doc.check_auto_save();
+                }
+            }
             let result = saved_revision_result(rev, current_rev, result);
+            let retry_auto_save = result.is_err() && current_rev == rev && !doc.is_pristine();
             if result.is_ok() {
-                buffer.update(|buffer| buffer.set_pristine());
+                batch(|| {
+                    buffer.update(|buffer| buffer.set_pristine());
+                    doc.disk_revision_stale.set(false);
+                });
             }
             after_action(result.map_err(|error| format!("{display_path}: {error}")));
+            if retry_auto_save {
+                doc.check_auto_save();
+            }
         });
         self.common
             .proxy
             .save(rev, path, true, move |result| send(result));
+    }
+
+    pub(crate) fn save_until_pristine(
+        &self,
+        after_action: impl FnOnce(Result<(), String>) + 'static,
+    ) {
+        self.save_until_pristine_with_callback(Rc::new(RefCell::new(Some(Box::new(
+            after_action,
+        )))));
+    }
+
+    fn save_until_pristine_with_callback(
+        &self,
+        after_action: Rc<RefCell<Option<Box<dyn FnOnce(Result<(), String>)>>>>,
+    ) {
+        if self.is_pristine() {
+            if let Some(after_action) = after_action.borrow_mut().take() {
+                after_action(Ok(()));
+            }
+            return;
+        }
+
+        let doc = self.clone();
+        self.save_with_result(move |result| {
+            if result.is_ok() && doc.is_pristine() {
+                if let Some(after_action) = after_action.borrow_mut().take() {
+                    after_action(Ok(()));
+                }
+            } else if result
+                .as_ref()
+                .is_err_and(|error| error.contains("changed while saving"))
+            {
+                doc.save_until_pristine_with_callback(after_action);
+            } else if let Some(after_action) = after_action.borrow_mut().take() {
+                after_action(result);
+            }
+        });
     }
 
     pub fn set_inline_completion(

@@ -1,5 +1,6 @@
 use floem::{
     View,
+    reactive::create_memo,
     reactive::{RwSignal, SignalGet, SignalWith},
     style::CursorStyle,
     views::{Decorators, dyn_stack, empty},
@@ -27,6 +28,7 @@ struct Marker {
 
 pub(super) fn overview(editor: RwSignal<EditorData>) -> impl View {
     let config = editor.get_untracked().common.config;
+    let track = create_memo(move |_| editor.get().editor.viewport.get().height());
     dyn_stack(
         move || {
             let editor = editor.get();
@@ -131,23 +133,30 @@ pub(super) fn overview(editor: RwSignal<EditorData>) -> impl View {
             )
             .style(move |s| {
                 let editor = editor.get();
-                let viewport = editor.editor.viewport.get();
                 let total =
                     editor.doc_signal().get().buffer.with(|b| b.last_line() + 1);
-                let ratio = line.min(total - 1) as f64 / total as f64;
+                let viewport_height = track.get();
+                let ratio = line.min(total - 1) as f64
+                    / total.saturating_sub(1).max(1) as f64;
                 let height = ((end.saturating_sub(line) as f64 / total as f64)
-                    * viewport.height())
-                .max(4.0);
+                    * viewport_height)
+                    .max(if problem { 3.0 } else { 4.0 });
                 s.absolute()
                     .inset_top(
-                        (ratio * viewport.height())
-                            .min((viewport.height() - height).max(0.0)),
+                        (ratio * viewport_height)
+                            .min((viewport_height - height).max(0.0)),
                     )
-                    .inset_left(if problem { 4.0 } else { 0.0 })
-                    .width(if problem { 6.0 } else { 4.0 })
+                    .inset_left(if problem { 5.0 } else { 1.0 })
+                    .width(if problem { 8.0 } else { 3.0 })
                     .height(height)
                     .border_radius(1.0)
-                    .background(config.get().color(color))
+                    .background(
+                        config.get().color(color).multiply_alpha(if problem {
+                            0.95
+                        } else {
+                            0.8
+                        }),
+                    )
                     .cursor(CursorStyle::Pointer)
             })
         },
@@ -156,7 +165,7 @@ pub(super) fn overview(editor: RwSignal<EditorData>) -> impl View {
         s.absolute()
             .inset_right(0.0)
             .inset_top(0.0)
-            .width(10.0)
+            .width(14.0)
             .height_full()
     })
 }

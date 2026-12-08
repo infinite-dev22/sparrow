@@ -20,6 +20,9 @@ pub fn mode(editor: &EditorData) -> String {
     doc.content
         .with(|content| {
             content.path().and_then(|path| {
+                if crate::file_viewer::kind(path).is_some() {
+                    return Some("preview".into());
+                }
                 editor
                     .common
                     .document_views
@@ -27,6 +30,10 @@ pub fn mode(editor: &EditorData) -> String {
             })
         })
         .unwrap_or_else(|| "source".into())
+}
+
+pub(crate) fn has_side_preview(editor: &EditorData) -> bool {
+    mode(editor) != "source"
 }
 #[cfg(test)]
 mod tests {

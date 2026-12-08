@@ -9,8 +9,13 @@ use im::HashMap;
 use serde::{Deserialize, Serialize};
 use sparrow_core::{buffer::rope_text::RopeText, mode::Mode};
 
-use super::{EditorData, view::diff_markers::{gutter_span, hunks}};
+use super::EditorData;
 use crate::config::{SparrowConfig, color::SparrowColor};
+
+pub(crate) const CHANGE_MARKER_WIDTH: f64 = 4.5;
+pub(crate) const CHANGE_MARKER_HIT_WIDTH: f64 = 6.0;
+pub(crate) const CODE_ACTION_LANE_WIDTH: f64 = 22.0;
+pub(crate) const GUTTER_LEFT_PADDING: f64 = 4.0;
 
 pub struct EditorGutterView {
     id: ViewId,
@@ -47,29 +52,21 @@ pub(crate) fn editor_gutter_view(
 }
 
 impl EditorGutterView {
-    fn paint_head_changes(
-        &self,
-        cx: &mut PaintCx,
-        e_data: &EditorData,
-        viewport: Rect,
-        is_normal: bool,
-        config: &SparrowConfig,
-    ) {
-        if !is_normal {
-            return;
-        }
-
-        let doc = e_data.doc();
-        for hunk in hunks(&doc, &doc.head_changes().get_untracked()) {
-            let (top, bottom) = gutter_span(e_data, &hunk);
-            if bottom < viewport.y0 || top > viewport.y1 {
-                continue;
-            }
-            cx.fill(
-                &Rect::new(self.width - 5.0, top - viewport.y0, self.width - 1.0, bottom - viewport.y0).to_rounded_rect(2.0),
-                config.color(hunk.color),
-                0.0,
+    fn paint_head_changes(&self, cx: &mut PaintCx, viewport: Rect, config: &SparrowConfig) {
+        use super::view::diff_markers::{gutter_span, hunks};
+        let doc = self.editor.doc();
+        let right = (self.width - GUTTER_LEFT_PADDING).max(0.0);
+        for hunk in doc.head_changes().with_untracked(|changes| hunks(&doc, changes)) {
+            let (top, bottom) = gutter_span(&self.editor, &hunk);
+            let marker = Rect::new(
+                (right - CHANGE_MARKER_WIDTH).max(0.0),
+                (top - viewport.y0 + 1.0).max(0.0),
+                right,
+                (bottom - viewport.y0 - 1.0).min(viewport.height()),
             );
+            if marker.height() > 0.0 {
+                cx.fill(&marker.to_rounded_rect(CHANGE_MARKER_WIDTH / 2.0), config.color(hunk.color), 0.0);
+            }
         }
     }
 
@@ -296,7 +293,9 @@ impl View for EditorGutterView {
             }
         });
 
-        self.paint_head_changes(cx, &self.editor, viewport, kind_is_normal, &config);
+        if kind_is_normal {
+            self.paint_head_changes(cx, viewport, &config);
+        }
         self.paint_flutter_swatches(cx, viewport, kind_is_normal, &config);
         self.paint_sticky_headers(cx, kind_is_normal, &config);
     }
@@ -522,7 +521,8 @@ impl GutterLanes {
         let padding = run_x
             + if run { 24.0 } else { 0.0 }
             + if tests { 48.0 } else { 0.0 }
-            + 6.0;
+            + CODE_ACTION_LANE_WIDTH as f32
+            + CHANGE_MARKER_HIT_WIDTH as f32;
         Self {
             breakpoint,
             bookmark,

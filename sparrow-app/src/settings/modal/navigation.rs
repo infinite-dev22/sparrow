@@ -5,6 +5,7 @@ use crate::config::{
     icon::SparrowIcons,
 };
 use crate::widgets::modal_focus::{ModalFocus, list_destination};
+use crate::widgets::tooltip::TooltipExt;
 use floem::{
     View, ViewId,
     event::{Event, EventListener, EventPropagation},
@@ -31,6 +32,7 @@ pub(super) struct Navigation {
     pub(super) matching: Memo<Option<Vec<Page>>>,
     pub(super) shown_pages: Memo<Vec<Page>>,
     pub(super) modifications: Memo<Vec<Page>>,
+    pub(super) project_pages: RwSignal<BTreeSet<Page>>,
 }
 
 pub(super) fn navigation_tree<A: Fn() + 'static>(
@@ -49,6 +51,7 @@ pub(super) fn navigation_tree<A: Fn() + 'static>(
         matching,
         shown_pages,
         modifications,
+        project_pages,
     } = state;
     let [icon_width, icon_height] =
         tokens::size("navigation", "disclosure_icon_size");
@@ -115,6 +118,23 @@ pub(super) fn navigation_tree<A: Fn() + 'static>(
                         .apply_if(depth == 0, |s| s.font_bold())
                         .apply_if(modified, |s| modified_label(s, &config))
                 }),
+                svg(move || config.get().ui_svg(SparrowIcons::PROJECT_SETTINGS))
+                    .style(move |s| {
+                        s.size(12.0, 12.0)
+                            .color(
+                                config
+                                    .get()
+                                    .color(SparrowColor::PANEL_FOREGROUND_DIM),
+                            )
+                            .flex_shrink(0.0_f32)
+                            .apply_if(
+                                !project_pages.with(|pages| {
+                                    super::catalog::is_project_scoped(p, pages)
+                                }),
+                                |s| s.hide(),
+                            )
+                    })
+                    .tooltip(|| label(|| "Project settings")),
             ))
             .on_click_stop(move |_| {
                 select_page(p, page, history, index);

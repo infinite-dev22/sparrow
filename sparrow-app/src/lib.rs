@@ -26,6 +26,7 @@ pub mod listener;
 pub mod lsp;
 pub mod main_split;
 pub mod markdown;
+mod file_viewer;
 pub mod menus;
 pub mod palette;
 pub mod panel;

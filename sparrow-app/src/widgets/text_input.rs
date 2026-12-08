@@ -25,14 +25,16 @@ use floem::{
     peniko::Brush,
     prelude::*,
     reactive::{RwSignal, SignalGet, SignalUpdate, SignalWith, create_effect},
-    style::{CursorStyle, InsetLeft, InsetTop, Transition},
+    style::CursorStyle,
     views::{
         Decorators, PlaceholderTextClass, Stack, container, empty, h_stack, label,
         text_input, v_stack,
     },
 };
+use std::rc::Rc;
 use std::sync::Arc;
-use std::{rc::Rc, time::Duration};
+
+use super::motion::{MotionToken, motion_progress};
 
 pub use super::editor_input::{TextInput, TextInputBuilder};
 // ---------------------------------------------------------------------------
@@ -69,7 +71,12 @@ pub struct M3Colors {
 impl M3Colors {
     /// Derives the remaining scheme roles from the app surface, foreground,
     /// primary and outline colors using Material 3 tonal blends.
-    pub fn derive(surface: Color, on_surface: Color, primary: Color, outline: Color) -> Self {
+    pub fn derive(
+        surface: Color,
+        on_surface: Color,
+        primary: Color,
+        outline: Color,
+    ) -> Self {
         let dark = luminance(surface) < 0.5;
         Self {
             primary,
@@ -148,10 +155,7 @@ pub struct TextField {
     on_submit: Option<Rc<dyn Fn(String)>>,
     on_change: Option<Rc<dyn Fn(String)>>,
     focus_when: Option<Rc<dyn Fn()>>,
-    input_events: Vec<(
-        EventListener,
-        Box<dyn FnMut(&Event) -> EventPropagation>,
-    )>,
+    input_events: Vec<(EventListener, Box<dyn FnMut(&Event) -> EventPropagation>)>,
 }
 
 impl TextField {
@@ -300,7 +304,6 @@ impl TextField {
 // Spec constants (dp)
 // ---------------------------------------------------------------------------
 
-
 const HEIGHT: f32 = 28.0;
 const RADIUS: f64 = 4.0;
 const SIDE: f32 = 8.0;
@@ -315,10 +318,6 @@ const DISABLED_CONTENT: f32 = 0.38;
 const DISABLED_OUTLINE: f32 = 0.12;
 const HOVER_LAYER: f64 = 0.08;
 
-fn anim() -> Transition {
-    Transition::ease_in_out(Duration::from_millis(150))
-}
-
 // ---------------------------------------------------------------------------
 // Shared state, cloned into each style closure
 // ---------------------------------------------------------------------------
@@ -327,6 +326,7 @@ fn anim() -> Transition {
 struct Ctx {
     value: RwSignal<String>,
     focused: RwSignal<bool>,
+    focus_progress: ReadSignal<f64>,
     colors: Rc<dyn Fn() -> M3Colors>,
     error_text: Option<Rc<dyn Fn() -> Option<String>>>,
     error: Option<Rc<dyn Fn() -> bool>>,
@@ -392,10 +392,9 @@ impl Ctx {
             c.on_surface.multiply_alpha(DISABLED_OUTLINE)
         } else if self.is_error() {
             c.error
-        } else if self.is_focused() {
-            c.primary
         } else {
             c.outline
+                .lerp_rect(c.primary, self.focus_progress.get() as f32)
         }
     }
 
@@ -405,10 +404,9 @@ impl Ctx {
             c.on_surface.multiply_alpha(DISABLED_CONTENT)
         } else if self.is_error() {
             c.error
-        } else if self.is_focused() {
-            c.primary
         } else {
             c.on_surface_variant
+                .lerp_rect(c.primary, self.focus_progress.get() as f32)
         }
     }
 
@@ -481,9 +479,19 @@ impl TextField {
 
         let focused = RwSignal::new(false);
         let hovered = RwSignal::new(false);
+        let focus_disabled = disabled.clone();
+        let focus_progress = motion_progress(
+            MotionToken::Micro,
+            move || {
+                focused.get()
+                    && !focus_disabled.as_ref().is_some_and(|disabled| disabled())
+            },
+            false,
+        );
         let ctx = Ctx {
             value,
             focused,
+            focus_progress,
             colors,
             error_text,
             error,
@@ -618,9 +626,6 @@ impl TextField {
                             c.surface
                         } else {
                             Color::TRANSPARENT
-                        })
-                        .apply_if(!crate::system_motion::workbench_reduces_motion(), |s| {
-                            s.transition(InsetTop, anim()).transition(InsetLeft, anim())
                         })
                         .pointer_events_none()
                 })

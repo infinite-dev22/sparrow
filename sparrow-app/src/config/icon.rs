@@ -33,10 +33,10 @@ impl SparrowIcons {
     pub const TOOLBOX: &'static str = "toolbox";
     pub const START: &'static str = "start";
     pub const RUN_ERRORS: &'static str = "run_errors";
-    pub const UNSAVED: &'static str = "unsaved";
     pub const WARNING: &'static str = "warning";
     pub const TERMINAL: &'static str = "terminal";
     pub const SETTINGS: &'static str = "settings";
+    pub const PROJECT_SETTINGS: &'static str = "project.settings";
     pub const LIGHTBULB: &'static str = "lightbulb";
     pub const EXTENSIONS: &'static str = "extensions";
     pub const KEYBOARD: &'static str = "keyboard";
@@ -203,6 +203,14 @@ impl SparrowIcons {
     pub const WIDGET_LIST: &'static str = "widget_list";
     pub const WIDGET_GRID: &'static str = "widget_grid";
     pub const WIDGET_LAYOUT: &'static str = "widget_layout";
+    pub const WIDGET_CONTENT: &'static str = "widget_content";
+    pub const WIDGET_INPUT: &'static str = "widget_input";
+    pub const WIDGET_INTERACTION: &'static str = "widget_interaction";
+    pub const WIDGET_NAVIGATION: &'static str = "widget_navigation";
+    pub const WIDGET_ANIMATION: &'static str = "widget_animation";
+    pub const WIDGET_PAINTING: &'static str = "widget_painting";
+    pub const WIDGET_STATE: &'static str = "widget_state";
+    pub const WIDGET_ASYNC: &'static str = "widget_async";
 
     // ── Dart language features ──
     pub const DART_MIXIN: &'static str = "dart_mixin";
@@ -219,9 +227,15 @@ impl SparrowIcons {
     pub const FLUTTER_HOT_RELOAD: &'static str = "flutter_hot_reload";
     pub const FLUTTER_HOT_RESTART: &'static str = "flutter_hot_restart";
     pub const FLUTTER_STOP: &'static str = "flutter_stop";
+
     pub const FLUTTER_ATTACH: &'static str = "flutter_attach";
     pub const FLUTTER_DEVICE: &'static str = "flutter_device";
     pub const FLUTTER_INSPECTOR: &'static str = "flutter_inspector";
+    pub const INSPECTOR_IMPLEMENTATION: &'static str = "inspector.implementation";
+    pub const INSPECTOR_SLOW_ANIMATIONS: &'static str = "inspector.slow-animations";
+    pub const INSPECTOR_GUIDELINES: &'static str = "inspector.guidelines";
+    pub const INSPECTOR_BASELINES: &'static str = "inspector.baselines";
+    pub const INSPECTOR_IMAGE: &'static str = "inspector.image";
     pub const FLUTTER_OUTLINE: &'static str = "flutter_outline";
     pub const FLUTTER_PERFORMANCE: &'static str = "flutter_performance";
     pub const FLUTTER_RUN: &'static str = "flutter_run";

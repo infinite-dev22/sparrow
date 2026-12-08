@@ -28,6 +28,7 @@ const WORKSPACE_FILES: &str = "workspace_files";
 const PANEL_ORDERS: &str = "panel_orders";
 const SETTINGS_SIDEBAR_PROPORTION: &str = "settings_sidebar_proportion";
 const SETTINGS_PAGE: &str = "settings_page";
+const OPEN_PROJECT_IN_NEW_WINDOW: &str = "open_project_in_new_window";
 const DISABLED_VOLTS: &str = "disabled_volts";
 const RECENT_WORKSPACES: &str = "recent_workspaces";
 
@@ -435,6 +436,19 @@ impl SparrowDb {
         Ok(std::fs::read_to_string(self.folder.join(SETTINGS_PAGE))?)
     }
 
+    pub(crate) fn open_project_in_new_window(&self) -> Option<bool> {
+        std::fs::read_to_string(self.folder.join(OPEN_PROJECT_IN_NEW_WINDOW))
+            .ok()
+            .and_then(|value| parse_open_project_behavior(&value))
+    }
+
+    pub(crate) fn save_open_project_in_new_window(&self, new_window: bool) -> Result<()> {
+        self.write_settings_ui_value(
+            OPEN_PROJECT_IN_NEW_WINDOW,
+            if new_window { "true" } else { "false" },
+        )
+    }
+
     pub(crate) fn save_settings_page(&self, page: &'static str) {
         if let Err(err) = self.save_tx.send(SaveEvent::SettingsPage(page)) {
             tracing::error!("{err:?}");
@@ -519,6 +533,27 @@ impl SparrowDb {
         let info = std::fs::read_to_string(folder.join(doc_path_name(path)))?;
         let info: DocInfo = serde_json::from_str(&info)?;
         Ok(info)
+    }
+}
+
+fn parse_open_project_behavior(value: &str) -> Option<bool> {
+    match value.trim() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_open_project_behavior;
+
+    #[test]
+    fn remembered_project_open_behavior_accepts_only_boolean_values() {
+        assert_eq!(parse_open_project_behavior("true\n"), Some(true));
+        assert_eq!(parse_open_project_behavior("false"), Some(false));
+        assert_eq!(parse_open_project_behavior("yes"), None);
+        assert_eq!(parse_open_project_behavior(""), None);
     }
 }
 

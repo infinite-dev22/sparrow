@@ -73,48 +73,65 @@ pub fn flutter_run_panel(
     let hot_reload = window.flutter_hot_reload.clone();
     let flutter_session = hot_reload.active_term;
     let flutter_state = hot_reload.state;
+    let daemon_app = hot_reload.active_app_id;
     let progress = hot_reload.progress_message;
     let logs = hot_reload.run_logs;
+    let console_window = window.clone();
     let controls = dyn_container(
         move || {
-            let id = active.get()?;
-            let process = monitor.console_terminal(id, true)?.run_debug.get()?;
-            Some((
-                id,
-                process.stopped,
-                crate::dart::run_config::is_flutter_run(&process.config),
-            ))
+            if let Some(id) = active.get() {
+                let process = monitor.console_terminal(id, true)?.run_debug.get()?;
+                return Some((
+                    Some(id),
+                    process.stopped,
+                    crate::dart::run_config::is_flutter_run(&process.config),
+                ));
+            }
+            daemon_app.get().map(|_| (None, false, true))
         },
         move |session| {
-            let Some((id, stopped, flutter)) = session else {
+            let Some((term_id, stopped, flutter)) = session else {
                 return empty().into_any();
             };
             let rerun = actions.clone();
             let stop = actions.clone();
             let clear = actions.clone();
+            let daemon_stop = hot_reload.clone();
+            let clear_logs = hot_reload.run_logs;
             let tools = window.clone();
             let reload = window.clone();
             let restart = window.clone();
+            let daemon_app = hot_reload.active_app_id;
             let can_reload = move || {
+                let active_session = match term_id {
+                    Some(id) => flutter_session.get() == Some(id),
+                    None => daemon_app.get().is_some(),
+                };
                 !stopped
-                    && flutter_session.get() == Some(id)
+                    && active_session
                     && flutter_state.get() == FlutterRunState::Running
             };
             stack((
                 clickable_icon(
                     || SparrowIcons::DEBUG_RESTART,
                     move || {
-                        rerun.restart_run_debug(id);
+                        if let Some(id) = term_id {
+                            rerun.restart_run_debug(id);
+                        }
                     },
                     || false,
-                    || false,
+                    move || term_id.is_none(),
                     || "Rerun",
                     config,
                 ),
                 clickable_icon(
                     || SparrowIcons::DEBUG_STOP,
                     move || {
-                        stop.stop_run_debug(id);
+                        if let Some(id) = term_id {
+                            stop.stop_run_debug(id);
+                        } else {
+                            daemon_stop.stop();
+                        }
                     },
                     || false,
                     move || stopped,
@@ -123,7 +140,13 @@ pub fn flutter_run_panel(
                 ),
                 clickable_icon(
                     || SparrowIcons::FLUTTER_HOT_RELOAD,
-                    move || reload.reload_run_session_after_saving(id, false),
+                    move || {
+                        if let Some(id) = term_id {
+                            reload.reload_run_session_after_saving(id, false);
+                        } else {
+                            reload.reload_flutter_after_saving(false);
+                        }
+                    },
                     || false,
                     move || !can_reload(),
                     || "Hot Reload",
@@ -132,7 +155,13 @@ pub fn flutter_run_panel(
                 .style(move |s| s.apply_if(!flutter, |s| s.hide())),
                 clickable_icon(
                     || SparrowIcons::FLUTTER_HOT_RESTART,
-                    move || restart.reload_run_session_after_saving(id, true),
+                    move || {
+                        if let Some(id) = term_id {
+                            restart.reload_run_session_after_saving(id, true);
+                        } else {
+                            restart.reload_flutter_after_saving(true);
+                        }
+                    },
                     || false,
                     move || !can_reload(),
                     || "Hot Restart",
@@ -154,8 +183,12 @@ pub fn flutter_run_panel(
                 clickable_icon(
                     || SparrowIcons::SEARCH_CLEAR,
                     move || {
-                        if let Some(terminal) = clear.console_terminal(id, false) {
-                            terminal.clear_buffer();
+                        if let Some(id) = term_id {
+                            if let Some(terminal) = clear.console_terminal(id, false) {
+                                terminal.clear_buffer();
+                            }
+                        } else {
+                            clear_logs.set(im::Vector::new());
                         }
                     },
                     || false,
@@ -196,6 +229,7 @@ pub fn flutter_run_panel(
             let Some((id, terminal)) = id.and_then(|id| {
                 terminal.console_terminal(id, false).map(|t| (id, t))
             }) else {
+                let empty_window = console_window.clone();
                 return dyn_container(
                     move || logs.with(|logs| logs.is_empty()),
                     move |empty| {
@@ -206,11 +240,14 @@ pub fn flutter_run_panel(
                             .style(|s| s.padding(12.0))
                             .into_any();
                         }
+                        let row_window = empty_window.clone();
                         crate::widgets::sparrow_scroll(
                             dyn_stack(
                                 move || logs.get().into_iter().enumerate(),
                                 |(index, line)| (*index, line.clone()),
-                                move |(_, line)| label(move || line.clone()),
+                                move |(_, line)| {
+                                    super::debug_console::row(line, row_window.clone())
+                                },
                             )
                             .style(|s| s.flex_col().width_full()),
                         )

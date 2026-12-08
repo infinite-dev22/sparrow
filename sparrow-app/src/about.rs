@@ -14,7 +14,7 @@ use crate::{
     command::{CommandExecuted, CommandKind},
     config::color::SparrowColor,
     keypress::KeyPressFocus,
-    widgets::web_link::web_link,
+    widgets::{dialog_surface, web_link::web_link},
     window_tab::{Focus, WindowTabData},
 };
 
@@ -172,12 +172,10 @@ fn exclusive_popup<V: View + 'static>(
             container(content())
                 .style(move |s| {
                     let config = config.get();
-                    s.padding_vert(25.0)
-                        .padding_horiz(100.0)
-                        .border(1.0)
-                        .border_radius(6.0)
-                        .border_color(config.color(SparrowColor::SPARROW_BORDER))
-                        .background(config.color(SparrowColor::PANEL_BACKGROUND))
+                    dialog_surface(
+                        s.padding_vert(25.0).padding_horiz(100.0),
+                        &config,
+                    )
                 })
                 .on_event_stop(EventListener::PointerDown, move |_| {}),
         )

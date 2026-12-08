@@ -342,7 +342,8 @@ pub(super) fn view(
             .style(move |s| {
                 let config = config.get();
                 let selected = selected.with(|paths| paths.contains(&check));
-                let cursor_here = multiple && cursor.with(|path| path.as_ref() == Some(&check));
+                let cursor_here =
+                    multiple && cursor.with(|path| path.as_ref() == Some(&check));
                 s.width_full()
                     .min_width(0)
                     .height(24)
@@ -363,20 +364,19 @@ pub(super) fn view(
                         )
                     })
                     .apply_if(cursor_here && !selected, |s| {
-                        s.outline(1.0).outline_color(
-                            config.color(SparrowColor::EDITOR_CARET),
-                        )
+                        s.outline(1.0)
+                            .outline_color(config.color(SparrowColor::EDITOR_CARET))
                     })
             })
-            .on_event_cont(EventListener::PointerDown, move |event| {
-                if let Event::PointerDown(pointer) = event
-                    && pointer.button.is_primary()
-                {
-                    let extend = pointer
-                        .modifiers
-                        .intersects(Modifiers::CONTROL | Modifiers::META);
-                    down.choose(&pointer_entry, extend, &options);
-                }
+            .on_click_stop(move |event| {
+                let extend = matches!(
+                    event,
+                    Event::PointerUp(pointer)
+                        if pointer
+                            .modifiers
+                            .intersects(Modifiers::CONTROL | Modifiers::META)
+                );
+                down.choose(&pointer_entry, extend, &options);
             })
             .on_double_click_stop(move |_| {
                 if entry.directory {
@@ -419,7 +419,9 @@ pub(super) fn view(
             let current = index.and_then(|index| rows.get(index));
             let searching = browser.query.with(|value| !value.trim().is_empty());
             let multi_modifier = options.multiple
-                && event.modifiers.intersects(Modifiers::CONTROL | Modifiers::META);
+                && event
+                    .modifiers
+                    .intersects(Modifiers::CONTROL | Modifiers::META);
             match event.key.logical_key {
                 Key::Named(
                     NamedKey::ArrowDown
@@ -452,7 +454,9 @@ pub(super) fn view(
                     }
                 }
                 Key::Named(NamedKey::Space) if options.multiple => {
-                    if let Some(entry) = current.filter(|entry| options.accepts(&entry.path)) {
+                    if let Some(entry) =
+                        current.filter(|entry| options.accepts(&entry.path))
+                    {
                         browser.choose(entry, true, &options);
                     }
                 }

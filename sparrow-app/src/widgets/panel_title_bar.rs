@@ -9,6 +9,7 @@ use floem::{
         create_rw_signal,
     },
     text::Weight,
+    unit::Px,
     views::{Decorators, label, stack, stack_from_iter},
 };
 
@@ -19,6 +20,7 @@ use crate::config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons};
 struct HeaderActions {
     id: ViewId,
     hovered: ReadSignal<bool>,
+    always_show: bool,
     reveal: ReadSignal<f64>,
     reduced: Memo<bool>,
 }
@@ -31,10 +33,13 @@ impl View for HeaderActions {
     fn paint(&mut self, cx: &mut PaintCx) {
         let reduced = self.reduced.get_untracked();
         let progress = self.reveal.get_untracked();
-        if !(self.hovered.get_untracked() || !reduced && progress > 0.0) {
+        if !(self.always_show
+            || self.hovered.get_untracked()
+            || !reduced && progress > 0.0)
+        {
             return;
         }
-        if reduced || progress == 1.0 {
+        if self.always_show || reduced || progress == 1.0 {
             cx.paint_children(self.id);
         } else {
             cx.save();
@@ -55,25 +60,63 @@ pub fn panel_title_bar(
     close: impl Fn() + 'static,
     config: ReadSignal<Arc<SparrowConfig>>,
 ) -> impl View {
+    panel_title_bar_with_visibility(
+        title,
+        subtitle,
+        content,
+        actions,
+        close,
+        config,
+        false,
+        label(move || title).style(|s| s.font_weight(Weight(600))),
+        false,
+    )
+}
+
+pub(crate) fn panel_title_bar_with_visibility(
+    title: &'static str,
+    subtitle: Option<&'static str>,
+    content: impl View + 'static,
+    actions: Option<AnyView>,
+    close: impl Fn() + 'static,
+    config: ReadSignal<Arc<SparrowConfig>>,
+    always_show_actions: bool,
+    title_view: impl View + 'static,
+    compact_hide: bool,
+) -> impl View {
     let hovered = create_rw_signal(false);
-    let reveal = motion_progress(MotionToken::Micro, move || hovered.get(), false);
+    let reveal = motion_progress(
+        MotionToken::Micro,
+        move || always_show_actions || hovered.get(),
+        always_show_actions,
+    );
     let reduced = create_memo(|_| crate::system_motion::workbench_reduces_motion());
     let actions = stack((
         stack_from_iter(actions),
-        super::clickable_icon(
+        super::icon_button(
             || SparrowIcons::WINDOW_MINIMIZE,
-            close,
-            || false,
-            || false,
             move || format!("Hide {title}"),
             config,
-        ),
+            move || super::IconButtonStyle {
+                foreground: compact_hide.then(|| {
+                    config
+                        .get()
+                        .color(SparrowColor::PANEL_FOREGROUND)
+                        .multiply_alpha(0.52)
+                }),
+                ..Default::default()
+            },
+        )
+        .on_click_stop(move |_| close())
+        .style(move |s| s.apply_if(compact_hide, |s| s.translate_y(Px(-1.0)))),
     ))
-    .disabled(move || !hovered.get())
+    .disabled(move || !always_show_actions && !hovered.get())
     .style(move |s| {
         s.items_center()
             .gap(2.0)
-            .apply_if(!hovered.get(), |s| s.pointer_events_none())
+            .apply_if(!always_show_actions && !hovered.get(), |s| {
+                s.pointer_events_none()
+            })
     });
     let action_group_id = ViewId::new();
     action_group_id.set_children([actions]);
@@ -86,6 +129,7 @@ pub fn panel_title_bar(
     let actions = HeaderActions {
         id: action_group_id,
         hovered: hovered.read_only(),
+        always_show: always_show_actions,
         reveal,
         reduced,
     }
@@ -93,12 +137,8 @@ pub fn panel_title_bar(
 
     stack((
         stack((
-            label(move || title).style(|s| {
-                s.font_weight(Weight(600))
-                    .min_width(0.0)
-                    .text_ellipsis()
-                    .selectable(false)
-            }),
+            title_view
+                .style(move |s| s.min_width(0.0).text_ellipsis().selectable(false)),
             stack_from_iter(subtitle.map(|subtitle| {
                 label(move || subtitle).style(move |s| {
                     s.min_width(0.0).text_ellipsis().selectable(false).color(
@@ -134,6 +174,7 @@ pub fn panel_title_bar(
             .min_width(0.0)
             .items_center()
             .padding_horiz(8.0)
+            .apply_if(always_show_actions, |s| s.padding_left(13.0))
             .gap(4.0)
             .flex_shrink(0.0_f32)
             .border_bottom(1.0)

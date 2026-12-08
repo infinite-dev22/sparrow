@@ -1,8 +1,7 @@
 //! Flutter `flutter run` integration — hot reload / restart / stop.
 //!
-//! Selected run configurations create one tracked terminal-backed CLI session.
-//! Reload and restart write Flutter's interactive commands to that session;
-//! device discovery uses a separate daemon and does not launch applications.
+//! Compatible run configurations use Flutter's daemon protocol, while custom
+//! launches retain a tracked terminal-backed CLI session.
 
 use std::rc::Rc;
 
@@ -231,7 +230,10 @@ impl FlutterHotReloadData {
                 self.message.set(Some(message.clone()));
                 self.add_log(format!("⚡ {message}"));
             }
-            DaemonNotification::AppStopped { app_id: _, error } => {
+            DaemonNotification::AppStopped { app_id, error } => {
+                if self.active_app_id.get_untracked().as_deref() != Some(&app_id) {
+                    return;
+                }
                 self.active_app_id.set(None);
                 self.state.set(FlutterRunState::Idle);
                 self.progress_message.set(None);
@@ -243,8 +245,11 @@ impl FlutterHotReloadData {
                     self.add_log("⏹ Application stopped.");
                 }
             }
-            DaemonNotification::AppLog { log, is_error, .. } => {
-                let prefix = if is_error { "⚠ " } else { "" };
+            DaemonNotification::AppLog { app_id, log, is_error } => {
+                if self.active_app_id.get_untracked().as_deref() != Some(&app_id) {
+                    return;
+                }
+                let prefix = if is_error { "❌ " } else { "" };
                 self.add_log(format!("{prefix}{log}"));
             }
             DaemonNotification::Error(err) => {
@@ -268,6 +273,29 @@ impl FlutterHotReloadData {
                 logs.pop_front();
             }
         });
+    }
+
+    pub fn start_daemon_run(&self, launch: super::run_config::FlutterDaemonLaunch) -> bool {
+        if self.daemon.get_untracked().is_none() {
+            self.init_daemon();
+        }
+        let Some(daemon) = self.daemon.get_untracked() else {
+            return false;
+        };
+        self.run_logs.set(im::Vector::new());
+        self.ws_uri.set(None);
+        self.message.set(None);
+        self.active_term.set(None);
+        self.progress_message.set(Some("Launching Flutter application…".into()));
+        self.add_log("⚡ Launching Flutter application...");
+        daemon.start_app(
+            launch.project_dir,
+            launch.device_id,
+            Some(launch.mode),
+            launch.target,
+            Some(launch.args),
+        );
+        true
     }
 
     /// True when the manifest identifies a Flutter project. Plain Dart
@@ -419,6 +447,11 @@ impl FlutterHotReloadData {
         if !self.reload_debug_session(false) {
             if let Some(id) = self.active_term.get_untracked() {
                 self.reload_run_session(id, false);
+            } else if let (Some(daemon), Some(app_id)) = (
+                self.daemon.get_untracked(),
+                self.active_app_id.get_untracked(),
+            ) {
+                daemon.restart_app(&app_id, false);
             }
         }
     }
@@ -427,6 +460,11 @@ impl FlutterHotReloadData {
         if !self.reload_debug_session(true) {
             if let Some(id) = self.active_term.get_untracked() {
                 self.reload_run_session(id, true);
+            } else if let (Some(daemon), Some(app_id)) = (
+                self.daemon.get_untracked(),
+                self.active_app_id.get_untracked(),
+            ) {
+                daemon.restart_app(&app_id, true);
             }
         }
     }
@@ -463,6 +501,11 @@ impl FlutterHotReloadData {
             // Closing the owned PTY also handles build failures/hung startups,
             // where Flutter is not yet accepting its interactive q command.
             self.terminal.stop_run_debug(id);
+        } else if let (Some(daemon), Some(app_id)) = (
+            self.daemon.get_untracked(),
+            self.active_app_id.get_untracked(),
+        ) {
+            daemon.stop_app(&app_id);
         }
     }
 }

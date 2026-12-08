@@ -19,7 +19,7 @@ use floem::{
 };
 use sparrow_core::buffer::rope_text::RopeText;
 use std::{path::Path, rc::Rc};
-use crate::widgets::sparrow_scroll;
+use crate::widgets::sparrow_scroll_with_callback;
 
 pub fn preview(
     window: Rc<WindowTabData>,
@@ -62,7 +62,7 @@ pub fn preview(
         let revision = rendered.with_untracked(|(revision, _)| *revision) + 1;
         rendered.set((revision, blocks));
     });
-    sparrow_scroll(
+    sparrow_scroll_with_callback(
         dyn_stack(
             move || {
                 rendered.with(|(revision, blocks)| {
@@ -175,6 +175,37 @@ pub fn preview(
         )
         .on_resize(move |rect| preview_height.set(rect.height()))
         .style(|s| s.flex_col().width_full().padding(24.0).gap(12.0)),
+        move |rect| {
+            let data = editor.get_untracked();
+            if !pointer_inside.get_untracked()
+                || !data
+                    .doc()
+                    .content
+                    .with_untracked(|c| c.path().is_some_and(|p| is_markdown(p)))
+                || mode(&data) == "source"
+            {
+                return;
+            }
+            let ratio = (rect.y0
+                / (preview_height.get_untracked() - rect.height()).max(1.0))
+            .clamp(0.0, 1.0);
+            let percent = (ratio * 100.0) as f32;
+            if (preview_percent.get_untracked() - percent).abs() > 0.1 {
+                preview_percent.set(percent);
+            }
+            let data = editor.get_untracked();
+            if mode(&data) == "split" {
+                let viewport = data.viewport().get_untracked();
+                let doc = data.doc();
+                let total = doc.buffer.with_untracked(|buffer| buffer.last_line() + 1)
+                    as f64
+                    * config.get_untracked().editor.line_height() as f64;
+                data.scroll_to().set(Some(floem::kurbo::Vec2::new(
+                    viewport.x0,
+                    ratio * (total - viewport.height()).max(0.0),
+                )));
+            }
+        },
     )
     .on_event_cont(EventListener::PointerEnter, move |_| {
         pointer_inside.set(true)
@@ -193,37 +224,6 @@ pub fn preview(
             * config.get().editor.line_height() as f64;
         ((viewport.y0 / (total - viewport.height()).max(1.0)) * 100.0)
             .clamp(0.0, 100.0) as f32
-    })
-    .on_scroll(move |rect| {
-        let data = editor.get_untracked();
-        if !pointer_inside.get_untracked()
-            || !data
-                .doc()
-                .content
-                .with_untracked(|c| c.path().is_some_and(|p| is_markdown(p)))
-            || mode(&data) == "source"
-        {
-            return;
-        }
-        let ratio = (rect.y0
-            / (preview_height.get_untracked() - rect.height()).max(1.0))
-        .clamp(0.0, 1.0);
-        let percent = (ratio * 100.0) as f32;
-        if (preview_percent.get_untracked() - percent).abs() > 0.1 {
-            preview_percent.set(percent);
-        }
-        let data = editor.get_untracked();
-        if mode(&data) == "split" {
-            let viewport = data.viewport().get_untracked();
-            let doc = data.doc();
-            let total = doc.buffer.with_untracked(|buffer| buffer.last_line() + 1)
-                as f64
-                * config.get_untracked().editor.line_height() as f64;
-            data.scroll_to().set(Some(floem::kurbo::Vec2::new(
-                viewport.x0,
-                ratio * (total - viewport.height()).max(0.0),
-            )));
-        }
     })
     .scroll_to(move || anchor_scroll.get())
     .on_resize(move |rect| width.set(rect.width() as f32))

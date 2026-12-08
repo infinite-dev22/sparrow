@@ -1008,6 +1008,7 @@ fn dart_launch_arguments(config: &RunDebugConfig) -> Result<Value> {
     }
     let mut program = config.program.clone();
     let mut args = config.args.clone().unwrap_or_default();
+    let attaching = args.first().is_some_and(|arg| arg == "attach");
     let mut tool_args = Vec::new();
     let settings = debugger_settings(config);
     if config.is_test() && std::path::Path::new(&program).file_stem().is_some_and(|p|p=="flutter"||p=="dart") {
@@ -1024,6 +1025,8 @@ fn dart_launch_arguments(config: &RunDebugConfig) -> Result<Value> {
         if flutter {
             program = "lib/main.dart".into();
             let mut iter = args.into_iter();
+            let mut has_widget_tracking = false;
+            let mut has_structured_errors = false;
             while let Some(arg) = iter.next() {
                 if arg == "-t" || arg == "--target" {
                     program = iter
@@ -1031,9 +1034,34 @@ fn dart_launch_arguments(config: &RunDebugConfig) -> Result<Value> {
                         .ok_or_else(|| anyhow!("Flutter target is missing"))?;
                 } else if let Some(target) = arg.strip_prefix("--target=") {
                     program = target.to_string();
+                } else if arg == "--dart-define" {
+                    let value = iter.next();
+                    has_structured_errors |= value.as_ref().is_some_and(|value| {
+                        value.starts_with("flutter.inspector.structuredErrors=")
+                    });
+                    tool_args.push(arg);
+                    if let Some(value) = value {
+                        tool_args.push(value);
+                    }
                 } else {
+                    has_widget_tracking |= arg == "--track-widget-creation";
+                    has_structured_errors |= arg
+                        .strip_prefix("--dart-define=")
+                        .is_some_and(|value| {
+                            value.starts_with("flutter.inspector.structuredErrors=")
+                        });
                     tool_args.push(arg);
                 }
+            }
+            // The Flutter DAP adapter supplies --machine and --start-paused;
+            // keep Sparrow's inspector defaults in the adapter's toolArgs.
+            if !attaching && !has_widget_tracking {
+                tool_args.push("--track-widget-creation".into());
+            }
+            if !attaching && !has_structured_errors {
+                tool_args.push(
+                    "--dart-define=flutter.inspector.structuredErrors=true".into(),
+                );
             }
             args = Vec::new();
         } else {
@@ -1055,10 +1083,89 @@ mod scope_tests {
     use super::*;
     #[test]
     fn native_flutter_launch_uses_entrypoint_not_tool_executable() {
-        let c:RunDebugConfig=serde_json::from_value(serde_json::json!({"type":"flutter","name":"app","program":"flutter","args":["run","--target","example/lib/main.dart","--flavor","dev"]})).unwrap();
+        let c: RunDebugConfig = serde_json::from_value(serde_json::json!({
+            "type": "flutter",
+            "name": "app",
+            "program": "flutter",
+            "args": [
+                "run",
+                "--target",
+                "example/lib/main.dart",
+                "--device-id=linux",
+                "--flavor",
+                "dev"
+            ]
+        }))
+        .unwrap();
         let p = dart_launch_arguments(&c).unwrap();
         assert_eq!(p["program"], "example/lib/main.dart");
-        assert_eq!(p["toolArgs"], serde_json::json!(["--flavor", "dev"]));
+        assert_eq!(
+            p["toolArgs"],
+            serde_json::json!([
+                "--device-id=linux",
+                "--flavor",
+                "dev",
+                "--track-widget-creation",
+                "--dart-define=flutter.inspector.structuredErrors=true"
+            ])
+        );
+    }
+    #[test]
+    fn flutter_debug_adds_inspector_defaults_and_preserves_explicit_overrides() {
+        let config: RunDebugConfig = serde_json::from_value(serde_json::json!({
+            "type": "flutter",
+            "name": "app",
+            "program": "flutter",
+            "args": ["run", "--track-widget-creation", "--dart-define", "flutter.inspector.structuredErrors=false"]
+        }))
+        .unwrap();
+        let launch = dart_launch_arguments(&config).unwrap();
+        let tool_args = launch["toolArgs"].as_array().unwrap();
+        assert_eq!(
+            tool_args
+                .iter()
+                .filter(|arg| *arg == "--track-widget-creation")
+                .count(),
+            1
+        );
+        assert!(
+            tool_args
+                .iter()
+                .any(|arg| arg == "flutter.inspector.structuredErrors=false")
+        );
+        assert!(!tool_args.iter().any(|arg| {
+            arg == "--dart-define=flutter.inspector.structuredErrors=true"
+        }));
+
+        let joined_override: RunDebugConfig = serde_json::from_value(serde_json::json!({
+            "type": "flutter",
+            "name": "app",
+            "program": "flutter",
+            "args": ["run", "--dart-define=flutter.inspector.structuredErrors=false"]
+        }))
+        .unwrap();
+        let tool_args = dart_launch_arguments(&joined_override).unwrap()["toolArgs"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert!(tool_args.iter().any(|arg| {
+            arg == "--dart-define=flutter.inspector.structuredErrors=false"
+        }));
+        assert!(!tool_args.iter().any(|arg| {
+            arg == "--dart-define=flutter.inspector.structuredErrors=true"
+        }));
+    }
+    #[test]
+    fn flutter_attach_does_not_add_run_only_inspector_options() {
+        let config: RunDebugConfig = serde_json::from_value(serde_json::json!({
+            "type": "flutter",
+            "name": "attach",
+            "program": "flutter",
+            "args": ["attach", "--target", "lib/main.dart", "-d", "linux"]
+        }))
+        .unwrap();
+        let launch = dart_launch_arguments(&config).unwrap();
+        assert_eq!(launch["toolArgs"], serde_json::json!(["-d", "linux"]));
     }
     #[test]
     fn native_sdk_launch_receives_an_environment_map() {

@@ -10,8 +10,9 @@ use floem::{
     style::CursorStyle,
     views::editor::{core::register::Clipboard, text::SystemClipboard},
     views::{
-        Decorators, dyn_container, empty, label, scroll::ScrollClass, stack,
-        stack_from_iter, svg,
+        Decorators, ListItemClass, dyn_container, empty, label,
+        scroll::{Handle, ScrollClass},
+        stack, stack_from_iter, svg,
     },
 };
 
@@ -175,6 +176,14 @@ fn action_menu(
                     .border(1)
                     .border_color(border)
                     .border_radius(6)
+                    .class(ListItemClass, |s| {
+                        s.selected(|s| {
+                            s.background(config.color(SparrowColor::PANEL_SELECTION_BACKGROUND))
+                        })
+                    })
+                    .class(Handle, |s| {
+                        s.background(config.color(SparrowColor::SPARROW_SCROLL_BAR))
+                    })
             })
     });
     tooltip_label(config, menu, move || tooltip)
