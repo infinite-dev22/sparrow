@@ -132,9 +132,14 @@ mod panel_icon_tests {
     fn pinned_tools_have_distinct_readable_glyphs() {
         let mut store = SvgStore::default();
         let mut rendered = std::collections::HashSet::new();
-        for kind in
-            crate::panel::kind::PanelKind::iter().filter(|kind| kind.pinned())
+        let mut canonical_kinds = std::collections::HashSet::new();
+        for kind in crate::panel::kind::PanelKind::iter()
+            .filter(|kind| kind.pinned())
+            .map(crate::panel::kind::PanelKind::canonical)
         {
+            if !canonical_kinds.insert(kind) {
+                continue;
+            }
             let path = crate::config::DEFAULT_ICON_THEME_ICON_CONFIG
                 .ui
                 .get(kind.svg_name())

@@ -4,6 +4,7 @@
 
 ### Dart editing and dependencies
 
+- Detect Jaspr packages and add a Dart SDK-backed `Jaspr serve` run configuration.
 - Detect Dart and Flutter SDKs from project configuration, FVM, environment
   variables, and system paths. Allow SDK paths to be set in Settings.
 - Add Flutter closing labels, widget guides, color and icon previews, and a

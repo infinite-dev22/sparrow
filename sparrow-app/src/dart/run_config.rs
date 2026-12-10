@@ -6,10 +6,23 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Discover actual entrypoints without assigning Flutter commands to Dart packages.
-/// A package with no entrypoint starts with an empty configuration selector.
+/// Discover Dart/Flutter entrypoints and supported framework launchers.
+/// A pure Dart package with no entrypoint starts with an empty configuration selector.
 pub fn discover_defaults(root: &Path) -> Vec<RunDebugConfig> {
-    let flutter = super::is_flutter_project(root);
+    let project = super::classify_project(root);
+    if project.is_jaspr() {
+        return vec![
+            serde_json::from_value(serde_json::json!({
+                "name": "Jaspr serve",
+                "type": "dart",
+                "program": "dart",
+                "args": ["pub", "global", "run", "jaspr_cli:jaspr", "serve"],
+                "cwd": root.to_string_lossy()
+            }))
+            .expect("valid built-in Jaspr configuration"),
+        ];
+    }
+    let flutter = project.is_flutter();
     let candidates: Vec<PathBuf> = if flutter {
         vec![
             root.join("lib/main.dart"),
@@ -1198,6 +1211,32 @@ mod toolbar_tests {
             root.path().join("example")
         );
     }
+
+    #[test]
+    fn jaspr_projects_get_a_serve_configuration_without_a_dart_entrypoint() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("pubspec.yaml"),
+            "name: jaspr_site\ndependencies:\n  jaspr: ^0.23.0\n",
+        )
+        .unwrap();
+
+        let configs = discover_defaults(root.path());
+
+        assert_eq!(configs.len(), 1);
+        assert_eq!(configs[0].name, "Jaspr serve");
+        assert_eq!(configs[0].ty.as_deref(), Some("dart"));
+        assert_eq!(configs[0].program, "dart");
+        assert_eq!(
+            configs[0].args.as_deref().unwrap(),
+            ["pub", "global", "run", "jaspr_cli:jaspr", "serve"]
+        );
+        assert_eq!(
+            configs[0].cwd.as_deref(),
+            Some(root.path().to_str().unwrap())
+        );
+    }
+
     #[test]
     fn launch_cwd_resolves_workspace_and_relative_paths() {
         let root = Path::new("/work/my app");
