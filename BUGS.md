@@ -45,9 +45,9 @@
 
 - **Symptom:** AI commit messages do not yet support the full provider/workflow matrix in the master prompt.
 - **Root cause:** Provider support and safe credential handling were added incrementally; OpenRouter account authorization was missing.
-- **Fix:** Local Ollama, Gemini, custom HTTPS providers, OS-keyring storage, per-request consent, selected-path previews, redaction, limits, cancellation, repository opt-out, and bounded recent-subject style matching are implemented. OpenRouter now supports callback and copy-code PKCE flows; streaming remains unimplemented.
-- **Regression test:** AI tests cover endpoint selection, key handling, PKCE challenge generation, state-checked callback parsing, model discovery, consent, redaction, request cancellation, and repository preferences. Live authorization and cloud inference require a user account and remain unverified.
-- **Status:** Open / partial; OpenRouter PKCE is implemented but not live-account verified, and streaming remains outstanding. GitHub Models was retired by GitHub on July 30, 2026 and is intentionally not implemented.
+- **Fix:** Local Ollama, Gemini, custom HTTPS providers, OS-keyring storage, per-request consent, selected-path previews, redaction, limits, cancellation, repository opt-out, bounded recent-subject style matching, streamed previews, and OpenRouter callback and copy-code PKCE flows are implemented.
+- **Regression test:** AI tests cover endpoint selection, streamed and non-streamed completions, fragmented SSE, key handling, PKCE challenge generation, state-checked callback parsing, model discovery, consent, redaction, cancellation, and repository preferences. Live authorization and cloud inference require a user account and remain unverified.
+- **Status:** Open / partial; OpenRouter PKCE is not live-account verified and cloud inference remains unverified. GitHub Models was retired by GitHub on July 30, 2026 and is intentionally not implemented.
 
 ## QA-ENV-001 · Private socket binding denied
 

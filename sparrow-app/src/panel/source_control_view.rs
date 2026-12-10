@@ -160,6 +160,25 @@ pub fn source_control_panel(
     let ai_cancellation =
         Arc::new(Mutex::new(None::<tokio::sync::oneshot::Sender<()>>));
     let ai_result = create_rw_signal(String::new());
+    let (ai_progress_sender, ai_progress_receiver) = std::sync::mpsc::channel();
+    let ai_progress =
+        floem::ext_event::create_signal_from_channel(ai_progress_receiver);
+    let ai_progress_request = create_rw_signal(0_u64);
+    let progress_cancellation = ai_cancellation.clone();
+    create_effect(move |_| {
+        let Some((request, partial)) = ai_progress.get() else {
+            return;
+        };
+        if request == ai_progress_request.get()
+            && ai_generating.get()
+            && ai_available.get()
+            && ai_reviewed_files.with(Option::is_some)
+            && progress_cancellation.lock().is_some()
+        {
+            ai_result.set(partial);
+            ai_open.set(true);
+        }
+    });
     let ai_status = create_rw_signal(String::new());
     let disable_cancellation = ai_cancellation.clone();
     create_effect(move |_| {
@@ -334,6 +353,9 @@ pub fn source_control_panel(
         }
         cloud_consent.set(false);
         approved_cloud.set(None);
+        let request_id = ai_progress_request.get_untracked().wrapping_add(1);
+        ai_progress_request.set(request_id);
+        ai_result.set(String::new());
         ai_generating.set(true);
         ai_status.set(endpoint.as_ref().map_or_else(
             || match task {
@@ -354,6 +376,7 @@ pub fn source_control_panel(
         let can_fill_draft = message_doc
             .buffer
             .with_untracked(|buffer| buffer.is_empty());
+        let progress_sender = ai_progress_sender.clone();
         let send = floem::ext_event::create_ext_action(
             generate_window.scope,
             move |result: Result<Option<String>, String>| {
@@ -386,10 +409,14 @@ pub fn source_control_panel(
                     }
                     Ok(Some(_)) => {}
                     Ok(None) => {
+                        ai_result.set(String::new());
                         ai_reviewed_files.set(None);
                         ai_status.set(STALE_PREVIEW_MESSAGE.into());
                     }
-                    Err(error) => ai_status.set(error),
+                    Err(error) => {
+                        ai_result.set(String::new());
+                        ai_status.set(error);
+                    }
                 }
             },
         );
@@ -420,6 +447,9 @@ pub fn source_control_panel(
                     &context,
                     task,
                     cancel_receiver,
+                    move |partial| {
+                        let _ = progress_sender.send((request_id, partial));
+                    },
                 )
                 .map(Some)
             })();
@@ -675,6 +705,7 @@ pub fn source_control_panel(
         .kind(crate::widgets::ButtonKind::Outlined)
         .colors(move || crate::widgets::m3_from_config(config))
         .into_view()
+        .disabled(move || ai_generating.get())
         .on_click_stop(move |_| {
             let message = ai_result.get_untracked();
             if message.trim().is_empty() {
@@ -696,6 +727,7 @@ pub fn source_control_panel(
         .kind(crate::widgets::ButtonKind::Outlined)
         .colors(move || crate::widgets::m3_from_config(config))
         .into_view()
+        .disabled(move || ai_generating.get())
         .on_click_stop(move |_| {
             let suggestion = ai_result.get_untracked();
             if suggestion.trim().is_empty() {

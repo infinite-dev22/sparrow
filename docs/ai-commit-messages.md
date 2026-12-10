@@ -17,7 +17,7 @@ Existing configurations that used a retired preset will prompt for a supported p
 
 1. Save and check the files to include, then click **Suggest commit message**. Sparrow builds a diff from the checked paths, excludes configured sensitive and generated files, redacts common secret formats, and applies the character cap. **Match recent** includes up to five redacted local commit subjects as style examples.
 2. Ollama generates the suggestion on this machine. For a cloud provider, review the redacted diff, check the endpoint and model, turn on **Approve sending the diff**, and click **Send reviewed prompt**. Changes to the checked files require a new review and approval. Provider charges and retention policies apply.
-3. Sparrow fills an empty commit message. If you already have a draft, choose **Replace message** or **Append message**. You can edit the result in the commit-message editor.
+3. Generated text streams into the AI preview; **Replace message** and **Append message** become available when generation finishes. Sparrow fills an empty commit message after completion. If you already have a draft, choose **Replace message** or **Append message**. You can edit the result in the commit-message editor.
 4. Use **Commit** or **Commit and Push** when the selection and message are ready.
 
 HTTP redirects are disabled for completion requests and model discovery. Sparrow filters common secrets and removes a matching configured API key from the serialized prompt and displayed result. Review the checked files and prompt before sending because automated redaction can miss credentials in unusual formats. **Cancel generation** and closing the preview cancel the active request.
@@ -32,4 +32,4 @@ Click **Review Selected Changes with AI** beside the suggestion lightbulb. Sparr
 
 ## Verification
 
-Automated tests cover endpoint selection, legacy preset handling, PKCE challenge generation, callback state validation, consent, local HTTP requests, redaction, model-list parsing, and provider error mapping. Live OpenRouter authorization and cloud inference require a provider account and remain unverified.
+Automated tests cover endpoint selection, legacy preset handling, PKCE challenge generation, callback state validation, consent, streamed and non-streamed completions, cancellation, redaction, model-list parsing, and provider error mapping. Live OpenRouter authorization and cloud inference require a provider account and remain unverified.

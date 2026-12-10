@@ -123,6 +123,123 @@ struct ResponseMessage {
     content: String,
 }
 
+#[derive(Deserialize)]
+struct StreamingResponse {
+    choices: Vec<StreamingChoice>,
+}
+
+#[derive(Deserialize)]
+struct StreamingChoice {
+    #[serde(default)]
+    delta: Option<StreamingDelta>,
+    #[serde(default)]
+    message: Option<ResponseMessage>,
+}
+
+#[derive(Deserialize)]
+struct StreamingDelta {
+    content: Option<String>,
+}
+
+struct SseDecoder {
+    line: Vec<u8>,
+    event_data: Vec<u8>,
+    generated: String,
+    done: bool,
+}
+
+impl SseDecoder {
+    fn new() -> Self {
+        Self {
+            line: Vec::new(),
+            event_data: Vec::new(),
+            generated: String::new(),
+            done: false,
+        }
+    }
+
+    fn push(&mut self, chunk: &[u8]) -> Result<Vec<String>, String> {
+        let mut updates = Vec::new();
+        for byte in chunk {
+            if self.done {
+                break;
+            }
+            if *byte == b'\n' {
+                if let Some(update) = self.process_line()? {
+                    updates.push(update);
+                }
+                self.line.clear();
+            } else {
+                self.line.push(*byte);
+            }
+        }
+        Ok(updates)
+    }
+
+    fn finish(&mut self) -> Result<Vec<String>, String> {
+        let mut updates = Vec::new();
+        if !self.line.is_empty() {
+            if let Some(update) = self.process_line()? {
+                updates.push(update);
+            }
+            self.line.clear();
+        }
+        if let Some(update) = self.finish_event()? {
+            updates.push(update);
+        }
+        Ok(updates)
+    }
+
+    fn process_line(&mut self) -> Result<Option<String>, String> {
+        if self.line.last() == Some(&b'\r') {
+            self.line.pop();
+        }
+        if self.line.is_empty() {
+            return self.finish_event();
+        }
+        if let Some(data) = self.line.strip_prefix(b"data:") {
+            if !self.event_data.is_empty() {
+                self.event_data.push(b'\n');
+            }
+            self.event_data
+                .extend_from_slice(data.strip_prefix(b" ").unwrap_or(data));
+        }
+        Ok(None)
+    }
+
+    fn finish_event(&mut self) -> Result<Option<String>, String> {
+        if self.event_data.is_empty() || self.done {
+            self.event_data.clear();
+            return Ok(None);
+        }
+        if self.event_data == b"[DONE]" {
+            self.done = true;
+            self.event_data.clear();
+            return Ok(None);
+        }
+        let response: StreamingResponse = serde_json::from_slice(&self.event_data)
+            .map_err(|_| {
+            "The provider returned an unreadable completion.".to_owned()
+        })?;
+        self.event_data.clear();
+        let choice = response
+            .choices
+            .into_iter()
+            .next()
+            .ok_or_else(|| "The provider returned no completion.".to_owned())?;
+        let content = choice
+            .delta
+            .and_then(|delta| delta.content)
+            .or_else(|| choice.message.map(|message| message.content))
+            .unwrap_or_default();
+        if content.is_empty() {
+            return Ok(None);
+        }
+        self.generated.push_str(&content);
+        Ok(Some(self.generated.clone()))
+    }
+}
+
 fn local_base(endpoint: &str) -> Result<url::Url, String> {
     let url = url::Url::parse(endpoint.trim())
         .map_err(|_| "Enter a valid local Ollama URL.".to_string())?;
@@ -573,6 +690,7 @@ pub fn generate_message(
         language,
         context,
         std::future::pending(),
+        |_| {},
     ))
 }
 
@@ -595,6 +713,7 @@ pub fn generate_message_cancellable(
         language,
         context,
         cancellation,
+        |_| {},
     ))
 }
 
@@ -605,6 +724,7 @@ pub(crate) fn complete_changes(
     context: &PromptContext,
     task: ChangeTask,
     cancellation: tokio::sync::oneshot::Receiver<()>,
+    on_progress: impl FnMut(String),
 ) -> Result<String, String> {
     let endpoint = provider.cloud_endpoint();
     let model = if let Some(endpoint) = &endpoint {
@@ -623,13 +743,17 @@ pub(crate) fn complete_changes(
         .build()
         .map_err(|_| "Unable to start the AI request runtime.".to_owned())?;
     match endpoint {
-        Some(endpoint) => {
-            runtime.block_on(send_chat(&endpoint, request, cancellation))
-        }
+        Some(endpoint) => runtime.block_on(send_chat(
+            &endpoint,
+            request,
+            cancellation,
+            on_progress,
+        )),
         None => runtime.block_on(send_chat(
             &LocalChat(&config.base_url),
             request,
             cancellation,
+            on_progress,
         )),
     }
 }
@@ -659,7 +783,7 @@ pub(crate) fn test_cloud_connection(
         ["Respond with OK.".into(), "Connection check".into()],
     );
     runtime
-        .block_on(send_chat(endpoint, request, std::future::pending()))
+        .block_on(send_chat(endpoint, request, std::future::pending(), |_| {}))
         .map(|_| ())
 }
 
@@ -672,6 +796,7 @@ async fn generate_message_async(
     cancellation: impl std::future::Future<
         Output = Result<(), tokio::sync::oneshot::error::RecvError>,
     > + Unpin,
+    on_progress: impl FnMut(String),
 ) -> Result<String, String> {
     if model.trim().is_empty() {
         return Err(
@@ -679,13 +804,13 @@ async fn generate_message_async(
         );
     }
     let request = chat_request(model, prompt_messages(context, style, language));
-    send_chat(provider, request, cancellation).await
+    send_chat(provider, request, cancellation, on_progress).await
 }
 
 fn chat_request(model: &str, [system, user]: [String; 2]) -> ChatRequest<'_> {
     ChatRequest {
         model: model.trim(),
-        stream: false,
+        stream: true,
         temperature: 0.1,
         max_tokens: 80,
         task: ChangeTask::CommitMessage,
@@ -708,6 +833,7 @@ async fn send_chat(
     mut cancellation: impl std::future::Future<
         Output = Result<(), tokio::sync::oneshot::error::RecvError>,
     > + Unpin,
+    mut on_progress: impl FnMut(String),
 ) -> Result<String, String> {
     if payload.model.is_empty() {
         return Err("Choose a model before sending a request.".into());
@@ -743,21 +869,64 @@ async fn send_chat(
         if !response.status().is_success() {
             return Err(provider.status_message(response.status()));
         }
-        let mut response_bytes = Vec::new();
+        let is_event_stream = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .is_some_and(|value| {
+                value.trim().eq_ignore_ascii_case("text/event-stream")
+            });
+        let mut received_bytes = 0_usize;
+        let mut response_body = Vec::new();
+        let mut decoder = SseDecoder::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| {
             "The provider returned an unreadable completion.".to_owned()
         })? {
-            if response_bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES
-            {
+            received_bytes = received_bytes.saturating_add(chunk.len());
+            if received_bytes > MAX_RESPONSE_BYTES {
                 return Err(
                     "The provider's completion exceeded the response size limit."
                         .into(),
                 );
             }
-            response_bytes.extend_from_slice(&chunk);
+            if is_event_stream {
+                for generated in decoder.push(&chunk)? {
+                    if let Ok(preview) = sanitize_completion(
+                        &generated,
+                        key.as_deref().map(String::as_str),
+                        payload.task,
+                    ) {
+                        on_progress(preview);
+                    }
+                }
+            } else {
+                response_body.extend_from_slice(&chunk);
+            }
+            if is_event_stream && decoder.done {
+                break;
+            }
         }
-        parse_completion(
-            &response_bytes,
+        if !is_event_stream {
+            let completion = parse_completion(
+                &response_body,
+                key.as_deref().map(String::as_str),
+                payload.task,
+            )?;
+            on_progress(completion.clone());
+            return Ok(completion);
+        }
+        for generated in decoder.finish()? {
+            if let Ok(preview) = sanitize_completion(
+                &generated,
+                key.as_deref().map(String::as_str),
+                payload.task,
+            ) {
+                on_progress(preview);
+            }
+        }
+        sanitize_completion(
+            &decoder.generated,
             key.as_deref().map(String::as_str),
             payload.task,
         )
@@ -808,10 +977,18 @@ fn parse_completion(
         .next()
         .map(|choice| choice.message.content)
         .ok_or_else(|| "The provider returned no completion.".to_owned())?;
+    sanitize_completion(&generated, key, task)
+}
+
+fn sanitize_completion(
+    generated: &str,
+    key: Option<&str>,
+    task: ChangeTask,
+) -> Result<String, String> {
     let generated = if let Some(key) = key {
-        crate::vcs_credentials::redact(&generated, key)
+        crate::vcs_credentials::redact(generated, key)
     } else {
-        generated
+        generated.to_owned()
     };
     let (redacted, _) = redact_secrets(&generated);
     let cleaned = match task {
@@ -959,6 +1136,48 @@ mod tests {
     }
 
     #[test]
+    fn sse_decoder_handles_fragmented_events_and_stops_at_done() {
+        let body = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"Add \"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"streaming \"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\"responses\"}}]}\n\n",
+            "data: [DONE]\n\n",
+            "data: {\"choices\":[{\"delta\":{\"content\":\" ignored\"}}]}\n\n",
+        );
+        let mut decoder = SseDecoder::new();
+        let mut updates = Vec::new();
+        for chunk in body.as_bytes().chunks(7) {
+            updates.extend(decoder.push(chunk).unwrap());
+        }
+        updates.extend(decoder.finish().unwrap());
+
+        assert_eq!(
+            updates,
+            ["Add ", "Add streaming ", "Add streaming responses"]
+        );
+        assert!(decoder.done);
+        assert_eq!(decoder.generated, "Add streaming responses");
+        assert_eq!(
+            sanitize_completion(&decoder.generated, None, ChangeTask::CommitMessage)
+                .unwrap(),
+            "Add streaming responses"
+        );
+    }
+
+    #[test]
+    fn sse_decoder_accepts_ollama_message_chunks_and_rejects_bad_events() {
+        let mut decoder = SseDecoder::new();
+        decoder
+            .push(br#"data: {"choices":[{"message":{"content":"Add a feature"}}]}"#)
+            .unwrap();
+        decoder.push(b"\n\n").unwrap();
+        assert_eq!(decoder.generated, "Add a feature");
+
+        let mut malformed = SseDecoder::new();
+        assert!(malformed.push(b"data: not-json\n\n").is_err());
+    }
+
+    #[test]
     fn cloud_request_filters_the_key_from_payload_and_completion() {
         let client = reqwest::Client::new();
         let key = "exact-fixture-credential";
@@ -1032,6 +1251,7 @@ mod tests {
             &Fixture,
             chat_request("model", ["system".into(), "user".into()]),
             receiver,
+            |_| {},
         ));
         assert_eq!(result.unwrap_err(), "Generation cancelled.");
     }
@@ -1304,7 +1524,7 @@ mod tests {
                 ("/api/tags", r#"{"models":[{"name":"qwen2.5-coder:7b"}]}"#),
                 (
                     "/v1/chat/completions",
-                    r#"{"choices":[{"message":{"content":"Add local model settings"}}]}"#,
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"Add local model settings\"}}]}\n\ndata: [DONE]\n\n",
                 ),
             ] {
                 let (mut stream, _) = listener.accept().unwrap();
@@ -1316,10 +1536,16 @@ mod tests {
                     assert!(request.contains("src/main.rs"));
                     assert!(request.contains("[REDACTED]"));
                     assert!(request.contains("\"max_tokens\":80"));
+                    assert!(request.contains("\"stream\":true"));
                 }
+                let content_type = if path == "/v1/chat/completions" {
+                    "text/event-stream"
+                } else {
+                    "application/json"
+                };
                 write!(
                     stream,
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                     body.len(),
                     body
                 )
@@ -1335,17 +1561,75 @@ mod tests {
             redacted_values: 1,
             recent_subjects: Vec::new(),
         };
-        assert_eq!(
-            generate_message(
-                &endpoint,
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut updates = Vec::new();
+        let result = runtime
+            .block_on(generate_message_async(
+                &LocalChat(&endpoint),
                 "qwen2.5-coder:7b",
                 "imperative",
                 "English",
-                &context
+                &context,
+                std::future::pending(),
+                |partial| updates.push(partial),
+            ))
+            .unwrap();
+        assert_eq!(result, "Add local model settings");
+        assert_eq!(updates, ["Add local model settings"]);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn non_streaming_compatible_response_remains_supported() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 8192];
+            let size = stream.read(&mut request).unwrap();
+            assert!(
+                String::from_utf8_lossy(&request[..size])
+                    .contains("\"stream\":true")
+            );
+            let body =
+                r#"{"choices":[{"message":{"content":"Add fallback support"}}]}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
             )
-            .unwrap(),
-            "Add local model settings"
-        );
+            .unwrap();
+        });
+        let endpoint = format!("http://{address}");
+        let context = PromptContext {
+            paths: vec!["src/main.rs".into()],
+            diff: "fn changed() {}".into(),
+            truncated: false,
+            redacted_values: 0,
+            recent_subjects: Vec::new(),
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut updates = Vec::new();
+        let result = runtime
+            .block_on(generate_message_async(
+                &LocalChat(&endpoint),
+                "model",
+                "imperative",
+                "English",
+                &context,
+                std::future::pending(),
+                |partial| updates.push(partial),
+            ))
+            .unwrap();
+        assert_eq!(result, "Add fallback support");
+        assert_eq!(updates, ["Add fallback support"]);
         server.join().unwrap();
     }
 

@@ -66,6 +66,8 @@
 
 - Add OpenRouter account connection through PKCE browser authorization, with a
   state-checked loopback callback and a manual copy-code fallback.
+- Stream local and cloud AI completions into the review preview, enabling apply
+  actions only after generation completes.
 
 ### Releases and documentation
 
