@@ -7,7 +7,7 @@
 //! LimitedBox, OverflowBox, UnconstrainedBox, RotatedBox, Transform, IgnorePointer, AbsorbPointer,
 //! Visibility, Offstage, GestureDetector, InkWell, Tooltip, AspectRatio, Opacity,
 //! AnimatedOpacity, AnimatedContainer, AnimatedPadding, AnimatedAlign,
-//! AnimatedSize, AnimatedSwitcher, AnimatedScale, AnimatedRotation, AnimatedSlide,
+//! AnimatedSize, AnimatedSwitcher, Hero, AnimatedScale, AnimatedRotation, AnimatedSlide,
 //! AnimatedPositioned, Positioned, Container, SizedBox, Builder, Stack,
 //! SingleChildScrollView, ListView, GridView, PageView, Scrollbar, SelectionArea, Semantics,
 //! ExcludeSemantics, MouseRegion, Listener, Focus, FocusTraversalGroup, FocusScope,
@@ -679,6 +679,13 @@ pub fn generate_flutter_code_actions(
         wrap_animated_switcher,
     ));
 
+    // Wrap with Hero
+    let wrap_hero = format!(
+        "Hero(\n{}tag: 'hero-tag',\n{}child: {},\n{})",
+        child_indent, child_indent, indented_snippet, target.indentation
+    );
+    actions.push(make_assist("Wrap with Hero", wrap_hero));
+
     // Wrap with AnimatedScale
     let wrap_animated_scale = format!(
         "AnimatedScale(\n{}scale: 1.0,\n{}duration: const Duration(milliseconds: 300),\n{}child: {},\n{})",
@@ -908,6 +915,7 @@ Widget build(BuildContext context) {
         assert!(titles.contains(&"Wrap with AnimatedAlign"));
         assert!(titles.contains(&"Wrap with AnimatedSize"));
         assert!(titles.contains(&"Wrap with AnimatedSwitcher"));
+        assert!(titles.contains(&"Wrap with Hero"));
         assert!(titles.contains(&"Wrap with AnimatedScale"));
         assert!(titles.contains(&"Wrap with AnimatedRotation"));
         assert!(titles.contains(&"Wrap with AnimatedSlide"));
@@ -1664,6 +1672,27 @@ Widget build(BuildContext context) {
             Some(
                 "AnimatedSwitcher(\n    duration: const Duration(milliseconds: 300),\n    child: Text(\"Hello\"),\n  )"
             )
+        );
+
+        let hero = actions.iter().find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with Hero" =>
+            {
+                action
+                    .edit
+                    .as_ref()?
+                    .changes
+                    .as_ref()?
+                    .values()
+                    .next()?
+                    .first()
+                    .map(|edit| edit.new_text.as_str())
+            }
+            _ => None,
+        });
+        assert_eq!(
+            hero,
+            Some("Hero(\n    tag: 'hero-tag',\n    child: Text(\"Hello\"),\n  )")
         );
 
         let animated_scale = actions.iter().find_map(|action| match action {
