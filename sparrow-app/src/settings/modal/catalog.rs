@@ -117,7 +117,7 @@ impl Page {
             Keymap => "keymap keyboard shortcuts key bindings",
             VersionControl => "version control git accounts credentials tokens",
             AiCommit => {
-                "ai commit messages ollama gemini compatible cloud API key commit subject model providers review selected changes"
+                "ai commit messages ollama gemini openrouter pkce oauth compatible cloud API key commit subject model providers review selected changes"
             }
             Git => "git commit history repository",
             RunConfigurations => "run debug launch configurations",

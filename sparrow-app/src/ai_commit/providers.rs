@@ -12,12 +12,14 @@ use crate::config::ai_commit::AiCommitConfig;
 
 // https://ai.google.dev/gemini-api/docs/openai
 const GEMINI_BASE: &str = "https://generativelanguage.googleapis.com/v1beta/openai/";
+const OPENROUTER_BASE: &str = "https://openrouter.ai/api/v1/";
 const KEYRING_SERVICE: &str = "dev.sparrow.sparrow.ai-commit";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Provider {
     Ollama,
     Gemini,
+    OpenRouter,
     Compatible(CloudEndpoint),
 }
 
@@ -48,6 +50,10 @@ impl CloudEndpoint {
 
     fn gemini() -> Self {
         Self(Url::parse(GEMINI_BASE).expect("valid Gemini API base"))
+    }
+
+    pub(crate) fn openrouter() -> Self {
+        Self(Url::parse(OPENROUTER_BASE).expect("valid OpenRouter API base"))
     }
 
     pub(crate) fn label(&self) -> &str {
@@ -186,6 +192,7 @@ impl Provider {
         match config.provider.as_str() {
             "ollama" => Ok(Self::Ollama),
             "gemini" => Ok(Self::Gemini),
+            "openrouter" => Ok(Self::OpenRouter),
             "compatible" => {
                 CloudEndpoint::parse(&config.cloud_base_url).map(Self::Compatible)
             }
@@ -227,6 +234,7 @@ impl Provider {
         match self {
             Self::Ollama => None,
             Self::Gemini => Some(CloudEndpoint::gemini()),
+            Self::OpenRouter => Some(CloudEndpoint::openrouter()),
             Self::Compatible(endpoint) => Some(endpoint.clone()),
         }
     }
@@ -308,11 +316,19 @@ cloud-model = 'google/gemini-old-router-id'
         assert_eq!(gemini.cloud_endpoint().unwrap().label(), GEMINI_BASE);
         assert!(!gemini.accepts_model(&config.cloud_model));
         assert!(gemini.accepts_model("gemini-fixture"));
-        for id in ["openrouter", "claude", "chatgpt", "qwen", "deepseek"] {
+        for id in ["claude", "chatgpt", "qwen", "deepseek"] {
             config.provider = id.into();
             assert!(config.needs_provider_choice());
             assert!(Provider::configured(&config).is_err());
         }
+        config.provider = "openrouter".into();
+        let openrouter = Provider::configured(&config).unwrap();
+        assert_eq!(
+            openrouter.cloud_endpoint().unwrap().label(),
+            OPENROUTER_BASE
+        );
+        assert!(openrouter.accepts_model("openai/gpt-fixture"));
+        assert!(!config.needs_provider_choice());
     }
 
     #[test]
@@ -331,6 +347,13 @@ cloud-model = 'google/gemini-old-router-id'
         assert_eq!(
             CloudEndpoint::gemini().completion_url().unwrap().as_str(),
             "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+        );
+        assert_eq!(
+            CloudEndpoint::openrouter()
+                .completion_url()
+                .unwrap()
+                .as_str(),
+            "https://openrouter.ai/api/v1/chat/completions"
         );
     }
 

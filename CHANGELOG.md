@@ -62,6 +62,11 @@
   Improve save and session recovery when files or editors disappear, and keep
   breakpoint highlights aligned while scrolling.
 
+### AI tools
+
+- Add OpenRouter account connection through PKCE browser authorization, with a
+  state-checked loopback callback and a manual copy-code fallback.
+
 ### Releases and documentation
 
 - Set Sparrow's Linux application ID for desktop launcher integration, update

@@ -1,5 +1,6 @@
 //! Redacted context building for commit messages and change reviews.
 
+pub(crate) mod openrouter;
 pub(crate) mod providers;
 
 use providers::{ChatProvider, CloudEndpoint, LocalChat, Provider};

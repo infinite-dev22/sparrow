@@ -19,7 +19,7 @@ pub struct AiCommitConfig {
     )]
     pub cloud_base_url: String,
     #[field_names(
-        desc = "Model ID for Gemini or a custom OpenAI-compatible service."
+        desc = "Model ID for Gemini, OpenRouter, or a custom OpenAI-compatible service."
     )]
     pub cloud_model: String,
     #[field_names(
@@ -61,9 +61,10 @@ impl Default for AiCommitConfig {
 }
 
 impl AiCommitConfig {
-    pub(crate) const PROVIDERS: [(&str, &str); 3] = [
+    pub(crate) const PROVIDERS: [(&str, &str); 4] = [
         ("ollama", "Local Ollama"),
         ("gemini", "Google Gemini"),
+        ("openrouter", "OpenRouter"),
         ("compatible", "Custom HTTPS provider"),
     ];
 

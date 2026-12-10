@@ -20,6 +20,7 @@ clap               = { workspace = true }
 crossbeam-channel  = { workspace = true }
 directories        = { workspace = true }
 flate2             = { workspace = true }
+getrandom          = "0.3.3"
 globset            = { workspace = true }
 im                 = { workspace = true }
 include_dir        = { workspace = true }

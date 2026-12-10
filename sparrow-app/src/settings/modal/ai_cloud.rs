@@ -1,6 +1,13 @@
 //! Provider connection, model discovery, and repository preferences for AI.
 
-use std::{path::PathBuf, sync::Arc, thread};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+};
 
 use floem::{
     IntoView, View,
@@ -17,8 +24,8 @@ use zeroize::Zeroizing;
 
 use crate::{
     ai_commit::{
-        providers::Provider, repository_ai_enabled, set_repository_ai_enabled,
-        test_cloud_connection,
+        openrouter, providers::Provider, repository_ai_enabled,
+        set_repository_ai_enabled, test_cloud_connection,
     },
     config::{SparrowConfig, color::SparrowColor},
     widgets::{ButtonKind, M3Button, m3_from_config, modal_focus::ModalFocus},
@@ -237,6 +244,9 @@ pub(super) fn view(config: ReadSignal<Arc<SparrowConfig>>) -> impl View {
     let scope = Scope::current();
     let status = scope.create_rw_signal(String::new());
     let busy = scope.create_rw_signal(false);
+    let manual_session = scope.create_rw_signal(None::<openrouter::ManualSession>);
+    let auto_cancel = scope.create_rw_signal(None::<Arc<AtomicBool>>);
+    let is_openrouter = move || config.get().ai_commit.provider == "openrouter";
     let endpoint = move || {
         Provider::configured(&config.get().ai_commit)
             .ok()
@@ -262,8 +272,8 @@ pub(super) fn view(config: ReadSignal<Arc<SparrowConfig>>) -> impl View {
             });
         thread::spawn(move || done(action()));
     };
-    let save = button("Paste and save API key", ButtonKind::Primary).on_click_stop(
-        move |_| {
+    let save = button("Paste and save API key", ButtonKind::Primary)
+        .on_click_stop(move |_| {
             let Some(target) = endpoint() else { return };
             let Some(key) = SystemClipboard::new().get_string().map(Zeroizing::new)
             else {
@@ -274,8 +284,90 @@ pub(super) fn view(config: ReadSignal<Arc<SparrowConfig>>) -> impl View {
                 target.save_key(key.trim())?;
                 Ok("API key saved in the OS credential store.")
             }));
-        },
-    );
+        })
+        .style(move |s| s.apply_if(is_openrouter(), |s| s.hide()));
+    let connect = button("Connect OpenRouter", ButtonKind::Primary)
+        .on_click_stop(move |_| {
+            let Some(target) = endpoint() else { return };
+            let cancelled = Arc::new(AtomicBool::new(false));
+            auto_cancel.set(Some(cancelled.clone()));
+            busy.set(true);
+            status.set("Waiting for OpenRouter authorization in the browser…".into());
+            let done = create_ext_action(
+                scope,
+                move |result: Result<&'static str, String>| {
+                    busy.set(false);
+                    auto_cancel.set(None);
+                    status.set(result.map_or_else(|error| error, str::to_owned));
+                },
+            );
+            thread::spawn(move || {
+                let result = openrouter::connect_with_callback(&target, cancelled)
+                    .map(|()| "OpenRouter connected; its key is stored in the OS credential store.");
+                done(result);
+            });
+        })
+        .style(move |s| s.apply_if(!is_openrouter(), |s| s.hide()));
+    let cancel = M3Button::new(|| "Cancel authorization")
+        .kind(ButtonKind::Plain)
+        .colors(move || m3_from_config(config))
+        .disabled(move || auto_cancel.get().is_none())
+        .into_view()
+        .style(move |s| {
+            s.height(28.0)
+                .padding_horiz(10.0)
+                .flex_shrink(0.0_f32)
+                .apply_if(!is_openrouter() || auto_cancel.get().is_none(), |s| {
+                    s.hide()
+                })
+        })
+        .on_click_stop(move |_| {
+            if let Some(cancelled) = auto_cancel.get_untracked() {
+                cancelled.store(true, Ordering::Relaxed);
+                status.set("Cancelling OpenRouter authorization…".into());
+            }
+        });
+    let manual = button("Use copy-code flow", ButtonKind::Outlined)
+        .on_click_stop(move |_| {
+            let Ok((session, url)) = openrouter::manual_authorization() else {
+                status.set("Unable to prepare OpenRouter authorization.".into());
+                return;
+            };
+            if open::that(url.as_str()).is_err() {
+                status.set("Unable to open OpenRouter in the default browser.".into());
+                return;
+            }
+            manual_session.set(Some(session));
+            status.set(
+                "Complete authorization, copy the displayed code, then exchange it here.".into(),
+            );
+        })
+        .style(move |s| s.apply_if(!is_openrouter(), |s| s.hide()));
+    let exchange = M3Button::new(|| "Exchange copied code")
+        .kind(ButtonKind::Outlined)
+        .colors(move || m3_from_config(config))
+        .disabled(move || {
+            busy.get() || !is_openrouter() || manual_session.get().is_none()
+        })
+        .into_view()
+        .style(|s| s.height(28.0).padding_horiz(10.0).flex_shrink(0.0_f32))
+        .on_click_stop(move |_| {
+            let Some(code) = SystemClipboard::new().get_string().map(Zeroizing::new)
+            else {
+                status.set("Copy the OpenRouter authorization code first.".into());
+                return;
+            };
+            let Some(session) = manual_session.get_untracked() else {
+                status.set("Start a new OpenRouter copy-code flow first.".into());
+                return;
+            };
+            let Some(target) = endpoint() else { return };
+            manual_session.set(None);
+            run(Box::new(move || {
+                openrouter::exchange_manual_code(&target, &session, &code)?;
+                Ok("OpenRouter connected; its key is stored in the OS credential store.")
+            }));
+        });
     let test =
         button("Test connection", ButtonKind::Outlined).on_click_stop(move |_| {
             let settings = config.get_untracked();
@@ -307,15 +399,28 @@ pub(super) fn view(config: ReadSignal<Arc<SparrowConfig>>) -> impl View {
         });
 
     stack((
-        label(|| "API key connection").style(|s| s.font_bold()),
+        label(move || {
+            if is_openrouter() {
+                "OpenRouter connection"
+            } else {
+                "API key connection"
+            }
+        })
+        .style(|s| s.font_bold()),
         label(move || endpoint().map_or_else(
             || "Apply a provider and a valid HTTPS endpoint.".into(),
             |target| target.label().to_owned(),
         ))
         .style(|s| s.text_ellipsis().width_full().min_width(0.0)),
-        label(|| "Sparrow stores the pasted key in the OS credential store. Testing sends a short prompt and may use provider credits.")
+        label(move || {
+            if is_openrouter() {
+                "Connect with PKCE in your browser. The exchanged key is stored in the OS credential store; testing may use provider credits."
+            } else {
+                "Sparrow stores the pasted key in the OS credential store. Testing sends a short prompt and may use provider credits."
+            }
+        })
             .style(|s| s.width_full().min_width(0.0).text_overflow(TextOverflow::Wrap)),
-        stack((save, test, remove)).style(|s: Style| {
+        stack((connect, cancel, manual, exchange, save, test, remove)).style(|s: Style| {
             s.width_full().min_width(0.0).gap(6.0).items_center()
                 .flex_wrap(floem::taffy::FlexWrap::Wrap)
         }),
@@ -330,6 +435,6 @@ pub(super) fn view(config: ReadSignal<Arc<SparrowConfig>>) -> impl View {
         s.flex_col().gap(8.0).width_full().min_width(0.0).padding(10.0)
             .border(1.0).border_radius(6.0)
             .border_color(settings.color(SparrowColor::SPARROW_BORDER))
-            .apply_if(!matches!(settings.ai_commit.provider.as_str(), "gemini" | "compatible"), |s| s.hide())
+            .apply_if(!matches!(settings.ai_commit.provider.as_str(), "gemini" | "openrouter" | "compatible"), |s| s.hide())
     })
 }
