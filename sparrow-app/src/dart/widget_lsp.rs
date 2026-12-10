@@ -19,7 +19,7 @@ use std::collections::HashMap;
 use lsp_types::{DocumentSymbol, SymbolKind};
 
 use crate::{
-    dart::regex::analyze_dart_file,
+    dart::regex::{analyze_dart_file, skip_ranges},
     widget_kind::{FlutterWidgetInfo, WidgetKind},
 };
 
@@ -85,18 +85,113 @@ pub fn analyze_with_symbols(
 
 fn extract_superclass(source: &str, sym: &DocumentSymbol) -> Option<String> {
     let start = offset_of_position(source, sym.range.start)?;
-    let header_end = source[start..].find('{').map(|i| start + i)?;
-    let header = &source[start..header_end];
-    let extends_idx = header.find(" extends ")?;
-    let after = &header[extends_idx + " extends ".len()..];
-    let class_name = after
-        .trim_start()
-        .split(|c: char| c.is_whitespace() || c == '<' || c == '{' || c == ',')
-        .next()?;
-    if class_name.is_empty() {
-        return None;
+    let ignored = skip_ranges(source);
+    let header_end = find_header_body_start(source, start, &ignored)?;
+    let extends_end = find_extends_keyword_end(source, start, header_end, &ignored)?;
+    let superclass_start =
+        skip_header_trivia(source, extends_end, header_end, &ignored)?;
+    let mut superclass_end = superclass_start;
+    for (offset, character) in source[superclass_start..header_end].char_indices() {
+        if is_identifier_continue(character) || character == '.' {
+            superclass_end = superclass_start + offset + character.len_utf8();
+        } else {
+            break;
+        }
     }
-    Some(class_name.to_string())
+    (superclass_end > superclass_start)
+        .then(|| source[superclass_start..superclass_end].to_owned())
+}
+
+fn find_header_body_start(
+    source: &str,
+    start: usize,
+    ignored: &[(usize, usize)],
+) -> Option<usize> {
+    let mut offset = start;
+    let mut generic_depth = 0_usize;
+    while offset < source.len() {
+        if let Some((_, end)) = ignored.iter().find(|(range_start, range_end)| {
+            *range_start <= offset && offset < *range_end
+        }) {
+            offset = *end;
+            continue;
+        }
+        let character = source[offset..].chars().next()?;
+        match character {
+            '<' => generic_depth += 1,
+            '>' => generic_depth = generic_depth.saturating_sub(1),
+            '{' if generic_depth == 0 => return Some(offset),
+            _ => {}
+        }
+        offset += character.len_utf8();
+    }
+    None
+}
+
+fn find_extends_keyword_end(
+    source: &str,
+    start: usize,
+    end: usize,
+    ignored: &[(usize, usize)],
+) -> Option<usize> {
+    let mut offset = start;
+    let mut generic_depth = 0_usize;
+    while offset < end {
+        if let Some((_, skipped_end)) =
+            ignored.iter().find(|(range_start, range_end)| {
+                *range_start <= offset && offset < *range_end
+            })
+        {
+            offset = *skipped_end;
+            continue;
+        }
+        let character = source[offset..].chars().next()?;
+        if generic_depth == 0 && source[offset..].starts_with("extends") {
+            let keyword_end = offset + "extends".len();
+            let previous = source[..offset].chars().next_back();
+            let next = source[keyword_end..].chars().next();
+            if previous.map_or(true, |character| !is_identifier_continue(character))
+                && next.map_or(true, |character| !is_identifier_continue(character))
+            {
+                return Some(keyword_end);
+            }
+        }
+        match character {
+            '<' => generic_depth += 1,
+            '>' => generic_depth = generic_depth.saturating_sub(1),
+            _ => {}
+        }
+        offset += character.len_utf8();
+    }
+    None
+}
+
+fn skip_header_trivia(
+    source: &str,
+    mut offset: usize,
+    end: usize,
+    ignored: &[(usize, usize)],
+) -> Option<usize> {
+    while offset < end {
+        if let Some((_, skipped_end)) =
+            ignored.iter().find(|(range_start, range_end)| {
+                *range_start <= offset && offset < *range_end
+            })
+        {
+            offset = *skipped_end;
+            continue;
+        }
+        let character = source[offset..].chars().next()?;
+        if !character.is_whitespace() {
+            return Some(offset);
+        }
+        offset += character.len_utf8();
+    }
+    None
+}
+
+fn is_identifier_continue(character: char) -> bool {
+    character.is_alphanumeric() || matches!(character, '_' | '$')
 }
 
 fn offset_of_position(source: &str, pos: lsp_types::Position) -> Option<usize> {
@@ -158,6 +253,42 @@ mod tests {
         let symbols = vec![class_sym("Foo", 0)];
         let widgets = analyze_with_symbols(src, &symbols);
         assert!(widgets.iter().any(|w| w.class_name == "SizedBox"));
+    }
+
+    #[test]
+    fn extracts_superclass_when_extends_is_on_a_new_line() {
+        let src = "class FancyWidget extends\n    StatelessWidget {\n  Widget build(c) => SizedBox();\n}\nvoid main() { FancyWidget(); }\n";
+        let symbols = vec![class_sym("FancyWidget", 0)];
+        let widgets = analyze_with_symbols(src, &symbols);
+
+        let custom_widget = widgets
+            .iter()
+            .find(|widget| widget.class_name == "FancyWidget")
+            .expect("multiline Flutter subclasses should appear in the widget tree");
+        assert_eq!(custom_widget.superclass.as_deref(), Some("StatelessWidget"));
+    }
+
+    #[test]
+    fn ignores_extends_text_inside_a_class_comment() {
+        let src = "class Config /* extends StatelessWidget */ { }\nvoid main() { Config(); }\n";
+        let symbols = vec![class_sym("Config", 0)];
+        assert_eq!(extract_superclass(src, &symbols[0]), None);
+        let widgets = analyze_with_symbols(src, &symbols);
+
+        assert!(widgets.iter().all(|widget| widget.class_name != "Config"));
+    }
+
+    #[test]
+    fn skips_generic_bounds_when_extracting_superclass() {
+        let src = "class FancyWidget<T extends OtherBase> extends StatelessWidget { }\nvoid main() { FancyWidget<int>(); }\n";
+        let symbols = vec![class_sym("FancyWidget", 0)];
+        let widgets = analyze_with_symbols(src, &symbols);
+
+        let custom_widget = widgets
+            .iter()
+            .find(|widget| widget.class_name == "FancyWidget")
+            .expect("the class-level Flutter superclass should be recognized");
+        assert_eq!(custom_widget.superclass.as_deref(), Some("StatelessWidget"));
     }
 
     #[test]
