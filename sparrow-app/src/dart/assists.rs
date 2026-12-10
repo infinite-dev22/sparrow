@@ -3,13 +3,17 @@
 //! Provides context-aware Flutter assists (Wrap with Padding, Center, Align,
 //! SafeArea, Column, Row, Wrap, Expanded, Flexible, ClipRRect, ClipOval, ClipRect,
 //! ClipPath, Card, Material, RepaintBoundary, DecoratedBox, FittedBox,
+//! ColoredBox,
 //! FractionallySizedBox, IntrinsicHeight, IntrinsicWidth, ConstrainedBox,
-//! LimitedBox, OverflowBox, UnconstrainedBox, RotatedBox, Transform, IgnorePointer, AbsorbPointer,
+//! LimitedBox, OverflowBox, SizedOverflowBox, UnconstrainedBox, RotatedBox, Transform,
+//! IgnorePointer, AbsorbPointer,
 //! Visibility, Offstage, GestureDetector, InkWell, Tooltip, AspectRatio, Opacity,
 //! AnimatedOpacity, AnimatedContainer, AnimatedPadding, AnimatedAlign,
 //! AnimatedSize, AnimatedSwitcher, Hero, AnimatedScale, AnimatedRotation, AnimatedSlide,
 //! AnimatedPositioned, Positioned, Container, SizedBox, Builder, Stack,
-//! SingleChildScrollView, ListView, GridView, PageView, Scrollbar, SelectionArea, Semantics,
+//! SingleChildScrollView, ListView, GridView, PageView, SliverToBoxAdapter, SliverPadding,
+//! SliverFillRemaining, Scrollbar,
+//! SelectionArea, Semantics,
 //! ExcludeSemantics, MouseRegion, Listener, Focus, FocusTraversalGroup, FocusScope,
 //! TickerMode, LayoutBuilder, Remove this widget)
 //! matching Android Studio.
@@ -255,6 +259,41 @@ pub fn generate_flutter_code_actions(
     );
     actions.push(make_assist("Wrap with Stack", wrap_stack));
 
+    // Wrap box widgets with SliverToBoxAdapter when they are direct slivers
+    if is_direct_child_of(&analysis, &target, &["CustomScrollView"]) {
+        let wrap_sliver_to_box_adapter = format!(
+            "SliverToBoxAdapter(\n{}child: {},\n{})",
+            child_indent, indented_snippet, target.indentation
+        );
+        actions.push(make_assist(
+            "Wrap with SliverToBoxAdapter",
+            wrap_sliver_to_box_adapter,
+        ));
+    }
+
+    // Wrap direct CustomScrollView children with SliverFillRemaining
+    if is_direct_child_of(&analysis, &target, &["CustomScrollView"]) {
+        let wrap_sliver_fill_remaining = format!(
+            "SliverFillRemaining(\n{}hasScrollBody: false,\n{}child: {},\n{})",
+            child_indent, child_indent, indented_snippet, target.indentation
+        );
+        actions.push(make_assist(
+            "Wrap with SliverFillRemaining",
+            wrap_sliver_fill_remaining,
+        ));
+    }
+
+    // Wrap direct sliver children with SliverPadding
+    if target.name.starts_with("Sliver")
+        && is_direct_child_of(&analysis, &target, &["CustomScrollView"])
+    {
+        let wrap_sliver_padding = format!(
+            "SliverPadding(\n{}padding: const EdgeInsets.all(8.0),\n{}sliver: {},\n{})",
+            child_indent, child_indent, indented_snippet, target.indentation
+        );
+        actions.push(make_assist("Wrap with SliverPadding", wrap_sliver_padding));
+    }
+
     // Wrap with SingleChildScrollView
     let wrap_single_child_scroll_view = format!(
         "SingleChildScrollView(\n{}child: {},\n{})",
@@ -462,6 +501,13 @@ pub fn generate_flutter_code_actions(
     );
     actions.push(make_assist("Wrap with DecoratedBox", wrap_decorated_box));
 
+    // Wrap with ColoredBox
+    let wrap_colored_box = format!(
+        "ColoredBox(\n{}color: Colors.transparent,\n{}child: {},\n{})",
+        child_indent, child_indent, indented_snippet, target.indentation
+    );
+    actions.push(make_assist("Wrap with ColoredBox", wrap_colored_box));
+
     // Wrap with FittedBox
     let wrap_fitted_box = format!(
         "FittedBox(\n{}fit: BoxFit.contain,\n{}child: {},\n{})",
@@ -522,6 +568,16 @@ pub fn generate_flutter_code_actions(
         child_indent, indented_snippet, target.indentation
     );
     actions.push(make_assist("Wrap with OverflowBox", wrap_overflow_box));
+
+    // Wrap with SizedOverflowBox
+    let wrap_sized_overflow_box = format!(
+        "SizedOverflowBox(\n{}size: const Size(100.0, 100.0),\n{}child: {},\n{})",
+        child_indent, child_indent, indented_snippet, target.indentation
+    );
+    actions.push(make_assist(
+        "Wrap with SizedOverflowBox",
+        wrap_sized_overflow_box,
+    ));
 
     // Wrap with UnconstrainedBox
     let wrap_unconstrained_box = format!(
@@ -869,6 +925,9 @@ Widget build(BuildContext context) {
         assert!(titles.contains(&"Wrap with Row"));
         assert!(titles.contains(&"Wrap with Wrap"));
         assert!(titles.contains(&"Wrap with Stack"));
+        assert!(!titles.contains(&"Wrap with SliverToBoxAdapter"));
+        assert!(!titles.contains(&"Wrap with SliverFillRemaining"));
+        assert!(!titles.contains(&"Wrap with SliverPadding"));
         assert!(titles.contains(&"Wrap with SingleChildScrollView"));
         assert!(titles.contains(&"Wrap with ListView"));
         assert!(titles.contains(&"Wrap with GridView"));
@@ -891,6 +950,7 @@ Widget build(BuildContext context) {
         assert!(titles.contains(&"Wrap with Material"));
         assert!(titles.contains(&"Wrap with RepaintBoundary"));
         assert!(titles.contains(&"Wrap with DecoratedBox"));
+        assert!(titles.contains(&"Wrap with ColoredBox"));
         assert!(titles.contains(&"Wrap with FittedBox"));
         assert!(titles.contains(&"Wrap with FractionallySizedBox"));
         assert!(titles.contains(&"Wrap with IntrinsicHeight"));
@@ -898,6 +958,7 @@ Widget build(BuildContext context) {
         assert!(titles.contains(&"Wrap with ConstrainedBox"));
         assert!(titles.contains(&"Wrap with LimitedBox"));
         assert!(titles.contains(&"Wrap with OverflowBox"));
+        assert!(titles.contains(&"Wrap with SizedOverflowBox"));
         assert!(titles.contains(&"Wrap with UnconstrainedBox"));
         assert!(titles.contains(&"Wrap with RotatedBox"));
         assert!(titles.contains(&"Wrap with Transform"));
@@ -1135,6 +1196,29 @@ Widget build(BuildContext context) {
             )
         );
 
+        let colored_box = actions.iter().find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with ColoredBox" =>
+            {
+                action
+                    .edit
+                    .as_ref()?
+                    .changes
+                    .as_ref()?
+                    .values()
+                    .next()?
+                    .first()
+                    .map(|edit| edit.new_text.as_str())
+            }
+            _ => None,
+        });
+        assert_eq!(
+            colored_box,
+            Some(
+                "ColoredBox(\n    color: Colors.transparent,\n    child: Text(\"Hello\"),\n  )"
+            )
+        );
+
         let fitted_box = actions.iter().find_map(|action| match action {
             CodeActionOrCommand::CodeAction(action)
                 if action.title == "Wrap with FittedBox" =>
@@ -1289,6 +1373,29 @@ Widget build(BuildContext context) {
         assert_eq!(
             overflow_box,
             Some("OverflowBox(\n    child: Text(\"Hello\"),\n  )")
+        );
+
+        let sized_overflow_box = actions.iter().find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SizedOverflowBox" =>
+            {
+                action
+                    .edit
+                    .as_ref()?
+                    .changes
+                    .as_ref()?
+                    .values()
+                    .next()?
+                    .first()
+                    .map(|edit| edit.new_text.as_str())
+            }
+            _ => None,
+        });
+        assert_eq!(
+            sized_overflow_box,
+            Some(
+                "SizedOverflowBox(\n    size: const Size(100.0, 100.0),\n    child: Text(\"Hello\"),\n  )"
+            )
         );
 
         let unconstrained_box = actions.iter().find_map(|action| match action {
@@ -2376,5 +2483,223 @@ Widget build(BuildContext context) {
                 if action.title == "Wrap with Positioned"
                     || action.title == "Wrap with AnimatedPositioned"
         )));
+    }
+
+    #[test]
+    fn wraps_only_direct_custom_scroll_view_children_with_sliver_to_box_adapter() {
+        let path = Path::new("/workspace/lib/main.dart");
+        let code = r#"
+Widget build(BuildContext context) {
+  return CustomScrollView(
+    slivers: [
+      Text("Hello"),
+    ],
+  );
+}
+"#;
+        let actions = generate_flutter_code_actions(path, code, 4, 12);
+        let replacement = actions.iter().find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SliverToBoxAdapter" =>
+            {
+                action
+                    .edit
+                    .as_ref()?
+                    .changes
+                    .as_ref()?
+                    .values()
+                    .next()?
+                    .first()
+                    .map(|edit| edit.new_text.as_str())
+            }
+            _ => None,
+        });
+        assert_eq!(
+            replacement,
+            Some("SliverToBoxAdapter(\n        child: Text(\"Hello\"),\n      )")
+        );
+
+        let nested_code = r#"
+Widget build(BuildContext context) {
+  return CustomScrollView(
+    slivers: [
+      Padding(
+        child: Text("Hello"),
+      ),
+    ],
+  );
+}
+"#;
+        let nested_actions = generate_flutter_code_actions(path, nested_code, 5, 20);
+        assert!(!nested_actions.iter().any(|action| matches!(
+            action,
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SliverToBoxAdapter"
+        )));
+
+        let non_sliver_code = r#"
+Widget build(BuildContext context) {
+  return Column(
+    children: [
+      Text("Hello"),
+    ],
+  );
+}
+"#;
+        let non_sliver_actions =
+            generate_flutter_code_actions(path, non_sliver_code, 4, 12);
+        assert!(!non_sliver_actions.iter().any(|action| matches!(
+            action,
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SliverToBoxAdapter"
+        )));
+    }
+
+    #[test]
+    fn wraps_only_direct_custom_scroll_view_slivers_with_sliver_padding() {
+        let path = Path::new("/workspace/lib/main.dart");
+        let code = r#"
+Widget build(BuildContext context) {
+  return CustomScrollView(
+    slivers: [
+      SliverToBoxAdapter(child: Text("Hello")),
+    ],
+  );
+}
+"#;
+        let actions = generate_flutter_code_actions(path, code, 4, 7);
+        let replacement = actions.iter().find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SliverPadding" =>
+            {
+                action
+                    .edit
+                    .as_ref()?
+                    .changes
+                    .as_ref()?
+                    .values()
+                    .next()?
+                    .first()
+                    .map(|edit| edit.new_text.as_str())
+            }
+            _ => None,
+        });
+        assert_eq!(
+            replacement,
+            Some(
+                "SliverPadding(\n        padding: const EdgeInsets.all(8.0),\n        sliver: SliverToBoxAdapter(child: Text(\"Hello\")),\n      )"
+            )
+        );
+
+        let nested_code = r#"
+Widget build(BuildContext context) {
+  return CustomScrollView(
+    slivers: [
+      SliverPadding(
+        sliver: SliverToBoxAdapter(child: Text("Hello")),
+      ),
+    ],
+  );
+}
+"#;
+        let nested_actions = generate_flutter_code_actions(path, nested_code, 6, 18);
+        assert!(!nested_actions.iter().any(|action| matches!(
+            action,
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SliverPadding"
+        )));
+
+        let non_custom_scroll_view_code = r#"
+Widget build(BuildContext context) {
+  return Column(
+    children: [
+      SliverToBoxAdapter(child: Text("Hello")),
+    ],
+  );
+}
+"#;
+        let non_custom_scroll_view_actions =
+            generate_flutter_code_actions(path, non_custom_scroll_view_code, 4, 7);
+        assert!(
+            !non_custom_scroll_view_actions.iter().any(|action| matches!(
+                action,
+                CodeActionOrCommand::CodeAction(action)
+                    if action.title == "Wrap with SliverPadding"
+            ))
+        );
+    }
+
+    #[test]
+    fn wraps_only_direct_custom_scroll_view_children_with_sliver_fill_remaining() {
+        let path = Path::new("/workspace/lib/main.dart");
+        let code = r#"
+Widget build(BuildContext context) {
+  return CustomScrollView(
+    slivers: [
+      Text("Hello"),
+    ],
+  );
+}
+"#;
+        let actions = generate_flutter_code_actions(path, code, 4, 12);
+        let replacement = actions.iter().find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SliverFillRemaining" =>
+            {
+                action
+                    .edit
+                    .as_ref()?
+                    .changes
+                    .as_ref()?
+                    .values()
+                    .next()?
+                    .first()
+                    .map(|edit| edit.new_text.as_str())
+            }
+            _ => None,
+        });
+        assert_eq!(
+            replacement,
+            Some(
+                "SliverFillRemaining(\n        hasScrollBody: false,\n        child: Text(\"Hello\"),\n      )"
+            )
+        );
+
+        let nested_code = r#"
+Widget build(BuildContext context) {
+  return CustomScrollView(
+    slivers: [
+      Padding(
+        child: Text("Hello"),
+      ),
+    ],
+  );
+}
+"#;
+        let nested_actions = generate_flutter_code_actions(path, nested_code, 5, 20);
+        assert!(!nested_actions.iter().any(|action| matches!(
+            action,
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SliverFillRemaining"
+        )));
+
+        let non_custom_scroll_view_code = r#"
+Widget build(BuildContext context) {
+  return Column(
+    children: [
+      Text("Hello"),
+    ],
+  );
+}
+"#;
+        let non_custom_scroll_view_actions =
+            generate_flutter_code_actions(path, non_custom_scroll_view_code, 4, 12);
+        assert!(
+            !non_custom_scroll_view_actions.iter().any(|action| matches!(
+                action,
+                CodeActionOrCommand::CodeAction(action)
+                    if action.title == "Wrap with SliverFillRemaining"
+            ))
+        );
     }
 }
