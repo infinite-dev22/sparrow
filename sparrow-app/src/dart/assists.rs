@@ -9,7 +9,7 @@
 //! AnimatedOpacity, AnimatedContainer, AnimatedPadding, AnimatedAlign,
 //! AnimatedSize, AnimatedSwitcher, AnimatedScale, AnimatedRotation, AnimatedSlide,
 //! AnimatedPositioned, Positioned, Container, SizedBox, Builder, Stack,
-//! SingleChildScrollView, ListView, GridView, PageView, SelectionArea, Semantics,
+//! SingleChildScrollView, ListView, GridView, PageView, Scrollbar, SelectionArea, Semantics,
 //! ExcludeSemantics, MouseRegion, Listener, Focus, FocusTraversalGroup, FocusScope,
 //! TickerMode, LayoutBuilder, Remove this widget)
 //! matching Android Studio.
@@ -302,6 +302,26 @@ pub fn generate_flutter_code_actions(
         target.indentation
     );
     actions.push(make_assist("Wrap with PageView", wrap_page_view));
+
+    // Wrap scrollable widgets with Scrollbar
+    if [
+        "ListView",
+        "GridView",
+        "PageView",
+        "SingleChildScrollView",
+        "CustomScrollView",
+        "ReorderableListView",
+        "NestedScrollView",
+        "ListWheelScrollView",
+    ]
+    .contains(&target.name.as_str())
+    {
+        let wrap_scrollbar = format!(
+            "Scrollbar(\n{}child: {},\n{})",
+            child_indent, indented_snippet, target.indentation
+        );
+        actions.push(make_assist("Wrap with Scrollbar", wrap_scrollbar));
+    }
 
     // Wrap with SelectionArea
     let wrap_selection_area = format!(
@@ -2139,7 +2159,9 @@ Widget build(BuildContext context) {
         let path = Path::new("/workspace/lib/main.dart");
         let actions = generate_flutter_code_actions(path, code, 0, 20);
         let scrollbar = actions.iter().find_map(|action| match action {
-            CodeActionOrCommand::CodeAction(action) if action.title == "Wrap with Scrollbar" => {
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with Scrollbar" =>
+            {
                 action
                     .edit
                     .as_ref()?
