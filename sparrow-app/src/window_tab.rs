@@ -44,6 +44,7 @@ use sparrow_core::{
     meta,
     mode::Mode,
     register::Register,
+    syntax::StatementDirection,
 };
 use sparrow_rpc::{
     RpcError,
@@ -2055,6 +2056,8 @@ impl WindowTabData {
             RecentFiles => self.palette.run(PaletteKind::RecentFiles),
             RecentLocations => self.palette.run(PaletteKind::RecentLocations),
             RecentEditLocations => self.palette.run(PaletteKind::RecentEdits),
+            MoveStatementUp => self.move_dart_statement(StatementDirection::Up),
+            MoveStatementDown => self.move_dart_statement(StatementDirection::Down),
             PaletteLine => {
                 self.palette.run(PaletteKind::Line);
             }
@@ -5345,6 +5348,58 @@ impl WindowTabData {
                 }),
             ),
         }
+    }
+
+    fn move_dart_statement(&self, direction: StatementDirection) {
+        let Some(editor) = self.main_split.active_editor.get_untracked() else {
+            return;
+        };
+        let doc = editor.doc();
+        if !doc.loaded()
+            || !doc.content.with_untracked(|content| {
+                !content.read_only()
+                    && content.path().is_some_and(|path| crate::dart::is_dart_path(path))
+            })
+        {
+            return;
+        }
+        let revision = doc.rev();
+        let (available, ready) = doc.syntax.with_untracked(|syntax| {
+            (syntax.layers.is_some(), syntax.rev == revision)
+        });
+        if !available {
+            self.show_message(
+                "Move Statement",
+                &ShowMessageParams {
+                    typ: lsp_types::MessageType::INFO,
+                    message: "Move Statement requires the Dart syntax grammar.".into(),
+                },
+            );
+            return;
+        }
+        if ready {
+            editor.move_statement(direction);
+            return;
+        }
+
+        // Wait for the existing parser job when an edit has invalidated the tree.
+        let active = self.main_split.active_editor;
+        let initial_mode = editor.cursor().with_untracked(|cursor| cursor.mode.clone());
+        let scope = editor.scope.create_child();
+        scope.create_effect(move |_| {
+            if !active.get().is_some_and(|current| current.id() == editor.id())
+                || !Rc::ptr_eq(&editor.doc_signal().get(), &doc)
+                || doc.buffer.with(|buffer| buffer.rev()) != revision
+                || !editor.cursor().with(|cursor| cursor.mode == initial_mode)
+            {
+                scope.dispose();
+                return;
+            }
+            if doc.syntax.with(|syntax| syntax.rev == revision) {
+                scope.dispose();
+                editor.move_statement(direction);
+            }
+        });
     }
 
     fn override_methods(&self) {

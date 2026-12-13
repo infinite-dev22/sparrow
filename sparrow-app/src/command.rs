@@ -219,6 +219,14 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Recent Edit Locations")]
     RecentEditLocations,
 
+    #[strum(serialize = "move_statement_up")]
+    #[strum(message = "Move Statement Up")]
+    MoveStatementUp,
+
+    #[strum(serialize = "move_statement_down")]
+    #[strum(message = "Move Statement Down")]
+    MoveStatementDown,
+
     #[strum(serialize = "implement_methods")]
     #[strum(message = "Implement Methods")]
     ImplementMethods,

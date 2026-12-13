@@ -2099,18 +2099,16 @@ pub fn window_menu(
                     .action(move || workbench_command.send(OptimizeImports)),
             )
             .separator()
-            .entry(MenuItem::new("Move Statement Down").action(move || {
-                sparrow_command.send(SparrowCommand {
-                    kind: CommandKind::Edit(EditCommand::MoveLineDown),
-                    data: None,
-                });
-            }))
-            .entry(MenuItem::new("Move Statement Up").action(move || {
-                sparrow_command.send(SparrowCommand {
-                    kind: CommandKind::Edit(EditCommand::MoveLineUp),
-                    data: None,
-                });
-            }))
+            .entry(
+                MenuItem::new("Move Statement Down")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(MoveStatementDown)),
+            )
+            .entry(
+                MenuItem::new("Move Statement Up")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(MoveStatementUp)),
+            )
             .entry(MenuItem::new("Move Element Left").enabled(false))
             .entry(MenuItem::new("Move Element Right").enabled(false)),
     );

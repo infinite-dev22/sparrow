@@ -35,6 +35,16 @@ key = "meta+shift+e"
 command = "recent_locations"
 
 [[keymaps]]
+key = "meta+shift+up"
+command = "move_statement_up"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+down"
+command = "move_statement_down"
+when = "editor_focus"
+
+[[keymaps]]
 key = "meta+alt+i"
 command = "implement_methods"
 when = "editor_focus"
