@@ -9,6 +9,11 @@ command = "go_to_super"
 when = "editor_focus"
 
 [[keymaps]]
+key = "ctrl+shift+b"
+command = "goto_type_definition"
+when = "editor_focus"
+
+[[keymaps]]
 key = "ctrl+alt+i"
 command = "implement_methods"
 when = "editor_focus"

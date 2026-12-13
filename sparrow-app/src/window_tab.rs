@@ -144,6 +144,12 @@ pub struct WorkProgress {
     pub percentage: Option<u32>,
 }
 
+#[derive(Clone, Copy)]
+enum DeclarationQuery {
+    Type { editor_id: floem::views::editor::id::EditorId },
+    Super,
+}
+
 #[derive(Clone)]
 pub struct CommonData {
     pub debugger_settings: RwSignal<sparrow_rpc::dap_types::DebuggerSettings>,
@@ -2458,7 +2464,7 @@ impl WindowTabData {
                 }
             }
             GoToTest => self.go_to_test(),
-            GoToSuper => self.go_to_super(),
+            GoToSuper => self.go_to_declaration(DeclarationQuery::Super),
             ImplementMethods => self.implement_methods(),
             OverrideMethods => self.override_methods(),
             GoToImplementation => {
@@ -3033,6 +3039,9 @@ impl WindowTabData {
             }
             InternalCommand::GoToLocation { location } => {
                 self.main_split.go_to_location(location, None);
+            }
+            InternalCommand::GoToTypeDefinition { editor_id } => {
+                self.go_to_declaration(DeclarationQuery::Type { editor_id });
             }
             InternalCommand::DebugJumpToLocation { location } => {
                 self.main_split.jump_to_location(location, None);
@@ -5159,50 +5168,65 @@ impl WindowTabData {
         self.type_hierarchy.open(doc, path, position);
     }
 
-    fn go_to_super(&self) {
+    fn go_to_declaration(&self, query: DeclarationQuery) {
         use lsp_types::{Location, MessageType};
 
         let Some(editor) = self.main_split.active_editor.get_untracked() else {
             return;
         };
+        if let DeclarationQuery::Type { editor_id } = query
+            && editor.id() != editor_id
+        {
+            return;
+        }
+
+        let (title, target) = match query {
+            DeclarationQuery::Type { .. } => {
+                ("Go to Type Definition", "type declaration")
+            }
+            DeclarationQuery::Super => {
+                ("Go to Super Declaration", "super declaration")
+            }
+        };
         let doc = editor.doc();
         let path = doc
             .content
             .with_untracked(|content| content.path().cloned());
-        let title = "Go to Super Declaration";
-        let Some(path) =
-            path.filter(|path| doc.loaded() && crate::dart::is_dart_path(path))
-        else {
+        let Some(path) = path.filter(|path| {
+            doc.loaded()
+                && (matches!(query, DeclarationQuery::Type { .. })
+                    || crate::dart::is_dart_path(path))
+        }) else {
             self.show_message(
                 title,
                 &ShowMessageParams {
                     typ: MessageType::INFO,
-                    message:
-                        "Open a Dart file and place the caret on a class or method."
-                            .into(),
+                    message: match query {
+                        DeclarationQuery::Type { .. } => "Open a source file and place the caret on a symbol.",
+                        DeclarationQuery::Super => "Open a Dart file and place the caret on a class or method.",
+                    }.into(),
                 },
             );
             return;
         };
+
         let offset = editor.cursor().with_untracked(|cursor| cursor.offset());
         let revision = doc.rev();
         let position = doc
             .buffer
             .with_untracked(|buffer| buffer.offset_to_position(offset));
-
         let window = self.clone();
         let requested_path = path.clone();
         let editor_id = editor.id();
         let active_editor = self.main_split.active_editor;
         let receive = create_ext_action(
             editor.scope,
-            move |result: Result<Option<Location>, String>| {
+            move |result: Result<Vec<Location>, String>| {
                 if !active_editor.get_untracked().is_some_and(|editor| {
                     editor.id() == editor_id
                         && Rc::ptr_eq(&editor.doc(), &doc)
-                        && editor
-                            .cursor()
-                            .with_untracked(|cursor| cursor.offset() == offset)
+                        && editor.cursor().with_untracked(|cursor| cursor.offset())
+                            == offset
                 }) || doc.rev() != revision
                     || !doc.content.with_untracked(|content| {
                         content.path() == Some(&requested_path)
@@ -5212,38 +5236,81 @@ impl WindowTabData {
                 }
 
                 let (typ, message) = match result {
-                    Ok(Some(location)) if location.uri.scheme() == "file" => {
-                        window.main_split.jump_to_location(
-                            EditorLocation {
-                                path: crate::lsp::path_from_url(&location.uri),
-                                position: Some(EditorPosition::Position(
-                                    location.range.start,
-                                )),
-                                scroll_offset: None,
-                                ignore_unconfirmed: false,
-                                same_editor_tab: false,
-                            },
-                            None,
-                        );
-                        return;
+                    Ok(locations) if locations.is_empty() => (
+                        MessageType::INFO,
+                        format!("No {target} found at the caret."),
+                    ),
+                    Ok(locations) => {
+                        let mut seen = std::collections::HashSet::new();
+                        let locations: Vec<_> = locations
+                            .into_iter()
+                            .filter(|location| location.uri.scheme() == "file")
+                            .filter_map(|location| {
+                                let path = crate::lsp::path_from_url(&location.uri);
+                                seen.insert((path.clone(), location.range.start))
+                                    .then_some(EditorLocation {
+                                        path,
+                                        position: Some(EditorPosition::Position(
+                                            location.range.start,
+                                        )),
+                                        scroll_offset: None,
+                                        ignore_unconfirmed: false,
+                                        same_editor_tab: false,
+                                    })
+                            })
+                            .collect();
+                        match locations.as_slice() {
+                            [] => (
+                                MessageType::INFO,
+                                format!(
+                                    "The {target} is not in a file Sparrow can open."
+                                ),
+                            ),
+                            [location] => {
+                                window
+                                    .main_split
+                                    .jump_to_location(location.clone(), None);
+                                return;
+                            }
+                            _ => {
+                                window.common.internal_command.send(
+                                    InternalCommand::PaletteReferences {
+                                        references: locations,
+                                    },
+                                );
+                                return;
+                            }
+                        }
                     }
-                    Ok(Some(_)) => (
-                        MessageType::INFO,
-                        "The super declaration is not in a file Sparrow can open."
-                            .into(),
-                    ),
-                    Ok(None) => (
-                        MessageType::INFO,
-                        "No super declaration found at the caret.".into(),
-                    ),
                     Err(error) => (MessageType::WARNING, error),
                 };
                 window.show_message(title, &ShowMessageParams { typ, message });
             },
         );
-        self.common
-            .dart_lsp
-            .super_declaration(&path, position, receive);
+        match query {
+            DeclarationQuery::Super => self.common.dart_lsp.super_declaration(
+                &path, position, move |result| {
+                    receive(result.map(|location| location.into_iter().collect()));
+                },
+            ),
+            DeclarationQuery::Type { .. }
+                if crate::dart::is_dart_path(&path) && !self.workspace.kind.is_remote() =>
+            {
+                self.common.dart_lsp.type_definition(&path, position, receive);
+            }
+            DeclarationQuery::Type { .. } => self.common.proxy.get_type_definition(
+                0,
+                path,
+                position,
+                move |result: Result<ProxyResponse, RpcError>| receive(match result {
+                    Ok(ProxyResponse::GetTypeDefinition { definition, .. }) => {
+                        Ok(crate::lsp::declaration_locations(definition))
+                    }
+                    Ok(_) => Err("The language server returned an invalid type declaration.".into()),
+                    Err(error) => Err(error.message),
+                }),
+            ),
+        }
     }
 
     fn override_methods(&self) {

@@ -543,6 +543,32 @@ impl DartLspService {
         )
     }
 
+    pub(crate) fn type_definition(
+        &self,
+        path: &Path,
+        position: lsp_types::Position,
+        callback: impl FnOnce(Result<Vec<lsp_types::Location>, String>) + Send + 'static,
+    ) {
+        self.request_async(
+            "textDocument/typeDefinition",
+            json!({ "textDocument": { "uri": path_to_uri(path) }, "position": position }),
+            move |response| {
+                if let Some(error) = response.get("error") {
+                    callback(Err(error.get("message").and_then(Value::as_str)
+                        .unwrap_or("Dart analysis could not find the type declaration.").into()));
+                    return;
+                }
+                callback(match response.get("result") {
+                    Some(Value::Null) => Ok(Vec::new()),
+                    Some(value) => serde_json::from_value(value.clone())
+                        .map(crate::lsp::declaration_locations)
+                        .map_err(|_| "Dart analysis returned an invalid type declaration.".into()),
+                    None => Err("Dart analysis did not return a type declaration result.".into()),
+                });
+            },
+        );
+    }
+
     /// Resolve the superclass or overridden member at a Dart document position.
     pub(crate) fn super_declaration(
         &self,
@@ -1089,28 +1115,9 @@ impl Drop for DartLspService {
 }
 
 fn parse_definition_response(value: Value) -> Vec<lsp_types::Location> {
-    if value.is_null() {
-        return Vec::new();
-    }
-    if let Ok(loc) = serde_json::from_value::<lsp_types::Location>(value.clone()) {
-        return vec![loc];
-    }
-    if let Ok(locs) =
-        serde_json::from_value::<Vec<lsp_types::Location>>(value.clone())
-    {
-        return locs;
-    }
-    if let Ok(links) = serde_json::from_value::<Vec<lsp_types::LocationLink>>(value)
-    {
-        return links
-            .into_iter()
-            .map(|link| lsp_types::Location {
-                uri: link.target_uri,
-                range: link.target_selection_range,
-            })
-            .collect();
-    }
-    Vec::new()
+    serde_json::from_value(value)
+        .map(crate::lsp::declaration_locations)
+        .unwrap_or_default()
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -1631,6 +1638,7 @@ fn analyzer_task_title(method: &str) -> String {
         }
         "workspace/executeCommand" => "Applying Dart analyzer command",
         "workspace/symbol" => "Searching Dart symbols",
+        "textDocument/typeDefinition" => "Finding Dart type declaration",
         "dart/textDocument/super" => "Finding Dart super declaration",
         "textDocument/prepareTypeHierarchy" => "Finding Dart type",
         "typeHierarchy/supertypes" => "Finding Dart supertypes",
@@ -1988,11 +1996,12 @@ mod tests {
         let link = json!({
             "targetUri": "file:///b.dart",
             "targetRange": { "start": {"line":0,"character":0}, "end": {"line":0,"character":5} },
-            "targetSelectionRange": { "start": {"line":0,"character":0}, "end": {"line":0,"character":5} }
+            "targetSelectionRange": { "start": {"line":0,"character":2}, "end": {"line":0,"character":5} }
         });
         let links = parse_definition_response(json!([link]));
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].uri, Url::parse("file:///b.dart").unwrap());
+        assert_eq!(links[0].range.start, lsp_types::Position::new(0, 2));
 
         // Null / unknown
         assert!(parse_definition_response(Value::Null).is_empty());
@@ -2221,6 +2230,39 @@ pub(super) fn test_workspace(
             Notification::Error(error) => panic!("{error}"),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod live_type_definition_tests {
+    use super::*;
+    use lapce_xi_rope::Rope;
+    use lsp_types::Position;
+    use sparrow_core::rope_text_pos::RopeTextPosition;
+
+    #[test]
+    #[ignore = "requires SPARROW_TEST_DART_SDK"]
+    fn real_analyzer_finds_the_type_of_an_inferred_variable_in_an_unsaved_buffer() {
+        let source = "import 'model.dart';\nvoid main() {\n  final note = Note();\n  print(/* 🌱 */ note);\n}\n";
+        let (service, root) =
+            test_workspace(&[("model.dart", "class Note {}\n"), ("main.dart", "")]);
+        let path = root.path().join("main.dart");
+        service.send_change(path.clone(), source.into(), 1);
+        let offset = source.rfind("note").unwrap();
+        let caret = Rope::from(source).offset_to_position(offset);
+        let (tx, rx) = std::sync::mpsc::channel();
+        service.type_definition(&path, caret, move |locations| {
+            tx.send(locations).unwrap()
+        });
+
+        let locations = rx.recv_timeout(Duration::from_secs(30)).unwrap().unwrap();
+        assert_eq!(locations.len(), 1);
+        let target = &locations[0];
+        assert_eq!(
+            crate::lsp::path_from_url(&target.uri),
+            root.path().join("model.dart")
+        );
+        assert_eq!(target.range.start, Position::new(0, 6));
     }
 }
 

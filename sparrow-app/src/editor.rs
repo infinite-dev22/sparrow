@@ -984,6 +984,11 @@ impl EditorData {
             FocusCommand::GotoDefinition => {
                 self.go_to_definition();
             }
+            FocusCommand::GotoTypeDefinition => {
+                self.common.internal_command.send(InternalCommand::GoToTypeDefinition {
+                    editor_id: self.id(),
+                });
+            }
             FocusCommand::ShowCodeActions => {
                 self.show_code_actions(false);
             }
