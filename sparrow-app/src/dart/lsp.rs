@@ -543,6 +543,33 @@ impl DartLspService {
         )
     }
 
+    /// Resolve the superclass or overridden member at a Dart document position.
+    pub(crate) fn super_declaration(
+        &self,
+        path: &Path,
+        position: lsp_types::Position,
+        callback: impl FnOnce(Result<Option<lsp_types::Location>, String>)
+        + Send
+        + 'static,
+    ) {
+        self.request_async(
+            "dart/textDocument/super",
+            json!({ "textDocument": { "uri": path_to_uri(path) }, "position": position }),
+            move |response| {
+                if let Some(error) = response.get("error") {
+                    callback(Err(error.get("message").and_then(Value::as_str)
+                        .unwrap_or("Dart analysis could not find the super declaration.").into()));
+                } else {
+                    let result = response.get("result")
+                        .ok_or_else(|| "Dart analysis did not return a super declaration result.".into())
+                        .and_then(|value| serde_json::from_value(value.clone())
+                            .map_err(|_| "Dart analysis returned an invalid super declaration.".into()));
+                    callback(result);
+                }
+            },
+        );
+    }
+
     /// `textDocument/references`. Returns all locations the server knows about
     /// (may span multiple files). `include_declaration: true` matches the
     /// behavior of every other IDE.
@@ -1594,6 +1621,7 @@ fn analyzer_task_title(method: &str) -> String {
         }
         "workspace/executeCommand" => "Applying Dart analyzer command",
         "workspace/symbol" => "Searching Dart symbols",
+        "dart/textDocument/super" => "Finding Dart super declaration",
         "textDocument/prepareTypeHierarchy" => "Finding Dart type",
         "typeHierarchy/supertypes" => "Finding Dart supertypes",
         "typeHierarchy/subtypes" => "Finding Dart subtypes",
@@ -2145,6 +2173,78 @@ mod rename_result_tests {
         assert!(
             parse_rename_result::<lsp_types::WorkspaceEdit>(&json!({})).is_err()
         );
+    }
+}
+
+#[cfg(test)]
+pub(super) fn test_workspace(
+    files: &[(&str, &str)],
+) -> (DartLspService, tempfile::TempDir) {
+    let sdk =
+        std::env::var("SPARROW_TEST_DART_SDK").expect("set SPARROW_TEST_DART_SDK");
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join(".sparrow")).unwrap();
+    std::fs::write(
+        root.path().join(".sparrow/settings.toml"),
+        format!("[core]\ndart-sdk-path = {sdk:?}\n"),
+    )
+    .unwrap();
+    std::fs::write(
+        root.path().join("pubspec.yaml"),
+        "name: navigation_probe\nenvironment:\n  sdk: '>=3.0.0 <4.0.0'\n",
+    )
+    .unwrap();
+    std::fs::create_dir(root.path().join(".dart_tool")).unwrap();
+    std::fs::write(
+        root.path().join(".dart_tool/package_config.json"),
+        r#"{"configVersion":2,"packages":[{"name":"navigation_probe","rootUri":"../","packageUri":"lib/","languageVersion":"3.0"}]}"#,
+    )
+    .unwrap();
+    for (file, source) in files {
+        std::fs::write(root.path().join(file), source).unwrap();
+    }
+    let (service, notifications) = DartLspService::spawn_with_progress(
+        root.path().to_path_buf(),
+        crate::background_tasks::Reporter::for_test(),
+    );
+    loop {
+        match notifications.recv_timeout(Duration::from_secs(30)).unwrap() {
+            Notification::Ready => return (service, root),
+            Notification::Error(error) => panic!("{error}"),
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod live_super_tests {
+    use super::*;
+    use lsp_types::Position;
+
+    #[test]
+    #[ignore = "requires SPARROW_TEST_DART_SDK"]
+    fn real_analyzer_jumps_to_a_superclass_and_an_unsaved_override() {
+        let base = "class Base {\n  String describe() => 'base';\n}\n";
+        let child = "import 'base.dart';\nclass Child extends Base {\n  @override\n  String describe() => 'child';\n}\nvoid unrelated() {}\n";
+        let (service, root) =
+            test_workspace(&[("base.dart", base), ("child.dart", "")]);
+        let child_path = root.path().join("child.dart");
+        let base_path = root.path().join("base.dart");
+        service.send_change(child_path.clone(), child.into(), 1);
+        let target = |position| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            service.super_declaration(&child_path, position, move |target| {
+                tx.send(target).unwrap()
+            });
+            rx.recv_timeout(Duration::from_secs(30)).unwrap().unwrap()
+        };
+        let superclass = target(Position::new(1, 6)).unwrap();
+        assert_eq!(crate::lsp::path_from_url(&superclass.uri), base_path);
+        assert_eq!(superclass.range.start, Position::new(0, 6));
+        let method = target(Position::new(3, 9)).unwrap();
+        assert_eq!(crate::lsp::path_from_url(&method.uri), base_path);
+        assert_eq!(method.range.start, Position::new(1, 9));
+        assert!(target(Position::new(5, 5)).is_none());
     }
 }
 

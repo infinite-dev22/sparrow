@@ -2017,7 +2017,9 @@ pub fn window_menu(
                     data: None,
                 });
             }))
-            .entry(MenuItem::new("Super Method").enabled(false))
+            .entry(MenuItem::new("Super Declaration").action(move || {
+                workbench_command.send(GoToSuper);
+            }))
             .entry(MenuItem::new("Test or Test Subject…").action(move || {
                 workbench_command.send(GoToTest);
             }))

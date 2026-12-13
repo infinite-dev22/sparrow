@@ -95,43 +95,14 @@ mod tests {
     #[test]
     #[ignore = "requires SPARROW_TEST_DART_SDK"]
     fn real_analyzer_resolves_and_traverses_dart_types() {
-        use crate::dart::lsp::Notification;
         use std::{sync::mpsc::channel, time::Duration};
 
-        let sdk = std::env::var("SPARROW_TEST_DART_SDK").unwrap();
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir(root.path().join(".sparrow")).unwrap();
-        std::fs::write(
-            root.path().join(".sparrow/settings.toml"),
-            format!("[core]\ndart-sdk-path = {sdk:?}\n"),
-        )
-        .unwrap();
-        std::fs::write(
-            root.path().join("pubspec.yaml"),
-            "name: hierarchy_probe\nenvironment:\n  sdk: '>=3.0.0 <4.0.0'\n",
-        )
-        .unwrap();
-        std::fs::create_dir(root.path().join(".dart_tool")).unwrap();
-        std::fs::write(
-            root.path().join(".dart_tool/package_config.json"),
-            r#"{"configVersion":2,"packages":[{"name":"hierarchy_probe","rootUri":"../","packageUri":"lib/","languageVersion":"3.0"}]}"#,
-        )
-        .unwrap();
-        let path = root.path().join("types.dart");
+        use crate::dart::lsp::test_workspace;
+
         let source = "abstract class Base {}\nabstract class A implements Base {}\nabstract class B extends A {}\nclass C extends B {}\n";
-        std::fs::write(&path, source).unwrap();
-        let (service, notifications) = DartLspService::spawn_with_progress(
-            root.path().to_path_buf(),
-            crate::background_tasks::Reporter::for_test(),
-        );
+        let (service, root) = test_workspace(&[("types.dart", source)]);
+        let path = root.path().join("types.dart");
         let timeout = Duration::from_secs(30);
-        loop {
-            match notifications.recv_timeout(timeout).unwrap() {
-                Notification::Ready => break,
-                Notification::Error(error) => panic!("{error}"),
-                _ => {}
-            }
-        }
         service.send_change(path.clone(), source.into(), 1);
         let (tx, rx) = channel();
         service.prepare_type_hierarchy(&path, Position::new(1, 15), move |items| {

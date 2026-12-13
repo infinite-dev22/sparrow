@@ -3662,6 +3662,7 @@ impl EditorData {
                     None,
                     Some(CommandKind::Focus(FocusCommand::GotoDefinition)),
                     Some(CommandKind::Focus(FocusCommand::GotoTypeDefinition)),
+                    Some(CommandKind::Workbench(SparrowWorkbenchCommand::GoToSuper)),
                     Some(CommandKind::Workbench(
                         SparrowWorkbenchCommand::ShowCallHierarchy,
                     )),
@@ -3715,12 +3716,17 @@ impl EditorData {
             )));
         }
         let sparrow_command = self.common.sparrow_command;
-        let executable = path.as_deref().is_some_and(crate::dart::is_dart_path)
-            && doc.buffer.with_untracked(|b| {
+        let is_dart = path.as_deref().is_some_and(crate::dart::is_dart_path);
+        let executable = is_dart && doc.buffer.with_untracked(|b| {
                 crate::dart::regex::has_entry_point(&b.to_string())
             });
         for cmd in cmds {
             if let Some(cmd) = cmd {
+                if cmd == CommandKind::Workbench(SparrowWorkbenchCommand::GoToSuper)
+                    && !is_dart
+                {
+                    continue;
+                }
                 if matches!(
                     &cmd,
                     CommandKind::Workbench(

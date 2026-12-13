@@ -12,6 +12,11 @@ command = "go_to_test"
 when = "editor_focus"
 
 [[keymaps]]
+key = "meta+u"
+command = "go_to_super"
+when = "editor_focus"
+
+[[keymaps]]
 key = "meta+shift+backspace"
 command = "last_edit_location"
 

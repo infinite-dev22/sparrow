@@ -2458,6 +2458,7 @@ impl WindowTabData {
                 }
             }
             GoToTest => self.go_to_test(),
+            GoToSuper => self.go_to_super(),
             GoToImplementation => {
                 if let Some(editor_data) =
                     self.main_split.active_editor.get_untracked()
@@ -5154,6 +5155,93 @@ impl WindowTabData {
             .with_untracked(|text| text.offset_to_position(offset));
         self.show_panel(PanelKind::TypeHierarchy);
         self.type_hierarchy.open(doc, path, position);
+    }
+
+    fn go_to_super(&self) {
+        use lsp_types::{Location, MessageType};
+
+        let Some(editor) = self.main_split.active_editor.get_untracked() else {
+            return;
+        };
+        let doc = editor.doc();
+        let path = doc
+            .content
+            .with_untracked(|content| content.path().cloned());
+        let title = "Go to Super Declaration";
+        let Some(path) =
+            path.filter(|path| doc.loaded() && crate::dart::is_dart_path(path))
+        else {
+            self.show_message(
+                title,
+                &ShowMessageParams {
+                    typ: MessageType::INFO,
+                    message:
+                        "Open a Dart file and place the caret on a class or method."
+                            .into(),
+                },
+            );
+            return;
+        };
+        let offset = editor.cursor().with_untracked(|cursor| cursor.offset());
+        let revision = doc.rev();
+        let position = doc
+            .buffer
+            .with_untracked(|buffer| buffer.offset_to_position(offset));
+
+        let window = self.clone();
+        let requested_path = path.clone();
+        let editor_id = editor.id();
+        let active_editor = self.main_split.active_editor;
+        let receive = create_ext_action(
+            editor.scope,
+            move |result: Result<Option<Location>, String>| {
+                if !active_editor.get_untracked().is_some_and(|editor| {
+                    editor.id() == editor_id
+                        && Rc::ptr_eq(&editor.doc(), &doc)
+                        && editor
+                            .cursor()
+                            .with_untracked(|cursor| cursor.offset() == offset)
+                }) || doc.rev() != revision
+                    || !doc.content.with_untracked(|content| {
+                        content.path() == Some(&requested_path)
+                    })
+                {
+                    return;
+                }
+
+                let (typ, message) = match result {
+                    Ok(Some(location)) if location.uri.scheme() == "file" => {
+                        window.main_split.jump_to_location(
+                            EditorLocation {
+                                path: crate::lsp::path_from_url(&location.uri),
+                                position: Some(EditorPosition::Position(
+                                    location.range.start,
+                                )),
+                                scroll_offset: None,
+                                ignore_unconfirmed: false,
+                                same_editor_tab: false,
+                            },
+                            None,
+                        );
+                        return;
+                    }
+                    Ok(Some(_)) => (
+                        MessageType::INFO,
+                        "The super declaration is not in a file Sparrow can open."
+                            .into(),
+                    ),
+                    Ok(None) => (
+                        MessageType::INFO,
+                        "No super declaration found at the caret.".into(),
+                    ),
+                    Err(error) => (MessageType::WARNING, error),
+                };
+                window.show_message(title, &ShowMessageParams { typ, message });
+            },
+        );
+        self.common
+            .dart_lsp
+            .super_declaration(&path, position, receive);
     }
 
     fn go_to_test(&self) {
