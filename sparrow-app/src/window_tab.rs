@@ -2460,6 +2460,7 @@ impl WindowTabData {
             GoToTest => self.go_to_test(),
             GoToSuper => self.go_to_super(),
             ImplementMethods => self.implement_methods(),
+            OverrideMethods => self.override_methods(),
             GoToImplementation => {
                 if let Some(editor_data) =
                     self.main_split.active_editor.get_untracked()
@@ -5243,6 +5244,106 @@ impl WindowTabData {
         self.common
             .dart_lsp
             .super_declaration(&path, position, receive);
+    }
+
+    fn override_methods(&self) {
+        use lsp_types::{CompletionItem, MessageType};
+        let title = "Override Methods";
+        let Some(editor) = self.main_split.active_editor.get_untracked() else {
+            return;
+        };
+        let doc = editor.doc();
+        let Some(path) = doc.content.with_untracked(|content| match content {
+            DocContent::File {
+                path,
+                read_only: false,
+            } if doc.loaded() && crate::dart::is_dart_path(path) => {
+                Some(path.clone())
+            }
+            _ => None,
+        }) else {
+            self.show_message(title, &ShowMessageParams {
+                typ: MessageType::INFO,
+                message: "Open an editable Dart file and place the caret at a class member position.".into(),
+            });
+            return;
+        };
+        let analyzer = &self.common.dart_lsp;
+        if !analyzer.is_available() {
+            self.show_message(
+                title,
+                &ShowMessageParams {
+                    typ: MessageType::WARNING,
+                    message: analyzer.unavailable_reason(),
+                },
+            );
+            return;
+        }
+
+        let offset = editor.cursor().with_untracked(|cursor| cursor.offset());
+        let (start, position) = doc.buffer.with_untracked(|buffer| {
+            (
+                buffer.prev_code_boundary(offset),
+                buffer.offset_to_position(offset),
+            )
+        });
+        let revision = doc.rev();
+        let completion = self.common.completion;
+        let request = completion
+            .try_update(|completion| {
+                completion.begin_direct(
+                    editor.id(),
+                    path.clone(),
+                    start,
+                    String::new(),
+                    revision,
+                )
+            })
+            .unwrap();
+
+        let window = self.clone();
+        let requested_path = path.clone();
+        let receive = create_ext_action(
+            editor.scope,
+            move |items: Vec<CompletionItem>| {
+                if !completion.with_untracked(|completion| {
+                    completion.request_id == request
+                        && completion.status == CompletionStatus::Started
+                }) {
+                    return;
+                }
+                let same_source =
+                    window.main_split.active_editor.get_untracked().is_some_and(
+                        |active| {
+                            active.id() == editor.id()
+                                && Rc::ptr_eq(&active.doc(), &doc)
+                                && active.cursor().with_untracked(|cursor| {
+                                    cursor.offset() == offset
+                                })
+                        },
+                    ) && doc.rev() == revision
+                        && doc.content.with_untracked(|content| {
+                            content.path() == Some(&requested_path)
+                                && !content.read_only()
+                        });
+                if !same_source {
+                    completion.update(|completion| completion.cancel());
+                    return;
+                }
+                if items.is_empty() {
+                    editor.cancel_completion();
+                    window.show_message(title, &ShowMessageParams {
+                    typ: MessageType::INFO,
+                    message: "No overrides found here. Try a blank line inside the Dart class body.".into(),
+                });
+                    return;
+                }
+                completion.update(|completion| {
+                    completion.receive_direct(request, items, PluginId(0))
+                });
+            },
+        );
+        analyzer.override_completions(&path, position, receive);
     }
 
     fn implement_methods(&self) {

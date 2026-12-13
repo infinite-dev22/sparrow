@@ -207,6 +207,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Implement Methods")]
     ImplementMethods,
 
+    #[strum(serialize = "override_methods")]
+    #[strum(message = "Override Methods")]
+    OverrideMethods,
+
     #[strum(serialize = "go_to_test")]
     #[strum(message = "Go to Test or Test Subject")]
     GoToTest,

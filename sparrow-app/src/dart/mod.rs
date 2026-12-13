@@ -6,6 +6,7 @@ pub mod daemon;
 pub mod hot_reload;
 mod implement_members;
 pub mod lsp;
+pub(crate) mod override_completion;
 pub mod regex;
 pub mod sdk;
 pub mod semantic_tokens;

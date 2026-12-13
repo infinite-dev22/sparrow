@@ -40,6 +40,7 @@ pub struct CompletionData {
     pub status: CompletionStatus,
     /// The current request id. This is used to discard old requests.
     pub request_id: usize,
+    direct_revision: Option<(usize, u64)>,
     /// An input id that is used for keeping track of whether the input has changed.
     pub input_id: usize,
     // TODO: A `PathBuf` has the issue that the proxy may not have the same format.
@@ -74,6 +75,7 @@ impl CompletionData {
         Self {
             status: CompletionStatus::Inactive,
             request_id: 0,
+            direct_revision: None,
             input_id: 0,
             path: PathBuf::new(),
             offset: 0,
@@ -120,6 +122,33 @@ impl CompletionData {
             .collect();
         self.input_items.insert(input.to_string(), items);
         self.filter_items();
+    }
+
+    pub(crate) fn begin_direct(
+        &mut self,
+        editor: EditorId,
+        path: PathBuf,
+        offset: usize,
+        input: String,
+        revision: u64,
+    ) -> usize {
+        self.request_id += 1;
+        self.direct_revision = Some((self.request_id, revision));
+        self.status = CompletionStatus::Started;
+        self.path = path;
+        self.offset = offset;
+        self.input = input;
+        self.filtered_items.clear();
+        self.input_items.clear();
+        self.active.set(0);
+        self.latest_editor_id = Some(editor);
+        self.request_id
+    }
+
+    pub(crate) fn matches_revision(&self, revision: u64) -> bool {
+        self.direct_revision.is_none_or(|(request, expected)| {
+            request != self.request_id || expected == revision
+        })
     }
 
     /// Feed a completion response that came from a source which has
@@ -208,6 +237,7 @@ impl CompletionData {
         self.status = CompletionStatus::Inactive;
         self.input_id = 0;
         self.latest_editor_id = None;
+        self.direct_revision = None;
         self.active.set(0);
         self.input.clear();
         self.input_items.clear();

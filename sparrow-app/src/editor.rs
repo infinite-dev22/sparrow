@@ -1777,12 +1777,19 @@ impl EditorData {
     }
 
     pub fn select_completion(&self) {
-        let item = self
-            .common
-            .completion
-            .with_untracked(|c| c.current_item().cloned());
-        self.cancel_completion();
         let doc = self.doc();
+        let item = self.common.completion.with_untracked(|completion| {
+            if completion.latest_editor_id != Some(self.id())
+                || !completion.matches_revision(doc.rev())
+                || !doc.content.with_untracked(|content| {
+                    content.path() == Some(&completion.path)
+                })
+            {
+                return None;
+            }
+            completion.current_item().cloned()
+        });
+        self.cancel_completion();
         if let Some(item) = item {
             // Dart fast path — resolve first so we get the full edit
             // (textEdit, additionalTextEdits for auto-imports, detail,
@@ -1796,13 +1803,44 @@ impl EditorData {
                 return;
             }
             if item.plugin_id == PluginId(0) {
+                use crate::dart::override_completion::{
+                    has_override_text, is_override,
+                };
                 use floem::ext_event::create_ext_action;
                 let editor = self.clone();
                 let fallback = item.item.clone();
+                let override_item = is_override(&fallback);
+                let revision = doc.rev();
+                let original_path = doc
+                    .content
+                    .with_untracked(|content| content.path().cloned());
+                let offset = self.cursor().with_untracked(|cursor| cursor.offset());
                 let trigger = create_ext_action(
                     self.scope,
                     move |resolved: Option<lsp_types::CompletionItem>| {
-                        let item = resolved.unwrap_or(fallback);
+                        if !Rc::ptr_eq(&editor.doc(), &doc)
+                            || doc.rev() != revision
+                            || !doc.content.with_untracked(|content| {
+                                content.path() == original_path.as_ref()
+                                    && !content.read_only()
+                            })
+                            || editor
+                                .cursor()
+                                .with_untracked(|cursor| cursor.offset())
+                                != offset
+                        {
+                            return;
+                        }
+                        let item = match resolved {
+                            Some(item) => item,
+                            None if !override_item || fallback.data.is_none() => {
+                                fallback
+                            }
+                            None => return,
+                        };
+                        if override_item && !has_override_text(&item) {
+                            return;
+                        }
                         if let Err(err) = editor.apply_completion_item(&item) {
                             tracing::error!(
                                 "completionItem/resolve then apply: {err:?}"
@@ -1810,11 +1848,11 @@ impl EditorData {
                         }
                     },
                 );
-                self.common
-                    .dart_lsp
-                    .resolve_completion(item.item, move |resolved| {
-                        trigger(resolved)
-                    });
+                if override_item && item.item.data.is_none() {
+                    trigger(Some(item.item));
+                } else {
+                    self.common.dart_lsp.resolve_completion(item.item, trigger);
+                }
 
                 // After completion, if the inserted text opened a call,
                 // signature help should show. Do it on a small delay so the
@@ -2305,18 +2343,19 @@ impl EditorData {
         // spec and makes Dart return empty/no-op for parameter positions.
         let trigger_kind = if trigger_character.is_some() { 2 } else { 1 };
 
-        let request_id = self.common.completion.with_untracked(|c| c.request_id) + 1;
-        self.common.completion.update(|c| {
-            c.request_id = request_id;
-            c.status = CompletionStatus::Started;
-            c.offset = start_offset;
-            c.path = path.clone();
-            c.input = input;
-            c.filtered_items.clear();
-            c.input_items.clear();
-            c.active.set(0);
-            c.latest_editor_id = Some(self.id());
-        });
+        let request_id = self
+            .common
+            .completion
+            .try_update(|completion| {
+                completion.begin_direct(
+                    self.id(),
+                    path.clone(),
+                    start_offset,
+                    input,
+                    self.doc().rev(),
+                )
+            })
+            .unwrap();
 
         let snippets = if char_before == "." {
             Vec::new()
@@ -2489,6 +2528,7 @@ impl EditorData {
                 | Some(CompletionItemKind::METHOD)
         );
         let needs_parens = is_callable
+            && !crate::dart::override_completion::is_override(item)
             && !raw_insert.contains('(')
             && !raw_insert.contains(';')
             && !raw_insert.contains('=')

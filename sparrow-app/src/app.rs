@@ -2044,7 +2044,11 @@ pub fn window_menu(
     // ── CODE ────────────────────────────────────────────────────────
     menu = menu.entry(
         Menu::new("Code")
-            .entry(MenuItem::new("Override Methods...").enabled(false))
+            .entry(
+                MenuItem::new("Override Methods…")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(OverrideMethods)),
+            )
             .entry(
                 MenuItem::new("Implement Methods…")
                     .enabled(context.dart_editor)

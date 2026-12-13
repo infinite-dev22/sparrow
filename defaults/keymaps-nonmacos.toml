@@ -14,6 +14,11 @@ command = "implement_methods"
 when = "editor_focus"
 
 [[keymaps]]
+key = "alt+o"
+command = "override_methods"
+when = "editor_focus"
+
+[[keymaps]]
 key = "ctrl+shift+backspace"
 command = "last_edit_location"
 
