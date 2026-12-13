@@ -1319,6 +1319,7 @@ fn initialize(
                 "hover": { "contentFormat": ["markdown", "plaintext"] },
                 "definition": { "linkSupport": true },
                 "typeDefinition": { "linkSupport": true },
+                "typeHierarchy": { "dynamicRegistration": false },
                 "implementation": { "linkSupport": true },
                 "formatting": { "dynamicRegistration": false },
                 "rangeFormatting": { "dynamicRegistration": false },
@@ -1593,6 +1594,9 @@ fn analyzer_task_title(method: &str) -> String {
         }
         "workspace/executeCommand" => "Applying Dart analyzer command",
         "workspace/symbol" => "Searching Dart symbols",
+        "textDocument/prepareTypeHierarchy" => "Finding Dart type",
+        "typeHierarchy/supertypes" => "Finding Dart supertypes",
+        "typeHierarchy/subtypes" => "Finding Dart subtypes",
         "textDocument/diagnostic" | "workspace/diagnostic" => {
             "Checking Dart diagnostics"
         }

@@ -231,6 +231,9 @@ fn panel_view(
                     show_hierarchy_panel(window_tab_data.clone(), position)
                         .into_any()
                 }
+                PanelKind::TypeHierarchy => {
+                    crate::panel::type_hierarchy_view::panel(window_tab_data.clone()).into_any()
+                }
                 PanelKind::DocumentSymbol => {
                     crate::panel::dart_outline::dart_outline_panel(window_tab_data.clone(), position).into_any()
                 }
@@ -290,6 +293,7 @@ fn panel_view(
             let needs_header = match kind {
                 PanelKind::Search
                 | PanelKind::CallHierarchy
+                | PanelKind::TypeHierarchy
                 | PanelKind::References
                 | PanelKind::Implementation
                 | PanelKind::FlutterTest => true,

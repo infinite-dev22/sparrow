@@ -1,4 +1,5 @@
 pub mod call_hierarchy_view;
+pub(crate) mod type_hierarchy_view;
 pub mod dart_outline;
 pub mod data;
 mod debug_console;

@@ -187,6 +187,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Show Call Hierarchy")]
     ShowCallHierarchy,
 
+    #[strum(serialize = "show_type_hierarchy")]
+    #[strum(message = "Show Type Hierarchy")]
+    ShowTypeHierarchy,
+
     #[strum(serialize = "find_references")]
     #[strum(message = "Find References")]
     FindReferences,

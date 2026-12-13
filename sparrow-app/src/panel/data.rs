@@ -49,6 +49,7 @@ pub fn default_panel_order() -> PanelOrder {
             PanelKind::Terminal,
             PanelKind::Search,
             PanelKind::CallHierarchy,
+            PanelKind::TypeHierarchy,
             PanelKind::References,
             PanelKind::Implementation,
         ],

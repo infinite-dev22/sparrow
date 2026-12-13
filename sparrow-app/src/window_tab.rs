@@ -223,6 +223,7 @@ pub struct WindowTabData {
     pub git_actions: crate::git_actions::State,
     pub global_search: GlobalSearchData,
     pub call_hierarchy_data: CallHierarchyData,
+    pub(crate) type_hierarchy: crate::panel::type_hierarchy_view::TypeHierarchyData,
     pub about_data: AboutData,
     pub alert_data: AlertBoxData,
     pub settings_modal_visible: RwSignal<bool>,
@@ -833,6 +834,9 @@ impl WindowTabData {
             search_everywhere: crate::search_everywhere::State::new(cx),
             git_actions: crate::git_actions::State::new(cx),
             global_search,
+            type_hierarchy: crate::panel::type_hierarchy_view::TypeHierarchyData::new(
+                common.clone(),
+            ),
             call_hierarchy_data: CallHierarchyData {
                 root: cx.create_rw_signal(None),
                 common: common.clone(),
@@ -2438,6 +2442,7 @@ impl WindowTabData {
                         }
                     }
             }
+            ShowTypeHierarchy => self.show_type_hierarchy(),
             ShowCallHierarchy => {
                 if let Some(editor_data) =
                     self.main_split.active_editor.get_untracked()
@@ -4352,6 +4357,7 @@ impl WindowTabData {
             PanelKind::Plugin
             | PanelKind::Problem
             | PanelKind::CallHierarchy
+            | PanelKind::TypeHierarchy
             | PanelKind::References
             | PanelKind::Implementation => {
                 // Some panels don't accept focus (yet). Fall back to visibility check
@@ -5125,6 +5131,29 @@ impl WindowTabData {
         });
         self.devtools.open(self.workspace.path.clone(), vm, page);
         self.show_panel(PanelKind::FlutterPerformance);
+    }
+
+    fn show_type_hierarchy(&self) {
+        let Some(editor) = self.main_split.active_editor.get_untracked() else {
+            return;
+        };
+        let doc = editor.doc();
+        let path = doc.content.with_untracked(|content| content.path().cloned());
+        let Some(path) = path.filter(|path| doc.loaded() && crate::dart::is_dart_path(path))
+        else {
+            self.show_alert(
+                "Type Hierarchy".into(),
+                "Place the caret on a type in a Dart file.".into(),
+                Vec::new(),
+            );
+            return;
+        };
+        let offset = editor.cursor().with_untracked(|cursor| cursor.offset());
+        let position = doc
+            .buffer
+            .with_untracked(|text| text.offset_to_position(offset));
+        self.show_panel(PanelKind::TypeHierarchy);
+        self.type_hierarchy.open(doc, path, position);
     }
 
     fn go_to_test(&self) {

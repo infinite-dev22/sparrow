@@ -2027,7 +2027,9 @@ pub fn window_menu(
             .entry(MenuItem::new("Call Hierarchy").action(move || {
                 workbench_command.send(ShowCallHierarchy);
             }))
-            .entry(MenuItem::new("Type Hierarchy").enabled(false))
+            .entry(MenuItem::new("Type Hierarchy").action(move || {
+                workbench_command.send(ShowTypeHierarchy);
+            }))
             .separator()
             .entry(MenuItem::new("Implementation(s)").action(move || {
                 workbench_command.send(GoToImplementation);

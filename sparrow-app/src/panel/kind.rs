@@ -24,6 +24,7 @@ pub enum PanelKind {
     Problem,
     Debug,
     CallHierarchy,
+    TypeHierarchy,
     DocumentSymbol,
     References,
     Implementation,
@@ -63,6 +64,7 @@ impl PanelKind {
             Self::RunningDevices => "Running Devices",
             Self::MobilePreview => "Flutter Preview",
             Self::CallHierarchy => "Call Hierarchy",
+            Self::TypeHierarchy => "Type Hierarchy",
             Self::References => "Find Usages",
             Self::Implementation => "Implementations",
             Self::DartOutline | Self::DocumentSymbol => "Structure",
@@ -82,6 +84,7 @@ impl PanelKind {
             Self::Plugin
                 | Self::Search
                 | Self::CallHierarchy
+                | Self::TypeHierarchy
                 | Self::References
                 | Self::Implementation
                 | Self::FlutterTest
@@ -105,7 +108,7 @@ impl PanelKind {
             PanelKind::Search => SparrowIcons::SEARCH,
             PanelKind::Problem => "dart_analysis",
             PanelKind::Debug => SparrowIcons::DEBUG,
-            PanelKind::CallHierarchy => SparrowIcons::TYPE_HIERARCHY,
+            PanelKind::CallHierarchy | PanelKind::TypeHierarchy => SparrowIcons::TYPE_HIERARCHY,
             PanelKind::References => SparrowIcons::REFERENCES,
             PanelKind::Implementation => SparrowIcons::IMPLEMENTATION,
             PanelKind::DartOutline | PanelKind::DocumentSymbol => "structure",
@@ -146,7 +149,7 @@ impl PanelKind {
             PanelKind::Search => PanelPosition::BottomLeft,
             PanelKind::Problem => PanelPosition::BottomLeft,
             PanelKind::Debug => PanelPosition::BottomLeft,
-            PanelKind::CallHierarchy => PanelPosition::BottomLeft,
+            PanelKind::CallHierarchy | PanelKind::TypeHierarchy => PanelPosition::BottomLeft,
             PanelKind::References => PanelPosition::BottomLeft,
             PanelKind::Implementation => PanelPosition::BottomLeft,
             PanelKind::WidgetTree => PanelPosition::RightTop,

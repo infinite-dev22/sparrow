@@ -13,6 +13,7 @@ pub mod swatches;
 pub(crate) mod test_navigation;
 pub mod test_runner;
 pub mod test_service;
+pub(crate) mod type_hierarchy;
 pub mod vm_service;
 pub mod widget_guides;
 pub mod widget_lsp;

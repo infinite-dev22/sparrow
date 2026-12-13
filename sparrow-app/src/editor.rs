@@ -3666,6 +3666,9 @@ impl EditorData {
                         SparrowWorkbenchCommand::ShowCallHierarchy,
                     )),
                     Some(CommandKind::Workbench(
+                        SparrowWorkbenchCommand::ShowTypeHierarchy,
+                    )),
+                    Some(CommandKind::Workbench(
                         SparrowWorkbenchCommand::FindReferences,
                     )),
                     Some(CommandKind::Workbench(
