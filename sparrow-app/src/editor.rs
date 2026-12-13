@@ -96,6 +96,7 @@ use crate::{
 pub mod diff;
 pub mod gutter;
 pub mod location;
+mod syntax_selection;
 pub(crate) mod signature_help;
 pub(crate) mod tab_view;
 pub mod view;
@@ -223,6 +224,7 @@ pub struct EditorData {
     pub diff_editor_id: RwSignal<Option<(EditorTabId, DiffEditorId)>>,
     pub confirmed: RwSignal<bool>,
     pub snippet: RwSignal<Option<SnippetIndex>>,
+    syntax_selection: RwSignal<syntax_selection::SelectionHistory>,
     pub inline_find: RwSignal<Option<InlineFindDirection>>,
     pub on_screen_find: RwSignal<OnScreenFind>,
     pub last_inline_find: RwSignal<Option<(InlineFindDirection, String)>>,
@@ -258,6 +260,7 @@ impl EditorData {
             diff_editor_id: cx.create_rw_signal(diff_editor_id),
             confirmed,
             snippet: cx.create_rw_signal(None),
+            syntax_selection: cx.create_rw_signal(Default::default()),
             inline_find: cx.create_rw_signal(None),
             on_screen_find: cx.create_rw_signal(OnScreenFind {
                 active: false,
@@ -1020,6 +1023,8 @@ impl EditorData {
                     self.inline_find(direction, &c);
                 }
             }
+            FocusCommand::SelectNextSyntaxItem => self.select_syntax(true),
+            FocusCommand::SelectPreviousSyntaxItem => self.select_syntax(false),
             FocusCommand::Rename => {
                 self.rename();
             }

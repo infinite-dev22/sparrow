@@ -1882,6 +1882,18 @@ pub fn window_menu(
                     data: None,
                 });
             }))
+            .entry(MenuItem::new("Extend Selection").action(move || {
+                sparrow_command.send(SparrowCommand {
+                    kind: CommandKind::Focus(FocusCommand::SelectNextSyntaxItem),
+                    data: None,
+                });
+            }))
+            .entry(MenuItem::new("Shrink Selection").action(move || {
+                sparrow_command.send(SparrowCommand {
+                    kind: CommandKind::Focus(FocusCommand::SelectPreviousSyntaxItem),
+                    data: None,
+                });
+            }))
             .entry(MenuItem::new("Duplicate Line").action(move || {
                 sparrow_command.send(SparrowCommand {
                     kind: CommandKind::Edit(EditCommand::DuplicateLineDown),

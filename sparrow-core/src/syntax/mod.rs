@@ -12,6 +12,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
     hash::{Hash, Hasher},
     mem,
+    ops::Range,
     path::Path,
     sync::{Arc, atomic::AtomicUsize},
 };
@@ -914,6 +915,16 @@ pub struct Syntax {
     pub cancel_flag: Arc<AtomicUsize>,
 }
 
+/// The Dart grammar represents member access and calls as selectors beside the receiver.
+fn dart_selector_receiver(mut node: tree_sitter::Node<'_>) -> Option<tree_sitter::Node<'_>> {
+    loop {
+        node = node.prev_named_sibling()?;
+        if !node.is_extra() && node.kind() != "selector" {
+            return (!node.is_missing()).then_some(node);
+        }
+    }
+}
+
 impl std::fmt::Debug for Syntax {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Syntax")
@@ -1077,6 +1088,33 @@ impl Syntax {
             builder.add_section(total_lines - current_line, lens_height);
         }
         builder.build()
+    }
+
+    /// The smallest named syntax node that strictly encloses this byte range.
+    pub fn expand_selection(&self, range: Range<usize>) -> Option<Range<usize>> {
+        let tree = self.layers.as_ref()?.try_tree()?;
+        let mut node = tree
+            .root_node()
+            .named_descendant_for_byte_range(range.start, range.end)?;
+        loop {
+            let enclosing = node.byte_range();
+            if !node.is_missing()
+                && enclosing.start <= range.start
+                && enclosing.end >= range.end
+                && enclosing != range
+            {
+                return Some(enclosing);
+            }
+            if self.language == SparrowLanguage::Dart
+                && node.kind() == "selector"
+                && let Some(receiver) = dart_selector_receiver(node)
+                && receiver.start_byte() <= range.start
+                && node.end_byte() >= range.end
+            {
+                return Some(receiver.start_byte()..node.end_byte());
+            }
+            node = node.parent()?;
+        }
     }
 
     pub fn find_matching_pair(&self, offset: usize) -> Option<usize> {
