@@ -2003,7 +2003,9 @@ pub fn window_menu(
                 });
             }))
             .entry(MenuItem::new("Super Method").enabled(false))
-            .entry(MenuItem::new("Test").enabled(false))
+            .entry(MenuItem::new("Test or Test Subject…").action(move || {
+                workbench_command.send(GoToTest);
+            }))
             .entry(MenuItem::new("File Structure").action(move || {
                 workbench_command.send(PaletteSymbol);
             }))

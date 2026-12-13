@@ -2449,6 +2449,7 @@ impl WindowTabData {
                     editor_data.find_reference(self.clone());
                 }
             }
+            GoToTest => self.go_to_test(),
             GoToImplementation => {
                 if let Some(editor_data) =
                     self.main_split.active_editor.get_untracked()
@@ -5112,6 +5113,56 @@ impl WindowTabData {
         });
         self.devtools.open(self.workspace.path.clone(), vm, page);
         self.show_panel(PanelKind::FlutterPerformance);
+    }
+
+    fn go_to_test(&self) {
+        let title = "Go to Test or Test Subject";
+        let path = self.main_split.active_editor.get_untracked().and_then(|editor| {
+            editor
+                .doc()
+                .content
+                .with_untracked(|content| content.path().cloned())
+        });
+        let Some(path) = path.filter(|path| crate::dart::is_dart_path(path)) else {
+            self.show_alert(
+                title.into(),
+                "Open a Dart source or test file first.".into(),
+                Vec::new(),
+            );
+            return;
+        };
+        if self.workspace.kind.is_remote() {
+            self.show_alert(
+                title.into(),
+                "Test navigation currently requires a local workspace.".into(),
+                Vec::new(),
+            );
+            return;
+        }
+
+        let locations: Vec<_> = crate::dart::test_navigation::counterparts(&path)
+            .into_iter()
+            .map(|path| EditorLocation {
+                path,
+                position: None,
+                scroll_offset: None,
+                ignore_unconfirmed: false,
+                same_editor_tab: false,
+            })
+            .collect();
+        match locations.as_slice() {
+            [] => self.show_alert(
+                title.into(),
+                "No matching Dart source or test file was found in this package.".into(),
+                Vec::new(),
+            ),
+            [location] => self.main_split.jump_to_location(location.clone(), None),
+            _ => self.common.internal_command.send(
+                InternalCommand::PaletteReferences {
+                    references: locations,
+                },
+            ),
+        }
     }
 
     fn run_test_at_cursor(&self, debug: bool) {

@@ -195,6 +195,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Go to Implementation")]
     GoToImplementation,
 
+    #[strum(serialize = "go_to_test")]
+    #[strum(message = "Go to Test or Test Subject")]
+    GoToTest,
+
     #[strum(serialize = "reveal_in_panel")]
     #[strum(message = "Reveal in Panel")]
     RevealInPanel,

@@ -10,6 +10,7 @@ pub mod sdk;
 pub mod semantic_tokens;
 pub mod signature_help;
 pub mod swatches;
+pub(crate) mod test_navigation;
 pub mod test_runner;
 pub mod test_service;
 pub mod vm_service;

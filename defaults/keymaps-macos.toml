@@ -7,6 +7,11 @@
 
 # Reformat Code
 [[keymaps]]
+key = "meta+shift+t"
+command = "go_to_test"
+when = "editor_focus"
+
+[[keymaps]]
 key = "meta+alt+l"
 command = "format_document"
 when = "editor_focus"
