@@ -2057,6 +2057,11 @@ pub fn window_menu(
             .entry(MenuItem::new("Implementation(s)").action(move || {
                 workbench_command.send(GoToImplementation);
             }))
+            .entry(
+                MenuItem::new("Show Usages")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(ShowUsages)),
+            )
             .entry(MenuItem::new("References").action(move || {
                 workbench_command.send(FindReferences);
             })),

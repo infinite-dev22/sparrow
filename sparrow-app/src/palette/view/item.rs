@@ -101,7 +101,7 @@ pub(super) fn palette_item(
                 .style(|s| s.align_items(Some(AlignItems::Center)).max_width_full()),
             )
         }
-        PaletteItemContent::RecentLocation { .. } => {
+        PaletteItemContent::SourceLocation { .. } => {
             let text = item.filter_text.clone();
             let byte_offsets: Vec<_> =
                 text.char_indices().map(|(offset, _)| offset).collect();

@@ -2506,6 +2506,7 @@ impl WindowTabData {
                     editor_data.find_reference(self.clone());
                 }
             }
+            ShowUsages => self.palette.run(PaletteKind::ShowUsages),
             GoToTest => self.go_to_test(),
             GoToSuper => self.go_to_declaration(DeclarationQuery::Super),
             QuickDefinition => self.go_to_declaration(DeclarationQuery::QuickDefinition),

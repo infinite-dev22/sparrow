@@ -62,6 +62,11 @@ command = "next_method"
 when = "editor_focus"
 
 [[keymaps]]
+key = "alt+shift+f7"
+command = "show_usages"
+when = "editor_focus"
+
+[[keymaps]]
 key = "ctrl+alt+i"
 command = "implement_methods"
 when = "editor_focus"

@@ -195,6 +195,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Find References")]
     FindReferences,
 
+    #[strum(serialize = "show_usages")]
+    #[strum(message = "Show Usages")]
+    ShowUsages,
+
     #[strum(serialize = "go_to_implementation")]
     #[strum(message = "Go to Implementation")]
     GoToImplementation,

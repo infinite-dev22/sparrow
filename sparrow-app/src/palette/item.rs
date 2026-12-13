@@ -55,7 +55,7 @@ pub enum PaletteItemContent {
         path: PathBuf,
         location: EditorLocation,
     },
-    RecentLocation {
+    SourceLocation {
         location: EditorLocation,
     },
     DocumentSymbol {

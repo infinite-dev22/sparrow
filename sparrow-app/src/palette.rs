@@ -60,6 +60,7 @@ use tracing::error;
 
 pub mod item;
 pub mod kind;
+mod usages;
 
 pub const DEFAULT_RUN_TOML: &str = include_str!("../../defaults/run.toml");
 
@@ -106,6 +107,7 @@ pub struct PaletteData {
     pub executed_run_configs: Rc<RefCell<HashMap<(RunDebugMode, String), Instant>>>,
     pub main_split: MainSplitData,
     pub references: RwSignal<Vec<EditorLocation>>,
+    usage_message: RwSignal<String>,
     pub source_control: SourceControlData,
     pub common: Rc<CommonData>,
     left_diff_path: RwSignal<Option<PathBuf>>,
@@ -236,6 +238,7 @@ impl PaletteData {
             executed_commands: Rc::new(RefCell::new(HashMap::new())),
             executed_run_configs: Rc::new(RefCell::new(HashMap::new())),
             references,
+            usage_message: cx.create_rw_signal(String::new()),
             source_control,
             common,
             left_diff_path,
@@ -351,6 +354,7 @@ impl PaletteData {
         match self.kind.get() {
             PaletteKind::Bookmarks => "Search line bookmarks",
             PaletteKind::QuickDefinition => "Filter definitions",
+            PaletteKind::ShowUsages => "Filter usages by path or line",
             PaletteKind::RecentFiles => "Search recent files",
             PaletteKind::RecentLocations => "Search recent locations",
             PaletteKind::RecentEdits => "Search recent edit locations",
@@ -412,6 +416,7 @@ impl PaletteData {
                 }
                 self.get_references();
             }
+            PaletteKind::ShowUsages => self.get_usages(),
             PaletteKind::DocumentSymbol => {
                 self.get_document_symbols();
             }
@@ -687,7 +692,7 @@ impl PaletteData {
                         }
                     }
                     PaletteItem {
-                        content: PaletteItemContent::RecentLocation {
+                        content: PaletteItemContent::SourceLocation {
                             location: EditorLocation {
                                 path: entry.path,
                                 position: Some(EditorPosition::Position(
@@ -1514,7 +1519,7 @@ impl PaletteData {
                 }
                 PaletteItemContent::Bookmark { location, .. }
                 | PaletteItemContent::Reference { location, .. }
-                | PaletteItemContent::RecentLocation { location } => {
+                | PaletteItemContent::SourceLocation { location } => {
                     self.common.internal_command.send(
                         InternalCommand::JumpToLocation {
                             location: location.clone(),
@@ -1720,7 +1725,7 @@ impl PaletteData {
                 PaletteItemContent::LineEnding { .. } => {}
                 PaletteItemContent::Bookmark { location, .. }
                 | PaletteItemContent::Reference { location, .. }
-                | PaletteItemContent::RecentLocation { location } => {
+                | PaletteItemContent::SourceLocation { location } => {
                     self.preview_file_location(location);
                 }
                 PaletteItemContent::DocumentSymbol { range, .. } => {
@@ -1843,7 +1848,7 @@ impl PaletteData {
                     | PaletteItemContent::Reference {
                         location: target, ..
                     }
-                    | PaletteItemContent::RecentLocation {
+                    | PaletteItemContent::SourceLocation {
                         location: target,
                     } => target == &location,
                     _ => false,

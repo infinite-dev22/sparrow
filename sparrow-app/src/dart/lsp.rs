@@ -635,24 +635,42 @@ impl DartLspService {
     where
         F: FnOnce(Vec<lsp_types::Location>) + Send + 'static,
     {
+        self.references_result(
+            path,
+            lsp_types::Position::new(line, character),
+            include_declaration,
+            move |result| cb(result.unwrap_or_default()),
+        )
+    }
+
+    pub(crate) fn references_result(
+        &self,
+        path: &Path,
+        position: lsp_types::Position,
+        include_declaration: bool,
+        callback: impl FnOnce(Result<Vec<lsp_types::Location>, String>) + Send + 'static,
+    ) -> i64 {
         let uri = path_to_uri(path);
         self.request_async(
             "textDocument/references",
             json!({
                 "textDocument": { "uri": uri },
-                "position": { "line": line, "character": character },
+                "position": position,
                 "context": { "includeDeclaration": include_declaration }
             }),
-            move |resp| {
-                let locations = resp
-                    .get("result")
-                    .filter(|v| !v.is_null())
-                    .and_then(|v| {
-                        serde_json::from_value::<Vec<lsp_types::Location>>(v.clone())
-                            .ok()
-                    })
-                    .unwrap_or_default();
-                cb(locations);
+            move |mut response| {
+                if let Some(error) = response.get("error") {
+                    callback(Err(error.get("message").and_then(Value::as_str)
+                        .unwrap_or("Dart analysis could not find usages.").into()));
+                    return;
+                }
+                let result = response.as_object_mut().and_then(|response| response.remove("result"));
+                callback(match result {
+                    Some(Value::Null) => Ok(Vec::new()),
+                    Some(value) => serde_json::from_value(value)
+                        .map_err(|_| "Dart analysis returned invalid usage locations.".into()),
+                    None => Err("Dart analysis did not return a usages result.".into()),
+                });
             },
         )
     }

@@ -63,6 +63,7 @@ fn palette_content(
     let items = window_tab_data.palette.filtered_items;
     let kind = window_tab_data.palette.kind;
     let bookmarks = window_tab_data.common.bookmarks;
+    let usage_message = window_tab_data.palette.usage_message;
     let keymaps = window_tab_data
         .palette
         .keypress
@@ -140,13 +141,15 @@ fn palette_content(
                 .set(PropagatePointerWheel, false)
         }),
         label(move || {
-            if kind.get() == PaletteKind::Bookmarks
+            if kind.get() == PaletteKind::ShowUsages {
+                usage_message.get()
+            } else if kind.get() == PaletteKind::Bookmarks
                 && bookmarks
                     .with(|items| items.values().all(|lines| lines.is_empty()))
             {
-                "Use Toggle Bookmark in the editor to add a line bookmark."
+                "Use Toggle Bookmark in the editor to add a line bookmark.".into()
             } else {
-                "No matching results"
+                "No matching results".into()
             }
         })
         .style(move |s| {
