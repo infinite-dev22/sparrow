@@ -47,6 +47,11 @@ command = "move_element_right"
 when = "editor_focus"
 
 [[keymaps]]
+key = "ctrl+alt+t"
+command = "surround_with"
+when = "editor_focus"
+
+[[keymaps]]
 key = "ctrl+alt+i"
 command = "implement_methods"
 when = "editor_focus"

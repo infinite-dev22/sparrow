@@ -2069,6 +2069,19 @@ impl WindowTabData {
             MoveElementRight => {
                 self.move_dart_syntax(DartMove::Element, MoveDirection::Later);
             }
+            SurroundWith => {
+                if let Some(editor) = self.main_split.active_editor.get_untracked()
+                    && editor.doc().content.with_untracked(|content| {
+                        !content.read_only()
+                            && content.path().is_some_and(|path| crate::dart::is_dart_path(path))
+                    })
+                {
+                    editor.show_code_actions_with_kind(
+                        false,
+                        Some(crate::code_action::DART_SURROUND_KIND.into()),
+                    );
+                }
+            }
             PaletteLine => {
                 self.palette.run(PaletteKind::Line);
             }
@@ -3151,16 +3164,18 @@ impl WindowTabData {
                 else {
                     return;
                 };
-                if !doc.loaded()
-                    || editor.cursor().with_untracked(|c| c.offset()) != offset
-                {
+                let cursor = editor.cursor().get_untracked();
+                if !doc.loaded() || cursor.offset() != offset {
                     return;
                 }
+                let initial_mode = cursor.mode;
                 let revision = doc.rev();
+                let cache_result = kind.is_none();
                 self.common.hover.active.set(false);
                 let mut data = self.code_action.get_untracked();
                 data.show(PluginId(0), im::Vector::new(), offset, mouse_click);
                 data.origin = Some((path.clone(), revision));
+                data.request_kind = kind.clone();
                 data.request_state = crate::code_action::ActionRequestState::Loading;
                 let request_id = data.request_id;
                 self.code_action.set(data);
@@ -3181,7 +3196,7 @@ impl WindowTabData {
                     let current = active_editor.get();
                     if current.is_none_or(|e| e.id() != current_editor.id())
                         || !Rc::ptr_eq(&current_editor.doc_signal().get(), &source)
-                        || current_editor.cursor().with(|c| c.offset()) != offset
+                        || !current_editor.cursor().with(|c| c.mode == initial_mode)
                         || source.buffer.with(|b| b.rev()) != revision
                     {
                         data.cancel();
@@ -3204,15 +3219,17 @@ impl WindowTabData {
                             }
                             match result {
                                 Ok((plugin_id, items)) => {
-                                    doc.code_actions().update(|cache| {
-                                        cache.insert(
-                                            offset,
-                                            (
-                                                plugin_id,
-                                                items.clone().into_iter().collect(),
-                                            ),
-                                        );
-                                    });
+                                    if cache_result {
+                                        doc.code_actions().update(|cache| {
+                                            cache.insert(
+                                                offset,
+                                                (
+                                                    plugin_id,
+                                                    items.clone().into_iter().collect(),
+                                                ),
+                                            );
+                                        });
+                                    }
                                     data.replace_items(
                                         plugin_id,
                                         items.into_iter().collect(),

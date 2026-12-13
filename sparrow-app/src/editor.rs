@@ -2956,11 +2956,16 @@ impl EditorData {
                 callback(Err(self.common.dart_lsp.unavailable_reason()));
                 return;
             }
-            let content = doc.buffer.with_untracked(|b| b.to_string());
+            let surround =
+                kind.as_deref() == Some(crate::code_action::DART_SURROUND_KIND);
             let request_kind = kind.clone();
             let selection = self.cursor().with_untracked(|cursor| {
                 doc.buffer.with_untracked(|b| cursor.edit_selection(b))
             });
+            if surround && selection.regions().len() != 1 {
+                callback(Err("Select one contiguous range of Dart statements.".into()));
+                return;
+            }
             let range = if self.cursor().with_untracked(|cursor| cursor.offset())
                 == offset
             {
@@ -2973,19 +2978,28 @@ impl EditorData {
             } else {
                 lsp_types::Range::new(position, position)
             };
-            let local = crate::dart::generate_flutter_code_actions(
-                &path,
-                &content,
-                position.line as usize,
-                position.character as usize,
-            );
+            let local = if surround {
+                Vec::new()
+            } else {
+                let content = doc.buffer.with_untracked(|b| b.to_string());
+                crate::dart::generate_flutter_code_actions(
+                    &path,
+                    &content,
+                    position.line as usize,
+                    position.character as usize,
+                )
+            };
             let send = create_ext_action(
                 self.scope,
                 move |result: Result<
                     Vec<lsp_types::CodeActionOrCommand>,
                     String,
                 >| {
-                    callback(result.map(|actions| {
+                    callback(result.map(|mut actions| {
+                        if surround {
+                            actions.retain(crate::code_action::is_dart_surround);
+                            return (PluginId(0), actions);
+                        }
                         let mut combined = local;
                         for action in actions {
                             let title = |a: &lsp_types::CodeActionOrCommand| match a
@@ -3082,13 +3096,21 @@ impl EditorData {
     }
 
     pub fn show_code_actions(&self, mouse_click: bool) {
+        self.show_code_actions_with_kind(mouse_click, None);
+    }
+
+    pub fn show_code_actions_with_kind(
+        &self,
+        mouse_click: bool,
+        kind: Option<String>,
+    ) {
         if self.doc().loaded() {
             self.common
                 .internal_command
                 .send(InternalCommand::RequestCodeActions {
                     offset: self.cursor().with_untracked(|c| c.offset()),
                     mouse_click,
-                    kind: None,
+                    kind,
                 });
         }
     }

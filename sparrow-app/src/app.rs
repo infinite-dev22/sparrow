@@ -2098,6 +2098,11 @@ pub fn window_menu(
                     .enabled(context.dart_editor)
                     .action(move || workbench_command.send(OptimizeImports)),
             )
+            .entry(
+                MenuItem::new("Surround With…")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(SurroundWith)),
+            )
             .separator()
             .entry(
                 MenuItem::new("Move Statement Down")

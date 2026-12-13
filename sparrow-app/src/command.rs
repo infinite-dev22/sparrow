@@ -235,6 +235,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Move Element Right")]
     MoveElementRight,
 
+    #[strum(serialize = "surround_with")]
+    #[strum(message = "Surround With…")]
+    SurroundWith,
+
     #[strum(serialize = "implement_methods")]
     #[strum(message = "Implement Methods")]
     ImplementMethods,
