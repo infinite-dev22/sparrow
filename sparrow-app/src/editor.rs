@@ -1903,6 +1903,7 @@ impl EditorData {
         }
 
         let offset = self.cursor().with_untracked(|c| c.offset());
+        let revision = doc.rev();
         let position: LspPosition =
             doc.buffer.with_untracked(|b| b.offset_to_position(offset));
 
@@ -1911,8 +1912,10 @@ impl EditorData {
             None => (3u32, None),
         };
 
-        let request_id =
-            self.common.signature_help.with_untracked(|s| s.request_id) + 1;
+        let request_id = self
+            .common
+            .signature_help
+            .with_untracked(|s| s.request_id.wrapping_add(1));
         self.common.signature_help.update(|s| {
             s.request_id = request_id;
             s.editor_id = Some(self.id());
@@ -1927,9 +1930,9 @@ impl EditorData {
             self.scope,
             move |help: Option<lsp_types::SignatureHelp>| {
                 let current_offset = editor.cursor().with_untracked(|c| c.offset());
-                // Reject stale responses if the cursor moved.
+                // Reject stale responses if the cursor or document changed.
                 let req_offset = common.signature_help.with_untracked(|s| s.offset);
-                if current_offset < req_offset {
+                if current_offset != req_offset || editor.doc().rev() != revision {
                     return;
                 }
                 let mut data = common.signature_help.get_untracked();
@@ -1949,9 +1952,6 @@ impl EditorData {
     }
 
     fn cancel_signature_help(&self) {
-        if !self.signature_help_active() {
-            return;
-        }
         self.common.signature_help.update(|s| s.cancel());
     }
 

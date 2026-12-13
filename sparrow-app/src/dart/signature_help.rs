@@ -58,6 +58,7 @@ impl SignatureHelpData {
     }
 
     pub fn cancel(&mut self) {
+        self.request_id = self.request_id.wrapping_add(1);
         self.status = SignatureStatus::Inactive;
         self.signatures.clear();
         self.active_signature = None;
@@ -71,5 +72,37 @@ impl SignatureHelpData {
     pub fn current_signature(&self) -> Option<&SignatureInformation> {
         let idx = self.active_signature.unwrap_or(0) as usize;
         self.signatures.get(idx).or_else(|| self.signatures.first())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancel_discards_a_response_from_a_pending_request() {
+        let mut data = SignatureHelpData {
+            status: SignatureStatus::Inactive,
+            request_id: 1,
+            signatures: Vec::new(),
+            active_signature: None,
+            active_parameter: None,
+            layout_rect: Rect::ZERO,
+            editor_id: None,
+            offset: 0,
+        };
+
+        data.cancel();
+        data.receive(
+            1,
+            Some(
+                serde_json::from_value(serde_json::json!({
+                    "signatures": [{ "label": "build(int value)" }]
+                }))
+                .expect("minimal signature help response should deserialize"),
+            ),
+        );
+
+        assert!(!data.is_active());
     }
 }
