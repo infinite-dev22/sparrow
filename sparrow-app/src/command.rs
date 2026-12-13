@@ -207,6 +207,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Quick Definition")]
     QuickDefinition,
 
+    #[strum(serialize = "recent_files")]
+    #[strum(message = "Recent Files")]
+    RecentFiles,
+
     #[strum(serialize = "implement_methods")]
     #[strum(message = "Implement Methods")]
     ImplementMethods,

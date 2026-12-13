@@ -42,6 +42,9 @@ fn split_paths(split: &mut SplitInfo, visit: &mut impl FnMut(&mut PathBuf)) {
 }
 fn paths(info: &mut WorkspaceInfo, mut visit: impl FnMut(&mut PathBuf)) {
     split_paths(&mut info.split, &mut visit);
+    for path in &mut info.recent_files {
+        visit(path);
+    }
     info.breakpoints = std::mem::take(&mut info.breakpoints)
         .into_iter()
         .map(|(mut path, points)| {
@@ -151,6 +154,7 @@ mod tests {
             commit_message: "Draft commit".into(),
             amend_commit: true,
             selected_run_configuration: Some("main.dart".into()),
+            recent_files: vec![root.join("test/main_test.dart"), root.join("lib/main.dart")],
             split: SplitInfo {
                 children: vec![SplitContentInfo::EditorTab(
                     crate::editor_tab::EditorTabInfo {
@@ -210,6 +214,10 @@ mod tests {
         std::fs::create_dir(other.path().join(".sparrow")).unwrap();
         std::fs::write(other.path().join(".sparrow/workspace.json"), text).unwrap();
         let restored = read(other.path()).unwrap().unwrap();
+        assert_eq!(restored.recent_files, [
+            other.path().join("test/main_test.dart"),
+            other.path().join("lib/main.dart"),
+        ]);
         assert!(
             restored.bookmarks[&other.path().join("lib/main.dart")].contains(&12)
         );

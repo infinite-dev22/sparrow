@@ -302,6 +302,15 @@ impl State {
                                 items.insert(completion.new.clone(), value);
                             }
                         });
+                        w.common.recent_files.update(|files| {
+                            if completion.deleting {
+                                files.remove(&completion.old);
+                            } else {
+                                files.retarget(|path| {
+                                    (path == completion.old).then(|| completion.new.clone())
+                                });
+                            }
+                        });
                         w.common.last_edit.update(|edit| {
                             if let Some((path, _)) = edit
                                 && *path == completion.old

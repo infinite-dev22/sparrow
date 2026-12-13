@@ -162,6 +162,8 @@ pub struct WorkspaceInfo {
     #[serde(default)]
     pub selected_run_configuration: Option<String>,
     #[serde(default)]
+    pub recent_files: Vec<PathBuf>,
+    #[serde(default)]
     pub document_views: std::collections::BTreeMap<PathBuf, String>,
     #[serde(default)]
     pub bookmarks:

@@ -36,6 +36,7 @@ pub mod plugin;
 pub(crate) mod project_appearance;
 pub mod proxy;
 pub mod rename;
+mod recent_files;
 pub mod settings;
 pub mod snippet;
 pub mod source_control;

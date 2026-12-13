@@ -472,6 +472,25 @@ impl MainSplitData {
         });
 
         {
+            let recent_files = common.recent_files;
+            cx.create_effect(move |_| {
+                let Some(editor) = active_editor.get() else {
+                    return;
+                };
+                if editor.diff_editor_id.get().is_some() {
+                    return;
+                }
+                let doc = editor.doc_signal().get();
+                if doc.loaded.get()
+                    && let Some(path) = doc.content.with(|content| content.path().cloned())
+                    && !recent_files.with_untracked(|files| files.paths().first() == Some(&path))
+                {
+                    recent_files.update(|files| files.visit(path));
+                }
+            });
+        }
+
+        {
             let buffer = find_editor.doc().buffer;
             let find = common.find.clone();
             cx.create_effect(move |_| {
@@ -2886,15 +2905,13 @@ impl MainSplitData {
                 doc.handle_file_changed(Rope::from(content));
             }
             FileChanged::Delete => {
-                let Some(doc) =
-                    self.docs.with_untracked(|docs| docs.get(path).cloned())
-                else {
+                let doc = self.docs.with_untracked(|docs| docs.get(path).cloned());
+                // An external deletion must not discard unsaved edits.
+                if doc.as_ref().is_some_and(|doc| !doc.is_pristine()) {
                     return;
-                };
-                // An external deletion must not discard unsaved edits, or close
-                // unrelated files in the same tab group. Use normal child-close
-                // cleanup so tabs and editor storage stay consistent.
-                if !doc.is_pristine() {
+                }
+                self.common.recent_files.update(|files| files.remove(path));
+                if doc.is_none() {
                     return;
                 }
                 let targets = self.editor_tabs.with_untracked(|tabs| {

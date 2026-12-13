@@ -160,6 +160,7 @@ pub struct CommonData {
     pub document_views: RwSignal<BTreeMap<PathBuf, String>>,
     pub bookmarks: RwSignal<BTreeMap<PathBuf, std::collections::BTreeSet<usize>>>,
     pub last_edit: RwSignal<Option<(PathBuf, lsp_types::Position)>>,
+    pub(crate) recent_files: RwSignal<crate::recent_files::RecentFiles>,
     pub workspace_undo: crate::workspace_undo::SharedHistory,
     pub workspace: Arc<SparrowWorkspace>,
     pub scope: Scope,
@@ -572,6 +573,9 @@ impl WindowTabData {
                     .unwrap_or_default(),
             ),
             last_edit: cx.create_rw_signal(None),
+            recent_files: cx.create_rw_signal(crate::recent_files::RecentFiles::restore(
+                workspace_info.as_ref().map(|info| info.recent_files.clone()).unwrap_or_default(),
+            )),
             workspace_undo: Default::default(),
             workspace: workspace.clone(),
             scope: cx,
@@ -931,6 +935,7 @@ impl WindowTabData {
                 data.panel.size.track();
                 data.common.breakpoints.track();
                 data.common.bookmarks.track();
+                data.common.recent_files.track();
                 data.common.document_views.track();
                 data.source_control.editor.doc().buffer.track();
                 data.source_control.amend.track();
@@ -2045,6 +2050,7 @@ impl WindowTabData {
             ShowBookmarks => self.palette.run(PaletteKind::Bookmarks),
             PaletteHelp => self.palette.run(PaletteKind::PaletteHelp),
             PaletteHelpAndFile => self.palette.run(PaletteKind::HelpAndFile),
+            RecentFiles => self.palette.run(PaletteKind::RecentFiles),
             PaletteLine => {
                 self.palette.run(PaletteKind::Line);
             }
@@ -2826,6 +2832,7 @@ impl WindowTabData {
                 let docs = self.main_split.docs;
                 let diagnostics = self.main_split.diagnostics;
                 let last_edit = self.common.last_edit;
+                let recent_files = self.common.recent_files;
                 let dart_lsp = self.common.dart_lsp.clone();
 
                 let send = create_ext_action(
@@ -2851,6 +2858,7 @@ impl WindowTabData {
                                 })
                             };
 
+                            recent_files.update(|files| files.retarget(retarget));
                             last_edit.update(|edit| {
                                 if let Some((path, _)) = edit
                                     && let Some(target) = retarget(path)
@@ -4079,6 +4087,7 @@ impl WindowTabData {
             }),
             document_views: self.common.document_views.get_untracked(),
             bookmarks: self.common.bookmarks.get_untracked(),
+            recent_files: self.common.recent_files.with_untracked(|files| files.paths().to_vec()),
             split: main_split_data.get_untracked().split_info(self)?,
             panel: self.panel.panel_info(),
             breakpoints: self

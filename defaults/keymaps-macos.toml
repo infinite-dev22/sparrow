@@ -27,6 +27,10 @@ command = "quick_definition"
 when = "editor_focus"
 
 [[keymaps]]
+key = "meta+e"
+command = "recent_files"
+
+[[keymaps]]
 key = "meta+alt+i"
 command = "implement_methods"
 when = "editor_focus"

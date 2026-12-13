@@ -1965,7 +1965,7 @@ pub fn window_menu(
                     .action(move || workbench_command.send(QuickDefinition)),
             )
             .entry(MenuItem::new("Recent Files").action(move || {
-                workbench_command.send(PaletteHelpAndFile);
+                workbench_command.send(RecentFiles);
             }))
             .entry(MenuItem::new("Active Editor").enabled(false)),
     );

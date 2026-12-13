@@ -4,7 +4,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     ffi::OsString,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc,
@@ -351,6 +351,7 @@ impl PaletteData {
         match self.kind.get() {
             PaletteKind::Bookmarks => "Search line bookmarks",
             PaletteKind::QuickDefinition => "Filter definitions",
+            PaletteKind::RecentFiles => "Search recent files",
             PaletteKind::SshHost => {
                 "Type [user@]host or select a previously connected workspace below"
             }
@@ -390,6 +391,10 @@ impl PaletteData {
             }
             PaletteKind::Workspace => {
                 self.get_workspaces();
+            }
+            PaletteKind::RecentFiles => {
+                self.filtered_items.set(Vector::new());
+                self.get_recent_files();
             }
             PaletteKind::Bookmarks => {
                 self.filtered_items.set(Vector::new());
@@ -557,29 +562,19 @@ impl PaletteData {
     fn get_files_and_prepend(&self, prepend: Option<im::Vector<PaletteItem>>) {
         let workspace = self.workspace.clone();
         let set_items = self.items.write_only();
+        let run_id = self.run_id;
+        let run = run_id.get_untracked();
+        let status = self.status;
         let send =
             create_ext_action(self.common.scope, move |items: Vec<PathBuf>| {
+                if run_id.get_untracked() != run
+                    || status.get_untracked() == PaletteStatus::Inactive
+                {
+                    return;
+                }
                 let items = items
                     .into_iter()
-                    .map(|full_path| {
-                        // Strip the workspace prefix off the path, to avoid clutter
-                        let path =
-                            if let Some(workspace_path) = workspace.path.as_ref() {
-                                full_path
-                                    .strip_prefix(workspace_path)
-                                    .unwrap_or(&full_path)
-                                    .to_path_buf()
-                            } else {
-                                full_path.clone()
-                            };
-                        let filter_text = path.to_string_lossy().into_owned();
-                        PaletteItem {
-                            content: PaletteItemContent::File { path, full_path },
-                            filter_text,
-                            score: 0,
-                            indices: Vec::new(),
-                        }
-                    })
+                    .map(|full_path| file_item(workspace.path.as_deref(), full_path))
                     .collect::<im::Vector<_>>();
                 let mut new_items = im::Vector::new();
                 if let Some(prepend) = prepend {
@@ -598,6 +593,65 @@ impl PaletteData {
     /// Initialize the palette with the files in the current workspace.
     fn get_files(&self) {
         self.get_files_and_prepend(None);
+    }
+
+    fn get_recent_files(&self) {
+        let paths = self
+            .common
+            .recent_files
+            .with_untracked(|files| files.paths().to_vec());
+        let current =
+            self.main_split
+                .active_editor
+                .get_untracked()
+                .and_then(|editor| {
+                    editor
+                        .doc()
+                        .content
+                        .with_untracked(|content| content.path().cloned())
+                });
+        let root = self.workspace.path.clone();
+        let local = self.workspace.kind.is_local();
+        let unsaved: std::collections::HashSet<_> =
+            self.main_split.docs.with_untracked(|docs| {
+                paths
+                    .iter()
+                    .filter(|path| {
+                        docs.get(*path)
+                            .is_some_and(|doc| doc.loaded() && !doc.is_pristine())
+                    })
+                    .cloned()
+                    .collect()
+            });
+        let palette = self.clone();
+        let run = self.run_id.get_untracked();
+        let send =
+            create_ext_action(self.common.scope, move |paths: Vec<PathBuf>| {
+                if palette.run_id.get_untracked() != run
+                    || palette.status.get_untracked() == PaletteStatus::Inactive
+                {
+                    return;
+                }
+                if paths.len() > 1
+                    && paths.first() == current.as_ref()
+                    && palette.input.with_untracked(|input| input.input.is_empty())
+                {
+                    palette.preselect_index.set(Some(1));
+                }
+                palette.items.set(
+                    paths
+                        .into_iter()
+                        .map(|path| file_item(root.as_deref(), path))
+                        .collect(),
+                );
+            });
+        rayon::spawn(move || {
+            let available = paths
+                .into_iter()
+                .filter(|path| !local || path.is_file() || unsaved.contains(path))
+                .collect();
+            send(available);
+        });
     }
 
     /// Initialize the palette with the lines in the current document.
@@ -1969,6 +2023,19 @@ impl KeyPressFocus for PaletteData {
     }
 }
 
+fn file_item(root: Option<&Path>, full_path: PathBuf) -> PaletteItem {
+    let path = root
+        .and_then(|root| full_path.strip_prefix(root).ok())
+        .unwrap_or(&full_path)
+        .to_path_buf();
+    PaletteItem {
+        filter_text: path.to_string_lossy().into_owned(),
+        content: PaletteItemContent::File { path, full_path },
+        score: 0,
+        indices: Vec::new(),
+    }
+}
+
 #[derive(Debug, Clone)]
 struct PubPackageInfo {
     name: String,
@@ -2034,6 +2101,47 @@ fn fetch_pub_packages(query: &str) -> anyhow::Result<Vec<PubPackageInfo>> {
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod recent_file_tests {
+    use super::*;
+
+    #[test]
+    fn recent_files_preserve_recency_and_filter_by_relative_path() {
+        let root = Path::new("/project");
+        let paths = [
+            "test/counter_test.dart",
+            "lib/counter.dart",
+            "lib/widgets/button.dart",
+        ];
+        let items = paths
+            .into_iter()
+            .map(|path| file_item(Some(root), root.join(path)))
+            .collect();
+        let run_id = Arc::new(AtomicU64::new(1));
+        let mut matcher = nucleo::Matcher::new(nucleo::Config::DEFAULT);
+        let unfiltered =
+            PaletteData::filter_items(run_id.clone(), 1, "", items, &mut matcher)
+                .unwrap();
+        assert_eq!(
+            unfiltered
+                .iter()
+                .map(|item| item.filter_text.as_str())
+                .collect::<Vec<_>>(),
+            paths,
+        );
+        let filtered = PaletteData::filter_items(
+            run_id,
+            1,
+            "widgets/button",
+            unfiltered,
+            &mut matcher,
+        )
+        .unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].filter_text, "lib/widgets/button.dart");
+    }
 }
 
 #[cfg(test)]

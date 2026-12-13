@@ -270,12 +270,23 @@ impl FileExplorerData {
         if let Some(file) = self.select.get_untracked()
             && let Some(path) = file.path()
         {
-            self.common.proxy.trash_path(path.to_path_buf(), |res| {
-                if let Err(err) = res {
-                    tracing::warn!("Failed to trash path: {:?}", err);
-                }
-            })
+            self.trash_path(path.to_path_buf());
         }
+    }
+
+    fn trash_path(&self, path: PathBuf) {
+        let removed = path.clone();
+        let recent_files = self.common.recent_files;
+        let receive = create_ext_action(
+            self.common.scope,
+            move |response: Result<ProxyResponse, sparrow_rpc::RpcError>| {
+                match response {
+                    Ok(_) => recent_files.update(|files| files.remove(&removed)),
+                    Err(error) => tracing::warn!("Failed to trash path: {error:?}"),
+                }
+            },
+        );
+        self.common.proxy.trash_path(path, receive);
     }
 
     /// Reload the file explorer data via reading the root directory.  
@@ -1061,14 +1072,10 @@ impl FileExplorerData {
             // TODO: it is common for shift+right click to make 'Move file to trash' an actual
             // Delete, which can be useful for large files.
             let path = path_a.clone();
-            let proxy = common.proxy.clone();
+            let data = self.clone();
 
             menu = menu.entry(MenuItem::new("Delete").action(move || {
-                proxy.trash_path(path.clone(), |res| {
-                    if let Err(err) = res {
-                        tracing::warn!("Failed to trash path: {:?}", err);
-                    }
-                })
+                data.trash_path(path.clone());
             }));
         }
 

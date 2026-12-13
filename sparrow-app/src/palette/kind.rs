@@ -12,6 +12,7 @@ pub enum PaletteKind {
     Workspace,
     Reference,
     QuickDefinition,
+    RecentFiles,
     Bookmarks,
     DocumentSymbol,
     WorkspaceSymbol,
@@ -47,6 +48,7 @@ impl PaletteKind {
             | PaletteKind::FileChooser
             | PaletteKind::Reference
             | PaletteKind::QuickDefinition
+            | PaletteKind::RecentFiles
             | PaletteKind::Bookmarks
             | PaletteKind::SshHost
             | PaletteKind::RunAndDebug
@@ -97,6 +99,7 @@ impl PaletteKind {
             PaletteKind::HelpAndFile => {
                 Some(SparrowWorkbenchCommand::PaletteHelpAndFile)
             }
+            PaletteKind::RecentFiles => Some(SparrowWorkbenchCommand::RecentFiles),
             PaletteKind::Bookmarks => Some(SparrowWorkbenchCommand::ShowBookmarks),
             PaletteKind::Reference => None, // InternalCommand::PaletteReferences
             PaletteKind::QuickDefinition => Some(SparrowWorkbenchCommand::QuickDefinition),
@@ -144,6 +147,7 @@ impl PaletteKind {
             | PaletteKind::FileChooser
             | PaletteKind::Reference
             | PaletteKind::QuickDefinition
+            | PaletteKind::RecentFiles
             | PaletteKind::Bookmarks
             | PaletteKind::SshHost
             | PaletteKind::RunAndDebug
