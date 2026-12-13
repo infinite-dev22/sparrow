@@ -594,7 +594,10 @@ impl Doc {
             .buffer
             .try_update(|buffer| buffer.reload(content, set_pristine))
             .unwrap();
-        self.apply_deltas(&[delta]);
+        self.update_after_deltas(
+            &[delta],
+            crate::workspace_undo::ChangeKind::Other,
+        );
     }
 
     pub fn handle_file_changed(&self, content: Rope) {
@@ -735,14 +738,23 @@ impl Doc {
         deltas
     }
 
-    pub fn apply_deltas(&self, deltas: &[(Rope, RopeDelta, InvalLines)]) {
-        self.apply_deltas_with_kind(
-            deltas,
-            crate::workspace_undo::ChangeKind::Other,
-        );
+    pub(crate) fn apply_deltas_with_kind(
+        &self,
+        deltas: &[(Rope, RopeDelta, InvalLines)],
+        kind: crate::workspace_undo::ChangeKind,
+    ) {
+        self.update_after_deltas(deltas, kind);
+        if let Some(offset) =
+            last_delta_offset(deltas.iter().map(|(_, delta, _)| delta))
+            && let Some(path) =
+                self.content.with_untracked(|content| content.path().cloned())
+        {
+            let position = self.buffer.with_untracked(|b| b.offset_to_position(offset));
+            self.common.last_edit.set(Some((path, position)));
+        }
     }
 
-    pub(crate) fn apply_deltas_with_kind(
+    fn update_after_deltas(
         &self,
         deltas: &[(Rope, RopeDelta, InvalLines)],
         kind: crate::workspace_undo::ChangeKind,
@@ -764,7 +776,7 @@ impl Doc {
                 self.update_completion_lens(delta);
                 self.update_find_result(delta);
                 if let DocContent::File { path, .. } = self.content.get_untracked() {
-                    self.update_breakpoints(delta, &path, &inval.old_text);
+                    self.update_file_markers(delta, &path, &inval.old_text);
                     self.common.proxy.update(
                         path,
                         delta.clone(),
@@ -1449,7 +1461,7 @@ impl Doc {
         }
     }
 
-    fn update_breakpoints(&self, delta: &RopeDelta, path: &Path, old_text: &Rope) {
+    fn update_file_markers(&self, delta: &RopeDelta, path: &Path, old_text: &Rope) {
         // Each delta has its own old text. The buffer already contains the final
         // edit batch, so consulting it here moves markers twice in multi-edits.
         let new_text = delta.apply(old_text);
@@ -1463,6 +1475,17 @@ impl Doc {
         } else {
             delta
         };
+        if self.common.last_edit.with_untracked(|edit| {
+            edit.as_ref().is_some_and(|(file, _)| file == path)
+        }) {
+            self.common.last_edit.update(|edit| {
+                if let Some((_, position)) = edit {
+                    let offset = old_text.offset_of_position(position);
+                    let offset = Transformer::new(delta).transform(offset, false);
+                    *position = new_text.offset_to_position(offset);
+                }
+            });
+        }
         if self
             .common
             .bookmarks
@@ -2450,7 +2473,7 @@ impl CommonAction for Doc {
                 )
             })
             .unwrap();
-        self.apply_deltas(&deltas);
+        self.apply_deltas_with_kind(&deltas, crate::workspace_undo::ChangeKind::Other);
     }
 
     fn do_edit(
@@ -2933,6 +2956,14 @@ mod save_result_tests {
     }
 }
 
+fn last_delta_offset<'a>(
+    mut deltas: impl DoubleEndedIterator<Item = &'a RopeDelta>,
+) -> Option<usize> {
+    deltas
+        .rfind(|delta| !delta.is_identity())
+        .map(|delta| delta.summary().0.start())
+}
+
 fn minimal_marker_delta(old: &Rope, new: &Rope) -> RopeDelta {
     let old_text = old.to_string();
     let new_text = new.to_string();
@@ -2972,5 +3003,19 @@ mod gutter_reload_tests {
             Transformer::new(&delta).transform(old.offset_of_line(2), false);
         assert_eq!(inserted.line_of_offset(offset), 3);
         assert_eq!(delta.apply(&old).to_string(), inserted.to_string());
+    }
+}
+
+#[cfg(test)]
+mod last_edit_tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_last_actual_edit_after_a_trailing_no_op() {
+        let first = RopeDelta::simple_edit(Interval::new(0, 0), Rope::from("a"), 3);
+        let last = RopeDelta::simple_edit(Interval::new(3, 4), Rope::from(""), 4);
+        let identity = RopeDelta::simple_edit(Interval::new(0, 0), Rope::from(""), 3);
+        assert_eq!(last_delta_offset([&first, &last, &identity].into_iter()), Some(3));
+        assert_eq!(last_delta_offset([&identity].into_iter()), None);
     }
 }

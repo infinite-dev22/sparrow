@@ -152,6 +152,7 @@ pub struct CommonData {
     pub project_color: RwSignal<Option<[u8; 3]>>,
     pub document_views: RwSignal<BTreeMap<PathBuf, String>>,
     pub bookmarks: RwSignal<BTreeMap<PathBuf, std::collections::BTreeSet<usize>>>,
+    pub last_edit: RwSignal<Option<(PathBuf, lsp_types::Position)>>,
     pub workspace_undo: crate::workspace_undo::SharedHistory,
     pub workspace: Arc<SparrowWorkspace>,
     pub scope: Scope,
@@ -562,6 +563,7 @@ impl WindowTabData {
                     .map(|info| info.bookmarks.clone())
                     .unwrap_or_default(),
             ),
+            last_edit: cx.create_rw_signal(None),
             workspace_undo: Default::default(),
             workspace: workspace.clone(),
             scope: cx,
@@ -2364,6 +2366,7 @@ impl WindowTabData {
                     }
                 )
             }
+            LastEditLocation => self.main_split.jump_to_last_edit(),
             JumpLocationForward => {
                 self.main_split.jump_location_forward(false);
             }
@@ -2806,6 +2809,7 @@ impl WindowTabData {
                 let editors = self.main_split.editors;
                 let docs = self.main_split.docs;
                 let diagnostics = self.main_split.diagnostics;
+                let last_edit = self.common.last_edit;
                 let dart_lsp = self.common.dart_lsp.clone();
 
                 let send = create_ext_action(
@@ -2830,6 +2834,14 @@ impl WindowTabData {
                                     new_path.join(suffix)
                                 })
                             };
+
+                            last_edit.update(|edit| {
+                                if let Some((path, _)) = edit
+                                    && let Some(target) = retarget(path)
+                                {
+                                    *path = target;
+                                }
+                            });
 
                             // If the renamed item is a file, update any editors the file is open
                             // in to use the new path.

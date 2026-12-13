@@ -1962,6 +1962,9 @@ pub fn window_menu(
             .entry(MenuItem::new("Forward").action(move || {
                 workbench_command.send(JumpLocationForward);
             }))
+            .entry(MenuItem::new("Last Edit Location").action(move || {
+                workbench_command.send(LastEditLocation);
+            }))
             .separator()
             .entry(MenuItem::new("Search Everywhere").action(move || {
                 workbench_command.send(SearchEverywhere);

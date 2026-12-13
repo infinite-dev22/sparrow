@@ -609,6 +609,32 @@ impl MainSplitData {
         true
     }
 
+    pub fn jump_to_last_edit(&self) {
+        let Some((path, position)) = self.common.last_edit.get_untracked() else {
+            return;
+        };
+        if !self.common.workspace.kind.is_remote()
+            && !path.is_file()
+            && !self.docs.with_untracked(|docs| {
+                docs.get(&path).is_some_and(|doc| !doc.is_pristine())
+            })
+        {
+            self.common.last_edit.set(None);
+            return;
+        }
+
+        self.jump_to_location(
+            EditorLocation {
+                path,
+                position: Some(EditorPosition::Position(position)),
+                scroll_offset: None,
+                ignore_unconfirmed: false,
+                same_editor_tab: false,
+            },
+            None,
+        );
+    }
+
     pub fn jump_to_location(
         &self,
         location: EditorLocation,
@@ -2903,6 +2929,11 @@ impl MainSplitData {
                 }
                 self.docs.update(|docs| {
                     docs.remove(path);
+                });
+                self.common.last_edit.update(|edit| {
+                    if edit.as_ref().is_some_and(|(file, _)| file == path) {
+                        *edit = None;
+                    }
                 });
             }
         }

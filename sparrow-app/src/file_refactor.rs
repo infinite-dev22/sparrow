@@ -302,6 +302,17 @@ impl State {
                                 items.insert(completion.new.clone(), value);
                             }
                         });
+                        w.common.last_edit.update(|edit| {
+                            if let Some((path, _)) = edit
+                                && *path == completion.old
+                            {
+                                if completion.deleting {
+                                    *edit = None;
+                                } else {
+                                    *path = completion.new.clone();
+                                }
+                            }
+                        });
                         w.common.bookmarks.update(|items| {
                             if let Some(value) = items.remove(&completion.old) {
                                 items.insert(completion.new.clone(), value);

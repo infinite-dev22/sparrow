@@ -724,6 +724,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(serialize = "jump_location_forward")]
     JumpLocationForward,
 
+    #[strum(message = "Last Edit Location")]
+    #[strum(serialize = "last_edit_location")]
+    LastEditLocation,
+
     #[strum(serialize = "jump_location_backward_local")]
     JumpLocationBackwardLocal,
 

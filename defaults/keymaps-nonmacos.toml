@@ -4,6 +4,10 @@ command = "go_to_test"
 when = "editor_focus"
 
 [[keymaps]]
+key = "ctrl+shift+backspace"
+command = "last_edit_location"
+
+[[keymaps]]
 command = "close_window"
 key = "Alt+F4"
 
