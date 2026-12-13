@@ -4,37 +4,16 @@ use std::ops::Range;
 use lapce_xi_rope::Rope;
 use tree_sitter::Node;
 
-use super::Syntax;
-use crate::{buffer::rope_text::RopeText, language::SparrowLanguage};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StatementDirection {
-    Up,
-    Down,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub struct StatementMove {
-    pub earlier: Range<usize>,
-    pub later: Range<usize>,
-}
+use super::{MoveDirection, Syntax, SyntaxMove};
+use crate::buffer::rope_text::RopeText;
 
 impl Syntax {
     pub fn dart_statement_move(
         &self,
         selection: Range<usize>,
-        direction: StatementDirection,
-    ) -> Option<StatementMove> {
-        if self.language != SparrowLanguage::Dart
-            || selection.start > selection.end
-            || selection.end > self.text.len()
-        {
-            return None;
-        }
-        let tree = self.layers.as_ref()?.try_tree()?;
-        let node = tree
-            .root_node()
-            .descendant_for_byte_range(selection.start, selection.end)?;
+        direction: MoveDirection,
+    ) -> Option<SyntaxMove> {
+        let node = self.dart_move_node(&selection)?;
         let (scope, start) = statement_scope(node)?;
         plan_move(
             &self.text,
@@ -135,8 +114,8 @@ fn plan_move(
     text: &Rope,
     statements: &[Statement],
     selection: Range<usize>,
-    direction: StatementDirection,
-) -> Option<StatementMove> {
+    direction: MoveDirection,
+) -> Option<SyntaxMove> {
     let selected = |statement: &Statement| {
         let span = statement.lines.as_ref().unwrap_or(&statement.raw);
         if selection.is_empty() {
@@ -148,8 +127,8 @@ fn plan_move(
     let first = statements.iter().position(selected)?;
     let last = statements.iter().rposition(selected)?;
     let (first_with_peer, last_with_peer) = match direction {
-        StatementDirection::Up => (first.checked_sub(1)?, last),
-        StatementDirection::Down => (first, last + 1),
+        MoveDirection::Earlier => (first.checked_sub(1)?, last),
+        MoveDirection::Later => (first, last + 1),
     };
     let spans = statements
         .get(first_with_peer..=last_with_peer)?
@@ -170,21 +149,22 @@ fn plan_move(
     }
 
     let (earlier, later) = match direction {
-        StatementDirection::Up => (
+        MoveDirection::Earlier => (
             statements[first - 1].lines.clone()?,
             first_line.start..last_line.end,
         ),
-        StatementDirection::Down => (
+        MoveDirection::Later => (
             first_line.start..last_line.end,
             statements[last + 1].lines.clone()?,
         ),
     };
-    Some(StatementMove { earlier, later })
+    Some(SyntaxMove { earlier, later })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::language::SparrowLanguage;
 
     #[test]
     fn complete_lines_reject_inline_code_and_preserve_crlf_indentation() {
@@ -198,7 +178,7 @@ mod tests {
         source: &str,
         syntax: &Syntax,
         selection: Range<usize>,
-        direction: StatementDirection,
+        direction: MoveDirection,
     ) -> Option<String> {
         let plan = syntax.dart_statement_move(selection, direction)?;
         use crate::{buffer::Buffer, editor::EditType, selection::Selection};
@@ -243,7 +223,7 @@ mod tests {
         syntax.parse(1, Rope::from(source), None);
         let inside = source.find("café").unwrap();
         let changed =
-            swap(source, &syntax, inside..inside, StatementDirection::Down).unwrap();
+            swap(source, &syntax, inside..inside, MoveDirection::Later).unwrap();
         assert!(changed.starts_with("void main() {\r\n  if (enabled) {"));
         assert!(changed.contains("  }\r\n\r\n  // Build the widget.\r\n  final item = Widget(\r\n    'café',\r\n  ); // preview\r\n  finish();"));
         let mut moved_syntax = Syntax::from_language(SparrowLanguage::Dart);
@@ -254,26 +234,23 @@ mod tests {
                 &changed,
                 &moved_syntax,
                 moved..moved,
-                StatementDirection::Up
+                MoveDirection::Earlier
             ),
             Some(source.into())
         );
         let inner = source.find("show(item)").unwrap();
         assert!(
-            swap(source, &syntax, inner..inner, StatementDirection::Up).is_none()
+            swap(source, &syntax, inner..inner, MoveDirection::Earlier).is_none()
         );
         let changed =
-            swap(source, &syntax, inner..inner, StatementDirection::Down).unwrap();
+            swap(source, &syntax, inner..inner, MoveDirection::Later).unwrap();
         assert!(changed.contains("    debug(item);\r\n    show(item);"));
         let last = source.find("finish()").unwrap();
-        assert!(
-            swap(source, &syntax, last..last, StatementDirection::Down).is_none()
-        );
+        assert!(swap(source, &syntax, last..last, MoveDirection::Later).is_none());
         let first = source.find("final item").unwrap() - 2;
         let through_if = source.find("  finish()").unwrap();
         let changed =
-            swap(source, &syntax, first..through_if, StatementDirection::Down)
-                .unwrap();
+            swap(source, &syntax, first..through_if, MoveDirection::Later).unwrap();
         assert!(
             changed.starts_with(
                 "void main() {\r\n  finish();\r\n  // Build the widget."
@@ -290,14 +267,13 @@ mod tests {
         let first = source.find("first()").unwrap();
         let second = source.find("second()").unwrap();
         assert!(
-            swap(source, &syntax, first..first, StatementDirection::Up).is_none()
+            swap(source, &syntax, first..first, MoveDirection::Earlier).is_none()
         );
         assert!(
-            swap(source, &syntax, second..second, StatementDirection::Down)
-                .is_none()
+            swap(source, &syntax, second..second, MoveDirection::Later).is_none()
         );
         assert!(
-            swap(source, &syntax, first..first, StatementDirection::Down)
+            swap(source, &syntax, first..first, MoveDirection::Later)
                 .unwrap()
                 .contains("case 1:\n      second();\n      first();\n    default:")
         );

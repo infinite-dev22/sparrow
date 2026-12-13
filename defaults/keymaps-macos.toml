@@ -45,6 +45,16 @@ command = "move_statement_down"
 when = "editor_focus"
 
 [[keymaps]]
+key = "meta+alt+shift+left"
+command = "move_element_left"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+alt+shift+right"
+command = "move_element_right"
+when = "editor_focus"
+
+[[keymaps]]
 key = "meta+alt+i"
 command = "implement_methods"
 when = "editor_focus"

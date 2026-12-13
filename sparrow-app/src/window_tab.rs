@@ -44,7 +44,7 @@ use sparrow_core::{
     meta,
     mode::Mode,
     register::Register,
-    syntax::StatementDirection,
+    syntax::MoveDirection,
 };
 use sparrow_rpc::{
     RpcError,
@@ -78,6 +78,7 @@ use crate::{
     editor::{
         InlineFindDirection,
         location::{EditorLocation, EditorPosition},
+        syntax_move::DartMove,
     },
     editor_tab::EditorTabChild,
     file_explorer::data::FileExplorerData,
@@ -2056,8 +2057,18 @@ impl WindowTabData {
             RecentFiles => self.palette.run(PaletteKind::RecentFiles),
             RecentLocations => self.palette.run(PaletteKind::RecentLocations),
             RecentEditLocations => self.palette.run(PaletteKind::RecentEdits),
-            MoveStatementUp => self.move_dart_statement(StatementDirection::Up),
-            MoveStatementDown => self.move_dart_statement(StatementDirection::Down),
+            MoveStatementUp => {
+                self.move_dart_syntax(DartMove::Statement, MoveDirection::Earlier);
+            }
+            MoveStatementDown => {
+                self.move_dart_syntax(DartMove::Statement, MoveDirection::Later);
+            }
+            MoveElementLeft => {
+                self.move_dart_syntax(DartMove::Element, MoveDirection::Earlier);
+            }
+            MoveElementRight => {
+                self.move_dart_syntax(DartMove::Element, MoveDirection::Later);
+            }
             PaletteLine => {
                 self.palette.run(PaletteKind::Line);
             }
@@ -5350,7 +5361,7 @@ impl WindowTabData {
         }
     }
 
-    fn move_dart_statement(&self, direction: StatementDirection) {
+    fn move_dart_syntax(&self, kind: DartMove, direction: MoveDirection) {
         let Some(editor) = self.main_split.active_editor.get_untracked() else {
             return;
         };
@@ -5368,17 +5379,21 @@ impl WindowTabData {
             (syntax.layers.is_some(), syntax.rev == revision)
         });
         if !available {
+            let title = match kind {
+                DartMove::Statement => "Move Statement",
+                DartMove::Element => "Move Element",
+            };
             self.show_message(
-                "Move Statement",
+                title,
                 &ShowMessageParams {
                     typ: lsp_types::MessageType::INFO,
-                    message: "Move Statement requires the Dart syntax grammar.".into(),
+                    message: format!("{title} requires the Dart syntax grammar."),
                 },
             );
             return;
         }
         if ready {
-            editor.move_statement(direction);
+            editor.move_dart_syntax(kind, direction);
             return;
         }
 
@@ -5397,7 +5412,7 @@ impl WindowTabData {
             }
             if doc.syntax.with(|syntax| syntax.rev == revision) {
                 scope.dispose();
-                editor.move_statement(direction);
+                editor.move_dart_syntax(kind, direction);
             }
         });
     }

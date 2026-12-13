@@ -1,7 +1,6 @@
+mod element_move;
 mod lexical;
 mod statement_move;
-
-pub use statement_move::{StatementDirection, StatementMove};
 /*
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -54,6 +53,18 @@ pub mod highlight;
 pub mod util;
 
 const TREE_SITTER_MATCH_LIMIT: u32 = 256;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoveDirection {
+    Earlier,
+    Later,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SyntaxMove {
+    pub earlier: Range<usize>,
+    pub later: Range<usize>,
+}
 
 // Uses significant portions Helix's implementation, and on tree-sitter's highlighter implementation
 
@@ -943,6 +954,20 @@ impl std::fmt::Debug for Syntax {
 }
 
 impl Syntax {
+    fn dart_move_node(&self, selection: &Range<usize>) -> Option<Node<'_>> {
+        if self.language != SparrowLanguage::Dart
+            || selection.start > selection.end
+            || selection.end > self.text.len()
+        {
+            return None;
+        }
+        self.layers
+            .as_ref()?
+            .try_tree()?
+            .root_node()
+            .descendant_for_byte_range(selection.start, selection.end)
+    }
+
     pub fn init(path: &Path) -> Syntax {
         let language = SparrowLanguage::from_path(path);
         Syntax::from_language(language)

@@ -2109,8 +2109,16 @@ pub fn window_menu(
                     .enabled(context.dart_editor)
                     .action(move || workbench_command.send(MoveStatementUp)),
             )
-            .entry(MenuItem::new("Move Element Left").enabled(false))
-            .entry(MenuItem::new("Move Element Right").enabled(false)),
+            .entry(
+                MenuItem::new("Move Element Left")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(MoveElementLeft)),
+            )
+            .entry(
+                MenuItem::new("Move Element Right")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(MoveElementRight)),
+            ),
     );
 
     // ── REFACTOR ────────────────────────────────────────────────────

@@ -96,7 +96,7 @@ use crate::{
 pub mod diff;
 pub mod gutter;
 pub mod location;
-mod statement_move;
+pub(crate) mod syntax_move;
 mod syntax_selection;
 pub(crate) mod signature_help;
 pub(crate) mod tab_view;

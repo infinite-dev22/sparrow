@@ -227,6 +227,14 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Move Statement Down")]
     MoveStatementDown,
 
+    #[strum(serialize = "move_element_left")]
+    #[strum(message = "Move Element Left")]
+    MoveElementLeft,
+
+    #[strum(serialize = "move_element_right")]
+    #[strum(message = "Move Element Right")]
+    MoveElementRight,
+
     #[strum(serialize = "implement_methods")]
     #[strum(message = "Implement Methods")]
     ImplementMethods,

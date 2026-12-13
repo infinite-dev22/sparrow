@@ -3,13 +3,19 @@ use lapce_xi_rope::Transformer;
 use floem::reactive::{SignalGet, SignalUpdate, SignalWith, batch};
 use sparrow_core::{
     buffer::rope_text::RopeText, cursor::CursorMode, editor::EditType,
-    mode::VisualMode, selection::Selection, syntax::StatementDirection,
+    mode::VisualMode, selection::Selection, syntax::MoveDirection,
 };
 
 use super::EditorData;
 
+#[derive(Clone, Copy)]
+pub(crate) enum DartMove {
+    Statement,
+    Element,
+}
+
 impl EditorData {
-    pub(crate) fn move_statement(&self, direction: StatementDirection) {
+    pub(crate) fn move_dart_syntax(&self, kind: DartMove, direction: MoveDirection) {
         let doc = self.doc();
         let mut cursor = self.cursor().get_untracked();
         let text = self.rope_text();
@@ -29,17 +35,26 @@ impl EditorData {
             if syntax.rev != revision {
                 return None;
             }
-            syntax.dart_statement_move(selection, direction)
+            match kind {
+                DartMove::Statement => {
+                    syntax.dart_statement_move(selection, direction)
+                }
+                DartMove::Element => syntax.dart_element_move(selection, direction),
+            }
         });
         let Some(plan) = plan else {
             return;
         };
         let (source, peer) = match direction {
-            StatementDirection::Up => (&plan.later, &plan.earlier),
-            StatementDirection::Down => (&plan.earlier, &plan.later),
+            MoveDirection::Earlier => (&plan.later, &plan.earlier),
+            MoveDirection::Later => (&plan.earlier, &plan.later),
         };
-        let following_line = text.offset_of_line(text.line_of_offset(peer.end) + 1);
-        let ending_len = following_line - peer.end;
+        let ending_len = match kind {
+            DartMove::Statement => {
+                text.offset_of_line(text.line_of_offset(peer.end) + 1) - peer.end
+            }
+            DartMove::Element => 0,
+        };
         let line_ending = doc.line_ending();
         let before = cursor.mode.clone();
 
