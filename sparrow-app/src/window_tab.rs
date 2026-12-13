@@ -148,6 +148,7 @@ pub struct WorkProgress {
 enum DeclarationQuery {
     Type { editor_id: floem::views::editor::id::EditorId },
     Super,
+    QuickDefinition,
 }
 
 #[derive(Clone)]
@@ -2465,6 +2466,7 @@ impl WindowTabData {
             }
             GoToTest => self.go_to_test(),
             GoToSuper => self.go_to_declaration(DeclarationQuery::Super),
+            QuickDefinition => self.go_to_declaration(DeclarationQuery::QuickDefinition),
             ImplementMethods => self.implement_methods(),
             OverrideMethods => self.override_methods(),
             GoToImplementation => {
@@ -5187,6 +5189,7 @@ impl WindowTabData {
             DeclarationQuery::Super => {
                 ("Go to Super Declaration", "super declaration")
             }
+            DeclarationQuery::QuickDefinition => ("Quick Definition", "definition"),
         };
         let doc = editor.doc();
         let path = doc
@@ -5204,6 +5207,7 @@ impl WindowTabData {
                     message: match query {
                         DeclarationQuery::Type { .. } => "Open a source file and place the caret on a symbol.",
                         DeclarationQuery::Super => "Open a Dart file and place the caret on a class or method.",
+                        DeclarationQuery::QuickDefinition => "Open a Dart file and place the caret on a symbol.",
                     }.into(),
                 },
             );
@@ -5235,6 +5239,13 @@ impl WindowTabData {
                     return;
                 }
 
+                let quick_definition =
+                    matches!(query, DeclarationQuery::QuickDefinition);
+                if quick_definition
+                    && window.common.focus.get_untracked() != Focus::Workbench
+                {
+                    return;
+                }
                 let (typ, message) = match result {
                     Ok(locations) if locations.is_empty() => (
                         MessageType::INFO,
@@ -5266,6 +5277,11 @@ impl WindowTabData {
                                     "The {target} is not in a file Sparrow can open."
                                 ),
                             ),
+                            _ if quick_definition => {
+                                window.palette.references.set(locations);
+                                window.palette.run(PaletteKind::QuickDefinition);
+                                return;
+                            }
                             [location] => {
                                 window
                                     .main_split
@@ -5288,6 +5304,9 @@ impl WindowTabData {
             },
         );
         match query {
+            DeclarationQuery::QuickDefinition => {
+                self.common.dart_lsp.definition_result(&path, position, receive);
+            }
             DeclarationQuery::Super => self.common.dart_lsp.super_declaration(
                 &path, position, move |result| {
                     receive(result.map(|location| location.into_iter().collect()));

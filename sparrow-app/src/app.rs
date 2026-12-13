@@ -1959,6 +1959,11 @@ pub fn window_menu(
                     })),
             )
             .separator()
+            .entry(
+                MenuItem::new("Quick Definition")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(QuickDefinition)),
+            )
             .entry(MenuItem::new("Recent Files").action(move || {
                 workbench_command.send(PaletteHelpAndFile);
             }))

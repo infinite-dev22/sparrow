@@ -522,24 +522,32 @@ impl DartLspService {
         )
     }
 
-    /// `textDocument/definition`. Handles all three LSP shapes
-    /// (Location, Location[], LocationLink[]) transparently.
+    /// `textDocument/definition`. Handles Location, Location[], and LocationLink[].
     pub fn definition<F>(&self, path: &Path, line: u32, character: u32, cb: F) -> i64
     where
         F: FnOnce(Vec<lsp_types::Location>) + Send + 'static,
     {
-        let uri = path_to_uri(path);
-        self.request_async(
-            "textDocument/definition",
-            json!({
-                "textDocument": { "uri": uri },
-                "position": { "line": line, "character": character }
-            }),
-            move |resp| {
-                cb(parse_definition_response(
-                    resp.get("result").cloned().unwrap_or(Value::Null),
-                ));
+        self.definition_result(
+            path,
+            lsp_types::Position::new(line, character),
+            move |result| {
+                cb(result.unwrap_or_default());
             },
+        )
+    }
+
+    pub(crate) fn definition_result(
+        &self,
+        path: &Path,
+        position: lsp_types::Position,
+        callback: impl FnOnce(Result<Vec<lsp_types::Location>, String>) + Send + 'static,
+    ) -> i64 {
+        self.declaration_request(
+            "textDocument/definition",
+            "definition",
+            path,
+            position,
+            callback,
         )
     }
 
@@ -549,24 +557,41 @@ impl DartLspService {
         position: lsp_types::Position,
         callback: impl FnOnce(Result<Vec<lsp_types::Location>, String>) + Send + 'static,
     ) {
-        self.request_async(
+        self.declaration_request(
             "textDocument/typeDefinition",
+            "type declaration",
+            path,
+            position,
+            callback,
+        );
+    }
+
+    fn declaration_request(
+        &self,
+        method: &'static str,
+        target: &'static str,
+        path: &Path,
+        position: lsp_types::Position,
+        callback: impl FnOnce(Result<Vec<lsp_types::Location>, String>) + Send + 'static,
+    ) -> i64 {
+        self.request_async(
+            method,
             json!({ "textDocument": { "uri": path_to_uri(path) }, "position": position }),
-            move |response| {
+            move |mut response| {
                 if let Some(error) = response.get("error") {
                     callback(Err(error.get("message").and_then(Value::as_str)
-                        .unwrap_or("Dart analysis could not find the type declaration.").into()));
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| format!("Dart analysis could not find the {target}."))));
                     return;
                 }
-                callback(match response.get("result") {
-                    Some(Value::Null) => Ok(Vec::new()),
-                    Some(value) => serde_json::from_value(value.clone())
-                        .map(crate::lsp::declaration_locations)
-                        .map_err(|_| "Dart analysis returned an invalid type declaration.".into()),
-                    None => Err("Dart analysis did not return a type declaration result.".into()),
+                let result = response.as_object_mut().and_then(|response| response.remove("result"));
+                callback(match result {
+                    Some(value) => parse_definition_response(value)
+                        .map_err(|_| format!("Dart analysis returned an invalid {target}.")),
+                    None => Err(format!("Dart analysis did not return a {target} result.")),
                 });
             },
-        );
+        )
     }
 
     /// Resolve the superclass or overridden member at a Dart document position.
@@ -1114,10 +1139,13 @@ impl Drop for DartLspService {
     }
 }
 
-fn parse_definition_response(value: Value) -> Vec<lsp_types::Location> {
-    serde_json::from_value(value)
-        .map(crate::lsp::declaration_locations)
-        .unwrap_or_default()
+fn parse_definition_response(
+    value: Value,
+) -> serde_json::Result<Vec<lsp_types::Location>> {
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_value(value).map(crate::lsp::declaration_locations)
 }
 
 // ─────────────────────────────────────────────────────────────────────
@@ -1986,11 +2014,11 @@ mod tests {
             "range": { "start": {"line":0,"character":0}, "end": {"line":0,"character":5} }
         });
         let scalar_clone = scalar.clone();
-        assert_eq!(parse_definition_response(scalar_clone).len(), 1);
+        assert_eq!(parse_definition_response(scalar_clone).unwrap().len(), 1);
 
         // Array
         let array = json!([scalar.clone(), scalar.clone()]);
-        assert_eq!(parse_definition_response(array).len(), 2);
+        assert_eq!(parse_definition_response(array).unwrap().len(), 2);
 
         // LocationLink
         let link = json!({
@@ -1998,14 +2026,14 @@ mod tests {
             "targetRange": { "start": {"line":0,"character":0}, "end": {"line":0,"character":5} },
             "targetSelectionRange": { "start": {"line":0,"character":2}, "end": {"line":0,"character":5} }
         });
-        let links = parse_definition_response(json!([link]));
+        let links = parse_definition_response(json!([link])).unwrap();
         assert_eq!(links.len(), 1);
         assert_eq!(links[0].uri, Url::parse("file:///b.dart").unwrap());
         assert_eq!(links[0].range.start, lsp_types::Position::new(0, 2));
 
         // Null / unknown
-        assert!(parse_definition_response(Value::Null).is_empty());
-        assert!(parse_definition_response(json!({})).is_empty());
+        assert!(parse_definition_response(Value::Null).unwrap().is_empty());
+        assert!(parse_definition_response(json!({})).is_err());
     }
 
     #[test]
@@ -2230,6 +2258,39 @@ pub(super) fn test_workspace(
             Notification::Error(error) => panic!("{error}"),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod live_definition_tests {
+    use super::*;
+    use lsp_types::Position;
+
+    #[test]
+    #[ignore = "requires SPARROW_TEST_DART_SDK"]
+    fn real_analyzer_finds_a_function_definition_for_quick_preview() {
+        let source =
+            "import 'format.dart';\nvoid main() => print(formatCount(3));\n";
+        let (service, root) = test_workspace(&[
+            (
+                "format.dart",
+                "/// Format a count.\nString formatCount(int count) => '$count items';\n",
+            ),
+            ("main.dart", ""),
+        ]);
+        let path = root.path().join("main.dart");
+        service.send_change(path.clone(), source.into(), 1);
+        let (tx, rx) = std::sync::mpsc::channel();
+        service.definition_result(&path, Position::new(1, 22), move |locations| {
+            tx.send(locations).unwrap();
+        });
+        let locations = rx.recv_timeout(Duration::from_secs(30)).unwrap().unwrap();
+        assert_eq!(locations.len(), 1, "{locations:#?}");
+        assert_eq!(
+            crate::lsp::path_from_url(&locations[0].uri),
+            root.path().join("format.dart")
+        );
+        assert_eq!(locations[0].range.start, Position::new(1, 7));
     }
 }
 

@@ -22,6 +22,11 @@ command = "goto_type_definition"
 when = "editor_focus"
 
 [[keymaps]]
+key = "meta+shift+i"
+command = "quick_definition"
+when = "editor_focus"
+
+[[keymaps]]
 key = "meta+alt+i"
 command = "implement_methods"
 when = "editor_focus"

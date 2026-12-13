@@ -95,7 +95,7 @@ pub struct PaletteData {
     pub items: RwSignal<im::Vector<PaletteItem>>,
     filtered_items: RwSignal<Vector<PaletteItem>>,
     pub input: RwSignal<PaletteInput>,
-    kind: RwSignal<PaletteKind>,
+    pub(crate) kind: RwSignal<PaletteKind>,
     pub input_editor: EditorData,
     pub preview_editor: EditorData,
     pub has_preview: RwSignal<bool>,
@@ -350,6 +350,7 @@ impl PaletteData {
     pub fn placeholder_text(&self) -> &'static str {
         match self.kind.get() {
             PaletteKind::Bookmarks => "Search line bookmarks",
+            PaletteKind::QuickDefinition => "Filter definitions",
             PaletteKind::SshHost => {
                 "Type [user@]host or select a previously connected workspace below"
             }
@@ -394,7 +395,10 @@ impl PaletteData {
                 self.filtered_items.set(Vector::new());
                 self.get_bookmarks();
             }
-            PaletteKind::Reference => {
+            PaletteKind::Reference | PaletteKind::QuickDefinition => {
+                if kind == PaletteKind::QuickDefinition {
+                    self.filtered_items.set(Vector::new());
+                }
                 self.get_references();
             }
             PaletteKind::DocumentSymbol => {
@@ -1559,6 +1563,9 @@ impl PaletteData {
 
         let index = self.index.get_untracked();
         let items = self.filtered_items.get_untracked();
+        if self.kind.get_untracked() == PaletteKind::QuickDefinition && items.is_empty() {
+            self.has_preview.set(false);
+        }
         if let Some(item) = items.get(index) {
             match &item.content {
                 PaletteItemContent::PaletteHelp { .. } => {}
@@ -1604,15 +1611,7 @@ impl PaletteData {
                 PaletteItemContent::LineEnding { .. } => {}
                 PaletteItemContent::Bookmark { location, .. }
                 | PaletteItemContent::Reference { location, .. } => {
-                    self.has_preview.set(true);
-                    let (doc, new_doc) =
-                        self.main_split.get_doc(location.path.clone(), None);
-                    self.preview_editor.update_doc(doc);
-                    self.preview_editor.go_to_location(
-                        location.clone(),
-                        new_doc,
-                        None,
-                    );
+                    self.preview_file_location(location);
                 }
                 PaletteItemContent::DocumentSymbol { range, .. } => {
                     self.has_preview.set(true);
@@ -1701,6 +1700,51 @@ impl PaletteData {
 
         self.left_diff_path.set(None);
         self.close();
+    }
+
+    fn preview_file_location(&self, location: &EditorLocation) {
+        let (doc, _) = self.main_split.get_doc(location.path.clone(), None);
+        let loaded = doc.loaded();
+        self.preview_editor.update_doc(doc.clone());
+        self.has_preview.set(true);
+        if loaded {
+            self.preview_editor
+                .go_to_location(location.clone(), false, None);
+            return;
+        }
+
+        let location = location.clone();
+        let palette = self.clone();
+        let run = self.run_id.get_untracked();
+        let scope = self.preview_editor.scope.create_child();
+        scope.create_effect(move |_| {
+            if palette.status.get() == PaletteStatus::Inactive
+                || palette.run_id.get() != run
+            {
+                scope.dispose();
+                return;
+            }
+            let index = palette.index.get();
+            let matches_selection = palette.filtered_items.with(|items| {
+                items.get(index).is_some_and(|item| match &item.content {
+                    PaletteItemContent::Bookmark {
+                        location: target, ..
+                    }
+                    | PaletteItemContent::Reference {
+                        location: target, ..
+                    } => target == &location,
+                    _ => false,
+                })
+            });
+            if !matches_selection {
+                scope.dispose();
+            } else if doc.loaded.get() {
+                palette
+                    .preview_editor
+                    .go_to_location(location.clone(), false, None);
+                scope.dispose();
+            }
+        });
     }
 
     /// Close the palette, reverting focus back to the workbench.
