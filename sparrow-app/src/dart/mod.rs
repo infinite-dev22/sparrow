@@ -4,6 +4,7 @@ pub mod bootstrap;
 pub mod closing_labels;
 pub mod daemon;
 pub mod hot_reload;
+mod implement_members;
 pub mod lsp;
 pub mod regex;
 pub mod sdk;

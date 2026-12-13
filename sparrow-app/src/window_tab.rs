@@ -2459,6 +2459,7 @@ impl WindowTabData {
             }
             GoToTest => self.go_to_test(),
             GoToSuper => self.go_to_super(),
+            ImplementMethods => self.implement_methods(),
             GoToImplementation => {
                 if let Some(editor_data) =
                     self.main_split.active_editor.get_untracked()
@@ -5242,6 +5243,91 @@ impl WindowTabData {
         self.common
             .dart_lsp
             .super_declaration(&path, position, receive);
+    }
+
+    fn implement_methods(&self) {
+        use lsp_types::MessageType;
+
+        let Some(editor) = self.main_split.active_editor.get_untracked() else {
+            return;
+        };
+        let doc = editor.doc();
+        let title = "Implement Methods";
+        let Some(path) = doc.content.with_untracked(|content| match content {
+            DocContent::File {
+                path,
+                read_only: false,
+            } if doc.loaded() && crate::dart::is_dart_path(path) => {
+                Some(path.clone())
+            }
+            _ => None,
+        }) else {
+            self.show_message(title, &ShowMessageParams {
+                typ: MessageType::INFO,
+                message: "Open an editable Dart file and place the caret inside the class.".into(),
+            });
+            return;
+        };
+        let offset = editor.cursor().with_untracked(|cursor| cursor.offset());
+        let position = doc
+            .buffer
+            .with_untracked(|buffer| buffer.offset_to_position(offset));
+        let revision = doc.rev();
+        let diagnostics = doc
+            .diagnostics()
+            .diagnostics
+            .get_untracked()
+            .into_iter()
+            .collect();
+        let editor_id = editor.id();
+        let window = self.clone();
+        let requested_path = path.clone();
+        let receive = create_ext_action(
+            editor.scope,
+            move |result: Result<Vec<CodeActionOrCommand>, String>| {
+                let current = window.main_split.active_editor.get_untracked();
+                if !current.is_some_and(|editor| {
+                    editor.id() == editor_id
+                        && Rc::ptr_eq(&editor.doc(), &doc)
+                        && editor
+                            .cursor()
+                            .with_untracked(|cursor| cursor.offset() == offset)
+                }) || doc.rev() != revision
+                    || !doc.content.with_untracked(|content| {
+                        content.path() == Some(&requested_path)
+                            && !content.read_only()
+                    })
+                {
+                    return;
+                }
+                let message = match result {
+                    Ok(actions) if !actions.is_empty() => {
+                        window.common.internal_command.send(InternalCommand::ShowCodeActions {
+                            offset,
+                            mouse_click: false,
+                            plugin_id: PluginId(0),
+                            code_actions: actions.into_iter().collect(),
+                        });
+                        return;
+                    }
+                    Ok(_) => "Dart analysis found no missing overrides it can generate here.".into(),
+                    Err(error) => error,
+                };
+                window.show_message(
+                    title,
+                    &ShowMessageParams {
+                        typ: MessageType::INFO,
+                        message,
+                    },
+                );
+            },
+        );
+        self.common.dart_lsp.missing_member_actions(
+            &path,
+            position,
+            diagnostics,
+            receive,
+        );
     }
 
     fn go_to_test(&self) {

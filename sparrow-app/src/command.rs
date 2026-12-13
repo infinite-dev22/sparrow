@@ -203,6 +203,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Go to Super Declaration")]
     GoToSuper,
 
+    #[strum(serialize = "implement_methods")]
+    #[strum(message = "Implement Methods")]
+    ImplementMethods,
+
     #[strum(serialize = "go_to_test")]
     #[strum(message = "Go to Test or Test Subject")]
     GoToTest,

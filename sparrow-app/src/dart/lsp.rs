@@ -1161,6 +1161,16 @@ struct SharedState {
     client_tx: Mutex<Option<Sender<LspCommand>>>,
 }
 
+impl SharedState {
+    fn complete_request(&self, id: i64, response: Value) {
+        // A callback may enqueue another request on this client.
+        let callback = self.pending_requests.lock().remove(&id);
+        if let Some(callback) = callback {
+            callback(response);
+        }
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────
 //  Writer thread
 // ─────────────────────────────────────────────────────────────────────
@@ -1209,10 +1219,11 @@ fn run_writer(
                 let msg = json!({
                     "jsonrpc": "2.0", "id": id, "method": method, "params": params
                 });
-                if write_lsp_message(&mut out, &msg).is_err()
-                    && let Some(cb) = state.pending_requests.lock().remove(&id)
-                {
-                    cb(json!({"error": {"code": -1, "message": "write failed"}}));
+                if write_lsp_message(&mut out, &msg).is_err() {
+                    state.complete_request(
+                        id,
+                        json!({"error": {"code": -1, "message": "write failed"}}),
+                    );
                 }
             }
             LspCommand::Change {
@@ -1259,10 +1270,9 @@ fn run_writer(
                     let msg = json!({
                         "jsonrpc": "2.0", "id": id, "method": method, "params": params
                     });
-                    if write_lsp_message(&mut out, &msg).is_err()
-                        && let Some(cb) = state.pending_requests.lock().remove(&id)
-                    {
-                        cb(
+                    if write_lsp_message(&mut out, &msg).is_err() {
+                        state.complete_request(
+                            id,
                             json!({"error": {"code": -1, "message": "write failed"}}),
                         );
                     }
@@ -1663,11 +1673,9 @@ fn record_work_progress(
 fn dispatch(state: &SharedState, notif_tx: &NotifSender, msg: Value) {
     // Response?
     if msg.get("method").is_none() {
-        if let Some(id) = msg.get("id").and_then(Value::as_i64)
-            && let Some(cb) = state.pending_requests.lock().remove(&id)
-        {
+        if let Some(id) = msg.get("id").and_then(Value::as_i64) {
             // Pass the full message so callbacks can inspect `error`.
-            cb(msg);
+            state.complete_request(id, msg);
         }
         return;
     }
@@ -2477,6 +2485,23 @@ mod startup_regression_tests {
             matches!(rx.try_recv().unwrap(),LspCommand::Response{id,result} if id==json!("progress-1") && result.is_null())
         );
     }
+    #[test]
+    fn replies_release_the_request_lock_before_running_callbacks() {
+        let (service, _) = DartLspService::spawn_unavailable();
+        let state = service.state.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (notifications, _) = std::sync::mpsc::channel();
+        service.state.pending_requests.lock().insert(
+            1,
+            Box::new(move |response| {
+                assert!(state.pending_requests.try_lock().is_some());
+                tx.send(response).unwrap();
+            }),
+        );
+        dispatch(&service.state, &notifications, json!({"id": 1, "result": []}));
+        assert_eq!(rx.try_recv().unwrap()["result"], json!([]));
+    }
+
     #[test]
     fn failure_completes_callbacks_without_holding_the_request_lock() {
         let (svc, _) = DartLspService::spawn_unavailable();
