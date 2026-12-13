@@ -750,6 +750,7 @@ impl Doc {
                 self.content.with_untracked(|content| content.path().cloned())
         {
             let position = self.buffer.with_untracked(|b| b.offset_to_position(offset));
+            self.common.recent_locations.update(|locations| locations.edit(path.clone(), position));
             self.common.last_edit.set(Some((path, position)));
         }
     }
@@ -1475,6 +1476,18 @@ impl Doc {
         } else {
             delta
         };
+        if self.common.recent_locations.with_untracked(|locations| locations.contains(path)) {
+            self.common.recent_locations.update(|locations| {
+                let first_changed_line = old_text.line_of_offset(delta.summary().0.start());
+                locations.rebase(path, |position| {
+                    if (position.line as usize) < first_changed_line {
+                        return position;
+                    }
+                    let offset = old_text.offset_of_position(&position);
+                    new_text.offset_to_position(Transformer::new(delta).transform(offset, false))
+                });
+            });
+        }
         if self.common.last_edit.with_untracked(|edit| {
             edit.as_ref().is_some_and(|(file, _)| file == path)
         }) {

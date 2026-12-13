@@ -31,6 +31,10 @@ key = "meta+e"
 command = "recent_files"
 
 [[keymaps]]
+key = "meta+shift+e"
+command = "recent_locations"
+
+[[keymaps]]
 key = "meta+alt+i"
 command = "implement_methods"
 when = "editor_focus"

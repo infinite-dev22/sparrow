@@ -13,6 +13,8 @@ pub enum PaletteKind {
     Reference,
     QuickDefinition,
     RecentFiles,
+    RecentLocations,
+    RecentEdits,
     Bookmarks,
     DocumentSymbol,
     WorkspaceSymbol,
@@ -32,6 +34,10 @@ pub enum PaletteKind {
 }
 
 impl PaletteKind {
+    pub(super) fn uses_read_only_preview(self) -> bool {
+        matches!(self, Self::QuickDefinition | Self::RecentLocations | Self::RecentEdits)
+    }
+
     /// The symbol/prefix that is used to signify the behavior of the palette.
     pub fn symbol(&self) -> &'static str {
         match &self {
@@ -49,6 +55,8 @@ impl PaletteKind {
             | PaletteKind::Reference
             | PaletteKind::QuickDefinition
             | PaletteKind::RecentFiles
+            | PaletteKind::RecentLocations
+            | PaletteKind::RecentEdits
             | PaletteKind::Bookmarks
             | PaletteKind::SshHost
             | PaletteKind::RunAndDebug
@@ -100,6 +108,8 @@ impl PaletteKind {
                 Some(SparrowWorkbenchCommand::PaletteHelpAndFile)
             }
             PaletteKind::RecentFiles => Some(SparrowWorkbenchCommand::RecentFiles),
+            PaletteKind::RecentLocations => Some(SparrowWorkbenchCommand::RecentLocations),
+            PaletteKind::RecentEdits => Some(SparrowWorkbenchCommand::RecentEditLocations),
             PaletteKind::Bookmarks => Some(SparrowWorkbenchCommand::ShowBookmarks),
             PaletteKind::Reference => None, // InternalCommand::PaletteReferences
             PaletteKind::QuickDefinition => Some(SparrowWorkbenchCommand::QuickDefinition),
@@ -148,6 +158,8 @@ impl PaletteKind {
             | PaletteKind::Reference
             | PaletteKind::QuickDefinition
             | PaletteKind::RecentFiles
+            | PaletteKind::RecentLocations
+            | PaletteKind::RecentEdits
             | PaletteKind::Bookmarks
             | PaletteKind::SshHost
             | PaletteKind::RunAndDebug

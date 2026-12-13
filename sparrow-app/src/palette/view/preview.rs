@@ -5,7 +5,6 @@ use std::rc::Rc;
 use crate::{
     config::color::SparrowColor,
     editor::view::{editor_container_view, read_only_editor_content},
-    palette::kind::PaletteKind,
     window_tab::WindowTabData,
 };
 use floem::{
@@ -25,7 +24,7 @@ pub(super) fn palette_preview(window_tab_data: Rc<WindowTabData>) -> impl View {
     let kind = palette_data.kind;
     container(
         dyn_container(
-            move || kind.get() == PaletteKind::QuickDefinition,
+            move || kind.get().uses_read_only_preview(),
             move |read_only| {
                 preview_editor
                     .get_untracked()

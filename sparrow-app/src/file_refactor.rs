@@ -311,6 +311,15 @@ impl State {
                                 });
                             }
                         });
+                        w.common.recent_locations.update(|locations| {
+                            if completion.deleting {
+                                locations.remove(&completion.old);
+                            } else {
+                                locations.retarget(|path| {
+                                    (path == completion.old).then(|| completion.new.clone())
+                                });
+                            }
+                        });
                         w.common.last_edit.update(|edit| {
                             if let Some((path, _)) = edit
                                 && *path == completion.old

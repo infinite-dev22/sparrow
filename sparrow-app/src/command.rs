@@ -211,6 +211,14 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Recent Files")]
     RecentFiles,
 
+    #[strum(serialize = "recent_locations")]
+    #[strum(message = "Recent Locations")]
+    RecentLocations,
+
+    #[strum(serialize = "recent_edit_locations")]
+    #[strum(message = "Recent Edit Locations")]
+    RecentEditLocations,
+
     #[strum(serialize = "implement_methods")]
     #[strum(message = "Implement Methods")]
     ImplementMethods,

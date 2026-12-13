@@ -101,6 +101,24 @@ pub(super) fn palette_item(
                 .style(|s| s.align_items(Some(AlignItems::Center)).max_width_full()),
             )
         }
+        PaletteItemContent::RecentLocation { .. } => {
+            let text = item.filter_text.clone();
+            let byte_offsets: Vec<_> =
+                text.char_indices().map(|(offset, _)| offset).collect();
+            let indices = item
+                .indices
+                .iter()
+                .filter_map(|i| byte_offsets.get(*i).copied())
+                .collect::<Vec<_>>();
+            container(
+                focus_text(
+                    move || text.clone(),
+                    move || indices.clone(),
+                    move || config.get().color(SparrowColor::EDITOR_FOCUS),
+                )
+                .style(|s| s.max_width_full()),
+            )
+        }
         PaletteItemContent::DocumentSymbol {
             kind,
             name,

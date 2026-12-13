@@ -161,6 +161,7 @@ pub struct CommonData {
     pub bookmarks: RwSignal<BTreeMap<PathBuf, std::collections::BTreeSet<usize>>>,
     pub last_edit: RwSignal<Option<(PathBuf, lsp_types::Position)>>,
     pub(crate) recent_files: RwSignal<crate::recent_files::RecentFiles>,
+    pub(crate) recent_locations: RwSignal<crate::recent_locations::RecentLocations>,
     pub workspace_undo: crate::workspace_undo::SharedHistory,
     pub workspace: Arc<SparrowWorkspace>,
     pub scope: Scope,
@@ -573,6 +574,7 @@ impl WindowTabData {
                     .unwrap_or_default(),
             ),
             last_edit: cx.create_rw_signal(None),
+            recent_locations: cx.create_rw_signal(Default::default()),
             recent_files: cx.create_rw_signal(crate::recent_files::RecentFiles::restore(
                 workspace_info.as_ref().map(|info| info.recent_files.clone()).unwrap_or_default(),
             )),
@@ -2051,6 +2053,8 @@ impl WindowTabData {
             PaletteHelp => self.palette.run(PaletteKind::PaletteHelp),
             PaletteHelpAndFile => self.palette.run(PaletteKind::HelpAndFile),
             RecentFiles => self.palette.run(PaletteKind::RecentFiles),
+            RecentLocations => self.palette.run(PaletteKind::RecentLocations),
+            RecentEditLocations => self.palette.run(PaletteKind::RecentEdits),
             PaletteLine => {
                 self.palette.run(PaletteKind::Line);
             }
@@ -2833,6 +2837,7 @@ impl WindowTabData {
                 let diagnostics = self.main_split.diagnostics;
                 let last_edit = self.common.last_edit;
                 let recent_files = self.common.recent_files;
+                let recent_locations = self.common.recent_locations;
                 let dart_lsp = self.common.dart_lsp.clone();
 
                 let send = create_ext_action(
@@ -2859,6 +2864,7 @@ impl WindowTabData {
                             };
 
                             recent_files.update(|files| files.retarget(retarget));
+                            recent_locations.update(|locations| locations.retarget(retarget));
                             last_edit.update(|edit| {
                                 if let Some((path, _)) = edit
                                     && let Some(target) = retarget(path)

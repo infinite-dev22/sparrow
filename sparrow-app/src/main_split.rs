@@ -491,6 +491,61 @@ impl MainSplitData {
         }
 
         {
+            let recent_locations = common.recent_locations;
+            let visited_line = cx.create_memo(move |_| {
+                let editor = active_editor.get()?;
+                if editor.diff_editor_id.get().is_some() {
+                    return None;
+                }
+                let doc = editor.doc_signal().get();
+                if !doc.loaded.get() {
+                    return None;
+                }
+                let path = doc.content.with(|content| content.path().cloned())?;
+                let offset = editor.cursor().with(|cursor| cursor.offset());
+                let line = doc
+                    .buffer
+                    .with_untracked(|buffer| buffer.line_of_offset(offset));
+                Some((editor.id(), path, line))
+            });
+            cx.create_effect(
+                move |pending: Option<Option<floem::action::TimerToken>>| {
+                    if let Some(timer) = pending.flatten() {
+                        timer.cancel();
+                    }
+                    let (expected_editor, path, _) = visited_line.get()?;
+                    Some(floem::action::exec_after(
+                        std::time::Duration::from_millis(500),
+                        move |_| {
+                            let Some(editor) =
+                                active_editor.try_get_untracked().flatten()
+                            else {
+                                return;
+                            };
+                            if editor.id() != expected_editor {
+                                return;
+                            }
+                            let doc = editor.doc();
+                            if !doc.content.with_untracked(|content| {
+                                content.path() == Some(&path)
+                            }) {
+                                return;
+                            }
+                            let offset = editor
+                                .cursor()
+                                .with_untracked(|cursor| cursor.offset());
+                            let position = doc.buffer.with_untracked(|buffer| {
+                                buffer.offset_to_position(offset)
+                            });
+                            recent_locations
+                                .update(|locations| locations.visit(path, position));
+                        },
+                    ))
+                },
+            );
+        }
+
+        {
             let buffer = find_editor.doc().buffer;
             let find = common.find.clone();
             cx.create_effect(move |_| {
@@ -588,6 +643,12 @@ impl MainSplitData {
         offset: usize,
         scroll_offset: Vec2,
     ) -> bool {
+        if let Some(doc) = self.docs.with_untracked(|docs| docs.get(&path).cloned())
+            && doc.loaded()
+        {
+            let position = doc.buffer.with_untracked(|buffer| buffer.offset_to_position(offset));
+            self.common.recent_locations.update(|locations| locations.visit(path.clone(), position));
+        }
         let mut locations = self.locations.get_untracked();
         if let Some(last_location) = locations.last()
             && last_location.path == path
@@ -2911,6 +2972,7 @@ impl MainSplitData {
                     return;
                 }
                 self.common.recent_files.update(|files| files.remove(path));
+                self.common.recent_locations.update(|locations| locations.remove(path));
                 if doc.is_none() {
                     return;
                 }

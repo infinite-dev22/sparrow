@@ -277,11 +277,15 @@ impl FileExplorerData {
     fn trash_path(&self, path: PathBuf) {
         let removed = path.clone();
         let recent_files = self.common.recent_files;
+        let recent_locations = self.common.recent_locations;
         let receive = create_ext_action(
             self.common.scope,
             move |response: Result<ProxyResponse, sparrow_rpc::RpcError>| {
                 match response {
-                    Ok(_) => recent_files.update(|files| files.remove(&removed)),
+                    Ok(_) => {
+                    recent_files.update(|files| files.remove(&removed));
+                    recent_locations.update(|locations| locations.remove(&removed));
+                }
                     Err(error) => tracing::warn!("Failed to trash path: {error:?}"),
                 }
             },

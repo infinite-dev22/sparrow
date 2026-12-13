@@ -352,6 +352,8 @@ impl PaletteData {
             PaletteKind::Bookmarks => "Search line bookmarks",
             PaletteKind::QuickDefinition => "Filter definitions",
             PaletteKind::RecentFiles => "Search recent files",
+            PaletteKind::RecentLocations => "Search recent locations",
+            PaletteKind::RecentEdits => "Search recent edit locations",
             PaletteKind::SshHost => {
                 "Type [user@]host or select a previously connected workspace below"
             }
@@ -395,6 +397,10 @@ impl PaletteData {
             PaletteKind::RecentFiles => {
                 self.filtered_items.set(Vector::new());
                 self.get_recent_files();
+            }
+            PaletteKind::RecentLocations | PaletteKind::RecentEdits => {
+                self.filtered_items.set(Vector::new());
+                self.get_recent_locations(kind == PaletteKind::RecentEdits);
             }
             PaletteKind::Bookmarks => {
                 self.filtered_items.set(Vector::new());
@@ -652,6 +658,54 @@ impl PaletteData {
                 .collect();
             send(available);
         });
+    }
+
+    fn get_recent_locations(&self, edited_only: bool) {
+        let locations = self
+            .common
+            .recent_locations
+            .with_untracked(|history| history.entries(edited_only).to_vec());
+        let root = self.workspace.path.as_deref();
+        let items = self.main_split.docs.with_untracked(|docs| {
+            locations
+                .into_iter()
+                .map(|entry| {
+                    let path = root
+                        .and_then(|root| entry.path.strip_prefix(root).ok())
+                        .unwrap_or(&entry.path);
+                    let line = entry.position.line as usize;
+                    let mut label = format!("{}:{}", path.display(), line + 1);
+                    if let Some(doc) = docs.get(&entry.path)
+                        && doc.loaded()
+                    {
+                        let snippet = doc.buffer.with_untracked(|buffer| {
+                            recent_location_excerpt(buffer.text(), line)
+                        });
+                        if !snippet.is_empty() {
+                            label.push_str("   ");
+                            label.push_str(&snippet);
+                        }
+                    }
+                    PaletteItem {
+                        content: PaletteItemContent::RecentLocation {
+                            location: EditorLocation {
+                                path: entry.path,
+                                position: Some(EditorPosition::Position(
+                                    entry.position,
+                                )),
+                                scroll_offset: None,
+                                ignore_unconfirmed: false,
+                                same_editor_tab: false,
+                            },
+                        },
+                        filter_text: label,
+                        score: 0,
+                        indices: Vec::new(),
+                    }
+                })
+                .collect()
+        });
+        self.items.set(items);
     }
 
     /// Initialize the palette with the lines in the current document.
@@ -1459,7 +1513,8 @@ impl PaletteData {
                     );
                 }
                 PaletteItemContent::Bookmark { location, .. }
-                | PaletteItemContent::Reference { location, .. } => {
+                | PaletteItemContent::Reference { location, .. }
+                | PaletteItemContent::RecentLocation { location } => {
                     self.common.internal_command.send(
                         InternalCommand::JumpToLocation {
                             location: location.clone(),
@@ -1617,7 +1672,7 @@ impl PaletteData {
 
         let index = self.index.get_untracked();
         let items = self.filtered_items.get_untracked();
-        if self.kind.get_untracked() == PaletteKind::QuickDefinition && items.is_empty() {
+        if self.kind.get_untracked().uses_read_only_preview() && items.is_empty() {
             self.has_preview.set(false);
         }
         if let Some(item) = items.get(index) {
@@ -1664,7 +1719,8 @@ impl PaletteData {
                 PaletteItemContent::Language { .. } => {}
                 PaletteItemContent::LineEnding { .. } => {}
                 PaletteItemContent::Bookmark { location, .. }
-                | PaletteItemContent::Reference { location, .. } => {
+                | PaletteItemContent::Reference { location, .. }
+                | PaletteItemContent::RecentLocation { location } => {
                     self.preview_file_location(location);
                 }
                 PaletteItemContent::DocumentSymbol { range, .. } => {
@@ -1786,6 +1842,9 @@ impl PaletteData {
                     }
                     | PaletteItemContent::Reference {
                         location: target, ..
+                    }
+                    | PaletteItemContent::RecentLocation {
+                        location: target,
                     } => target == &location,
                     _ => false,
                 })
@@ -2023,6 +2082,15 @@ impl KeyPressFocus for PaletteData {
     }
 }
 
+fn recent_location_excerpt(text: &Rope, line: usize) -> String {
+    let start = RopeText::offset_of_line(text, line);
+    let end = RopeText::offset_of_line(text, line.saturating_add(1));
+    let bounded_end = text
+        .at_or_prev_codepoint_boundary(end.min(start + 256))
+        .unwrap_or(start);
+    text.slice_to_cow(start..bounded_end).trim().to_owned()
+}
+
 fn file_item(root: Option<&Path>, full_path: PathBuf) -> PaletteItem {
     let path = root
         .and_then(|root| full_path.strip_prefix(root).ok())
@@ -2101,6 +2169,20 @@ fn fetch_pub_packages(query: &str) -> anyhow::Result<Vec<PubPackageInfo>> {
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod recent_location_tests {
+    use super::*;
+
+    #[test]
+    fn excerpts_use_current_line_text_and_bound_unicode_safely() {
+        let source =
+            Rope::from(format!("  Widget build() {{\n{}é end\n", "x".repeat(255)));
+        assert_eq!(recent_location_excerpt(&source, 0), "Widget build() {");
+        assert_eq!(recent_location_excerpt(&source, 1), "x".repeat(255));
+        assert!(recent_location_excerpt(&source, 30).is_empty());
+    }
 }
 
 #[cfg(test)]

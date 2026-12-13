@@ -1967,6 +1967,12 @@ pub fn window_menu(
             .entry(MenuItem::new("Recent Files").action(move || {
                 workbench_command.send(RecentFiles);
             }))
+            .entry(MenuItem::new("Recent Locations").action(move || {
+                workbench_command.send(RecentLocations);
+            }))
+            .entry(MenuItem::new("Recent Edit Locations").action(move || {
+                workbench_command.send(RecentEditLocations);
+            }))
             .entry(MenuItem::new("Active Editor").enabled(false)),
     );
 
