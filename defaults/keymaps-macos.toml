@@ -60,6 +60,16 @@ command = "surround_with"
 when = "editor_focus"
 
 [[keymaps]]
+key = "ctrl+alt+up"
+command = "previous_method"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+alt+down"
+command = "next_method"
+when = "editor_focus"
+
+[[keymaps]]
 key = "meta+alt+i"
 command = "implement_methods"
 when = "editor_focus"

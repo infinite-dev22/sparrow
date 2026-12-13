@@ -239,6 +239,14 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Surround With…")]
     SurroundWith,
 
+    #[strum(serialize = "previous_method")]
+    #[strum(message = "Previous Method")]
+    PreviousMethod,
+
+    #[strum(serialize = "next_method")]
+    #[strum(message = "Next Method")]
+    NextMethod,
+
     #[strum(serialize = "implement_methods")]
     #[strum(message = "Implement Methods")]
     ImplementMethods,

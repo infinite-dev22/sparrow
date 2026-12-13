@@ -2037,6 +2037,16 @@ pub fn window_menu(
             .entry(MenuItem::new("File Structure").action(move || {
                 workbench_command.send(PaletteSymbol);
             }))
+            .entry(
+                MenuItem::new("Previous Method")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(PreviousMethod)),
+            )
+            .entry(
+                MenuItem::new("Next Method")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(NextMethod)),
+            )
             .entry(MenuItem::new("Call Hierarchy").action(move || {
                 workbench_command.send(ShowCallHierarchy);
             }))

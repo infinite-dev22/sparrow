@@ -14,18 +14,92 @@ use std::{
 
 use floem::{
     action::{TimerToken, exec_after},
-    reactive::{ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
+    reactive::{
+        ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith, batch,
+    },
 };
-use lsp_types::DocumentSymbol;
+use lsp_types::{DocumentSymbol, Position, SymbolKind};
+use sparrow_rpc::buffer::BufferId;
 
 use crate::{
-    config::SparrowConfig, dart::DartLspService, editor::EditorData,
+    config::SparrowConfig,
+    dart::DartLspService,
+    doc::{Doc, DocContent},
+    editor::EditorData,
     window_tab::CommonData,
 };
 
 const DEBOUNCE: Duration = Duration::from_millis(300);
-type OutlineUpdate = (PathBuf, Vec<DocumentSymbol>);
+type OutlineUpdate = (OutlineSource, Vec<DocumentSymbol>);
 type OutlineSender = Arc<Mutex<std::sync::mpsc::Sender<OutlineUpdate>>>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OutlineSource {
+    buffer: BufferId,
+    revision: u64,
+}
+
+impl OutlineSource {
+    pub(crate) fn new(doc: &Doc) -> Self {
+        Self {
+            buffer: doc.buffer_id,
+            revision: doc.rev(),
+        }
+    }
+}
+
+pub(crate) fn dart_outline_path(doc: &Doc) -> Option<PathBuf> {
+    if !doc.loaded() {
+        return None;
+    }
+    doc.content.with_untracked(|content| match content {
+        DocContent::File { path, .. } if crate::dart::is_dart_path(path) => {
+            Some(path.clone())
+        }
+        _ => None,
+    })
+}
+
+fn method_positions(symbols: &[DocumentSymbol]) -> Vec<Position> {
+    let mut positions = Vec::new();
+    let mut pending = symbols.iter().collect::<Vec<_>>();
+    while let Some(symbol) = pending.pop() {
+        if matches!(
+            symbol.kind,
+            SymbolKind::FUNCTION
+                | SymbolKind::METHOD
+                | SymbolKind::CONSTRUCTOR
+                | SymbolKind::PROPERTY
+                | SymbolKind::OPERATOR
+        ) && symbol.range.start <= symbol.selection_range.start
+            && symbol.selection_range.start <= symbol.range.end
+        {
+            positions.push(symbol.selection_range.start);
+        }
+        pending.extend(symbol.children.as_deref().unwrap_or_default());
+    }
+    positions.sort_unstable();
+    positions.dedup();
+    positions
+}
+
+pub(crate) fn adjacent_method(
+    methods: &[Position],
+    caret: Position,
+    direction: sparrow_core::syntax::MoveDirection,
+) -> Option<Position> {
+    use sparrow_core::syntax::MoveDirection;
+    match direction {
+        MoveDirection::Earlier => {
+            let boundary = methods.partition_point(|position| *position < caret);
+            boundary.checked_sub(1).map(|index| methods[index])
+        }
+        MoveDirection::Later => {
+            let boundary = methods.partition_point(|position| *position <= caret);
+            methods.get(boundary).copied()
+        }
+    }
+}
 
 /// One node in the outline tree.
 #[derive(Clone)]
@@ -84,8 +158,8 @@ pub fn flatten(
 pub struct OutlineData {
     pub roots: RwSignal<Vec<RwSignal<OutlineNodeData>>>,
     pub source_path: RwSignal<Option<PathBuf>>,
-    /// Receives `(path, symbols)` from the LSP reader thread.
-    pub updates: ReadSignal<Option<OutlineUpdate>>,
+    methods: RwSignal<Option<(OutlineSource, Rc<[Position]>)>>,
+    pub(crate) updates: ReadSignal<Option<OutlineUpdate>>,
     sender: OutlineSender,
     pub common: Rc<CommonData>,
     cx: Scope,
@@ -98,6 +172,7 @@ impl OutlineData {
         Self {
             roots: cx.create_rw_signal(Vec::new()),
             source_path: cx.create_rw_signal(None),
+            methods: cx.create_rw_signal(None),
             updates,
             sender: Arc::new(Mutex::new(tx)),
             common,
@@ -109,44 +184,65 @@ impl OutlineData {
     /// thread.
     pub fn analyze(&self, editor: &EditorData, lsp: &DartLspService) {
         let doc = editor.doc();
-        let Some(path) = doc.content.with_untracked(|c| c.path().cloned()) else {
+        let Some(path) = dart_outline_path(&doc) else {
             self.clear();
             return;
         };
-        if !crate::dart::is_dart_path(&path) {
+        if !lsp.is_available() {
             self.clear();
             return;
         }
-        self.source_path.set(Some(path.clone()));
-        if !lsp.is_available() {
-            self.roots.set(Vec::new());
+        if self
+            .methods(&doc)
+            .is_some_and(|methods| !methods.is_empty())
+        {
             return;
         }
         let sender = self.sender.clone();
-        let path_for_cb = path.clone();
+        let source = OutlineSource::new(&doc);
         lsp.document_symbols(&path, move |symbols| {
             if let Ok(tx) = sender.lock() {
-                let _ = tx.send((path_for_cb, symbols));
+                let _ = tx.send((source, symbols));
             }
         });
     }
 
-    /// Apply a completed analysis. Discarded if the user has since switched
-    /// to a different file.
-    pub fn apply_update(&self, for_path: PathBuf, symbols: Vec<DocumentSymbol>) {
-        if self
-            .source_path
-            .with_untracked(|p| p.as_ref() == Some(&for_path))
-        {
-            let roots = build_outline(self.cx, symbols);
-            self.roots.set(roots);
+    pub(crate) fn apply_update(
+        &self,
+        doc: &Doc,
+        source: OutlineSource,
+        symbols: Vec<DocumentSymbol>,
+    ) {
+        if OutlineSource::new(doc) != source {
+            return;
         }
+        let Some(path) = dart_outline_path(doc) else {
+            return;
+        };
+        let positions = method_positions(&symbols);
+        let roots = build_outline(self.cx, symbols);
+        batch(|| {
+            self.source_path.set(Some(path));
+            self.methods.set(Some((source, positions.into())));
+            self.roots.set(roots);
+        });
+    }
+
+    pub(crate) fn methods(&self, doc: &Doc) -> Option<Rc<[Position]>> {
+        let source = OutlineSource::new(doc);
+        self.methods.with_untracked(|cached| {
+            let (cached_source, methods) = cached.as_ref()?;
+            (*cached_source == source).then(|| methods.clone())
+        })
     }
 
     pub fn clear(&self) {
-        if self.source_path.with_untracked(|p| p.is_some()) {
-            self.roots.set(Vec::new());
-            self.source_path.set(None);
+        if self.methods.with_untracked(Option::is_some) {
+            batch(|| {
+                self.roots.set(Vec::new());
+                self.source_path.set(None);
+                self.methods.set(None);
+            });
         }
     }
 
@@ -176,5 +272,94 @@ impl OutlineData {
             outline.analyze(&editor, &lsp);
         });
         timer.set(Some(token));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adjacent_methods_are_strictly_before_or_after_the_caret() {
+        use sparrow_core::syntax::MoveDirection::{Earlier, Later};
+
+        let first = Position::new(3, 8);
+        let second = Position::new(3, 25);
+        let last = Position::new(10, 4);
+        let methods = [first, second, last];
+        assert_eq!(adjacent_method(&methods, first, Earlier), None);
+        assert_eq!(adjacent_method(&methods, first, Later), Some(second));
+        assert_eq!(adjacent_method(&methods, second, Earlier), Some(first));
+        assert_eq!(
+            adjacent_method(&methods, Position::new(4, 0), Earlier),
+            Some(second)
+        );
+        assert_eq!(adjacent_method(&methods, second, Later), Some(last));
+        assert_eq!(adjacent_method(&methods, last, Later), None);
+        assert_eq!(adjacent_method(&[], first, Later), None);
+    }
+
+    #[test]
+    #[ignore = "requires an installed Dart SDK"]
+    fn methods_follow_real_dart_document_symbols_in_source_order() {
+        use std::{fs, sync::mpsc};
+
+        let workspace = tempfile::tempdir().unwrap();
+        let path = workspace.path().join("main.dart");
+        let source = concat!(
+            "int first() => 0;\n",
+            "class Counter {\n",
+            "  Counter();\n",
+            "  int count = 0;\n",
+            "  int get value => count;\n",
+            "  set value(int value) { count = value; }\n",
+            "  void update() { print('🙂'); void nested() {} nested(); }\n",
+            "}\n",
+            "extension type SmallInt(int value) { int read() => value; }\n",
+        );
+        fs::write(&path, source).unwrap();
+        fs::write(
+            workspace.path().join("pubspec.yaml"),
+            "name: method_navigation_test\nenvironment:\n  sdk: '>=3.3.0 <4.0.0'\n",
+        )
+        .unwrap();
+        let (service, _notifications) =
+            DartLspService::spawn_for_templates(workspace.path().into());
+        service.sync_document(path.clone(), Some((source.into(), 1)));
+        let (send, ready) = mpsc::channel();
+        service.request_async(
+            "dart/workspace/analysis/complete",
+            serde_json::Value::Null,
+            move |response| {
+                let _ = send.send(response);
+            },
+        );
+        let response = ready.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert!(response.get("error").is_none(), "{response}");
+        let (send, result) = mpsc::channel();
+        service.document_symbols(&path, move |symbols| {
+            let _ = send.send(symbols);
+        });
+        let symbols = result.recv_timeout(Duration::from_secs(20)).unwrap();
+        service.shutdown_template_session();
+
+        let lines: Vec<_> = source.lines().collect();
+        let at = |line: usize, name: &str| {
+            let text = lines[line];
+            let column = text[..text.find(name).unwrap()].encode_utf16().count();
+            Position::new(line as u32, column as u32)
+        };
+        assert_eq!(
+            method_positions(&symbols),
+            [
+                at(0, "first"),
+                at(2, "Counter"),
+                at(4, "value"),
+                at(5, "value"),
+                at(6, "update"),
+                at(6, "nested"),
+                at(8, "read"),
+            ]
+        );
     }
 }

@@ -61,7 +61,7 @@ use tracing::{Level, debug, error, event};
 use crate::dart::{
     DartLspService, FlutterHotReloadData, FlutterInspectorData, SignatureHelpData,
 };
-use crate::outline::OutlineData;
+use crate::outline::{OutlineData, OutlineSource, adjacent_method, dart_outline_path};
 use crate::widget_tree::WidgetTreeData;
 use crate::{
     about::AboutData,
@@ -1332,12 +1332,15 @@ impl WindowTabData {
         // ── Dart outline: apply completed analyses ───────────────────
         {
             let outline = outline.clone();
+            let active_editor = main_split.active_editor;
             cx.create_effect(move |_| {
                 outline.updates.with(|notif| {
-                    let Some((path, symbols)) = notif.as_ref() else {
+                    let Some((source, symbols)) = notif.as_ref() else {
                         return;
                     };
-                    outline.apply_update(path.clone(), symbols.clone());
+                    if let Some(editor) = active_editor.get_untracked() {
+                        outline.apply_update(&editor.doc(), *source, symbols.clone());
+                    }
                 });
             });
         }
@@ -2057,6 +2060,8 @@ impl WindowTabData {
             RecentFiles => self.palette.run(PaletteKind::RecentFiles),
             RecentLocations => self.palette.run(PaletteKind::RecentLocations),
             RecentEditLocations => self.palette.run(PaletteKind::RecentEdits),
+            PreviousMethod => self.navigate_method(MoveDirection::Earlier),
+            NextMethod => self.navigate_method(MoveDirection::Later),
             MoveStatementUp => {
                 self.move_dart_syntax(DartMove::Statement, MoveDirection::Earlier);
             }
@@ -5376,6 +5381,79 @@ impl WindowTabData {
                 }),
             ),
         }
+    }
+
+    fn navigate_method(&self, direction: MoveDirection) {
+        let active_editor = self.main_split.active_editor;
+        let Some(editor) = active_editor.get_untracked() else {
+            return;
+        };
+        let doc = editor.doc();
+        let Some(path) = dart_outline_path(&doc) else {
+            return;
+        };
+        let cursor = editor.cursor().get_untracked();
+        let offset = cursor.offset();
+        let caret = doc
+            .buffer
+            .with_untracked(|buffer| buffer.offset_to_position(offset));
+        let jump = {
+            let main_split = self.main_split.clone();
+            let editor = editor.clone();
+            let path = path.clone();
+            move |methods: &[lsp_types::Position]| {
+                if let Some(position) = adjacent_method(methods, caret, direction) {
+                    let scroll =
+                        editor.viewport().get_untracked().origin().to_vec2();
+                    main_split.save_jump_location(path, offset, scroll);
+                    main_split.common.focus.set(Focus::Workbench);
+                    editor.cancel_completion();
+                    editor.go_to_position(
+                        EditorPosition::Position(position),
+                        None,
+                        None,
+                    );
+                }
+            }
+        };
+        if let Some(methods) = self
+            .outline
+            .methods(&doc)
+            .filter(|methods| !methods.is_empty())
+        {
+            jump(&methods);
+            return;
+        }
+
+        if !self.common.dart_lsp.is_available() {
+            self.show_message(
+                "Method Navigation",
+                &ShowMessageParams {
+                    typ: lsp_types::MessageType::INFO,
+                    message: self.common.dart_lsp.unavailable_reason(),
+                },
+            );
+            return;
+        }
+        let source = OutlineSource::new(&doc);
+        let outline = self.outline.clone();
+        let send = create_ext_action(editor.scope, move |symbols| {
+            if !active_editor
+                .get_untracked()
+                .is_some_and(|active| active.id() == editor.id())
+                || OutlineSource::new(&editor.doc()) != source
+                || !editor
+                    .cursor()
+                    .with_untracked(|current| current.mode == cursor.mode)
+            {
+                return;
+            }
+            outline.apply_update(&doc, source, symbols);
+            if let Some(methods) = outline.methods(&doc) {
+                jump(&methods);
+            }
+        });
+        self.common.dart_lsp.document_symbols(&path, send);
     }
 
     fn move_dart_syntax(&self, kind: DartMove, direction: MoveDirection) {

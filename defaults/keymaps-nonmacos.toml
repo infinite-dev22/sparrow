@@ -52,6 +52,16 @@ command = "surround_with"
 when = "editor_focus"
 
 [[keymaps]]
+key = "alt+pageup"
+command = "previous_method"
+when = "editor_focus"
+
+[[keymaps]]
+key = "alt+pagedown"
+command = "next_method"
+when = "editor_focus"
+
+[[keymaps]]
 key = "ctrl+alt+i"
 command = "implement_methods"
 when = "editor_focus"
