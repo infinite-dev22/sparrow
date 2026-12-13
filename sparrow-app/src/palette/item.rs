@@ -46,6 +46,11 @@ pub enum PaletteItemContent {
     Workspace {
         workspace: SparrowWorkspace,
     },
+    Bookmark {
+        path: PathBuf,
+        line: usize,
+        location: EditorLocation,
+    },
     Reference {
         path: PathBuf,
         location: EditorLocation,

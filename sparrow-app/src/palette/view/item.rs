@@ -28,13 +28,16 @@ pub(super) fn palette_item(
 ) -> impl View + use<> {
     match &item.content {
         PaletteItemContent::File { path, .. }
-        | PaletteItemContent::Reference { path, .. } => {
-            let file_name = path
+        | PaletteItemContent::Reference { path, .. }
+        | PaletteItemContent::Bookmark { path, .. } => {
+            let mut file_name = path
                 .file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            // let (file_name, _) = create_signal(cx.scope, file_name);
+            if let PaletteItemContent::Bookmark { line, .. } = &item.content {
+                file_name.push_str(&format!(":{line}"));
+            }
             let folder = path
                 .parent()
                 .unwrap_or("".as_ref())

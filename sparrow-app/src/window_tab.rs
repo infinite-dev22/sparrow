@@ -2029,6 +2029,7 @@ impl WindowTabData {
             }
 
             // ==== Palette Commands ====
+            ShowBookmarks => self.palette.run(PaletteKind::Bookmarks),
             PaletteHelp => self.palette.run(PaletteKind::PaletteHelp),
             PaletteHelpAndFile => self.palette.run(PaletteKind::HelpAndFile),
             PaletteLine => {

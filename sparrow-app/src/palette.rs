@@ -40,7 +40,7 @@ use floem::{
     ext_event::{create_ext_action, create_signal_from_channel},
     keyboard::Modifiers,
     reactive::{
-        ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith,
+        ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith, batch,
         use_context,
     },
 };
@@ -93,7 +93,7 @@ pub struct PaletteData {
     pub index: RwSignal<usize>,
     pub preselect_index: RwSignal<Option<usize>>,
     pub items: RwSignal<im::Vector<PaletteItem>>,
-    pub filtered_items: ReadSignal<im::Vector<PaletteItem>>,
+    filtered_items: RwSignal<Vector<PaletteItem>>,
     pub input: RwSignal<PaletteInput>,
     kind: RwSignal<PaletteKind>,
     pub input_editor: EditorData,
@@ -190,8 +190,7 @@ impl PaletteData {
                 })
                 .unwrap();
         }
-        let (filtered_items, set_filtered_items) =
-            cx.create_signal(im::Vector::new());
+        let filtered_items = cx.create_rw_signal(Vector::new());
         {
             let resp = create_signal_from_channel(resp_rx);
             let run_id = run_id.read_only();
@@ -206,7 +205,7 @@ impl PaletteData {
                     && run_id.get_untracked() == filter_run_id
                     && input.get_untracked().input == filter_input
                 {
-                    set_filtered_items.set(new_items);
+                    filtered_items.set(new_items);
                     let i = preselect_index.unwrap_or(0);
                     index.set(i);
                 }
@@ -267,29 +266,26 @@ impl PaletteData {
                 // TODO(minor, perf): this could have perf issues if the user accidentally pasted a huge amount of text into the palette.
                 let new_input = doc.buffer.with(|buffer| buffer.to_string());
 
-                let status = status.get_untracked();
-                if status == PaletteStatus::Inactive {
+                if status.get() == PaletteStatus::Inactive {
                     // If the status is inactive, we set the input to None,
                     // so that when we actually run the palette, the input
                     // can be compared with this None.
                     return None;
                 }
 
-                let last_input = last_input.flatten();
+                let last_input: Option<(String, PaletteKind)> = last_input.flatten();
+                let preset_kind = preset_kind.get_untracked();
+                let state = (new_input, preset_kind);
+                let preset_changed = last_input
+                    .as_ref()
+                    .is_none_or(|(_, previous)| *previous != preset_kind);
 
-                // If the input is not equivalent to the current input, or not initialized, then we
-                // need to update the information about the palette.
-                let changed = last_input.as_deref() != Some(new_input.as_str());
-
-                if changed {
+                if last_input.as_ref() != Some(&state) {
                     let new_kind = input
                         .try_update(|input| {
                             let kind = input.kind;
-                            input.update_input(
-                                new_input.clone(),
-                                preset_kind.get_untracked(),
-                            );
-                            if last_input.is_none() || kind != input.kind {
+                            input.update_input(state.0.clone(), preset_kind);
+                            if preset_changed || kind != input.kind {
                                 Some(input.kind)
                             } else {
                                 None
@@ -308,7 +304,7 @@ impl PaletteData {
                         }
                     }
                 }
-                Some(new_input)
+                Some(state)
             });
         }
 
@@ -337,20 +333,23 @@ impl PaletteData {
 
     /// Start and focus the palette for the given kind.
     pub fn run(&self, kind: PaletteKind) {
-        self.common.focus.set(Focus::Palette);
-        self.status.set(PaletteStatus::Started);
-        let symbol = kind.symbol();
-        self.kind.set(kind);
-        // Refresh the palette input with only the symbol prefix, losing old content.
-        self.input_editor.doc().reload(Rope::from(symbol), true);
-        self.input_editor
-            .cursor()
-            .update(|cursor| cursor.set_insert(Selection::caret(symbol.len())));
+        batch(|| {
+            self.common.focus.set(Focus::Palette);
+            self.status.set(PaletteStatus::Started);
+            let symbol = kind.symbol();
+            self.kind.set(kind);
+            // Refresh the palette input with only the symbol prefix, losing old content.
+            self.input_editor.doc().reload(Rope::from(symbol), true);
+            self.input_editor
+                .cursor()
+                .update(|cursor| cursor.set_insert(Selection::caret(symbol.len())));
+        });
     }
 
     /// Get the placeholder text to use in the palette input field.
     pub fn placeholder_text(&self) -> &'static str {
         match self.kind.get() {
+            PaletteKind::Bookmarks => "Search line bookmarks",
             PaletteKind::SshHost => {
                 "Type [user@]host or select a previously connected workspace below"
             }
@@ -390,6 +389,10 @@ impl PaletteData {
             }
             PaletteKind::Workspace => {
                 self.get_workspaces();
+            }
+            PaletteKind::Bookmarks => {
+                self.filtered_items.set(Vector::new());
+                self.get_bookmarks();
             }
             PaletteKind::Reference => {
                 self.get_references();
@@ -709,6 +712,43 @@ impl PaletteData {
             })
             .collect();
 
+        self.items.set(items);
+    }
+
+    fn get_bookmarks(&self) {
+        let root = self.workspace.path.as_deref();
+        let items = self.common.bookmarks.with_untracked(|bookmarks| {
+            bookmarks
+                .iter()
+                .flat_map(|(full_path, lines)| {
+                    let path = root
+                        .and_then(|root| full_path.strip_prefix(root).ok())
+                        .unwrap_or(full_path);
+                    lines.iter().map(move |&line| {
+                        let display_line = line.saturating_add(1);
+                        PaletteItem {
+                            content: PaletteItemContent::Bookmark {
+                                path: path.to_path_buf(),
+                                line: display_line,
+                                location: EditorLocation {
+                                    path: full_path.clone(),
+                                    position: Some(EditorPosition::Line(line)),
+                                    scroll_offset: None,
+                                    ignore_unconfirmed: false,
+                                    same_editor_tab: false,
+                                },
+                            },
+                            filter_text: format!(
+                                "{}:{display_line}",
+                                path.display()
+                            ),
+                            score: 0,
+                            indices: vec![],
+                        }
+                    })
+                })
+                .collect()
+        });
         self.items.set(items);
     }
 
@@ -1360,7 +1400,8 @@ impl PaletteData {
                         },
                     );
                 }
-                PaletteItemContent::Reference { location, .. } => {
+                PaletteItemContent::Bookmark { location, .. }
+                | PaletteItemContent::Reference { location, .. } => {
                     self.common.internal_command.send(
                         InternalCommand::JumpToLocation {
                             location: location.clone(),
@@ -1561,7 +1602,8 @@ impl PaletteData {
                 PaletteItemContent::WslHost { .. } => {}
                 PaletteItemContent::Language { .. } => {}
                 PaletteItemContent::LineEnding { .. } => {}
-                PaletteItemContent::Reference { location, .. } => {
+                PaletteItemContent::Bookmark { location, .. }
+                | PaletteItemContent::Reference { location, .. } => {
                     self.has_preview.set(true);
                     let (doc, new_doc) =
                         self.main_split.get_doc(location.path.clone(), None);

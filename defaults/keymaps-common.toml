@@ -803,6 +803,10 @@ command = "toggle_bookmark"
 when = "editor_focus"
 
 [[keymaps]]
+key = "shift+F11"
+command = "show_bookmarks"
+
+[[keymaps]]
 key = "ctrl+alt+l"
 command = "format_document"
 when = "editor_focus"

@@ -473,6 +473,9 @@ pub enum SparrowWorkbenchCommand {
     #[strum(serialize = "toggle_bookmark")]
     #[strum(message = "Toggle Bookmark")]
     ToggleBookmark,
+    #[strum(serialize = "show_bookmarks")]
+    #[strum(message = "Show Line Bookmarks")]
+    ShowBookmarks,
 
     #[strum(message = "Debug Selected Configuration")]
     #[strum(serialize = "debug_selected_configuration")]

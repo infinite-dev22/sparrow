@@ -11,6 +11,7 @@ pub enum PaletteKind {
     Command,
     Workspace,
     Reference,
+    Bookmarks,
     DocumentSymbol,
     WorkspaceSymbol,
     SshHost,
@@ -44,6 +45,7 @@ impl PaletteKind {
             PaletteKind::File
             | PaletteKind::FileChooser
             | PaletteKind::Reference
+            | PaletteKind::Bookmarks
             | PaletteKind::SshHost
             | PaletteKind::RunAndDebug
             | PaletteKind::ColorTheme
@@ -93,6 +95,7 @@ impl PaletteKind {
             PaletteKind::HelpAndFile => {
                 Some(SparrowWorkbenchCommand::PaletteHelpAndFile)
             }
+            PaletteKind::Bookmarks => Some(SparrowWorkbenchCommand::ShowBookmarks),
             PaletteKind::Reference => None, // InternalCommand::PaletteReferences
             PaletteKind::SshHost => Some(SparrowWorkbenchCommand::ConnectSshHost),
             #[cfg(windows)]
@@ -137,6 +140,7 @@ impl PaletteKind {
             PaletteKind::File
             | PaletteKind::FileChooser
             | PaletteKind::Reference
+            | PaletteKind::Bookmarks
             | PaletteKind::SshHost
             | PaletteKind::RunAndDebug
             | PaletteKind::ColorTheme

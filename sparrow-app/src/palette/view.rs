@@ -8,6 +8,7 @@ use crate::{
     palette::{
         PaletteStatus,
         item::{PaletteItem, PaletteItemContent},
+        kind::PaletteKind,
     },
     window_tab::WindowTabData,
 };
@@ -19,8 +20,8 @@ use floem::{
     style::{AlignItems, CursorStyle, Display, Position},
     unit::PxPctAuto,
     views::{
-        Decorators, VirtualVector, container, scroll::PropagatePointerWheel, stack,
-        text, virtual_stack,
+        Decorators, VirtualVector, container, label, scroll::PropagatePointerWheel,
+        stack, virtual_stack,
     },
 };
 
@@ -60,6 +61,8 @@ fn palette_content(
     layout_rect: ReadSignal<Rect>,
 ) -> impl View {
     let items = window_tab_data.palette.filtered_items;
+    let kind = window_tab_data.palette.kind;
+    let bookmarks = window_tab_data.common.bookmarks;
     let keymaps = window_tab_data
         .palette
         .keypress
@@ -136,7 +139,17 @@ fn palette_content(
                 .min_height(0.0)
                 .set(PropagatePointerWheel, false)
         }),
-        text("No matching results").style(move |s| {
+        label(move || {
+            if kind.get() == PaletteKind::Bookmarks
+                && bookmarks
+                    .with(|items| items.values().all(|lines| lines.is_empty()))
+            {
+                "Use Toggle Bookmark in the editor to add a line bookmark."
+            } else {
+                "No matching results"
+            }
+        })
+        .style(move |s| {
             s.display(if items.with(|items| items.is_empty()) {
                 Display::Flex
             } else {

@@ -1979,6 +1979,10 @@ pub fn window_menu(
                 workbench_command.send(PaletteLine);
             }))
             .separator()
+            .entry(MenuItem::new("Show Line Bookmarks…").action(move || {
+                workbench_command.send(ShowBookmarks);
+            }))
+            .separator()
             .entry(MenuItem::new("Next Highlighted Error").action(move || {
                 workbench_command.send(NextError);
             }))
