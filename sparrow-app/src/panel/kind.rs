@@ -71,7 +71,7 @@ impl PanelKind {
             Self::WidgetTree => "Flutter Outline",
             Self::FlutterInspector => "Flutter Inspector",
             Self::FlutterRun => "Run",
-            Self::FlutterTest => "Flutter Tests",
+            Self::FlutterTest => "Tests",
             Self::DeviceManager => "Device Manager",
             Self::FlutterPerformance => "Flutter Performance",
         }

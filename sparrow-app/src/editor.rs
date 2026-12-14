@@ -3682,6 +3682,7 @@ impl EditorData {
                         SparrowWorkbenchCommand::GoToImplementation,
                     )),
                     Some(CommandKind::Focus(FocusCommand::Rename)),
+                    Some(CommandKind::Workbench(SparrowWorkbenchCommand::FlutterRunTestFile)),
                     Some(CommandKind::Workbench(SparrowWorkbenchCommand::RunCurrentFile)),
                     Some(CommandKind::Workbench(SparrowWorkbenchCommand::DebugCurrentFile)),
                     Some(CommandKind::Workbench(SparrowWorkbenchCommand::ProfileCurrentFile)),
@@ -3738,6 +3739,7 @@ impl EditorData {
             if let Some(cmd) = cmd {
                 if !is_dart && matches!(&cmd, CommandKind::Workbench(
                     SparrowWorkbenchCommand::GoToSuper | SparrowWorkbenchCommand::CopyReference
+                        | SparrowWorkbenchCommand::FlutterRunTestFile
                 ))
                 {
                     continue;
@@ -3769,7 +3771,8 @@ impl EditorData {
                 let file_command = matches!(
                     &cmd,
                     CommandKind::Workbench(
-                        SparrowWorkbenchCommand::RunCurrentFile
+                        SparrowWorkbenchCommand::FlutterRunTestFile
+                            | SparrowWorkbenchCommand::RunCurrentFile
                             | SparrowWorkbenchCommand::DebugCurrentFile
                             | SparrowWorkbenchCommand::ProfileCurrentFile
                     )

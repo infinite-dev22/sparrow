@@ -927,7 +927,7 @@ pub enum SparrowWorkbenchCommand {
     FlutterStop,
 
     #[strum(serialize = "flutter_run_test_at_cursor")]
-    #[strum(message = "Flutter: Run Test at Cursor")]
+    #[strum(message = "Run Test at Cursor")]
     FlutterRunTestAtCursor,
 
     #[strum(serialize = "flutter_debug_test_at_cursor")]
@@ -935,11 +935,11 @@ pub enum SparrowWorkbenchCommand {
     FlutterDebugTestAtCursor,
 
     #[strum(serialize = "flutter_run_test_file")]
-    #[strum(message = "Flutter: Run Test File")]
+    #[strum(message = "Run Tests for Current File")]
     FlutterRunTestFile,
 
     #[strum(serialize = "flutter_rerun_failed_tests")]
-    #[strum(message = "Flutter: Re-run Failed Tests")]
+    #[strum(message = "Re-run Failed Tests")]
     FlutterRerunFailedTests,
 
     #[strum(serialize = "pub_add")]

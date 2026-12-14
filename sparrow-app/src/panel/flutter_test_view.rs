@@ -27,5 +27,5 @@ pub fn flutter_test_panel(
             .style(|s| s.flex_grow(1.0_f32).min_height(0.0).width_full()),
     ))
     .style(|s| s.size_full().flex_col())
-    .debug_name("Flutter Test Panel")
+    .debug_name("Test Panel")
 }

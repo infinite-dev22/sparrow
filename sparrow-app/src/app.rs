@@ -1823,8 +1823,7 @@ pub fn window_menu(
     );
 
     // ── EDIT ────────────────────────────────────────────────────────
-    let selection_item = |command| {
-        let kind = CommandKind::MultiSelection(command);
+    let command_item = |kind: CommandKind| {
         MenuItem::new(kind.desc().unwrap_or(kind.str())).action(move || {
             sparrow_command.send(SparrowCommand {
                 kind: kind.clone(),
@@ -1832,6 +1831,7 @@ pub fn window_menu(
             });
         })
     };
+    let selection_item = |command| command_item(CommandKind::MultiSelection(command));
     menu = menu.entry(
         Menu::new("Edit")
             .entry(MenuItem::new("Undo").action(move || {
@@ -2285,6 +2285,9 @@ pub fn window_menu(
     );
 
     // ── RUN ─────────────────────────────────────────────────────────
+    let test_item = |command| {
+        command_item(CommandKind::Workbench(command)).enabled(context.dart_editor)
+    };
     menu = menu.entry(
         Menu::new("Run")
             .entry(
@@ -2304,6 +2307,9 @@ pub fn window_menu(
             .entry(MenuItem::new("Edit Configurations...").action(move || {
                 workbench_command.send(EditRunConfigurations);
             }))
+            .separator()
+            .entry(test_item(FlutterRunTestAtCursor))
+            .entry(test_item(FlutterRunTestFile))
             .separator()
             .entry(MenuItem::new("Stop").enabled(context.can_stop).action(
                 move || {

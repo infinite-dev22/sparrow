@@ -1,4 +1,4 @@
-//! Dart test discovery and Flutter's JSON reporter model.
+//! Dart and Flutter test discovery, launch commands, and JSON reports.
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -227,9 +227,16 @@ pub fn build_test_command_with_filter(
     exact: bool,
 ) -> (String, Vec<String>) {
     let root = project_root(file);
-    let program = crate::dart::sdk::find_flutter_binary(root.as_deref())
+    // Preserve Flutter as the historical fallback for loose test files.
+    let root = root.as_deref();
+    let (binary, fallback) = if root.is_none_or(super::is_flutter_project) {
+        (super::sdk::find_flutter_binary(root), "flutter")
+    } else {
+        (super::sdk::find_dart_binary(root), "dart")
+    };
+    let program = binary
         .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "flutter".into());
+        .unwrap_or_else(|| fallback.into());
     (program, test_arguments(file, test_name, exact))
 }
 
@@ -441,6 +448,50 @@ impl TestRun {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn uses_the_nearest_packages_test_runner_and_configured_sdk() {
+        use std::fs;
+
+        let workspace = tempfile::tempdir().unwrap();
+        let package = workspace.path().join("packages/feature");
+        fs::write(workspace.path().join("pubspec.yaml"), "flutter:\n").unwrap();
+        fs::create_dir_all(package.join(".sparrow")).unwrap();
+        let sdk = package.join("sdk");
+        let bin = sdk.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        for name in ["dart", "flutter"] {
+            fs::write(bin.join(name), "").unwrap();
+        }
+        fs::write(
+            package.join(".sparrow/settings.toml"),
+            format!("[core]\ndart-sdk-path = {sdk:?}\nflutter-sdk-path = {sdk:?}\n"),
+        )
+        .unwrap();
+        let file = package.join("test/cart_test.dart");
+        for (deps, runner) in [
+            ("dev_dependencies:\n  test: any", "dart"),
+            ("dependencies:\n  jaspr: any", "dart"),
+            ("dependencies:\n  flutter:\n    sdk: flutter", "flutter"),
+            (
+                "dev_dependencies:\n  flutter_test:\n    sdk: flutter",
+                "flutter",
+            ),
+            (
+                "dev_dependencies: {flutter_test: {sdk: flutter}}",
+                "flutter",
+            ),
+        ] {
+            fs::write(
+                package.join("pubspec.yaml"),
+                format!("name: feature\n{deps}\n"),
+            )
+            .unwrap();
+            let (program, args) = build_test_command(&file, "");
+            assert_eq!(PathBuf::from(program), bin.join(runner), "{deps}");
+            assert_eq!(args, test_arguments(&file, "", false));
+        }
+    }
+
     #[test]
     fn command_filters_preserve_names_and_anchor_failed_reruns() {
         let path = Path::new("/project with spaces/test/a_test.dart");

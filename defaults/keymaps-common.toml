@@ -809,6 +809,12 @@ mode = "n"
 key = "ctrl+t"
 command = "flutter_run_test_at_cursor"
 when = "editor_focus"
+
+[[keymaps]]
+key = "alt+shift+t"
+command = "flutter_run_test_file"
+when = "editor_focus && !search_focus && !replace_focus"
+
 [[keymaps]]
 key = "F11"
 command = "toggle_bookmark"

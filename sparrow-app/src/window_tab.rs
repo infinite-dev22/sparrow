@@ -2037,12 +2037,7 @@ impl WindowTabData {
                 self.common.focus.set(Focus::Panel(PanelKind::Terminal));
             }
             FlutterDebugTestAtCursor => self.run_test_at_cursor(true),
-            FlutterRunTestFile => {
-                if let Some(editor) = self.main_split.active_editor.get_untracked()
-                    && let Some(path) = editor.doc().content.with_untracked(|c| c.path().cloned()) {
-                        self.prepare_flutter_tests(vec![(path, String::new())], false, false);
-                    }
-            }
+            FlutterRunTestFile => self.run_tests_for_file(data),
             FlutterRerunFailedTests => self.rerun_flutter_tests(true),
             FlutterRunTestAtCursor => {
                 self.run_test_at_cursor(false);
@@ -2690,10 +2685,7 @@ impl WindowTabData {
             JumpHighlightNext => self.jump_to_file_usage(InlineFindDirection::Right),
             JumpHighlightPrev => self.jump_to_file_usage(InlineFindDirection::Left),
             RunCurrentFile | DebugCurrentFile | ProfileCurrentFile => {
-                let path = data.clone().and_then(|value| serde_json::from_value::<PathBuf>(value).ok())
-                    .or_else(|| self.main_split.active_editor.get_untracked()
-                        .and_then(|editor| editor.doc().content.with_untracked(|content| content.path().cloned())));
-                if let Some(path) = path {
+                if let Some(path) = self.command_file_path(data) {
                     enum Action {
                         Run(Box<sparrow_rpc::dap_types::RunDebugConfig>, RunDebugMode),
                         FlutterTests(PathBuf, bool),
@@ -2751,7 +2743,7 @@ impl WindowTabData {
                         }
                         if crate::dart::test_runner::is_test_file(&path)
                             && crate::dart::test_runner::project_root(&path)
-                                .is_some_and(|root| crate::dart::is_flutter_project(&root))
+                                .is_some_and(|root| !debug || crate::dart::is_flutter_project(&root))
                         {
                             send(Action::FlutterTests(path, debug));
                             return;
@@ -5863,12 +5855,7 @@ impl WindowTabData {
 
     fn go_to_test(&self) {
         let title = "Go to Test or Test Subject";
-        let path = self.main_split.active_editor.get_untracked().and_then(|editor| {
-            editor
-                .doc()
-                .content
-                .with_untracked(|content| content.path().cloned())
-        });
+        let path = self.command_file_path(None);
         let Some(path) = path.filter(|path| crate::dart::is_dart_path(path)) else {
             self.show_alert(
                 title.into(),
@@ -5907,6 +5894,51 @@ impl WindowTabData {
         }
     }
 
+    fn command_file_path(&self, data: Option<Value>) -> Option<PathBuf> {
+        if let Some(value) = data {
+            return serde_json::from_value(value).ok();
+        }
+        self.main_split
+            .active_editor
+            .get_untracked()?
+            .doc()
+            .content
+            .with_untracked(|content| content.path().cloned())
+    }
+
+    fn run_tests_for_file(&self, data: Option<Value>) {
+        let title = "Run Tests for Current File";
+        if self.workspace.kind != SparrowWorkspaceType::Local {
+            self.show_alert(
+                title.into(),
+                "Tests currently require a local workspace.".into(),
+                Vec::new(),
+            );
+            return;
+        }
+        let path = self.command_file_path(data);
+        let Some(path) = path.filter(|p| crate::dart::is_dart_path(p)) else {
+            self.show_alert(
+                title.into(),
+                "Open a Dart source or test file first.".into(),
+                Vec::new(),
+            );
+            return;
+        };
+        match crate::dart::test_navigation::test_files_for(&path) {
+            Ok(files) if files.is_empty() => self.offer_create_test(path),
+            Ok(files) => self.prepare_flutter_tests(
+                files
+                    .into_iter()
+                    .map(|file| (file, String::new()))
+                    .collect(),
+                false,
+                false,
+            ),
+            Err(reason) => self.show_alert(title.into(), reason.into(), Vec::new()),
+        }
+    }
+
     fn run_test_at_cursor(&self, debug: bool) {
         use crate::dart::test_runner;
 
@@ -5918,6 +5950,11 @@ impl WindowTabData {
             return;
         };
         if !test_runner::is_test_file(&path) {
+            self.show_alert(
+                "No test at cursor".into(),
+                "Open a unit test, or use Run Tests for Current File to run related tests.".into(),
+                Vec::new(),
+            );
             return;
         }
         let source = doc.buffer.with_untracked(|b| b.to_string());
@@ -6038,8 +6075,8 @@ impl WindowTabData {
         }
         if self.workspace.kind != SparrowWorkspaceType::Local {
             self.show_alert(
-                "Flutter Test".into(),
-                "Flutter tests currently require a local workspace.".into(),
+                "Run Tests".into(),
+                "Tests currently require a local workspace.".into(),
                 Vec::new(),
             );
             return;
@@ -6050,38 +6087,22 @@ impl WindowTabData {
         {
             return;
         }
-        // Save all edited files before starting, including implementation files
-        // used by the tests. A failed save never launches stale code.
-        let dirty = self.main_split.docs.with_untracked(|docs| {
-            docs.values()
-                .filter(|doc| !doc.buffer.with_untracked(|b| b.is_pristine()))
-                .cloned()
-                .collect::<Vec<_>>()
-        });
-        let internal = self.common.internal_command;
-        let remaining = Rc::new(std::cell::Cell::new(dirty.len()));
-        if dirty.is_empty() {
-            internal.send(InternalCommand::FlutterStartTests {
+        let tab = self.clone();
+        self.main_split.save_unsaved_files(move |result| {
+            if let Err(error) = result {
+                tab.show_alert(
+                    "Run Tests".into(),
+                    format!("Tests could not start because saving failed.\n{error}"),
+                    Vec::new(),
+                );
+                return;
+            }
+            tab.common.internal_command.send(InternalCommand::FlutterStartTests {
                 targets,
                 debug,
                 exact,
             });
-        } else {
-            for doc in dirty {
-                let remaining = remaining.clone();
-                let targets = targets.clone();
-                doc.save(move || {
-                    remaining.set(remaining.get() - 1);
-                    if remaining.get() == 0 {
-                        internal.send(InternalCommand::FlutterStartTests {
-                            targets,
-                            debug,
-                            exact,
-                        });
-                    }
-                });
-            }
-        }
+        });
     }
 
     fn start_flutter_tests(

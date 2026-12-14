@@ -1,6 +1,6 @@
 //! A cancellable local test process. Worker snapshots preserve every JSON event
 //! even when the UI coalesces notifications while rendering.
-use super::test_runner::{TestRun, build_test_command};
+use super::test_runner::{TestRun, build_test_command_with_filter};
 use floem::{
     ext_event::create_signal_from_channel,
     reactive::{RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
@@ -174,13 +174,8 @@ impl FlutterTestData {
                 }
                 // Reporter IDs are local to a process. Namespace each invocation.
                 let namespace = (index as i64) << 32;
-                let (program, args) = if exact {
-                    super::test_runner::build_test_command_with_filter(
-                        &file, &name, true,
-                    )
-                } else {
-                    build_test_command(&file, &name)
-                };
+                let (program, args) =
+                    build_test_command_with_filter(&file, &name, exact);
                 run.console.push(format!("{program} {}", args.join(" ")));
                 let mut command = Command::new(program);
                 command
@@ -203,8 +198,7 @@ impl FlutterTestData {
                 let mut child = match command.spawn() {
                     Ok(child) => child,
                     Err(err) => {
-                        run.console
-                            .push(format!("Unable to start Flutter tests: {err}"));
+                        run.console.push(format!("Unable to start tests: {err}"));
                         success = false;
                         break;
                     }

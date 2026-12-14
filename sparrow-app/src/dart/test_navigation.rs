@@ -4,7 +4,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use super::test_runner::project_root;
+use super::test_runner::{is_test_file, project_root};
 
 const SOURCE_ROOTS: [&str; 3] = ["lib", "bin", "web"];
 const TEST_ROOTS: [&str; 2] = ["test", "integration_test"];
@@ -48,6 +48,48 @@ pub(crate) fn counterparts(file: &Path) -> Vec<PathBuf> {
         path.is_file() && project_root(path).as_deref() == Some(root.as_path())
     });
     candidates
+}
+
+/// Run the selected unit test file or its package-local counterparts. An
+/// empty list lets the editor offer Create Test. Integration tests can need
+/// a device, so never launch them implicitly alongside unit tests.
+pub(crate) fn test_files_for(file: &Path) -> Result<Vec<PathBuf>, &'static str> {
+    const INTEGRATION: &str = "Integration tests require a separate run configuration. No unit tests were selected.";
+    let Some(root) = project_root(file) else {
+        // Keep direct runs available for loose test files.
+        if is_test_file(file) {
+            return Ok(vec![file.to_owned()]);
+        }
+        return Err("Open a Dart file in a package with a pubspec.yaml.");
+    };
+    let relative = file.strip_prefix(&root).expect("package is an ancestor");
+    if relative.starts_with("integration_test") {
+        return Err(INTEGRATION);
+    }
+    if relative.starts_with("test") && is_test_file(relative) {
+        return Ok(vec![file.to_owned()]);
+    }
+    if mirrored_test(relative).is_none() {
+        return Err(
+            "Choose a source file under lib, bin or web, or a test ending in _test.dart under test.",
+        );
+    }
+
+    let mut tests = counterparts(file);
+    if tests.is_empty() {
+        return Ok(tests);
+    }
+    let unit_root = root.join("test");
+    tests.retain(|path| path.starts_with(&unit_root));
+    if tests.is_empty() {
+        return Err(INTEGRATION);
+    }
+    if tests.iter().any(|path| !safe_path(&root, path)) {
+        return Err(
+            "A matching test uses a symbolic link. Open the test directly to run it.",
+        );
+    }
+    Ok(tests)
 }
 
 fn mirrored_test(relative: &Path) -> Option<PathBuf> {
@@ -138,6 +180,72 @@ mod tests {
             let path = root.join(relative);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, "").unwrap();
+        }
+    }
+
+    #[test]
+    fn runs_unit_counterparts_in_order_without_device_tests() {
+        let package = tempfile::tempdir().unwrap();
+        let root = package.path();
+        create_files(
+            root,
+            &[
+                "pubspec.yaml",
+                "lib/src/models/cart.dart",
+                "test/src/models/cart_test.dart",
+                "test/models/cart_test.dart",
+                "integration_test/models/cart_test.dart",
+                "test/helper.dart",
+            ],
+        );
+        let source = root.join("lib/src/models/cart.dart");
+        let mirrored = root.join("test/src/models/cart_test.dart");
+        let flattened = root.join("test/models/cart_test.dart");
+        assert_eq!(
+            test_files_for(&source).unwrap(),
+            [mirrored.clone(), flattened.clone()]
+        );
+        assert_eq!(test_files_for(&mirrored).unwrap(), [mirrored.clone()]);
+        assert!(test_files_for(&root.join("test/helper.dart")).is_err());
+        assert!(
+            test_files_for(&root.join("integration_test/models/cart_test.dart"))
+                .is_err()
+        );
+        fs::remove_file(mirrored).unwrap();
+        fs::remove_file(flattened).unwrap();
+        assert!(test_files_for(&source).is_err());
+    }
+
+    #[test]
+    fn only_missing_package_local_tests_offer_creation() {
+        let package = tempfile::tempdir().unwrap();
+        let root = package.path();
+        create_files(
+            root,
+            &[
+                "pubspec.yaml",
+                "lib/model/cart.dart",
+                "test/model/pubspec.yaml",
+                "test/model/cart_test.dart",
+                "bin/job.dart",
+                "test/job_test.dart",
+                "web/main.dart",
+                "test/main_test.dart",
+            ],
+        );
+        assert!(
+            test_files_for(&root.join("lib/model/cart.dart"))
+                .unwrap()
+                .is_empty()
+        );
+        for (source, target) in [
+            ("bin/job.dart", "test/job_test.dart"),
+            ("web/main.dart", "test/main_test.dart"),
+        ] {
+            assert_eq!(
+                test_files_for(&root.join(source)).unwrap(),
+                [root.join(target)]
+            );
         }
     }
 
@@ -320,3 +428,6 @@ mod tests {
         assert!(test_target(&root.join("lib/other.dart"), root).is_none());
     }
 }
+
+#[cfg(test)]
+mod runner_tests;

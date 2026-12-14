@@ -387,8 +387,12 @@ fn get_mtime(path: &Path) -> Option<SystemTime> {
 fn parse_pubspec(content: &str, pubspec_path: PathBuf) -> ProjectType {
     let mut project_name = String::new();
     let mut is_flutter = false;
-    let mut is_jaspr = false;
     let mut dependencies = Vec::new();
+    let mut add_dependency = |name: &str| {
+        if !dependencies.iter().any(|dep| dep == name) {
+            dependencies.push(name.to_owned());
+        }
+    };
 
     let mut in_dependencies = false;
     let mut in_dev_dependencies = false;
@@ -404,6 +408,19 @@ fn parse_pubspec(content: &str, pubspec_path: PathBuf) -> ProjectType {
             in_dependencies = trimmed.starts_with("dependencies:");
             in_dev_dependencies = trimmed.starts_with("dev_dependencies:");
 
+            // Flow mappings such as dev_dependencies: {flutter_test: {sdk: flutter}}
+            // have no indented dependency lines for the scanner below.
+            if (in_dependencies || in_dev_dependencies)
+                && let Some((_, value)) = trimmed.split_once(':')
+                && value.trim_start().starts_with('{')
+                && let Ok(mapping) =
+                    serde_yaml::from_str::<serde_yaml::Mapping>(value)
+            {
+                for name in mapping.keys().filter_map(serde_yaml::Value::as_str) {
+                    add_dependency(name);
+                }
+            }
+
             if trimmed.starts_with("flutter:") {
                 is_flutter = true;
             }
@@ -418,19 +435,7 @@ fn parse_pubspec(content: &str, pubspec_path: PathBuf) -> ProjectType {
         if (in_dependencies || in_dev_dependencies)
             && let Some((dep_name, _)) = trimmed.split_once(':')
         {
-            let dep = dep_name.trim().trim_matches(['\'', '"']).to_string();
-            if dep == "flutter"
-                || dep == "flutter_test"
-                || dep == "flutter_localizations"
-            {
-                is_flutter = true;
-            }
-            if dep == "jaspr" {
-                is_jaspr = true;
-            }
-            if !dependencies.contains(&dep) {
-                dependencies.push(dep);
-            }
+            add_dependency(dep_name.trim().trim_matches(['\'', '"']));
         }
     }
 
@@ -442,6 +447,14 @@ fn parse_pubspec(content: &str, pubspec_path: PathBuf) -> ProjectType {
             .unwrap_or("unnamed")
             .to_string();
     }
+
+    is_flutter |= dependencies.iter().any(|dep| {
+        matches!(
+            dep.as_str(),
+            "flutter" | "flutter_test" | "flutter_localizations"
+        )
+    });
+    let is_jaspr = dependencies.iter().any(|dep| dep == "jaspr");
 
     if is_flutter {
         ProjectType::Flutter {
