@@ -287,6 +287,7 @@ pub struct Doc {
     pub inlay_hints: RwSignal<Option<Spans<InlayHint>>>,
     /// Closing labels for Flutter/Dart widget trees
     pub closing_labels: RwSignal<Option<Vec<crate::dart::ClosingLabel>>>,
+    pub(crate) method_separators: RwSignal<Option<(u64, Vec<usize>)>>,
     /// Current completion lens text, if any.
     /// This will be displayed even on views that are not focused.
     pub completion_lens: RwSignal<Option<String>>,
@@ -364,6 +365,7 @@ impl Doc {
             semantic_styles: cx.create_rw_signal(None),
             inlay_hints: cx.create_rw_signal(None),
             closing_labels: cx.create_rw_signal(None),
+            method_separators: cx.create_rw_signal(None),
             diagnostics,
             completion_lens: cx.create_rw_signal(None),
             completion_pos: cx.create_rw_signal((0, 0)),
@@ -416,6 +418,7 @@ impl Doc {
             semantic_styles: cx.create_rw_signal(None),
             inlay_hints: cx.create_rw_signal(None),
             closing_labels: cx.create_rw_signal(None),
+            method_separators: cx.create_rw_signal(None),
             diagnostics: DiagnosticData {
                 expanded: cx.create_rw_signal(true),
                 diagnostics: cx.create_rw_signal(im::Vector::new()),
@@ -472,6 +475,7 @@ impl Doc {
             semantic_styles: cx.create_rw_signal(None),
             inlay_hints: cx.create_rw_signal(None),
             closing_labels: cx.create_rw_signal(None),
+            method_separators: cx.create_rw_signal(None),
             diagnostics: DiagnosticData {
                 expanded: cx.create_rw_signal(true),
                 diagnostics: cx.create_rw_signal(im::Vector::new()),

@@ -60,27 +60,70 @@ pub(crate) fn dart_outline_path(doc: &Doc) -> Option<PathBuf> {
     })
 }
 
+fn callable_position(symbol: &DocumentSymbol) -> Option<Position> {
+    let position = symbol.selection_range.start;
+    (matches!(
+        symbol.kind,
+        SymbolKind::FUNCTION
+            | SymbolKind::METHOD
+            | SymbolKind::CONSTRUCTOR
+            | SymbolKind::PROPERTY
+            | SymbolKind::OPERATOR
+    ) && symbol.range.start <= position
+        && position <= symbol.range.end)
+        .then_some(position)
+}
+
 fn method_positions(symbols: &[DocumentSymbol]) -> Vec<Position> {
     let mut positions = Vec::new();
     let mut pending = symbols.iter().collect::<Vec<_>>();
     while let Some(symbol) = pending.pop() {
-        if matches!(
-            symbol.kind,
-            SymbolKind::FUNCTION
-                | SymbolKind::METHOD
-                | SymbolKind::CONSTRUCTOR
-                | SymbolKind::PROPERTY
-                | SymbolKind::OPERATOR
-        ) && symbol.range.start <= symbol.selection_range.start
-            && symbol.selection_range.start <= symbol.range.end
-        {
-            positions.push(symbol.selection_range.start);
-        }
+        positions.extend(callable_position(symbol));
         pending.extend(symbol.children.as_deref().unwrap_or_default());
     }
     positions.sort_unstable();
     positions.dedup();
     positions
+}
+
+fn method_separator_lines(symbols: &[DocumentSymbol]) -> Vec<usize> {
+    fn collect(symbols: &[DocumentSymbol], lines: &mut Vec<usize>) {
+        let mut siblings = symbols.iter().collect::<Vec<_>>();
+        siblings.sort_by_key(|symbol| symbol.range.start);
+        let mut has_callable = siblings
+            .first()
+            .is_some_and(|symbol| callable_position(symbol).is_some());
+        for pair in siblings.windows(2) {
+            if callable_position(pair[1]).is_some() {
+                let previous_end = pair[0].range.end.line;
+                if has_callable && previous_end < pair[1].range.start.line {
+                    // Dart symbol ranges omit documentation and annotations.
+                    // Draw after the preceding sibling to keep that metadata together.
+                    lines.push(previous_end as usize + 1);
+                }
+                has_callable = true;
+            }
+        }
+        for symbol in symbols {
+            if matches!(
+                symbol.kind,
+                SymbolKind::CLASS
+                    | SymbolKind::ENUM
+                    | SymbolKind::STRUCT
+                    | SymbolKind::INTERFACE
+                    | SymbolKind::NAMESPACE
+            ) && let Some(children) = &symbol.children
+            {
+                collect(children, lines);
+            }
+        }
+    }
+
+    let mut lines = Vec::new();
+    collect(symbols, &mut lines);
+    lines.sort_unstable();
+    lines.dedup();
+    lines
 }
 
 pub(crate) fn adjacent_method(
@@ -263,10 +306,13 @@ impl OutlineData {
             return;
         };
         let positions = method_positions(&symbols);
+        let separators = method_separator_lines(&symbols);
         let roots = build_outline(self.cx, symbols);
         batch(|| {
             self.source_path.set(Some(path));
             self.methods.set(Some((source, positions.into())));
+            doc.method_separators
+                .set(Some((source.revision, separators)));
             self.roots.set(roots);
         });
     }
@@ -415,6 +461,9 @@ mod tests {
             "  void update() { print('🙂'); void nested() {} nested(); }\n",
             "}\n",
             "extension type SmallInt(int value) { int read() => value; }\n",
+            "/// A second top-level function.\n",
+            "@deprecated\n",
+            "void later() {}\n",
         );
         fs::write(&path, source).unwrap();
         fs::write(
@@ -458,8 +507,10 @@ mod tests {
                 at(6, "update"),
                 at(6, "nested"),
                 at(8, "read"),
+                at(11, "later"),
             ]
         );
+        assert_eq!(method_separator_lines(&symbols), [4, 5, 6, 9]);
         let context = enclosing_declarations(&symbols, at(6, "print"));
         assert_eq!(
             context,

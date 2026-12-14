@@ -46,7 +46,47 @@ fn breakpoint_backgrounds<'a>(
     })
 }
 
+fn method_separator_strokes<'a>(
+    screen_lines: &'a ScreenLines,
+    separator_lines: &'a [usize],
+    viewport: Rect,
+) -> impl Iterator<Item = Line> + 'a {
+    screen_lines.iter_lines_y().filter_map(move |(line, y)| {
+        (viewport.y0 <= y
+            && y < viewport.y1
+            && separator_lines.binary_search(&line).is_ok())
+        .then(|| Line::new((viewport.x0, y + 0.5), (viewport.x1, y + 0.5)))
+    })
+}
+
 impl EditorView {
+    fn paint_method_separators(
+        &self,
+        cx: &mut PaintCx,
+        viewport: Rect,
+        screen_lines: &ScreenLines,
+        config: &SparrowConfig,
+    ) {
+        if !config.editor.show_method_separators
+            || !self.editor.kind.with_untracked(|kind| kind.is_normal())
+        {
+            return;
+        }
+        let doc = self.editor.doc();
+        let revision = doc.rev();
+        doc.method_separators.with_untracked(|separators| {
+            if let Some((source_revision, lines)) = separators
+                && *source_revision == revision
+            {
+                let color = config.color(SparrowColor::SPARROW_BORDER);
+                let stroke = Stroke::new(1.0);
+                for line in method_separator_strokes(screen_lines, lines, viewport) {
+                    cx.stroke(&line, color, &stroke);
+                }
+            }
+        });
+    }
+
     fn paint_diff_sections(
         &self,
         cx: &mut PaintCx,
@@ -804,6 +844,7 @@ impl EditorView {
         self.paint_bracket_highlights_scope_lines(cx, viewport, &screen_lines);
         let screen_lines = ed.screen_lines.get_untracked();
         self.paint_flutter_widget_guides(cx, viewport, &screen_lines, &config);
+        self.paint_method_separators(cx, viewport, &screen_lines, &config);
         let screen_lines = ed.screen_lines.get_untracked();
         self.paint_closing_label_backgrounds(cx, &screen_lines, &config);
         FloemEditorView::paint_text(
@@ -825,6 +866,34 @@ mod breakpoint_background_tests {
     use floem::reactive::Scope;
     use floem::views::editor::{view::LineInfo, visual_line::VLineInfo};
     use std::{collections::HashMap, rc::Rc};
+
+    #[test]
+    fn method_separator_uses_the_visible_document_line_top() {
+        let scope = Scope::new();
+        let viewport = Rect::new(30.0, 400.0, 830.0, 500.0);
+        let mut lines = ScreenLines::new(scope, viewport);
+        let continued = RVLine::new(20, 1);
+        let declaration = RVLine::new(21, 0);
+        let wrapped = RVLine::new(21, 1);
+        lines.lines = Rc::new(vec![continued, declaration, wrapped]);
+        let info = |line, y, vline_y| LineInfo {
+            y,
+            vline_y,
+            vline_info: VLineInfo::new(0..1, line, 1, ()),
+        };
+        lines.info = Rc::new(HashMap::from(
+            [
+                (continued, -15.0f64, 5.0),
+                (declaration, 25.0, 25.0),
+                (wrapped, 25.0, 45.0),
+            ]
+            .map(|(line, y, vline_y)| (line, info(line, y, vline_y))),
+        ));
+        let strokes = method_separator_strokes(&lines, &[20, 21, 22], viewport)
+            .collect::<Vec<_>>();
+        assert_eq!(strokes, [Line::new((30.0, 425.5), (830.0, 425.5))]);
+        scope.dispose();
+    }
 
     #[test]
     fn breakpoint_background_stays_on_its_document_line_when_scrolled() {

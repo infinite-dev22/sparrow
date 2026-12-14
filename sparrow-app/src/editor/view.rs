@@ -208,9 +208,13 @@ pub fn editor_view(
         }
     });
 
+    let editor_config = e_data.common.config;
     create_effect(move |_| {
         let highlights = doc.with(|doc| doc.highlights);
         highlights.track();
+        if editor_config.with(|config| config.editor.show_method_separators) {
+            doc.with(|doc| doc.method_separators).track();
+        }
         id.request_paint();
     });
 
