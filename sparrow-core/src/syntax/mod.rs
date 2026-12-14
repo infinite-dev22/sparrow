@@ -1,4 +1,5 @@
 mod block_comment;
+mod complete_statement;
 mod element_move;
 mod lexical;
 mod statement_move;
@@ -54,6 +55,7 @@ pub mod edit;
 pub mod highlight;
 pub mod util;
 pub use block_comment::BlockComment;
+pub use complete_statement::StatementCompletion;
 pub use unwrap::UnwrapEdit;
 
 const TREE_SITTER_MATCH_LIMIT: u32 = 256;

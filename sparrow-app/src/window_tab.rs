@@ -2146,6 +2146,10 @@ impl WindowTabData {
                     Some(crate::code_action::DART_UNWRAP_KIND.into()),
                 );
             }),
+            CompleteCurrentStatement => self.with_dart_syntax(
+                "Complete Current Statement",
+                EditorData::complete_current_statement,
+            ),
             PaletteLine => {
                 self.palette.run(PaletteKind::Line);
             }

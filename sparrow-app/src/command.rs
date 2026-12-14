@@ -263,6 +263,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Unwrap/Remove…")]
     UnwrapRemove,
 
+    #[strum(serialize = "complete_current_statement")]
+    #[strum(message = "Complete Current Statement")]
+    CompleteCurrentStatement,
+
     #[strum(serialize = "previous_method")]
     #[strum(message = "Previous Method")]
     PreviousMethod,

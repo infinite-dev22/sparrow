@@ -2145,6 +2145,11 @@ pub fn window_menu(
                     .enabled(context.dart_editor)
                     .action(move || workbench_command.send(UnwrapRemove)),
             )
+            .entry(
+                MenuItem::new("Complete Current Statement")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(CompleteCurrentStatement)),
+            )
             .separator()
             .entry(
                 MenuItem::new("Move Statement Down")

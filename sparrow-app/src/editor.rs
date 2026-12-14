@@ -97,6 +97,7 @@ pub mod diff;
 pub mod gutter;
 pub mod location;
 mod block_comment;
+mod complete_statement;
 mod duplicate;
 pub(crate) mod syntax_move;
 mod syntax_selection;

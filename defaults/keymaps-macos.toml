@@ -65,6 +65,12 @@ command = "unwrap_remove"
 when = "editor_focus && !search_focus && !replace_focus"
 
 [[keymaps]]
+key = "meta+shift+enter"
+command = "complete_current_statement"
+when = "editor_focus && !search_focus && !replace_focus"
+mode = "i"
+
+[[keymaps]]
 key = "ctrl+alt+up"
 command = "previous_method"
 when = "editor_focus"
