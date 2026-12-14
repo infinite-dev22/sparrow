@@ -5897,11 +5897,7 @@ impl WindowTabData {
             })
             .collect();
         match locations.as_slice() {
-            [] => self.show_alert(
-                title.into(),
-                "No matching Dart source or test file was found in this package.".into(),
-                Vec::new(),
-            ),
+            [] => self.offer_create_test(path),
             [location] => self.main_split.jump_to_location(location.clone(), None),
             _ => self.common.internal_command.send(
                 InternalCommand::PaletteReferences {
