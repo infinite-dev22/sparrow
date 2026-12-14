@@ -2009,6 +2009,9 @@ pub fn window_menu(
             .entry(MenuItem::new("Search Everywhere").action(move || {
                 workbench_command.send(SearchEverywhere);
             }))
+            .entry(MenuItem::new("Class...").action(move || {
+                workbench_command.send(PaletteWorkspaceClass);
+            }))
             .entry(MenuItem::new("File...").action(move || {
                 workbench_command.send(Palette);
             }))

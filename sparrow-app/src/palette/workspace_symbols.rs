@@ -1,22 +1,28 @@
 use std::time::Duration;
 
 use floem::action::exec_after;
-use lsp_types::SymbolInformation;
+use lsp_types::{SymbolInformation, SymbolKind};
 
 use super::*;
 
 impl PaletteData {
-    pub(super) fn get_workspace_symbols(&self) {
+    pub(super) fn get_workspace_symbols(&self, kind: PaletteKind) {
+        let classes = kind == PaletteKind::WorkspaceClass;
+        let noun = if classes {
+            "classes and types"
+        } else {
+            "symbols"
+        };
         self.items.set(Vector::new());
         self.filtered_items.set(Vector::new());
         let query = self.input.get_untracked().input.trim().to_owned();
         if query.is_empty() {
             self.source_message
-                .set("Type a symbol name to search the workspace".into());
+                .set(format!("Type a name to search for {noun}"));
             return;
         }
 
-        self.source_message.set("Searching for symbols…".into());
+        self.source_message.set(format!("Searching for {noun}…"));
         let run = self.run_id.get_untracked();
         let palette = self.clone();
         exec_after(Duration::from_millis(120), move |_| {
@@ -32,9 +38,12 @@ impl PaletteData {
                     }
                     let items = symbols
                         .into_iter()
+                        .filter(|symbol| {
+                            !classes || is_type_declaration(symbol.kind)
+                        })
                         .filter_map(workspace_symbol_item)
                         .collect();
-                    target.source_message.set("No matching symbols".into());
+                    target.source_message.set(format!("No matching {noun}"));
                     target.items.set(items);
                 },
             );
@@ -57,6 +66,16 @@ impl PaletteData {
             }
         });
     }
+}
+
+fn is_type_declaration(kind: SymbolKind) -> bool {
+    matches!(
+        kind,
+        SymbolKind::CLASS
+            | SymbolKind::INTERFACE
+            | SymbolKind::ENUM
+            | SymbolKind::STRUCT
+    )
 }
 
 fn workspace_symbol_item(symbol: SymbolInformation) -> Option<PaletteItem> {
@@ -85,6 +104,45 @@ fn workspace_symbol_item(symbol: SymbolInformation) -> Option<PaletteItem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_class_distinguishes_types_from_members() {
+        for kind in [
+            SymbolKind::CLASS,
+            SymbolKind::ENUM,
+            SymbolKind::INTERFACE,
+            SymbolKind::STRUCT,
+        ] {
+            assert!(is_type_declaration(kind));
+        }
+        for kind in [
+            SymbolKind::ENUM_MEMBER,
+            SymbolKind::METHOD,
+            SymbolKind::CONSTRUCTOR,
+            SymbolKind::FUNCTION,
+            SymbolKind::FIELD,
+        ] {
+            assert!(!is_type_declaration(kind));
+        }
+    }
+
+    #[test]
+    fn workspace_class_prefix_switches_back_to_symbol_and_file_search() {
+        let mut input = PaletteInput {
+            input: String::new(),
+            kind: PaletteKind::File,
+        };
+        for (raw, kind, query) in [
+            ("##", PaletteKind::WorkspaceClass, ""),
+            ("##Café", PaletteKind::WorkspaceClass, "Café"),
+            ("#Café", PaletteKind::WorkspaceSymbol, "Café"),
+            ("Café", PaletteKind::File, "Café"),
+        ] {
+            input.update_input(raw.into(), PaletteKind::WorkspaceClass);
+            assert_eq!(input.kind, kind);
+            assert_eq!(input.input, query);
+        }
+    }
 
     #[test]
     fn workspace_symbol_keeps_container_and_destination() {

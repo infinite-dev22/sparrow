@@ -1412,6 +1412,8 @@ fn initialize(
     );
 
     let root_uri = path_to_uri(workspace_root);
+    // Dart falls back to ENUM for enum members unless the client supports kind 22.
+    let symbol_kinds = json!({ "valueSet": (1..=26).collect::<Vec<_>>() });
     let params = json!({
         "processId": std::process::id(),
         "clientInfo": { "name": "sparrow", "version": env!("CARGO_PKG_VERSION") },
@@ -1437,8 +1439,7 @@ fn initialize(
                 },
                 "documentSymbol": {
                     "hierarchicalDocumentSymbolSupport": true,
-                    "symbolKind": { "valueSet": [1,2,3,4,5,6,7,8,9,10,11,12,
-                        13,14,15,16,17,18,19,20,21,22,23,24,25,26] }
+                    "symbolKind": symbol_kinds
                 },
                 "hover": { "contentFormat": ["markdown", "plaintext"] },
                 "definition": { "linkSupport": true },
@@ -1524,7 +1525,14 @@ fn initialize(
                     "multilineTokenSupport": false
                 }
             },
-            "workspace": {"fileOperations":{"willRename":true}, "workspaceFolders": true, "configuration": false, "applyEdit": true, "workspaceEdit": { "documentChanges": true } },
+            "workspace": {
+                "symbol": { "symbolKind": symbol_kinds },
+                "fileOperations": { "willRename": true },
+                "workspaceFolders": true,
+                "configuration": false,
+                "applyEdit": true,
+                "workspaceEdit": { "documentChanges": true }
+            },
             "window": { "workDoneProgress": true }
         }
     });
@@ -1973,7 +1981,10 @@ mod tests {
     #[ignore = "requires SPARROW_TEST_DART_SDK"]
     fn workspace_symbols_find_an_unopened_dart_class() {
         let (service, root) = test_workspace(&[
-            ("model.dart", "// model\nclass SparrowSearchProbe {}\n"),
+            (
+                "model.dart",
+                "// model\nclass SparrowSearchProbe {}\nenum SparrowSearchProbeState { sparrowSearchProbeReady }\n",
+            ),
             (
                 "main.dart",
                 "import 'model.dart';\nvoid main() => SparrowSearchProbe();\n",
@@ -1992,10 +2003,18 @@ mod tests {
                 )
                 .unwrap();
             if let Some(symbol) = symbols
-                .into_iter()
+                .iter()
                 .find(|symbol| symbol.name == "SparrowSearchProbe")
             {
-                break symbol;
+                assert!(symbols.iter().any(|item| {
+                    item.name == "SparrowSearchProbeState"
+                        && item.kind == lsp_types::SymbolKind::ENUM
+                }));
+                assert!(symbols.iter().any(|item| {
+                    item.name == "sparrowSearchProbeReady"
+                        && item.kind == lsp_types::SymbolKind::ENUM_MEMBER
+                }));
+                break symbol.clone();
             }
             assert!(std::time::Instant::now() < deadline, "missing class");
             std::thread::sleep(Duration::from_millis(100));

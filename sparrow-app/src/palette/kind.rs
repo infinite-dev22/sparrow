@@ -20,6 +20,7 @@ pub enum PaletteKind {
     Bookmarks,
     DocumentSymbol,
     WorkspaceSymbol,
+    WorkspaceClass,
     SshHost,
     #[cfg(windows)]
     WslHost,
@@ -39,7 +40,8 @@ impl PaletteKind {
     pub(super) fn uses_read_only_preview(self) -> bool {
         matches!(
             self,
-            Self::WorkspaceSymbol | Self::QuickDefinition | Self::ContextInfo | Self::ShowUsages
+            Self::WorkspaceClass | Self::WorkspaceSymbol | Self::QuickDefinition
+                | Self::ContextInfo | Self::ShowUsages
                 | Self::RecentLocations | Self::RecentEdits
         )
     }
@@ -51,6 +53,7 @@ impl PaletteKind {
             PaletteKind::Line => "/",
             PaletteKind::DocumentSymbol => "@",
             PaletteKind::WorkspaceSymbol => "#",
+            PaletteKind::WorkspaceClass => "##",
             // PaletteKind::GlobalSearch => "?",
             PaletteKind::Workspace => ">",
             PaletteKind::Command => ":",
@@ -86,6 +89,7 @@ impl PaletteKind {
             _ if input.starts_with('?') => PaletteKind::PaletteHelp,
             _ if input.starts_with('/') => PaletteKind::Line,
             _ if input.starts_with('@') => PaletteKind::DocumentSymbol,
+            _ if input.starts_with("##") => PaletteKind::WorkspaceClass,
             _ if input.starts_with('#') => PaletteKind::WorkspaceSymbol,
             _ if input.starts_with('>') => PaletteKind::Workspace,
             _ if input.starts_with(':') => PaletteKind::Command,
@@ -102,6 +106,9 @@ impl PaletteKind {
             PaletteKind::Line => Some(SparrowWorkbenchCommand::PaletteLine),
             PaletteKind::DocumentSymbol => {
                 Some(SparrowWorkbenchCommand::PaletteSymbol)
+            }
+            PaletteKind::WorkspaceClass => {
+                Some(SparrowWorkbenchCommand::PaletteWorkspaceClass)
             }
             PaletteKind::WorkspaceSymbol => {
                 Some(SparrowWorkbenchCommand::PaletteWorkspaceSymbol)
@@ -160,38 +167,7 @@ impl PaletteKind {
     // }
 
     pub fn get_input<'a>(&self, input: &'a str) -> &'a str {
-        match self {
-            #[cfg(windows)]
-            PaletteKind::WslHost => input,
-            PaletteKind::File
-            | PaletteKind::FileChooser
-            | PaletteKind::Reference
-            | PaletteKind::QuickDefinition
-            | PaletteKind::ContextInfo
-            | PaletteKind::ShowUsages
-            | PaletteKind::RecentFiles
-            | PaletteKind::RecentLocations
-            | PaletteKind::RecentEdits
-            | PaletteKind::Bookmarks
-            | PaletteKind::SshHost
-            | PaletteKind::RunAndDebug
-            | PaletteKind::ColorTheme
-            | PaletteKind::IconTheme
-            | PaletteKind::Language
-            | PaletteKind::LineEnding
-            | PaletteKind::SCMReferences | PaletteKind::HelpAndFile
-            | PaletteKind::DiffFiles => input,
-            PaletteKind::PaletteHelp
-            | PaletteKind::Command
-            | PaletteKind::Workspace
-            | PaletteKind::DocumentSymbol
-            | PaletteKind::WorkspaceSymbol
-            | PaletteKind::Line
-            | PaletteKind::TerminalProfile
-            | PaletteKind::PubPackage
-            // | PaletteType::GlobalSearch
-             => input.get(1..).unwrap_or(""),
-        }
+        input.strip_prefix(self.symbol()).unwrap_or(input)
     }
 
     /// Get the palette kind that it should be considered as based on the current

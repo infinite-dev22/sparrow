@@ -619,7 +619,12 @@ command = "palette.command"
 key = "ctrl+shift+n"
 command = "palette"
 
-# Go to Class / Symbol
+# Go to Class
+[[keymaps]]
+key = "ctrl+alt+n"
+command = "palette.workspace_class"
+
+# Go to Symbol
 [[keymaps]]
 key = "ctrl+n"
 command = "palette.workspace_symbol"

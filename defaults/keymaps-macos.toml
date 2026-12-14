@@ -247,7 +247,12 @@ command = "palette.command"
 key = "meta+shift+o"
 command = "palette"
 
-# Go to Class / Symbol
+# Go to Class
+[[keymaps]]
+key = "ctrl+meta+o"
+command = "palette.workspace_class"
+
+# Go to Symbol
 [[keymaps]]
 key = "meta+o"
 command = "palette.workspace_symbol"

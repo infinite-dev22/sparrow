@@ -143,7 +143,10 @@ fn palette_content(
         label(move || {
             if matches!(
                 input.with(|input| input.kind),
-                PaletteKind::WorkspaceSymbol | PaletteKind::ShowUsages | PaletteKind::ContextInfo
+                PaletteKind::WorkspaceClass
+                    | PaletteKind::WorkspaceSymbol
+                    | PaletteKind::ShowUsages
+                    | PaletteKind::ContextInfo
             ) {
                 source_message.get()
             } else if kind.get() == PaletteKind::Bookmarks

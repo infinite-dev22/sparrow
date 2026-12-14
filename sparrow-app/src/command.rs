@@ -581,6 +581,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(serialize = "palette.symbol")]
     PaletteSymbol,
 
+    #[strum(message = "Go To Class")]
+    #[strum(serialize = "palette.workspace_class")]
+    PaletteWorkspaceClass,
+
     #[strum(message = "Go To Symbol In Workspace")]
     #[strum(serialize = "palette.workspace_symbol")]
     PaletteWorkspaceSymbol,

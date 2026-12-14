@@ -306,7 +306,9 @@ impl PaletteData {
                         let kind = input.with_untracked(|i| i.kind);
                         if matches!(
                             kind,
-                            PaletteKind::WorkspaceSymbol | PaletteKind::PubPackage
+                            PaletteKind::WorkspaceSymbol
+                                | PaletteKind::WorkspaceClass
+                                | PaletteKind::PubPackage
                         ) {
                             palette.run_inner(kind);
                         }
@@ -427,8 +429,8 @@ impl PaletteData {
             PaletteKind::DocumentSymbol => {
                 self.get_document_symbols();
             }
-            PaletteKind::WorkspaceSymbol => {
-                self.get_workspace_symbols();
+            PaletteKind::WorkspaceSymbol | PaletteKind::WorkspaceClass => {
+                self.get_workspace_symbols(kind);
             }
             PaletteKind::SshHost => {
                 self.get_ssh_hosts();

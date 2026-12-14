@@ -2164,6 +2164,9 @@ impl WindowTabData {
             PaletteSymbol => {
                 self.palette.run(PaletteKind::DocumentSymbol);
             }
+            PaletteWorkspaceClass => {
+                self.palette.run(PaletteKind::WorkspaceClass);
+            }
             PaletteWorkspaceSymbol => {
                 self.palette.run(PaletteKind::WorkspaceSymbol);
             }
