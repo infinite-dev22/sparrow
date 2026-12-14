@@ -227,6 +227,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Move Statement Up")]
     MoveStatementUp,
 
+    #[strum(serialize = "toggle_block_comment")]
+    #[strum(message = "Comment with Block Comment")]
+    ToggleBlockComment,
+
     #[strum(serialize = "move_statement_down")]
     #[strum(message = "Move Statement Down")]
     MoveStatementDown,

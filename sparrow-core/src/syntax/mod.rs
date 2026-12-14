@@ -1,3 +1,4 @@
+mod block_comment;
 mod element_move;
 mod lexical;
 mod statement_move;
@@ -51,6 +52,7 @@ use crate::{
 pub mod edit;
 pub mod highlight;
 pub mod util;
+pub use block_comment::BlockComment;
 
 const TREE_SITTER_MATCH_LIMIT: u32 = 256;
 
@@ -954,7 +956,7 @@ impl std::fmt::Debug for Syntax {
 }
 
 impl Syntax {
-    fn dart_move_node(&self, selection: &Range<usize>) -> Option<Node<'_>> {
+    fn dart_syntax_node(&self, selection: &Range<usize>) -> Option<Node<'_>> {
         if self.language != SparrowLanguage::Dart
             || selection.start > selection.end
             || selection.end > self.text.len()

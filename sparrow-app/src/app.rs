@@ -2098,6 +2098,11 @@ pub fn window_menu(
                     data: None,
                 });
             }))
+            .entry(
+                MenuItem::new("Comment with Block Comment")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(ToggleBlockComment)),
+            )
             .entry(MenuItem::new("Reformat Code").action(move || {
                 sparrow_command.send(SparrowCommand {
                     kind: CommandKind::Focus(FocusCommand::FormatDocument),

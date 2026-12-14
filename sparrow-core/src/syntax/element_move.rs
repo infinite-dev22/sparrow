@@ -12,7 +12,7 @@ impl Syntax {
         selection: Range<usize>,
         direction: MoveDirection,
     ) -> Option<SyntaxMove> {
-        let mut node = self.dart_move_node(&selection)?;
+        let mut node = self.dart_syntax_node(&selection)?;
         loop {
             if let Some((open, close)) = delimiters(node.kind()) {
                 let mut cursor = node.walk();

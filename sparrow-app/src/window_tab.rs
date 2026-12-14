@@ -76,7 +76,7 @@ use crate::{
     debug::{DapData, RunDebugMode, RunDebugProcess, SparrowBreakpoint},
     doc::DocContent,
     editor::{
-        InlineFindDirection,
+        EditorData, InlineFindDirection,
         location::{EditorLocation, EditorPosition},
         syntax_move::DartMove,
     },
@@ -2061,6 +2061,10 @@ impl WindowTabData {
             RecentLocations => self.palette.run(PaletteKind::RecentLocations),
             RecentEditLocations => self.palette.run(PaletteKind::RecentEdits),
             PreviousMethod => self.navigate_method(MoveDirection::Earlier),
+            ToggleBlockComment => self.with_dart_syntax(
+                "Block Comment",
+                EditorData::toggle_dart_block_comment,
+            ),
             NextMethod => self.navigate_method(MoveDirection::Later),
             MoveStatementUp => {
                 self.move_dart_syntax(DartMove::Statement, MoveDirection::Earlier);
@@ -5458,6 +5462,20 @@ impl WindowTabData {
     }
 
     fn move_dart_syntax(&self, kind: DartMove, direction: MoveDirection) {
+        let title = match kind {
+            DartMove::Statement => "Move Statement",
+            DartMove::Element => "Move Element",
+        };
+        self.with_dart_syntax(title, move |editor| {
+            editor.move_dart_syntax(kind, direction);
+        });
+    }
+
+    fn with_dart_syntax(
+        &self,
+        title: &'static str,
+        action: impl Fn(&EditorData) + 'static,
+    ) {
         let Some(editor) = self.main_split.active_editor.get_untracked() else {
             return;
         };
@@ -5475,10 +5493,6 @@ impl WindowTabData {
             (syntax.layers.is_some(), syntax.rev == revision)
         });
         if !available {
-            let title = match kind {
-                DartMove::Statement => "Move Statement",
-                DartMove::Element => "Move Element",
-            };
             self.show_message(
                 title,
                 &ShowMessageParams {
@@ -5489,7 +5503,7 @@ impl WindowTabData {
             return;
         }
         if ready {
-            editor.move_dart_syntax(kind, direction);
+            action(&editor);
             return;
         }
 
@@ -5508,7 +5522,7 @@ impl WindowTabData {
             }
             if doc.syntax.with(|syntax| syntax.rev == revision) {
                 scope.dispose();
-                editor.move_dart_syntax(kind, direction);
+                action(&editor);
             }
         });
     }

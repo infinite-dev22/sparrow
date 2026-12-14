@@ -67,6 +67,11 @@ command = "show_usages"
 when = "editor_focus"
 
 [[keymaps]]
+key = "ctrl+shift+/"
+command = "toggle_block_comment"
+when = "editor_focus"
+
+[[keymaps]]
 key = "ctrl+alt+i"
 command = "implement_methods"
 when = "editor_focus"

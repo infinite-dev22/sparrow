@@ -13,7 +13,7 @@ impl Syntax {
         selection: Range<usize>,
         direction: MoveDirection,
     ) -> Option<SyntaxMove> {
-        let node = self.dart_move_node(&selection)?;
+        let node = self.dart_syntax_node(&selection)?;
         let (scope, start) = statement_scope(node)?;
         plan_move(
             &self.text,
