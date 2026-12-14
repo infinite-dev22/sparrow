@@ -2009,14 +2009,11 @@ pub fn window_menu(
             .entry(MenuItem::new("Search Everywhere").action(move || {
                 workbench_command.send(SearchEverywhere);
             }))
-            .entry(MenuItem::new("Class...").action(move || {
-                workbench_command.send(PaletteWorkspaceSymbol);
-            }))
             .entry(MenuItem::new("File...").action(move || {
                 workbench_command.send(Palette);
             }))
             .entry(MenuItem::new("Symbol...").action(move || {
-                workbench_command.send(PaletteSymbol);
+                workbench_command.send(PaletteWorkspaceSymbol);
             }))
             .entry(MenuItem::new("Line:Column...").action(move || {
                 workbench_command.send(PaletteLine);

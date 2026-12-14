@@ -190,42 +190,18 @@ pub(super) fn palette_item(
             kind,
             name,
             location,
-            ..
+            container_name,
         } => {
             let text = name.to_string();
             let kind = *kind;
 
-            let path = location.path.clone();
-            let full_path = location.path.clone();
-            let path = if let Some(workspace_path) = workspace.path.as_ref() {
-                path.strip_prefix(workspace_path)
-                    .unwrap_or(&full_path)
-                    .to_path_buf()
-            } else {
-                path
+            let path = workspace.path.as_ref()
+                .and_then(|root| location.path.strip_prefix(root).ok())
+                .unwrap_or(&location.path);
+            let hint = match container_name {
+                Some(parent) => format!("{parent} · {}", path.display()),
+                None => path.display().to_string(),
             };
-
-            let hint = path.to_string_lossy().to_string();
-            let text_indices: Vec<usize> = item
-                .indices
-                .iter()
-                .filter_map(|i| {
-                    let i = *i;
-                    if i < text.len() { Some(i) } else { None }
-                })
-                .collect();
-            let hint_indices: Vec<usize> = item
-                .indices
-                .iter()
-                .filter_map(|i| {
-                    let i = *i;
-                    if i >= text.len() {
-                        Some(i - text.len())
-                    } else {
-                        None
-                    }
-                })
-                .collect();
             container(
                 stack((
                     svg(move || {
@@ -242,17 +218,9 @@ pub(super) fn palette_item(
                             .margin_right(5.0)
                             .color(config.color(SparrowColor::SPARROW_ICON_ACTIVE))
                     }),
-                    focus_text(
-                        move || text.clone(),
-                        move || text_indices.clone(),
-                        move || config.get().color(SparrowColor::EDITOR_FOCUS),
-                    )
+                    label(move || text.clone())
                     .style(|s| s.margin_right(6.0).max_width_full()),
-                    focus_text(
-                        move || hint.clone(),
-                        move || hint_indices.clone(),
-                        move || config.get().color(SparrowColor::EDITOR_FOCUS),
-                    )
+                    label(move || hint.clone())
                     .style(move |s| {
                         s.color(config.get().color(SparrowColor::EDITOR_DIM))
                             .min_width(0.0)

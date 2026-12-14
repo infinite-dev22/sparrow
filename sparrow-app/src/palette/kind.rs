@@ -39,7 +39,7 @@ impl PaletteKind {
     pub(super) fn uses_read_only_preview(self) -> bool {
         matches!(
             self,
-            Self::QuickDefinition | Self::ContextInfo | Self::ShowUsages
+            Self::WorkspaceSymbol | Self::QuickDefinition | Self::ContextInfo | Self::ShowUsages
                 | Self::RecentLocations | Self::RecentEdits
         )
     }

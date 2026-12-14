@@ -9,7 +9,7 @@ use crate::{
 };
 use floem::{
     IntoView, View,
-    reactive::{SignalGet, SignalUpdate, create_rw_signal},
+    reactive::{SignalGet, SignalUpdate, SignalWith, create_memo, create_rw_signal},
     style::{Display, Position},
     views::{Decorators, container, dyn_container},
 };
@@ -21,10 +21,13 @@ pub(super) fn palette_preview(window_tab_data: Rc<WindowTabData>) -> impl View {
     let has_preview = palette_data.has_preview;
     let config = palette_data.common.config;
     let preview_editor = create_rw_signal(preview_editor);
-    let kind = palette_data.kind;
+    let input = palette_data.input;
+    let read_only = create_memo(move |_| {
+        input.with(|input| input.kind.uses_read_only_preview())
+    });
     container(
         dyn_container(
-            move || kind.get().uses_read_only_preview(),
+            move || read_only.get(),
             move |read_only| {
                 preview_editor
                     .get_untracked()

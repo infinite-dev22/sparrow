@@ -513,6 +513,18 @@ impl DartLspService {
         )
     }
 
+    /// Search declarations across the analyzer's workspace, including closed files.
+    pub fn workspace_symbols<F>(&self, query: &str, cb: F) -> i64
+    where
+        F: FnOnce(Vec<lsp_types::SymbolInformation>) + Send + 'static,
+    {
+        self.request_async(
+            "workspace/symbol",
+            json!({ "query": query }),
+            move |response| cb(workspace_symbol_results(response)),
+        )
+    }
+
     /// `textDocument/hover`. Positions are 0-based (LSP convention).
     pub fn hover<F>(&self, path: &Path, line: u32, character: u32, cb: F) -> i64
     where
@@ -1906,6 +1918,20 @@ fn read_lsp_message(input: &mut impl BufRead) -> std::io::Result<String> {
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }
 
+fn workspace_symbol_results(response: Value) -> Vec<lsp_types::SymbolInformation> {
+    let Value::Object(mut payload) = response else {
+        return Vec::new();
+    };
+    let Some(Value::Array(items)) = payload.remove("result") else {
+        return Vec::new();
+    };
+    // Skip individual entries without a resolved location, keeping usable hits.
+    items
+        .into_iter()
+        .filter_map(|item| serde_json::from_value(item).ok())
+        .collect()
+}
+
 fn path_to_uri(path: &Path) -> String {
     url::Url::from_file_path(path)
         .map(|u| u.to_string())
@@ -1923,6 +1949,64 @@ fn uri_to_path(uri: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workspace_symbols_keep_resolved_locations_in_mixed_responses() {
+        let symbols = workspace_symbol_results(json!({"result": [
+            {"name":"pending","kind":6,"location":{"uri":"file:///model.dart"}},
+            {"name":"render","kind":6,"containerName":"Chip","location":{
+                "uri":"file:///model.dart",
+                "range":{"start":{"line":2,"character":7},"end":{"line":2,"character":13}}
+            }}
+        ]}));
+        assert_eq!(symbols.len(), 1);
+        assert_eq!(symbols[0].container_name.as_deref(), Some("Chip"));
+        assert_eq!(
+            symbols[0].location.range.start,
+            lsp_types::Position::new(2, 7)
+        );
+        assert!(workspace_symbol_results(json!({"result":null})).is_empty());
+        assert!(workspace_symbol_results(json!({"error":{}})).is_empty());
+    }
+
+    #[test]
+    #[ignore = "requires SPARROW_TEST_DART_SDK"]
+    fn workspace_symbols_find_an_unopened_dart_class() {
+        let (service, root) = test_workspace(&[
+            ("model.dart", "// model\nclass SparrowSearchProbe {}\n"),
+            (
+                "main.dart",
+                "import 'model.dart';\nvoid main() => SparrowSearchProbe();\n",
+            ),
+        ]);
+        // Ready signals protocol initialization. Workspace indexing follows it.
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let symbol = loop {
+            let (tx, rx) = std::sync::mpsc::channel();
+            service.workspace_symbols("SparrowSearchProbe", move |symbols| {
+                tx.send(symbols).unwrap();
+            });
+            let symbols = rx
+                .recv_timeout(
+                    deadline.saturating_duration_since(std::time::Instant::now()),
+                )
+                .unwrap();
+            if let Some(symbol) = symbols
+                .into_iter()
+                .find(|symbol| symbol.name == "SparrowSearchProbe")
+            {
+                break symbol;
+            }
+            assert!(std::time::Instant::now() < deadline, "missing class");
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        assert_eq!(symbol.kind, lsp_types::SymbolKind::CLASS);
+        assert_eq!(
+            symbol.location.uri.to_file_path().unwrap(),
+            root.path().join("model.dart")
+        );
+        assert_eq!(symbol.location.range.start.line, 1);
+    }
 
     #[test]
     fn wire_round_trip() {

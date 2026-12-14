@@ -29,7 +29,6 @@ use crate::{
         location::{EditorLocation, EditorPosition},
     },
     keypress::{KeyPressData, KeyPressFocus, condition::Condition},
-    lsp::path_from_url,
     main_split::MainSplitData,
     outline::OutlineData,
     source_control::SourceControlData,
@@ -62,6 +61,7 @@ use tracing::error;
 pub mod item;
 pub mod kind;
 mod usages;
+mod workspace_symbols;
 mod context_info;
 
 pub const DEFAULT_RUN_TOML: &str = include_str!("../../defaults/run.toml");
@@ -1003,54 +1003,6 @@ impl PaletteData {
         }
     }
 
-    fn get_workspace_symbols(&self) {
-        let input = self.input.get_untracked().input;
-
-        let set_items = self.items.write_only();
-        let send = create_ext_action(self.common.scope, move |result| {
-            if let Ok(ProxyResponse::GetWorkspaceSymbols { symbols }) = result {
-                let items: im::Vector<PaletteItem> = symbols
-                    .iter()
-                    .map(|s| {
-                        // TODO: Should we be using filter text?
-                        let mut filter_text = s.name.clone();
-                        if let Some(container_name) = s.container_name.as_ref() {
-                            filter_text += container_name;
-                        }
-                        PaletteItem {
-                            content: PaletteItemContent::WorkspaceSymbol {
-                                kind: s.kind,
-                                name: s.name.clone(),
-                                location: EditorLocation {
-                                    path: path_from_url(&s.location.uri),
-                                    position: Some(EditorPosition::Position(
-                                        s.location.range.start,
-                                    )),
-                                    scroll_offset: None,
-                                    ignore_unconfirmed: false,
-                                    same_editor_tab: false,
-                                },
-                                container_name: s.container_name.clone(),
-                            },
-                            filter_text,
-                            score: 0,
-                            indices: Vec::new(),
-                        }
-                    })
-                    .collect();
-                set_items.set(items);
-            } else {
-                set_items.update(|items| items.clear());
-            }
-        });
-
-        self.common
-            .proxy
-            .get_workspace_symbols(input, move |result| {
-                send(result);
-            });
-    }
-
     fn get_ssh_hosts(&self) {
         let db: Arc<SparrowDb> = use_context().unwrap();
         let workspaces = db.recent_workspaces().unwrap_or_default();
@@ -1363,7 +1315,14 @@ impl PaletteData {
         self.items.set(items);
     }
 
+    fn query_active(&self, run: u64) -> bool {
+        self.status.try_get_untracked() == Some(PaletteStatus::Started)
+            && self.run_id.try_get_untracked() == Some(run)
+    }
+
     fn get_pub_packages(&self) {
+        let run = self.run_id.get_untracked();
+        let palette = self.clone();
         let query = self.input.get_untracked().input;
         let set_items = self.items.write_only();
         let scope = self.common.scope;
@@ -1371,6 +1330,9 @@ impl PaletteData {
         let send = floem::ext_event::create_ext_action(
             scope,
             move |packages: Vec<PubPackageInfo>| {
+                if !palette.query_active(run) {
+                    return;
+                }
                 let items: im::Vector<PaletteItem> = packages
                     .into_iter()
                     .map(|p| PaletteItem {
@@ -1732,6 +1694,7 @@ impl PaletteData {
                 PaletteItemContent::LineEnding { .. } => {}
                 PaletteItemContent::Bookmark { location, .. }
                 | PaletteItemContent::Reference { location, .. }
+                | PaletteItemContent::WorkspaceSymbol { location, .. }
                 | PaletteItemContent::SourceLocation { location } => {
                     self.preview_file_location(location);
                 }
@@ -1761,17 +1724,6 @@ impl PaletteData {
                             same_editor_tab: false,
                         },
                         false,
-                        None,
-                    );
-                }
-                PaletteItemContent::WorkspaceSymbol { location, .. } => {
-                    self.has_preview.set(true);
-                    let (doc, new_doc) =
-                        self.main_split.get_doc(location.path.clone(), None);
-                    self.preview_editor.update_doc(doc);
-                    self.preview_editor.go_to_location(
-                        location.clone(),
-                        new_doc,
                         None,
                     );
                 }
@@ -1855,6 +1807,7 @@ impl PaletteData {
                     | PaletteItemContent::Reference {
                         location: target, ..
                     }
+                    | PaletteItemContent::WorkspaceSymbol { location: target, .. }
                     | PaletteItemContent::SourceLocation {
                         location: target,
                     } => target == &location,
@@ -1947,7 +1900,13 @@ impl PaletteData {
         items: im::Vector<PaletteItem>,
         matcher: &mut nucleo::Matcher,
     ) -> Option<im::Vector<PaletteItem>> {
-        if input.is_empty() {
+        // The analyzer already matched and ranked workspace symbols.
+        if input.is_empty()
+            || matches!(
+                items.front().map(|item| &item.content),
+                Some(PaletteItemContent::WorkspaceSymbol { .. })
+            )
+        {
             return Some(items);
         }
 
