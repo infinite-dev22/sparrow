@@ -265,6 +265,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Paste from History…")]
     PasteFromHistory,
 
+    #[strum(serialize = "compare_with_clipboard")]
+    #[strum(message = "Compare with Clipboard")]
+    CompareWithClipboard,
+
     #[strum(serialize = "duplicate_line_or_selection")]
     #[strum(message = "Duplicate Line or Selection")]
     DuplicateLineOrSelection,

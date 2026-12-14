@@ -2110,6 +2110,7 @@ impl WindowTabData {
             ),
             CopyReference => self.copy_reference(),
             PasteFromHistory => self.palette.run(PaletteKind::ClipboardHistory),
+            CompareWithClipboard => self.compare_with_clipboard(),
             CyclicExpandWord | CyclicExpandWordBackward => {
                 if let Some(editor) = self.main_split.active_editor.get_untracked() {
                     editor.cyclic_expand_word(

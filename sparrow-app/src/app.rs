@@ -1873,6 +1873,7 @@ pub fn window_menu(
             .entry(MenuItem::new("Paste from History…").action(move || {
                 workbench_command.send(PasteFromHistory);
             }))
+            .entry(command_item(CommandKind::Workbench(CompareWithClipboard)))
             .entry(MenuItem::new("Find...").action(move || {
                 sparrow_command.send(SparrowCommand {
                     kind: CommandKind::Focus(FocusCommand::Search),

@@ -30,6 +30,11 @@ when = "editor_focus && !search_focus && !replace_focus"
 mode = "i"
 
 [[keymaps]]
+key = "ctrl+alt+shift+d"
+command = "compare_with_clipboard"
+when = "editor_focus && !search_focus && !replace_focus"
+
+[[keymaps]]
 key = "ctrl+alt+e"
 command = "recent_files"
 

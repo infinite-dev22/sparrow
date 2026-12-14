@@ -77,7 +77,9 @@ pub(super) fn editor_breadcrumbs(
                 label(move || {
                     let doc = doc.get();
                     if let DocContent::History(history) = doc.content.get() {
-                        format!("({})", history.version)
+                        let version =
+                            history.clipboard_label().unwrap_or(&history.version);
+                        format!("({version})")
                     } else {
                         "".to_string()
                     }

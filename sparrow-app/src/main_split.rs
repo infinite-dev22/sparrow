@@ -1,3 +1,4 @@
+mod clipboard;
 pub(crate) mod view;
 
 use crate::widgets::file_picker::{FileDialogOptions, save_as};
@@ -1038,7 +1039,13 @@ impl MainSplitData {
                     .unwrap_or(false)
             };
 
-        let selected = if !config.editor.show_tab {
+        // A clipboard comparison must leave the source tab intact even when
+        // the tab strip is hidden.
+        let clipboard = matches!(&source, EditorTabChildSource::DiffEditor { left, .. }
+            if left.content.with_untracked(|c| c.clipboard_label().is_some()));
+        let selected = if clipboard {
+            None
+        } else if !config.editor.show_tab {
             active_editor_tab.with_untracked(|editor_tab| {
                 for (i, (_, _, child)) in editor_tab.children.iter().enumerate() {
                     let can_be_selected = match child {
@@ -1077,7 +1084,9 @@ impl MainSplitData {
                                     || diff_editors
                                         .get(diff_editor_id)
                                         .map(|diff_editor| {
-                                            diff_editor.left.doc().is_pristine()
+                                            let left = diff_editor.left.doc();
+                                            left.content.with_untracked(|c| c.clipboard_label().is_none())
+                                                && left.is_pristine()
                                                 && diff_editor
                                                     .right
                                                     .doc()

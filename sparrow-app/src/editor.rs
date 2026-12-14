@@ -3725,9 +3725,14 @@ impl EditorData {
         if let Some(index) = cmds.iter().position(|cmd| {
             matches!(cmd, Some(CommandKind::Edit(EditCommand::ClipboardPaste)))
         }) {
-            cmds.insert(index + 1, Some(CommandKind::Workbench(
-                SparrowWorkbenchCommand::PasteFromHistory,
-            )));
+            cmds.splice(
+                index + 1..index + 1,
+                [
+                    SparrowWorkbenchCommand::PasteFromHistory,
+                    SparrowWorkbenchCommand::CompareWithClipboard,
+                ]
+                .map(|command| Some(CommandKind::Workbench(command))),
+            );
         }
         if self.diff_editor_id.get_untracked().is_some() && is_file {
             cmds.push(Some(CommandKind::Workbench(

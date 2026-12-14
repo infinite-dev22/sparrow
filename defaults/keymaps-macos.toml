@@ -38,6 +38,11 @@ when = "editor_focus && !search_focus && !replace_focus"
 mode = "i"
 
 [[keymaps]]
+key = "meta+alt+shift+d"
+command = "compare_with_clipboard"
+when = "editor_focus && !search_focus && !replace_focus"
+
+[[keymaps]]
 key = "meta+e"
 command = "recent_files"
 
