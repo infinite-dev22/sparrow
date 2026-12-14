@@ -99,6 +99,7 @@ pub mod location;
 mod block_comment;
 mod complete_statement;
 mod duplicate;
+mod postfix;
 pub(crate) mod syntax_move;
 mod syntax_selection;
 pub(crate) mod signature_help;
@@ -439,6 +440,9 @@ impl EditorData {
     }
 
     fn run_edit_command(&self, cmd: &EditCommand) -> CommandExecuted {
+        if *cmd == EditCommand::InsertTab && self.expand_dart_postfix() {
+            return CommandExecuted::Yes;
+        }
         if matches!(cmd, EditCommand::Undo | EditCommand::Redo)
             && crate::workspace_undo::replay(self, *cmd == EditCommand::Redo)
         {

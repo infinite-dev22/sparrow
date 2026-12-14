@@ -2150,6 +2150,11 @@ pub fn window_menu(
                     .enabled(context.dart_editor)
                     .action(move || workbench_command.send(CompleteCurrentStatement)),
             )
+            .entry(
+                MenuItem::new("Expand Postfix Template")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(ExpandPostfixTemplate)),
+            )
             .separator()
             .entry(
                 MenuItem::new("Move Statement Down")

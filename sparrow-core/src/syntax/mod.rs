@@ -2,6 +2,7 @@ mod block_comment;
 mod complete_statement;
 mod element_move;
 mod lexical;
+mod postfix;
 mod statement_move;
 mod unwrap;
 /*
@@ -56,6 +57,7 @@ pub mod highlight;
 pub mod util;
 pub use block_comment::BlockComment;
 pub use complete_statement::StatementCompletion;
+pub use postfix::{PostfixKind, PostfixTemplate};
 pub use unwrap::UnwrapEdit;
 
 const TREE_SITTER_MATCH_LIMIT: u32 = 256;

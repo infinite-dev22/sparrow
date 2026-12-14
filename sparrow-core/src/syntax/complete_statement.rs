@@ -1,7 +1,7 @@
 use lapce_xi_rope::Rope;
-use tree_sitter::{Node, Parser, Tree};
+use tree_sitter::{Node, Tree};
 
-use super::Syntax;
+use super::{Syntax, util::parse_trial};
 use crate::{buffer::rope_text::RopeText, language::SparrowLanguage};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -211,19 +211,7 @@ fn check_inserted_semicolon(
 ) -> Option<usize> {
     let mut edited = source.clone();
     edited.edit(offset..offset, ";");
-    let mut parser = Parser::new();
-    parser.set_language(&tree.language()).ok()?;
-    parser.set_timeout_micros(25_000);
-    let checked = parser.parse_with(
-        &mut |byte, _| {
-            edited
-                .iter_chunks(byte.min(edited.len())..)
-                .next()
-                .unwrap_or("")
-                .as_bytes()
-        },
-        None,
-    )?;
+    let checked = parse_trial(&tree.language(), &edited)?;
     let (statement, terminator) =
         statement_at(checked.root_node(), offset, offset + 1)?;
     (!terminator.is_missing() && terminator.start_byte() == offset)

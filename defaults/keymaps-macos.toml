@@ -71,6 +71,12 @@ when = "editor_focus && !search_focus && !replace_focus"
 mode = "i"
 
 [[keymaps]]
+key = "meta+alt+enter"
+command = "expand_postfix_template"
+when = "editor_focus && !search_focus && !replace_focus"
+mode = "i"
+
+[[keymaps]]
 key = "ctrl+alt+up"
 command = "previous_method"
 when = "editor_focus"

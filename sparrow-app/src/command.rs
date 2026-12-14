@@ -267,6 +267,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Complete Current Statement")]
     CompleteCurrentStatement,
 
+    #[strum(serialize = "expand_postfix_template")]
+    #[strum(message = "Expand Postfix Template")]
+    ExpandPostfixTemplate,
+
     #[strum(serialize = "previous_method")]
     #[strum(message = "Previous Method")]
     PreviousMethod,

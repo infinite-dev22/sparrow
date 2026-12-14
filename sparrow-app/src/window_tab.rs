@@ -2150,6 +2150,11 @@ impl WindowTabData {
                 "Complete Current Statement",
                 EditorData::complete_current_statement,
             ),
+            ExpandPostfixTemplate => {
+                if let Some(editor) = self.main_split.active_editor.get_untracked() {
+                    editor.expand_dart_postfix();
+                }
+            }
             PaletteLine => {
                 self.palette.run(PaletteKind::Line);
             }
