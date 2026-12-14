@@ -1,3 +1,4 @@
+mod change_navigation;
 mod clipboard;
 pub(crate) mod view;
 

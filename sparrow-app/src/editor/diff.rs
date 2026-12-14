@@ -30,6 +30,7 @@ use crate::{
 
 #[derive(Clone)]
 pub struct DiffInfo {
+    pub(crate) sources: [(BufferId, u64); 2],
     pub is_right: bool,
     pub changes: Vec<DiffLines>,
 }
@@ -234,7 +235,7 @@ impl DiffEditorData {
             let left = left.clone();
             cx.create_memo(move |_| {
                 let doc = left.doc_signal().get();
-                (doc.content.get(), doc.buffer.with(|b| b.rev()))
+                (doc.buffer_id, doc.buffer.with(|b| b.rev()))
             })
         };
 
@@ -243,19 +244,19 @@ impl DiffEditorData {
             let right = right.clone();
             cx.create_memo(move |_| {
                 let doc = right.doc_signal().get();
-                (doc.content.get(), doc.buffer.with(|b| b.rev()))
+                (doc.buffer_id, doc.buffer.with(|b| b.rev()))
             })
         };
 
         cx.create_effect(move |_| {
-            let (_, left_rev) = left_doc_rev.get();
+            let sources = [left_doc_rev.get(), right_doc_rev.get()];
+            let [(_, left_rev), (_, right_rev)] = sources;
             let (left_editor_view, left_doc) = (left.kind, left.doc());
             let (left_atomic_rev, left_rope) =
                 left_doc.buffer.with_untracked(|buffer| {
                     (buffer.atomic_rev(), buffer.text().clone())
                 });
 
-            let (_, right_rev) = right_doc_rev.get();
             let (right_editor_view, right_doc) = (right.kind, right.doc());
             let (right_atomic_rev, right_rope) =
                 right_doc.buffer.with_untracked(|buffer| {
@@ -280,11 +281,21 @@ impl DiffEditorData {
                         return;
                     }
 
+                    if sources
+                        != [
+                            left_doc_rev.get_untracked(),
+                            right_doc_rev.get_untracked(),
+                        ]
+                    {
+                        return;
+                    }
                     left_editor_view.set(EditorViewKind::Diff(DiffInfo {
+                        sources,
                         is_right: false,
                         changes: changes.clone(),
                     }));
                     right_editor_view.set(EditorViewKind::Diff(DiffInfo {
+                        sources,
                         is_right: true,
                         changes,
                     }));

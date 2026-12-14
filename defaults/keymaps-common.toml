@@ -833,6 +833,16 @@ key = "alt+shift+F11"
 command = "previous_line_bookmark"
 
 [[keymaps]]
+key = "F7"
+command = "next_change"
+when = "editor_focus && !search_focus && !replace_focus"
+
+[[keymaps]]
+key = "shift+F7"
+command = "previous_change"
+when = "editor_focus && !search_focus && !replace_focus"
+
+[[keymaps]]
 key = "ctrl+alt+l"
 command = "format_document"
 when = "editor_focus"

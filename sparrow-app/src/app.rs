@@ -2059,6 +2059,8 @@ pub fn window_menu(
                 workbench_command.send(PreviousLineBookmark);
             }))
             .separator()
+            .entry(command_item(CommandKind::Workbench(NextChange)))
+            .entry(command_item(CommandKind::Workbench(PreviousChange)))
             .entry(MenuItem::new("Next Highlighted Error").action(move || {
                 workbench_command.send(NextError);
             }))

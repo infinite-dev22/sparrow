@@ -2831,6 +2831,9 @@ impl WindowTabData {
             NextLineBookmark | PreviousLineBookmark => {
                 self.main_split.jump_to_bookmark(cmd == PreviousLineBookmark);
             }
+            NextChange | PreviousChange => {
+                self.main_split.jump_to_change(cmd == PreviousChange);
+            }
             ToggleBreakpoint => self.toggle_breakpoint_at_cursor(),
             RunSelectedConfiguration | DebugSelectedConfiguration => {
                 let mode = if cmd == RunSelectedConfiguration { RunDebugMode::Run } else { RunDebugMode::Debug };

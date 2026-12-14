@@ -620,6 +620,12 @@ pub enum SparrowWorkbenchCommand {
     #[strum(serialize = "previous_line_bookmark")]
     #[strum(message = "Previous Line Bookmark")]
     PreviousLineBookmark,
+    #[strum(serialize = "next_change")]
+    #[strum(message = "Next Change")]
+    NextChange,
+    #[strum(serialize = "previous_change")]
+    #[strum(message = "Previous Change")]
+    PreviousChange,
 
     #[strum(message = "Debug Selected Configuration")]
     #[strum(serialize = "debug_selected_configuration")]

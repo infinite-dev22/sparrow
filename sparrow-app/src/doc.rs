@@ -310,6 +310,7 @@ pub struct Doc {
     /// Stores information about different versions of the document from source control.
     histories: RwSignal<im::HashMap<String, DocumentHistory>>,
     pub head_changes: RwSignal<im::Vector<DiffLines>>,
+    head_changes_rev: RwSignal<Option<u64>>,
 
     line_styles: Rc<RefCell<LineStyles>>,
     pub parser: Rc<RefCell<BracketParser>>,
@@ -376,6 +377,7 @@ impl Doc {
             loaded: cx.create_rw_signal(false),
             histories: cx.create_rw_signal(im::HashMap::new()),
             head_changes: cx.create_rw_signal(im::Vector::new()),
+            head_changes_rev: cx.create_rw_signal(None),
             sticky_headers: Rc::new(RefCell::new(HashMap::new())),
             code_actions: cx.create_rw_signal(im::HashMap::new()),
             find_result: FindResult::new(cx),
@@ -432,6 +434,7 @@ impl Doc {
             content: cx.create_rw_signal(content),
             histories: cx.create_rw_signal(im::HashMap::new()),
             head_changes: cx.create_rw_signal(im::Vector::new()),
+            head_changes_rev: cx.create_rw_signal(None),
             sticky_headers: Rc::new(RefCell::new(HashMap::new())),
             loaded: cx.create_rw_signal(true),
             find_result: FindResult::new(cx),
@@ -491,6 +494,7 @@ impl Doc {
             loaded: cx.create_rw_signal(true),
             histories: cx.create_rw_signal(im::HashMap::new()),
             head_changes: cx.create_rw_signal(im::Vector::new()),
+            head_changes_rev: cx.create_rw_signal(None),
             code_actions: cx.create_rw_signal(im::HashMap::new()),
             find_result: FindResult::new(cx),
             preedit: PreeditData::new(cx),
@@ -1737,6 +1741,11 @@ impl Doc {
         self.head_changes
     }
 
+    pub(crate) fn current_head_changes(&self) -> Option<im::Vector<DiffLines>> {
+        (self.head_changes_rev.get_untracked() == Some(self.rev()))
+            .then(|| self.head_changes.get_untracked())
+    }
+
     pub(crate) fn head_text(&self) -> Option<Rope> {
         self.histories.with_untracked(|histories| {
             histories
@@ -1814,6 +1823,10 @@ impl Doc {
         let send = {
             let atomic_rev = atomic_rev.clone();
             let head_changes = self.head_changes;
+            let compared_rev = self.head_changes_rev;
+            let histories = self.histories;
+            let base = left_rope.clone();
+            compared_rev.set(None);
             create_ext_action(self.scope, move |changes| {
                 let changes = if let Some(changes) = changes {
                     changes
@@ -1825,7 +1838,17 @@ impl Doc {
                     return;
                 }
 
-                head_changes.set(changes);
+                // HEAD may have changed during the diff without a buffer edit.
+                if histories.with_untracked(|items| {
+                    items
+                        .get("head")
+                        .is_some_and(|head| head.buffer.text().ptr_eq(&base))
+                }) {
+                    batch(|| {
+                        head_changes.set(changes);
+                        compared_rev.set(Some(rev));
+                    });
+                }
             })
         };
 
