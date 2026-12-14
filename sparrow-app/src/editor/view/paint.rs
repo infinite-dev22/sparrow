@@ -311,10 +311,7 @@ impl EditorView {
         let ed = &self.editor.editor;
         let doc = self.editor.doc();
 
-        doc.highlights.with_untracked(move |highlights| {
-            let Some(highlights) = highlights else {
-                return;
-            };
+        doc.with_current_highlights(move |highlights| {
             for highlight in highlights {
                 self.paint_find_region(
                     cx,

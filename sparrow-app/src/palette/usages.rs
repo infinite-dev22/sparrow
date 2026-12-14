@@ -156,8 +156,11 @@ mod tests {
         let root = workspace.path();
         let source = root.join("source.dart");
         let consumer = root.join("consumer.dart");
-        let source_text =
-            "void target() {}\nvoid local() { print('🙂'); target(); target(); }\n";
+        let source_text = concat!(
+            "void target() {}\n",
+            "void local() { print('🙂'); target(); target(); }\n",
+            "void shadow(void Function() target) { target(); }\n",
+        );
         let consumer_text = "import 'source.dart';\nvoid main() { target(); }\n";
         fs::write(&source, source_text).unwrap();
         fs::write(&consumer, consumer_text).unwrap();
@@ -193,9 +196,31 @@ mod tests {
             .recv_timeout(Duration::from_secs(20))
             .unwrap()
             .unwrap();
+        let (send, result) = mpsc::channel();
+        service.document_highlights(
+            &source,
+            Position::new(0, 6),
+            move |highlights| {
+                let _ = send.send(highlights);
+            },
+        );
+        let mut highlights = result
+            .recv_timeout(Duration::from_secs(20))
+            .unwrap()
+            .into_iter()
+            .map(|highlight| highlight.range.start)
+            .collect::<Vec<_>>();
+        highlights.sort_unstable();
         service.shutdown_template_session();
         let items = usage_items(locations, &source, Some(root));
         let line = source_text.lines().nth(1).unwrap();
+        let mut expected_highlights = vec![Position::new(0, 5)];
+        expected_highlights.extend(line.match_indices("target").map(
+            |(offset, _)| {
+                Position::new(1, line[..offset].encode_utf16().count() as u32)
+            },
+        ));
+        assert_eq!(highlights, expected_highlights);
         let mut expected = line
             .match_indices("target")
             .map(|(offset, _)| {

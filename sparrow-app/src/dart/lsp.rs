@@ -390,6 +390,18 @@ impl DartLspService {
         }
     }
 
+    pub(crate) fn sync_document_if_needed(
+        &self,
+        path: &Path,
+        version: i64,
+        content: impl FnOnce() -> String,
+    ) {
+        if self.last_sent.lock().get(path).is_some_and(|sent| *sent >= version) {
+            return;
+        }
+        self.send_change(path.to_path_buf(), content(), version);
+    }
+
     pub fn send_change(&self, path: PathBuf, content: String, version: i64) {
         if !self.state.is_running.load(Ordering::Relaxed) {
             return;
@@ -641,6 +653,25 @@ impl DartLspService {
             include_declaration,
             move |result| cb(result.unwrap_or_default()),
         )
+    }
+
+    pub(crate) fn document_highlights(
+        &self,
+        path: &Path,
+        position: lsp_types::Position,
+        callback: impl FnOnce(Vec<lsp_types::DocumentHighlight>) + Send + 'static,
+    ) {
+        self.request_async(
+            "textDocument/documentHighlight",
+            json!({ "textDocument": { "uri": path_to_uri(path) }, "position": position }),
+            move |mut response| {
+                let highlights = response.as_object_mut()
+                    .and_then(|response| response.remove("result"))
+                    .and_then(|result| serde_json::from_value(result).ok())
+                    .unwrap_or_default();
+                callback(highlights);
+            },
+        );
     }
 
     pub(crate) fn references_result(

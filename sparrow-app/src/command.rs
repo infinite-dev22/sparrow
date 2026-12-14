@@ -831,11 +831,11 @@ pub enum SparrowWorkbenchCommand {
     AddRunDebugConfig,
 
     #[strum(serialize = "jump_highlight_next")]
-    #[strum(message = "Jump to next document highlight")]
+    #[strum(message = "Find Next Usage in File")]
     JumpHighlightNext,
 
     #[strum(serialize = "jump_highlight_prev")]
-    #[strum(message = "Jump to previous document highlight")]
+    #[strum(message = "Find Previous Usage in File")]
     JumpHighlightPrev,
 
     #[strum(serialize = "dart.pub.get")]

@@ -72,6 +72,16 @@ command = "context_info"
 when = "editor_focus"
 
 [[keymaps]]
+key = "ctrl+f7"
+command = "jump_highlight_next"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+f7"
+command = "jump_highlight_prev"
+when = "editor_focus"
+
+[[keymaps]]
 key = "ctrl+shift+/"
 command = "toggle_block_comment"
 when = "editor_focus"

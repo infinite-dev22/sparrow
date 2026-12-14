@@ -200,7 +200,11 @@ pub fn editor_view(
         let editor_cursor = e_data.cursor();
         move |_| {
             let offset = editor_cursor.get().offset();
-            doc.with(|doc| doc.update_highlights(offset));
+            doc.with(|doc| {
+                doc.buffer.with(|buffer| buffer.rev());
+                doc.loaded.get();
+                doc.update_highlights(offset);
+            });
         }
     });
 

@@ -1873,6 +1873,16 @@ pub fn window_menu(
             .entry(MenuItem::new("Find Usages").action(move || {
                 workbench_command.send(FindReferences);
             }))
+            .entry(
+                MenuItem::new("Find Usages in File")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(JumpHighlightNext)),
+            )
+            .entry(
+                MenuItem::new("Previous Usage in File")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(JumpHighlightPrev)),
+            )
             .separator()
             .entry(MenuItem::new("Select All").action(move || {
                 sparrow_command.send(SparrowCommand {

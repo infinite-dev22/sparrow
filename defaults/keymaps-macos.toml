@@ -80,6 +80,16 @@ command = "context_info"
 when = "editor_focus"
 
 [[keymaps]]
+key = "meta+f7"
+command = "jump_highlight_next"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+f7"
+command = "jump_highlight_prev"
+when = "editor_focus"
+
+[[keymaps]]
 key = "meta+alt+/"
 command = "toggle_block_comment"
 when = "editor_focus"

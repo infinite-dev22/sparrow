@@ -2585,20 +2585,8 @@ impl WindowTabData {
                 }
             }
 
-            JumpHighlightNext => {
-                if let Some(editor_data) =
-                    self.main_split.active_editor.get_untracked()
-                {
-                    editor_data.jump_highlight(InlineFindDirection::Right);
-                }
-            }
-            JumpHighlightPrev => {
-                if let Some(editor_data) =
-                    self.main_split.active_editor.get_untracked()
-                {
-                    editor_data.jump_highlight(InlineFindDirection::Left);
-                }
-            }
+            JumpHighlightNext => self.jump_to_file_usage(InlineFindDirection::Right),
+            JumpHighlightPrev => self.jump_to_file_usage(InlineFindDirection::Left),
             RunCurrentFile | DebugCurrentFile | ProfileCurrentFile => {
                 let path = data.clone().and_then(|value| serde_json::from_value::<PathBuf>(value).ok())
                     .or_else(|| self.main_split.active_editor.get_untracked()
@@ -5461,6 +5449,67 @@ impl WindowTabData {
             }
         });
         self.common.dart_lsp.document_symbols(&path, send);
+    }
+
+    fn jump_to_file_usage(&self, direction: InlineFindDirection) {
+        let active_editor = self.main_split.active_editor;
+        let Some(editor) = active_editor.get_untracked() else {
+            return;
+        };
+        if editor.jump_highlight(direction) {
+            return;
+        }
+        let doc = editor.doc();
+        if dart_outline_path(&doc).is_none() {
+            return;
+        }
+        let title = "Find Usages in File";
+        if !self.common.dart_lsp.is_available() {
+            self.show_message(
+                title,
+                &ShowMessageParams {
+                    typ: lsp_types::MessageType::INFO,
+                    message: self.common.dart_lsp.unavailable_reason(),
+                },
+            );
+            return;
+        }
+
+        let offset = editor.cursor().with_untracked(|cursor| cursor.offset());
+        let source = OutlineSource::new(&doc);
+        let window = self.clone();
+        let focus = self.common.focus.get_untracked();
+        doc.request_highlights(offset, move |ranges| {
+            if window.common.focus.get_untracked() != focus
+                || !active_editor.get_untracked().is_some_and(|current| {
+                    current.id() == editor.id()
+                        && OutlineSource::new(&current.doc()) == source
+                        && current.cursor().with_untracked(|cursor| cursor.offset())
+                            == offset
+                })
+            {
+                return;
+            }
+            let Some(ranges) = ranges else {
+                return;
+            };
+            if crate::doc::DocumentHighlight::find_for_offset(&ranges, offset)
+                .is_some()
+            {
+                let doc = editor.doc();
+                doc.highlights.set(Some((doc.rev(), ranges)));
+                editor.jump_highlight(direction);
+            } else {
+                window.show_message(
+                    title,
+                    &ShowMessageParams {
+                        typ: lsp_types::MessageType::INFO,
+                        message: "No usages found for the symbol at the caret."
+                            .into(),
+                    },
+                );
+            }
+        });
     }
 
     fn move_dart_syntax(&self, kind: DartMove, direction: MoveDirection) {

@@ -237,8 +237,38 @@ impl DocumentHighlight {
         .ok()
     }
 
-    pub fn sort(list: &mut [DocumentHighlight]) {
-        list.sort_by_key(|lhs| lhs.start);
+    pub(crate) fn adjacent_start(
+        ranges: &[Self],
+        offset: usize,
+        backwards: bool,
+    ) -> Option<usize> {
+        let index = Self::find_for_offset(ranges, offset)?;
+        let index = if backwards {
+            index.checked_sub(1).unwrap_or(ranges.len() - 1)
+        } else {
+            (index + 1) % ranges.len()
+        };
+        Some(ranges[index].start)
+    }
+
+    fn from_lsp(
+        buffer: &Buffer,
+        highlights: Vec<lsp_types::DocumentHighlight>,
+    ) -> Vec<Self> {
+        let mut ranges = highlights
+            .into_iter()
+            .filter_map(|highlight| {
+                let start = buffer.offset_of_position(&highlight.range.start);
+                let end = buffer.offset_of_position(&highlight.range.end);
+                (start < end
+                    && buffer.offset_to_position(start) == highlight.range.start
+                    && buffer.offset_to_position(end) == highlight.range.end)
+                    .then_some(Self { start, end })
+            })
+            .collect::<Vec<_>>();
+        ranges.sort_unstable_by_key(|range| (range.start, range.end));
+        ranges.dedup_by_key(|range| range.start);
+        ranges
     }
 }
 
@@ -300,7 +330,7 @@ pub struct Doc {
     disk_revision_stale: RwSignal<bool>,
 
     get_highlights_status: RwSignal<DocumentHighlightsStatus>,
-    pub highlights: RwSignal<Option<Vec<DocumentHighlight>>>,
+    pub highlights: RwSignal<Option<(u64, Vec<DocumentHighlight>)>>,
 }
 
 impl Doc {
@@ -1968,86 +1998,122 @@ impl Doc {
             })
     }
 
-    pub fn update_highlights(&self, offset: usize) {
-        if !self.loaded() {
+    pub(crate) fn with_current_highlights<T>(
+        &self,
+        read: impl FnOnce(&[DocumentHighlight]) -> T,
+    ) -> Option<T> {
+        let revision = self.rev();
+        self.highlights.with_untracked(|highlights| {
+            let (source_revision, ranges) = highlights.as_ref()?;
+            (*source_revision == revision).then(|| read(ranges))
+        })
+    }
+
+    pub(crate) fn request_highlights(
+        &self,
+        offset: usize,
+        callback: impl FnOnce(Option<Vec<DocumentHighlight>>) + 'static,
+    ) {
+        let Some(path) = self
+            .content
+            .with_untracked(|content| content.path().cloned())
+            .filter(|_| self.loaded())
+        else {
+            callback(None);
             return;
-        }
-
-        let path =
-            if let DocContent::File { path, .. } = self.content.get_untracked() {
-                path
-            } else {
-                return;
-            };
-
-        let cursor_in_highlight = self.highlights.with_untracked(|highlights| {
-            if let Some(highlights) = highlights {
-                DocumentHighlight::find_for_offset(highlights, offset).is_some()
-            } else {
-                false
-            }
-        });
-
-        if cursor_in_highlight {
-            // Cursor is in the region of same highlight, skip querying LSP.
-            return;
-        }
-
-        let need_start = match self.get_highlights_status.get_untracked() {
-            DocumentHighlightsStatus::Ready => true,
-            DocumentHighlightsStatus::Busy(_) => false,
         };
+        let (position, rev) = self.buffer.with_untracked(|buffer| {
+            (
+                buffer.offset_to_position(offset.min(buffer.len())),
+                buffer.rev(),
+            )
+        });
+        let doc = self.clone();
+        let receive = create_ext_action(
+            self.scope,
+            move |highlights: Vec<lsp_types::DocumentHighlight>| {
+                callback(doc.buffer.with_untracked(|buffer| {
+                    (buffer.rev() == rev)
+                        .then(|| DocumentHighlight::from_lsp(buffer, highlights))
+                }));
+            },
+        );
+        if crate::dart::is_dart_path(&path) && self.common.dart_lsp.is_available() {
+            // A caret or buffer effect can run before the regular Dart sync effect.
+            self.common.dart_lsp.sync_document_if_needed(&path, rev as i64, || {
+                self.buffer.with_untracked(|buffer| buffer.to_string())
+            });
+            self.common
+                .dart_lsp
+                .document_highlights(&path, position, receive);
+        } else {
+            self.common.proxy.get_document_highlights(
+                path,
+                position,
+                move |response| {
+                    let highlights = match response {
+                        Ok(ProxyResponse::GetDocumentHighlights { highlights }) => {
+                            highlights.unwrap_or_default()
+                        }
+                        _ => Vec::new(),
+                    };
+                    receive(highlights);
+                },
+            );
+        }
+    }
 
+    pub fn update_highlights(&self, offset: usize) {
+        if !self.loaded()
+            || !self.content.with_untracked(|content| content.is_file())
+            || self.with_current_highlights(|ranges| {
+                DocumentHighlight::find_for_offset(ranges, offset).is_some()
+            }) == Some(true)
+        {
+            return;
+        }
+        let need_start = matches!(
+            self.get_highlights_status.get_untracked(),
+            DocumentHighlightsStatus::Ready
+        );
         self.get_highlights_status
-            .update(|status| *status = DocumentHighlightsStatus::Busy(offset));
-
+            .set(DocumentHighlightsStatus::Busy(offset));
         if !need_start {
             return;
         }
 
-        let (position, rev) = self
-            .buffer
-            .with_untracked(|b| (b.offset_to_position(offset), b.rev()));
-
         let doc = self.clone();
-
-        let handle_response = create_ext_action(self.scope, move |response| {
-            let mut new_highlights: Option<Vec<DocumentHighlight>> = None;
-
-            if doc.buffer.with_untracked(|b| b.rev()) == rev
-                && let DocumentHighlightsStatus::Busy(offset) =
-                    doc.get_highlights_status.get_untracked()
-                && let Ok(ProxyResponse::GetDocumentHighlights {
-                    highlights: Some(highlights),
-                }) = response
-            {
-                new_highlights = doc.buffer.with_untracked(move |buffer| {
-                    let mut result = highlights
-                        .iter()
-                        .map(|highlight| DocumentHighlight {
-                            start: buffer.offset_of_position(&highlight.range.start),
-                            end: buffer.offset_of_position(&highlight.range.end),
-                        })
-                        .collect::<Vec<_>>();
-                    DocumentHighlight::sort(&mut result);
-
-                    // This is a kind of debouncing - if cursor moves before we got response from LSP,
-                    // check if cursor is still in the region.
-                    // In case cursor moved too far we may want to issue LSP request again, for new offset
-                    // but it is easily recoverable by the user - just move cursor a bit to update highlights.
-                    DocumentHighlight::find_for_offset(&result, offset)
-                        .map(|_| result)
-                });
-            }
-
-            doc.highlights.update(|value| *value = new_highlights);
+        self.request_highlights(offset, move |ranges| {
+            let DocumentHighlightsStatus::Busy(current_offset) =
+                doc.get_highlights_status.get_untracked()
+            else {
+                return;
+            };
             doc.get_highlights_status
-                .update(|status| *status = DocumentHighlightsStatus::Ready);
+                .set(DocumentHighlightsStatus::Ready);
+            if doc.with_current_highlights(|ranges| {
+                DocumentHighlight::find_for_offset(ranges, current_offset).is_some()
+            }) == Some(true)
+            {
+                return;
+            }
+            match ranges {
+                Some(ranges)
+                    if DocumentHighlight::find_for_offset(
+                        &ranges,
+                        current_offset,
+                    )
+                    .is_some() =>
+                {
+                    doc.highlights.set(Some((doc.rev(), ranges)));
+                }
+                Some(_) if current_offset == offset => doc.highlights.set(None),
+                _ => {
+                    doc.highlights.set(None);
+                    doc.update_highlights(current_offset);
+                }
+            }
         });
-
-        self.common
-            .proxy
-            .get_document_highlights(path, position, handle_response);
     }
 }
 
@@ -2923,6 +2989,48 @@ fn needs_line_ending_normalization(buffer: &Buffer) -> bool {
         .line_ending()
         .normalize_delta(buffer.text())
         .is_some_and(|delta| !delta.is_identity())
+}
+
+#[cfg(test)]
+mod document_highlight_tests {
+    use super::*;
+    use lsp_types::{DocumentHighlight as LspHighlight, Position, Range};
+
+    #[test]
+    fn occurrences_wrap_in_both_directions_and_keep_utf16_positions() {
+        let buffer = Buffer::new("x('🙂'); x(); x();\n");
+        let highlight = |start| LspHighlight {
+            range: Range::new(Position::new(0, start), Position::new(0, start + 1)),
+            kind: None,
+        };
+        let ranges = DocumentHighlight::from_lsp(
+            &buffer,
+            vec![
+                highlight(14),
+                highlight(0),
+                highlight(9),
+                highlight(9),
+                highlight(80),
+            ],
+        );
+        assert_eq!(
+            ranges.iter().map(|range| range.start).collect::<Vec<_>>(),
+            [0, 11, 16]
+        );
+        assert_eq!(
+            DocumentHighlight::adjacent_start(&ranges, 0, true),
+            Some(16)
+        );
+        assert_eq!(
+            DocumentHighlight::adjacent_start(&ranges, 16, false),
+            Some(0)
+        );
+        assert_eq!(
+            DocumentHighlight::adjacent_start(&ranges, 11, false),
+            Some(16)
+        );
+        assert_eq!(DocumentHighlight::adjacent_start(&ranges, 6, false), None);
+    }
 }
 
 #[cfg(test)]
