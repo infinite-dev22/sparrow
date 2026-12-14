@@ -2111,6 +2111,7 @@ impl WindowTabData {
                 "Block Comment",
                 EditorData::toggle_dart_block_comment,
             ),
+            CopyReference => self.copy_reference(),
             DuplicateLineOrSelection => {
                 if let Some(editor) = self.main_split.active_editor.get_untracked() {
                     editor.duplicate_line_or_selection();
@@ -5260,6 +5261,49 @@ impl WindowTabData {
             .with_untracked(|text| text.offset_to_position(offset));
         self.show_panel(PanelKind::TypeHierarchy);
         self.type_hierarchy.open(doc, path, position);
+    }
+
+    fn copy_reference(&self) {
+        let active = self.main_split.active_editor;
+        let Some(editor) = active.get_untracked() else {
+            return;
+        };
+        let doc = editor.doc();
+        let Some(path) = dart_outline_path(&doc) else {
+            self.show_message("Copy Reference", &ShowMessageParams {
+                typ: lsp_types::MessageType::INFO,
+                message: "Place the caret on a Dart symbol.".into(),
+            });
+            return;
+        };
+        let cursor = editor.cursor().get_untracked();
+        let position = doc.buffer.with_untracked(|buffer| {
+            let selection = cursor.edit_selection(buffer);
+            let offset = selection.last_inserted()
+                .map(|region| region.min())
+                .unwrap_or_else(|| cursor.offset());
+            buffer.offset_to_position(offset)
+        });
+        let source = OutlineSource::new(&doc);
+        let window = self.clone();
+        let receive = create_ext_action(editor.scope, move |result: Result<String, String>| {
+            if !active.get_untracked().is_some_and(|current| {
+                current.id() == editor.id()
+                    && OutlineSource::new(&current.doc()) == source
+                    && current.cursor().with_untracked(|now| now.mode == cursor.mode)
+            }) || window.common.focus.get_untracked() != Focus::Workbench {
+                return;
+            }
+            let (typ, message) = match result {
+                Ok(name) => match floem::Clipboard::set_contents(name.clone()) {
+                    Ok(()) => (lsp_types::MessageType::INFO, format!("Copied {name}")),
+                    Err(_) => (lsp_types::MessageType::ERROR, "Could not write to the clipboard.".into()),
+                },
+                Err(message) => (lsp_types::MessageType::INFO, message),
+            };
+            window.show_message("Copy Reference", &ShowMessageParams { typ, message });
+        });
+        self.common.dart_lsp.qualified_reference(&path, position, receive);
     }
 
     fn go_to_declaration(&self, query: DeclarationQuery) {

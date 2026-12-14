@@ -2,6 +2,7 @@ pub mod analyzer;
 pub mod assists;
 pub mod bootstrap;
 pub mod closing_labels;
+mod copy_reference;
 pub mod daemon;
 pub mod hot_reload;
 mod implement_members;

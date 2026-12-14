@@ -19,6 +19,11 @@ command = "quick_definition"
 when = "editor_focus"
 
 [[keymaps]]
+key = "ctrl+alt+shift+c"
+command = "copy_reference"
+when = "editor_focus && !search_focus && !replace_focus"
+
+[[keymaps]]
 key = "ctrl+alt+e"
 command = "recent_files"
 

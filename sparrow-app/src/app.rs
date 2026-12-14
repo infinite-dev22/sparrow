@@ -1850,6 +1850,11 @@ pub fn window_menu(
                     data: None,
                 });
             }))
+            .entry(
+                MenuItem::new("Copy Reference")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(CopyReference)),
+            )
             .entry(MenuItem::new("Paste").action(move || {
                 sparrow_command.send(SparrowCommand {
                     kind: CommandKind::Edit(EditCommand::ClipboardPaste),

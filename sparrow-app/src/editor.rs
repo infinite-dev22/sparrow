@@ -3772,6 +3772,7 @@ impl EditorData {
                     None,
                     Some(CommandKind::Edit(EditCommand::ClipboardCut)),
                     Some(CommandKind::Edit(EditCommand::ClipboardCopy)),
+                    Some(CommandKind::Workbench(SparrowWorkbenchCommand::CopyReference)),
                     Some(CommandKind::Edit(EditCommand::ClipboardPaste)),
                     None,
                     Some(CommandKind::Workbench(
@@ -3802,8 +3803,9 @@ impl EditorData {
             });
         for cmd in cmds {
             if let Some(cmd) = cmd {
-                if cmd == CommandKind::Workbench(SparrowWorkbenchCommand::GoToSuper)
-                    && !is_dart
+                if !is_dart && matches!(&cmd, CommandKind::Workbench(
+                    SparrowWorkbenchCommand::GoToSuper | SparrowWorkbenchCommand::CopyReference
+                ))
                 {
                     continue;
                 }
