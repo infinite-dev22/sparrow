@@ -32,6 +32,12 @@ command = "copy_reference"
 when = "editor_focus && !search_focus && !replace_focus"
 
 [[keymaps]]
+key = "meta+shift+v"
+command = "paste_from_history"
+when = "editor_focus && !search_focus && !replace_focus"
+mode = "i"
+
+[[keymaps]]
 key = "meta+e"
 command = "recent_files"
 

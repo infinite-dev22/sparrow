@@ -145,6 +145,7 @@ fn palette_content(
                 input.with(|input| input.kind),
                 PaletteKind::WorkspaceClass
                     | PaletteKind::WorkspaceSymbol
+                    | PaletteKind::ClipboardHistory
                     | PaletteKind::ShowUsages
                     | PaletteKind::ContextInfo
             ) {

@@ -39,6 +39,7 @@ use anyhow::Result;
 use floem::{
     ext_event::{create_ext_action, create_signal_from_channel},
     keyboard::Modifiers,
+    views::editor::id::EditorId,
     reactive::{
         ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith, batch,
         use_context,
@@ -54,10 +55,11 @@ use sparrow_core::{
     line_ending::LineEnding, mode::Mode, movement::Movement, selection::Selection,
     syntax::Syntax,
 };
-use sparrow_rpc::proxy::{PathRequest, ProxyResponse};
+use sparrow_rpc::{buffer::BufferId, proxy::{PathRequest, ProxyResponse}};
 use strum::{EnumMessage, IntoEnumIterator};
 use tracing::error;
 
+mod clipboard;
 pub mod item;
 pub mod kind;
 mod usages;
@@ -111,6 +113,7 @@ pub struct PaletteData {
     outline: OutlineData,
     pub references: RwSignal<Vec<EditorLocation>>,
     source_message: RwSignal<String>,
+    paste_target: RwSignal<Option<(EditorId, BufferId)>>,
     pub source_control: SourceControlData,
     pub common: Rc<CommonData>,
     left_diff_path: RwSignal<Option<PathBuf>>,
@@ -244,6 +247,7 @@ impl PaletteData {
             executed_run_configs: Rc::new(RefCell::new(HashMap::new())),
             references,
             source_message: cx.create_rw_signal(String::new()),
+            paste_target: cx.create_rw_signal(None),
             source_control,
             common,
             left_diff_path,
@@ -304,6 +308,10 @@ impl PaletteData {
                         palette.run_inner(new_kind);
                     } else {
                         let kind = input.with_untracked(|i| i.kind);
+                        if kind == PaletteKind::ClipboardHistory {
+                            // A previous query's selection must never paste while filtering.
+                            palette.filtered_items.set(Vector::new());
+                        }
                         if matches!(
                             kind,
                             PaletteKind::WorkspaceSymbol
@@ -359,6 +367,7 @@ impl PaletteData {
     /// Get the placeholder text to use in the palette input field.
     pub fn placeholder_text(&self) -> &'static str {
         match self.kind.get() {
+            PaletteKind::ClipboardHistory => "Search clipboard history",
             PaletteKind::Bookmarks => "Search line bookmarks",
             PaletteKind::QuickDefinition => "Filter definitions",
             PaletteKind::ContextInfo => "Filter enclosing declarations",
@@ -405,6 +414,26 @@ impl PaletteData {
             }
             PaletteKind::Workspace => {
                 self.get_workspaces();
+            }
+            PaletteKind::ClipboardHistory => {
+                let target = self.main_split.active_editor.get_untracked()
+                    .map(|editor| (editor.id(), editor.doc().buffer_id));
+                self.paste_target.set(target);
+                let items: Vector<_> = self
+                    .common
+                    .clipboard_history
+                    .entries()
+                    .into_iter()
+                    .map(clipboard::item)
+                    .collect();
+                self.source_message.set(if items.is_empty() {
+                    "Copy or cut text in the editor to add it here.".into()
+                } else {
+                    "No matching clipboard entries".into()
+                });
+                self.filtered_items.set(items.clone());
+                self.index.set(0);
+                self.items.set(items);
             }
             PaletteKind::RecentFiles => {
                 self.filtered_items.set(Vector::new());
@@ -1375,6 +1404,15 @@ impl PaletteData {
         self.close();
         if let Some(item) = items.get(index) {
             match &item.content {
+                PaletteItemContent::Clipboard { text } => {
+                    if self.kind.get_untracked() == PaletteKind::ClipboardHistory
+                        && let Some(editor) = self.main_split.active_editor.get_untracked()
+                        && self.paste_target.get_untracked()
+                            == Some((editor.id(), editor.doc().buffer_id))
+                    {
+                        editor.paste_from_history(text);
+                    }
+                }
                 PaletteItemContent::PubPackage { name, .. } => {
                     self.common.internal_command.send(
                         InternalCommand::RunProjectTask {
@@ -1653,6 +1691,7 @@ impl PaletteData {
         }
         if let Some(item) = items.get(index) {
             match &item.content {
+                PaletteItemContent::Clipboard { .. } => {}
                 PaletteItemContent::PaletteHelp { .. } => {}
                 PaletteItemContent::File { .. } => {}
                 PaletteItemContent::FileChooserEntry { .. } => {}
@@ -1932,7 +1971,11 @@ impl PaletteData {
 
             indices.clear();
             filter_text_buf.clear();
-            let filter_text = Utf32Str::new(&i.filter_text, &mut filter_text_buf);
+            let searchable = match &i.content {
+                PaletteItemContent::Clipboard { text } => text.as_ref(),
+                _ => i.filter_text.as_str(),
+            };
+            let filter_text = Utf32Str::new(searchable, &mut filter_text_buf);
             if let Some(score) = pattern.indices(filter_text, matcher, &mut indices)
             {
                 let mut item = i.clone();

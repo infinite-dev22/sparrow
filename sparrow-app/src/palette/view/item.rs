@@ -351,6 +351,13 @@ pub(super) fn palette_item(
                 .style(|s| s.width_full().items_center()),
             )
         }
+        PaletteItemContent::Clipboard { .. } => {
+            let preview = item.filter_text;
+            container(
+                label(move || preview.clone())
+                    .style(|s| s.max_width_full().text_ellipsis()),
+            )
+        }
         PaletteItemContent::Line { .. }
         | PaletteItemContent::Workspace { .. }
         | PaletteItemContent::SshHost { .. }

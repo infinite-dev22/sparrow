@@ -173,6 +173,7 @@ pub struct CommonData {
     pub inline_completion: RwSignal<InlineCompletionData>,
     pub hover: HoverData,
     pub register: RwSignal<Register>,
+    pub(crate) clipboard_history: crate::clipboard_history::ClipboardHistory,
     pub find: Find,
     pub dart_lsp: DartLspService,
     pub signature_help: RwSignal<SignatureHelpData>,
@@ -591,6 +592,7 @@ impl WindowTabData {
             dart_lsp: dart_lsp.clone(),
             signature_help,
             register,
+            clipboard_history: Default::default(),
             find,
             internal_command,
             sparrow_command,
@@ -2112,6 +2114,7 @@ impl WindowTabData {
                 EditorData::toggle_dart_block_comment,
             ),
             CopyReference => self.copy_reference(),
+            PasteFromHistory => self.palette.run(PaletteKind::ClipboardHistory),
             DuplicateLineOrSelection => {
                 if let Some(editor) = self.main_split.active_editor.get_untracked() {
                     editor.duplicate_line_or_selection();
@@ -5296,7 +5299,10 @@ impl WindowTabData {
             }
             let (typ, message) = match result {
                 Ok(name) => match floem::Clipboard::set_contents(name.clone()) {
-                    Ok(()) => (lsp_types::MessageType::INFO, format!("Copied {name}")),
+                    Ok(()) => {
+                        window.common.clipboard_history.record(&name);
+                        (lsp_types::MessageType::INFO, format!("Copied {name}"))
+                    }
                     Err(_) => (lsp_types::MessageType::ERROR, "Could not write to the clipboard.".into()),
                 },
                 Err(message) => (lsp_types::MessageType::INFO, message),

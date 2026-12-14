@@ -24,6 +24,12 @@ command = "copy_reference"
 when = "editor_focus && !search_focus && !replace_focus"
 
 [[keymaps]]
+key = "ctrl+shift+v"
+command = "paste_from_history"
+when = "editor_focus && !search_focus && !replace_focus"
+mode = "i"
+
+[[keymaps]]
 key = "ctrl+alt+e"
 command = "recent_files"
 

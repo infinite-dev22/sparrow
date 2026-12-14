@@ -33,7 +33,7 @@ use floem::{
         id::EditorId,
         layout::{LineExtraStyle, TextLayoutLine},
         phantom_text::{PhantomText, PhantomTextKind, PhantomTextLine},
-        text::{Document, DocumentPhantom, PreeditData, Styling, SystemClipboard},
+        text::{Document, DocumentPhantom, PreeditData, Styling},
         view::{ScreenLines, ScreenLinesBase},
     },
 };
@@ -726,13 +726,31 @@ impl Doc {
         register: &mut Register,
         smart_tab: bool,
     ) -> Vec<(Rope, RopeDelta, InvalLines)> {
+        self.edit_with_paste(cursor, cmd, modal, register, smart_tab, None)
+    }
+
+    pub(crate) fn edit_with_paste(
+        &self,
+        cursor: &mut Cursor,
+        cmd: &EditCommand,
+        modal: bool,
+        register: &mut Register,
+        smart_tab: bool,
+        paste: Option<&str>,
+    ) -> Vec<(Rope, RopeDelta, InvalLines)> {
         if self.content.with_untracked(|c| c.read_only())
             && !cmd.not_changing_buffer()
         {
             return Vec::new();
         }
 
-        let mut clipboard = SystemClipboard::new();
+        let mut clipboard = crate::clipboard_history::EditorClipboard {
+            system: floem::views::editor::text::SystemClipboard::new(),
+            history: (matches!(cmd, EditCommand::ClipboardCopy | EditCommand::ClipboardCut)
+                && !self.content.with_untracked(DocContent::is_local))
+                .then_some(&self.common.clipboard_history),
+            paste,
+        };
         let kind = crate::workspace_undo::ChangeKind::command(cmd, cursor);
         let old_cursor = cursor.mode.clone();
         let deltas = self.syntax.with_untracked(|syntax| {

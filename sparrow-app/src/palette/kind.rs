@@ -14,6 +14,7 @@ pub enum PaletteKind {
     QuickDefinition,
     ContextInfo,
     ShowUsages,
+    ClipboardHistory,
     RecentFiles,
     RecentLocations,
     RecentEdits,
@@ -65,6 +66,7 @@ impl PaletteKind {
             | PaletteKind::QuickDefinition
             | PaletteKind::ContextInfo
             | PaletteKind::ShowUsages
+            | PaletteKind::ClipboardHistory
             | PaletteKind::RecentFiles
             | PaletteKind::RecentLocations
             | PaletteKind::RecentEdits
@@ -121,6 +123,9 @@ impl PaletteKind {
             PaletteKind::FileChooser => None,
             PaletteKind::HelpAndFile => {
                 Some(SparrowWorkbenchCommand::PaletteHelpAndFile)
+            }
+            PaletteKind::ClipboardHistory => {
+                Some(SparrowWorkbenchCommand::PasteFromHistory)
             }
             PaletteKind::RecentFiles => Some(SparrowWorkbenchCommand::RecentFiles),
             PaletteKind::RecentLocations => Some(SparrowWorkbenchCommand::RecentLocations),

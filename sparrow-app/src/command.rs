@@ -243,6 +243,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Copy Reference")]
     CopyReference,
 
+    #[strum(serialize = "paste_from_history")]
+    #[strum(message = "Paste from History…")]
+    PasteFromHistory,
+
     #[strum(serialize = "duplicate_line_or_selection")]
     #[strum(message = "Duplicate Line or Selection")]
     DuplicateLineOrSelection,

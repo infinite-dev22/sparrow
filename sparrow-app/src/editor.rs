@@ -475,6 +475,27 @@ impl EditorData {
         {
             return CommandExecuted::Yes;
         }
+        self.edit_with_paste(cmd, None)
+    }
+
+    pub(crate) fn paste_from_history(&self, text: &str) {
+        let doc = self.doc();
+        if !doc.loaded()
+            || self.editor.read_only.get_untracked()
+            || doc.content.with_untracked(|content| {
+                content.read_only() || content.is_local()
+            })
+        {
+            return;
+        }
+        self.edit_with_paste(&EditCommand::ClipboardPaste, Some(text));
+    }
+
+    fn edit_with_paste(
+        &self,
+        cmd: &EditCommand,
+        paste: Option<&str>,
+    ) -> CommandExecuted {
         let doc = self.doc();
         let text = self.editor.rope_text();
         let is_local = doc.content.with_untracked(|content| content.is_local());
@@ -494,8 +515,9 @@ impl EditorData {
                 None
             };
 
-        let deltas =
-            batch(|| doc.do_edit(&mut cursor, cmd, modal, &mut register, smart_tab));
+        let deltas = batch(|| {
+            doc.edit_with_paste(&mut cursor, cmd, modal, &mut register, smart_tab, paste)
+        });
 
         if !deltas.is_empty()
             && let Some(data) = yank_data
@@ -3791,6 +3813,13 @@ impl EditorData {
                 )),
             ]
         };
+        if let Some(index) = cmds.iter().position(|cmd| {
+            matches!(cmd, Some(CommandKind::Edit(EditCommand::ClipboardPaste)))
+        }) {
+            cmds.insert(index + 1, Some(CommandKind::Workbench(
+                SparrowWorkbenchCommand::PasteFromHistory,
+            )));
+        }
         if self.diff_editor_id.get_untracked().is_some() && is_file {
             cmds.push(Some(CommandKind::Workbench(
                 SparrowWorkbenchCommand::GoToLocation,
