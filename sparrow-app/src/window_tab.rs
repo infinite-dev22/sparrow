@@ -160,7 +160,7 @@ pub struct CommonData {
     pub background_tasks: crate::background_tasks::BackgroundTasks,
     pub project_color: RwSignal<Option<[u8; 3]>>,
     pub document_views: RwSignal<BTreeMap<PathBuf, String>>,
-    pub bookmarks: RwSignal<BTreeMap<PathBuf, std::collections::BTreeSet<usize>>>,
+    pub bookmarks: RwSignal<crate::bookmarks::Bookmarks>,
     pub last_edit: RwSignal<Option<(PathBuf, lsp_types::Position)>>,
     pub(crate) recent_files: RwSignal<crate::recent_files::RecentFiles>,
     pub(crate) recent_locations: RwSignal<crate::recent_locations::RecentLocations>,
@@ -2834,15 +2834,9 @@ impl WindowTabData {
                     }
                 }
             }
-            ToggleBookmark => {
-                if let Some(editor)=self.main_split.active_editor.get_untracked() {
-                    let doc=editor.doc();
-                    if let Some(path)=doc.content.with_untracked(|content|content.path().cloned()) {
-                        let offset=editor.cursor().with_untracked(|cursor|cursor.offset());
-                        let line=doc.buffer.with_untracked(|buffer|buffer.line_of_offset(offset));
-                        self.common.bookmarks.update(|items|{let lines=items.entry(path).or_default();if !lines.remove(&line){lines.insert(line);}});
-                    }
-                }
+            ToggleBookmark => self.main_split.toggle_bookmark(),
+            NextLineBookmark | PreviousLineBookmark => {
+                self.main_split.jump_to_bookmark(cmd == PreviousLineBookmark);
             }
             ToggleBreakpoint => self.toggle_breakpoint_at_cursor(),
             RunSelectedConfiguration | DebugSelectedConfiguration => {

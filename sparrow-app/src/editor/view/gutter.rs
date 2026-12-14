@@ -771,10 +771,7 @@ pub(super) fn editor_gutter(
                 let layout=lanes.get_untracked();
                 if pointer.modifiers.alt() || (x>=layout.bookmark as f64 && x<layout.bookmark as f64+14.0) {
                     if let Some(path)=click_doc.get_untracked().content.with_untracked(|c|c.path().cloned()) {
-                        bookmarks.update(|items|{
-                            let lines=items.entry(path).or_default();
-                            if !lines.remove(&line) { lines.insert(line); }
-                        });
+                        bookmarks.update(|items| crate::bookmarks::toggle(items, path, line));
                     }
                     return EventPropagation::Stop;
                 }

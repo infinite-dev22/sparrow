@@ -1,6 +1,7 @@
 pub mod about;
 pub mod ai_commit;
 pub mod app;
+mod bookmarks;
 mod clipboard_history;
 pub mod code_action;
 pub mod code_lens;

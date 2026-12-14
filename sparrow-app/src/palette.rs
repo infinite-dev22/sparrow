@@ -885,13 +885,7 @@ impl PaletteData {
                             content: PaletteItemContent::Bookmark {
                                 path: path.to_path_buf(),
                                 line: display_line,
-                                location: EditorLocation {
-                                    path: full_path.clone(),
-                                    position: Some(EditorPosition::Line(line)),
-                                    scroll_offset: None,
-                                    ignore_unconfirmed: false,
-                                    same_editor_tab: false,
-                                },
+                                location: crate::bookmarks::location(full_path, line),
                             },
                             filter_text: format!(
                                 "{}:{display_line}",

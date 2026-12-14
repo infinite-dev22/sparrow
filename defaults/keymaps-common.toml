@@ -819,6 +819,14 @@ key = "shift+F11"
 command = "show_bookmarks"
 
 [[keymaps]]
+key = "alt+F11"
+command = "next_line_bookmark"
+
+[[keymaps]]
+key = "alt+shift+F11"
+command = "previous_line_bookmark"
+
+[[keymaps]]
 key = "ctrl+alt+l"
 command = "format_document"
 when = "editor_focus"

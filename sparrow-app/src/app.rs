@@ -2045,8 +2045,17 @@ pub fn window_menu(
                 workbench_command.send(PaletteLine);
             }))
             .separator()
+            .entry(MenuItem::new("Toggle Bookmark").action(move || {
+                workbench_command.send(ToggleBookmark);
+            }))
             .entry(MenuItem::new("Show Line Bookmarks…").action(move || {
                 workbench_command.send(ShowBookmarks);
+            }))
+            .entry(MenuItem::new("Next Line Bookmark").action(move || {
+                workbench_command.send(NextLineBookmark);
+            }))
+            .entry(MenuItem::new("Previous Line Bookmark").action(move || {
+                workbench_command.send(PreviousLineBookmark);
             }))
             .separator()
             .entry(MenuItem::new("Next Highlighted Error").action(move || {
