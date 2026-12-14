@@ -2977,6 +2977,15 @@ impl EditorData {
             return;
         }
         if crate::dart::is_dart_path(&path) {
+            if kind.as_deref() == Some(crate::code_action::DART_UNWRAP_KIND) {
+                let actions = doc.syntax.with_untracked(|syntax| {
+                    doc.buffer.with_untracked(|buffer| {
+                        crate::code_action::dart_unwrap_actions(&path, buffer, syntax, offset)
+                    })
+                });
+                callback(Ok((PluginId(0), actions)));
+                return;
+            }
             if !self.common.dart_lsp.is_available() {
                 callback(Err(self.common.dart_lsp.unavailable_reason()));
                 return;

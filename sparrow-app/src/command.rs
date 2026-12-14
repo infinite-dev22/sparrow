@@ -259,6 +259,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Surround With…")]
     SurroundWith,
 
+    #[strum(serialize = "unwrap_remove")]
+    #[strum(message = "Unwrap/Remove…")]
+    UnwrapRemove,
+
     #[strum(serialize = "previous_method")]
     #[strum(message = "Previous Method")]
     PreviousMethod,

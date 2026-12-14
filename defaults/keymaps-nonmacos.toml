@@ -52,6 +52,11 @@ command = "surround_with"
 when = "editor_focus"
 
 [[keymaps]]
+key = "ctrl+shift+delete"
+command = "unwrap_remove"
+when = "editor_focus && !search_focus && !replace_focus"
+
+[[keymaps]]
 key = "alt+pageup"
 command = "previous_method"
 when = "editor_focus"

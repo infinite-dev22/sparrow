@@ -2140,6 +2140,12 @@ impl WindowTabData {
                     );
                 }
             }
+            UnwrapRemove => self.with_dart_syntax("Unwrap/Remove", |editor| {
+                editor.show_code_actions_with_kind(
+                    false,
+                    Some(crate::code_action::DART_UNWRAP_KIND.into()),
+                );
+            }),
             PaletteLine => {
                 self.palette.run(PaletteKind::Line);
             }

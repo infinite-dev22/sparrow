@@ -60,6 +60,11 @@ command = "surround_with"
 when = "editor_focus"
 
 [[keymaps]]
+key = "meta+alt+backspace"
+command = "unwrap_remove"
+when = "editor_focus && !search_focus && !replace_focus"
+
+[[keymaps]]
 key = "ctrl+alt+up"
 command = "previous_method"
 when = "editor_focus"

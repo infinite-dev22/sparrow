@@ -2,6 +2,7 @@ mod block_comment;
 mod element_move;
 mod lexical;
 mod statement_move;
+mod unwrap;
 /*
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -53,6 +54,7 @@ pub mod edit;
 pub mod highlight;
 pub mod util;
 pub use block_comment::BlockComment;
+pub use unwrap::UnwrapEdit;
 
 const TREE_SITTER_MATCH_LIMIT: u32 = 256;
 
