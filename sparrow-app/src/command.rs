@@ -229,6 +229,14 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Parameter Info")]
     ParameterInfo,
 
+    #[strum(serialize = "cyclic_expand_word")]
+    #[strum(message = "Cyclic Expand Word")]
+    CyclicExpandWord,
+
+    #[strum(serialize = "cyclic_expand_word_backward")]
+    #[strum(message = "Cyclic Expand Word (Backward)")]
+    CyclicExpandWordBackward,
+
     #[strum(serialize = "recent_files")]
     #[strum(message = "Recent Files")]
     RecentFiles,

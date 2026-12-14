@@ -16,19 +16,7 @@ fn expand(text: &Rope, region: SelRegion) -> SelRegion {
     if !region.is_caret() {
         return region;
     }
-    let mut start = region.start;
-    let mut end = start;
-    let mut pos = RopeCursor::new(text, start);
-    while start > 0 && pos.prev_codepoint().is_some_and(is_identifier_continue) {
-        start = pos.pos();
-    }
-    pos.set(end);
-    while end < text.len()
-        && pos.next_codepoint().is_some_and(is_identifier_continue)
-    {
-        end = pos.pos();
-    }
-    SelRegion::new(start, end, None)
+    super::identifier_at(text, region.start)
 }
 
 fn inside_word(text: &Rope, offset: usize) -> bool {

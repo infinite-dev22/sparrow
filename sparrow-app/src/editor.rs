@@ -96,6 +96,7 @@ pub mod gutter;
 pub mod location;
 mod block_comment;
 mod complete_statement;
+mod cyclic_word;
 mod duplicate;
 mod line_order;
 mod occurrences;
@@ -220,6 +221,24 @@ pub struct OnScreenFind {
     pub regions: Vec<SelRegion>,
 }
 
+fn identifier_at(text: &Rope, offset: usize) -> SelRegion {
+    use crate::dart::is_identifier_continue;
+
+    let mut start = offset;
+    let mut end = start;
+    let mut pos = lapce_xi_rope::Cursor::new(text, start);
+    while start > 0 && pos.prev_codepoint().is_some_and(is_identifier_continue) {
+        start = pos.pos();
+    }
+    pos.set(end);
+    while end < text.len()
+        && pos.next_codepoint().is_some_and(is_identifier_continue)
+    {
+        end = pos.pos();
+    }
+    SelRegion::new(start, end, None)
+}
+
 pub type SnippetIndex = Vec<(usize, (usize, usize))>;
 
 /// Shares data between cloned instances as long as the signals aren't swapped out.
@@ -230,6 +249,7 @@ pub struct EditorData {
     pub diff_editor_id: RwSignal<Option<(EditorTabId, DiffEditorId)>>,
     pub confirmed: RwSignal<bool>,
     pub snippet: RwSignal<Option<SnippetIndex>>,
+    word_cycle: RwSignal<Option<cyclic_word::Session>>,
     syntax_selection: RwSignal<syntax_selection::SelectionHistory>,
     pub inline_find: RwSignal<Option<InlineFindDirection>>,
     pub on_screen_find: RwSignal<OnScreenFind>,
@@ -266,6 +286,7 @@ impl EditorData {
             diff_editor_id: cx.create_rw_signal(diff_editor_id),
             confirmed,
             snippet: cx.create_rw_signal(None),
+            word_cycle: cx.create_rw_signal(None),
             syntax_selection: cx.create_rw_signal(Default::default()),
             inline_find: cx.create_rw_signal(None),
             on_screen_find: cx.create_rw_signal(OnScreenFind {

@@ -2128,6 +2128,14 @@ pub fn window_menu(
                     data: None,
                 });
             }))
+            .entry(
+                MenuItem::new("Cyclic Expand Word")
+                    .action(move || workbench_command.send(CyclicExpandWord)),
+            )
+            .entry(
+                MenuItem::new("Cyclic Expand Word (Backward)")
+                    .action(move || workbench_command.send(CyclicExpandWordBackward)),
+            )
             .entry(MenuItem::new("Inspect Code…").action(move || {
                 workbench_command.send(InspectCode);
             }))
