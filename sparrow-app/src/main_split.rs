@@ -1,5 +1,6 @@
 mod change_navigation;
 mod clipboard;
+mod closed_tabs;
 pub(crate) mod view;
 
 use crate::widgets::file_picker::{FileDialogOptions, save_as};
@@ -394,6 +395,7 @@ impl Editors {
 
 #[derive(Clone)]
 pub struct MainSplitData {
+    pub(crate) closed_tabs: RwSignal<closed_tabs::ClosedTabs>,
     pub scope: Scope,
     pub root_split: SplitId,
     pub active_editor_tab: RwSignal<Option<EditorTabId>>,
@@ -558,6 +560,7 @@ impl MainSplitData {
 
         Self {
             scope: cx,
+            closed_tabs: cx.create_rw_signal(Default::default()),
             root_split: SplitId::next(),
             splits,
             active_editor_tab,
@@ -840,20 +843,33 @@ impl MainSplitData {
         location: EditorLocation,
         edits: Option<Vec<TextEdit>>,
     ) {
+        self.open_location(location, edits, None);
+    }
+
+    fn open_location(
+        &self,
+        location: EditorLocation,
+        edits: Option<Vec<TextEdit>>,
+        restore_index: Option<usize>,
+    ) {
         if self.common.focus.get_untracked() != Focus::Workbench {
             self.common.focus.set(Focus::Workbench);
         }
         let path = location.path.clone();
         let (doc, new_doc) = self.get_doc(path.clone(), None);
 
-        let child = self.get_editor_tab_child(
+        let child = self.select_or_insert_child(
             EditorTabChildSource::Editor { path, doc },
             location.ignore_unconfirmed,
             location.same_editor_tab,
+            restore_index,
         );
         if let EditorTabChild::Editor(editor_id) = child
             && let Some(editor) = self.editors.editor_untracked(editor_id)
         {
+            if restore_index.is_some() {
+                editor.confirmed.set(true);
+            }
             editor.go_to_location(location, new_doc, edits);
         }
     }
@@ -994,6 +1010,16 @@ impl MainSplitData {
         ignore_unconfirmed: bool,
         same_editor_tab: bool,
     ) -> EditorTabChild {
+        self.select_or_insert_child(source, ignore_unconfirmed, same_editor_tab, None)
+    }
+
+    fn select_or_insert_child(
+        &self,
+        source: EditorTabChildSource,
+        ignore_unconfirmed: bool,
+        same_editor_tab: bool,
+        restore_index: Option<usize>,
+    ) -> EditorTabChild {
         let config = self.common.config.get_untracked();
 
         let active_editor_tab_id = self.active_editor_tab.get_untracked();
@@ -1044,7 +1070,7 @@ impl MainSplitData {
         // the tab strip is hidden.
         let clipboard = matches!(&source, EditorTabChildSource::DiffEditor { left, .. }
             if left.content.with_untracked(|c| c.clipboard_label().is_some()));
-        let selected = if clipboard {
+        let selected = if clipboard || restore_index.is_some() {
             None
         } else if !config.editor.show_tab {
             active_editor_tab.with_untracked(|editor_tab| {
@@ -1524,7 +1550,9 @@ impl MainSplitData {
             let active = editor_tab
                 .active
                 .min(editor_tab.children.len().saturating_sub(1));
-            let new_active = if editor_tab.children.is_empty() {
+            let new_active = if let Some(index) = restore_index {
+                index.min(editor_tab.children.len())
+            } else if editor_tab.children.is_empty() {
                 0
             } else {
                 active + 1
@@ -2462,6 +2490,7 @@ impl MainSplitData {
 
         match child {
             EditorTabChild::Editor(editor_id) => {
+                self.remember_closed_tab(editor_tab_id, index, editor_id);
                 self.remove_editor(editor_id);
             }
             EditorTabChild::DiffEditor(diff_editor_id) => {
@@ -2984,6 +3013,7 @@ impl MainSplitData {
                 self.common.recent_files.update(|files| files.remove(path));
                 self.common.recent_locations.update(|locations| locations.remove(path));
                 if doc.is_none() {
+                    self.closed_tabs.update(|tabs| tabs.remove(path));
                     return;
                 }
                 let targets = self.editor_tabs.with_untracked(|tabs| {
@@ -3016,6 +3046,7 @@ impl MainSplitData {
                 for (tab, child) in targets {
                     self.editor_tab_child_close(tab, child, false);
                 }
+                self.closed_tabs.update(|tabs| tabs.remove(path));
                 self.docs.update(|docs| {
                     docs.remove(path);
                 });

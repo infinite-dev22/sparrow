@@ -146,6 +146,38 @@ mod tests {
     use crate::keypress::keymap::KeyMapKey;
 
     #[test]
+    fn reopen_is_global_and_preserves_go_to_test() {
+        use crate::{
+            command::SparrowWorkbenchCommand::{GoToTest, ReopenClosedTab},
+            keypress::{
+                DEFAULT_KEYMAPS_COMMON, DEFAULT_KEYMAPS_MACOS,
+                DEFAULT_KEYMAPS_NONMACOS,
+            },
+        };
+
+        for (platform, modifier) in [
+            (DEFAULT_KEYMAPS_MACOS, "meta"),
+            (DEFAULT_KEYMAPS_NONMACOS, "ctrl"),
+        ] {
+            let mut loader = KeyMapLoader::new();
+            loader.load_from_str(DEFAULT_KEYMAPS_COMMON, false).unwrap();
+            loader.load_from_str(platform, false).unwrap();
+            let (bindings, _) = loader.finalize();
+            let reopen = KeyMapPress::parse(&format!("{modifier}+alt+shift+t"));
+            let actions = &bindings[&reopen];
+            assert_eq!(actions.len(), 1);
+            assert_eq!(actions[0].command, ReopenClosedTab.to_string());
+            assert!(actions[0].when.is_none() && actions[0].modes.is_empty());
+            let test = KeyMapPress::parse(&format!("{modifier}+shift+t"));
+            assert!(
+                bindings[&test]
+                    .iter()
+                    .any(|item| item.command == GoToTest.to_string())
+            );
+        }
+    }
+
+    #[test]
     fn test_keymap() {
         let keymaps = r#"
 [[keymaps]]

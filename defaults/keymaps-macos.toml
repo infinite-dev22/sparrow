@@ -5,7 +5,10 @@
 # delete any line you want to keep the old behaviour for.
 # =====================================================================
 
-# Reformat Code
+[[keymaps]]
+key = "meta+alt+shift+t"
+command = "reopen_closed_tab"
+
 [[keymaps]]
 key = "meta+shift+t"
 command = "go_to_test"

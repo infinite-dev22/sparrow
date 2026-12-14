@@ -241,6 +241,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Recent Files")]
     RecentFiles,
 
+    #[strum(serialize = "reopen_closed_tab")]
+    #[strum(message = "Reopen Closed Tab")]
+    ReopenClosedTab,
+
     #[strum(serialize = "recent_locations")]
     #[strum(message = "Recent Locations")]
     RecentLocations,

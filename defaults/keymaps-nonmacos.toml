@@ -1,4 +1,8 @@
 [[keymaps]]
+key = "ctrl+alt+shift+t"
+command = "reopen_closed_tab"
+
+[[keymaps]]
 key = "ctrl+shift+t"
 command = "go_to_test"
 when = "editor_focus"

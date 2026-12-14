@@ -1801,6 +1801,9 @@ pub fn window_menu(
                 workbench_command.send(OpenFolder);
             }))
             .entry(recent_menu)
+            .entry(MenuItem::new("Reopen Closed Tab").action(move || {
+                workbench_command.send(ReopenClosedTab);
+            }))
             .separator()
             .entry(MenuItem::new("Close Project").action(move || {
                 workbench_command.send(CloseFolder);

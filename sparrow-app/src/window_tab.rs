@@ -2101,6 +2101,7 @@ impl WindowTabData {
             PaletteHelp => self.palette.run(PaletteKind::PaletteHelp),
             PaletteHelpAndFile => self.palette.run(PaletteKind::HelpAndFile),
             RecentFiles => self.palette.run(PaletteKind::RecentFiles),
+            ReopenClosedTab => self.main_split.reopen_closed_tab(),
             RecentLocations => self.palette.run(PaletteKind::RecentLocations),
             RecentEditLocations => self.palette.run(PaletteKind::RecentEdits),
             PreviousMethod => self.navigate_method(MoveDirection::Earlier),
@@ -2955,6 +2956,7 @@ impl WindowTabData {
                 let docs = self.main_split.docs;
                 let diagnostics = self.main_split.diagnostics;
                 let last_edit = self.common.last_edit;
+                let closed_tabs = self.main_split.closed_tabs;
                 let recent_files = self.common.recent_files;
                 let recent_locations = self.common.recent_locations;
                 let dart_lsp = self.common.dart_lsp.clone();
@@ -2982,6 +2984,7 @@ impl WindowTabData {
                                 })
                             };
 
+                            closed_tabs.update(|tabs| tabs.retarget(retarget));
                             recent_files.update(|files| files.retarget(retarget));
                             recent_locations.update(|locations| locations.retarget(retarget));
                             last_edit.update(|edit| {

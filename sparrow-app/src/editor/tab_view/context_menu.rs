@@ -90,6 +90,14 @@ pub(super) fn tab_secondary_click(context: TabContextMenu) {
                 kind: TabCloseKind::CloseUnmodified,
             });
         }))
+        .entry(MenuItem::new("Reopen Closed Tab").action(move || {
+            commands.send(SparrowCommand {
+                kind: CommandKind::Workbench(
+                    SparrowWorkbenchCommand::ReopenClosedTab,
+                ),
+                data: None,
+            })
+        }))
         .separator();
     if let Some(path) = path {
         let copy_path = path.clone();

@@ -302,24 +302,18 @@ impl State {
                                 items.insert(completion.new.clone(), value);
                             }
                         });
-                        w.common.recent_files.update(|files| {
-                            if completion.deleting {
-                                files.remove(&completion.old);
-                            } else {
-                                files.retarget(|path| {
-                                    (path == completion.old).then(|| completion.new.clone())
-                                });
-                            }
-                        });
-                        w.common.recent_locations.update(|locations| {
-                            if completion.deleting {
-                                locations.remove(&completion.old);
-                            } else {
-                                locations.retarget(|path| {
-                                    (path == completion.old).then(|| completion.new.clone())
-                                });
-                            }
-                        });
+                        if completion.deleting {
+                            w.main_split.closed_tabs.update(|tabs| tabs.remove(&completion.old));
+                            w.common.recent_files.update(|files| files.remove(&completion.old));
+                            w.common.recent_locations.update(|locations| locations.remove(&completion.old));
+                        } else {
+                            let retarget = |path: &Path| {
+                                (path == completion.old).then(|| completion.new.clone())
+                            };
+                            w.main_split.closed_tabs.update(|tabs| tabs.retarget(retarget));
+                            w.common.recent_files.update(|files| files.retarget(retarget));
+                            w.common.recent_locations.update(|locations| locations.retarget(retarget));
+                        }
                         w.common.last_edit.update(|edit| {
                             if let Some((path, _)) = edit
                                 && *path == completion.old
