@@ -295,6 +295,7 @@ mode = "i"
 [[keymaps]]
 key = "ctrl+d"
 command = "select_next_current"
+when = "!editor_focus || search_focus || replace_focus"
 mode = "i"
 
 [[keymaps]]
@@ -510,8 +511,8 @@ mode = "i"
 # Duplicate Line or Selection
 [[keymaps]]
 key = "ctrl+d"
-command = "duplicate_line_down"
-when = "editor_focus"
+command = "duplicate_line_or_selection"
+when = "editor_focus && !search_focus && !replace_focus"
 mode = "i"
 
 # Delete Line

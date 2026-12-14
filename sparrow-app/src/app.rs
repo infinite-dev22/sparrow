@@ -1904,11 +1904,8 @@ pub fn window_menu(
                     data: None,
                 });
             }))
-            .entry(MenuItem::new("Duplicate Line").action(move || {
-                sparrow_command.send(SparrowCommand {
-                    kind: CommandKind::Edit(EditCommand::DuplicateLineDown),
-                    data: None,
-                });
+            .entry(MenuItem::new("Duplicate Line or Selection").action(move || {
+                workbench_command.send(DuplicateLineOrSelection);
             }))
             .entry(MenuItem::new("Join Lines").action(move || {
                 sparrow_command.send(SparrowCommand {

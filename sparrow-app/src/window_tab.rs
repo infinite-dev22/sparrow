@@ -2109,6 +2109,11 @@ impl WindowTabData {
                 "Block Comment",
                 EditorData::toggle_dart_block_comment,
             ),
+            DuplicateLineOrSelection => {
+                if let Some(editor) = self.main_split.active_editor.get_untracked() {
+                    editor.duplicate_line_or_selection();
+                }
+            }
             NextMethod => self.navigate_method(MoveDirection::Later),
             MoveStatementUp => {
                 self.move_dart_syntax(DartMove::Statement, MoveDirection::Earlier);

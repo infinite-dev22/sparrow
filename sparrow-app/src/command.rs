@@ -239,6 +239,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Comment with Block Comment")]
     ToggleBlockComment,
 
+    #[strum(serialize = "duplicate_line_or_selection")]
+    #[strum(message = "Duplicate Line or Selection")]
+    DuplicateLineOrSelection,
+
     #[strum(serialize = "move_statement_down")]
     #[strum(message = "Move Statement Down")]
     MoveStatementDown,
