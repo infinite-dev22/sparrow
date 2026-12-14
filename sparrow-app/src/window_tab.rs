@@ -854,6 +854,7 @@ impl WindowTabData {
                 common.clone(),
             ),
             call_hierarchy_data: CallHierarchyData {
+                other_root: cx.create_rw_signal(None),
                 request: cx.create_rw_signal(0),
                 root: cx.create_rw_signal(None),
                 common: common.clone(),
@@ -3616,8 +3617,8 @@ impl WindowTabData {
                     }
                 };
             }
-            InternalCommand::CallHierarchyIncoming { item_id } => {
-                self.call_hierarchy_incoming(item_id);
+            InternalCommand::ExpandCallHierarchy { item_id } => {
+                self.expand_call_hierarchy(item_id);
             }
             InternalCommand::FlutterRunTest { path, name, debug } => {
                 self.prepare_flutter_tests(vec![(path, name)], debug, false);

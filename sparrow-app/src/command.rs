@@ -1143,7 +1143,7 @@ pub enum InternalCommand {
         program: String,
         arguments: Vec<String>,
     },
-    CallHierarchyIncoming {
+    ExpandCallHierarchy {
         item_id: ViewId,
     },
     FlutterRunTestAtCursor {

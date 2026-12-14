@@ -24,8 +24,8 @@
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
 use lsp_types::{
-    CallHierarchyIncomingCall, CallHierarchyItem, CompletionItem,
-    CompletionResponse, Diagnostic,
+    CallHierarchyIncomingCall, CallHierarchyItem, CallHierarchyOutgoingCall,
+    CompletionItem, CompletionResponse, Diagnostic,
 };
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -711,6 +711,20 @@ impl DartLspService {
     ) -> i64 {
         self.request_async(
             "callHierarchy/incomingCalls",
+            json!({ "item": item }),
+            move |response| callback(call_hierarchy_result(response)),
+        )
+    }
+
+    pub(crate) fn call_hierarchy_outgoing(
+        &self,
+        item: &CallHierarchyItem,
+        callback: impl FnOnce(Result<Vec<CallHierarchyOutgoingCall>, String>)
+        + Send
+        + 'static,
+    ) -> i64 {
+        self.request_async(
+            "callHierarchy/outgoingCalls",
             json!({ "item": item }),
             move |response| callback(call_hierarchy_result(response)),
         )
@@ -1759,6 +1773,7 @@ fn analyzer_task_title(method: &str) -> String {
         "workspace/symbol" => "Searching Dart symbols",
         "textDocument/prepareCallHierarchy" => "Finding Dart call hierarchy",
         "callHierarchy/incomingCalls" => "Finding Dart callers",
+        "callHierarchy/outgoingCalls" => "Finding Dart callees",
         "textDocument/typeDefinition" => "Finding Dart type declaration",
         "dart/textDocument/super" => "Finding Dart super declaration",
         "textDocument/prepareTypeHierarchy" => "Finding Dart type",
@@ -2477,7 +2492,7 @@ mod call_hierarchy_tests {
 
     #[test]
     #[ignore = "requires SPARROW_TEST_DART_SDK"]
-    fn finds_cross_file_call_sites_and_expands_the_caller() {
+    fn follows_cross_file_call_sites_in_both_directions() {
         let (service, root) = test_workspace(&[
             ("target.dart", "void target() {}\n"),
             ("main.dart", ""),
@@ -2521,6 +2536,26 @@ mod call_hierarchy_tests {
         }
         let parents = incoming(&caller.from);
         assert_eq!(parents[0].from.name, "main");
+
+        let outgoing = |item: &CallHierarchyItem| {
+            let (tx, rx) = channel();
+            service.call_hierarchy_outgoing(item, move |calls| {
+                tx.send(calls).unwrap();
+            });
+            rx.recv_timeout(timeout).unwrap().unwrap()
+        };
+        let children = outgoing(&parents[0].from);
+        assert_eq!(children[0].to.name, "caller");
+        let callees = outgoing(&children[0].to);
+        assert_eq!(callees.len(), 1);
+        let callee = &callees[0];
+        assert_eq!(callee.to.uri, target.uri);
+        assert_eq!(callee.to.selection_range, target.selection_range);
+        assert_eq!(callee.from_ranges.len(), caller.from_ranges.len());
+        for site in &caller.from_ranges {
+            assert!(callee.from_ranges.contains(site));
+        }
+        assert!(outgoing(&callee.to).is_empty());
     }
 }
 

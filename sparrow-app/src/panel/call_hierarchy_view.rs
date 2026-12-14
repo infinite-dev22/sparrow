@@ -14,7 +14,7 @@ use floem::{
 use lsp_types::{CallHierarchyItem, Range};
 
 use super::position::PanelPosition;
-use crate::widgets::sparrow_scroll;
+use crate::widgets::{M3Button, sparrow_scroll};
 use crate::{
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
@@ -25,6 +25,7 @@ use crate::{
 #[derive(Clone, Debug)]
 pub struct CallHierarchyData {
     pub(crate) request: RwSignal<u64>,
+    pub(crate) other_root: RwSignal<Option<RwSignal<CallHierarchyItemData>>>,
     pub root: RwSignal<Option<RwSignal<CallHierarchyItemData>>>,
     pub common: Rc<CommonData>,
     pub scroll_to_line: RwSignal<Option<f64>>,
@@ -34,15 +35,23 @@ pub struct CallHierarchyData {
 pub struct CallHierarchyItemData {
     pub view_id: ViewId,
     pub item: Rc<CallHierarchyItem>,
-    pub from_range: Range,
-    state: CallerState,
+    jump_range: Range,
+    direction: Direction,
+    call_count: usize,
+    state: CallState,
     dart: bool,
     pub open: RwSignal<bool>,
     pub children: RwSignal<Vec<RwSignal<CallHierarchyItemData>>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CallerState {
+enum Direction {
+    Callers,
+    Callees,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CallState {
     Unloaded,
     Loading,
     Ready,
@@ -142,7 +151,33 @@ pub fn show_hierarchy_panel(
     let config = call_hierarchy_data.common.config;
     let ui_line_height = call_hierarchy_data.common.ui_line_height;
     let scroll_to_line = call_hierarchy_data.scroll_to_line;
-    sparrow_scroll(
+    let root = call_hierarchy_data.root;
+    let switch = window_tab_data.clone();
+    let toolbar = stack((
+        label(
+            move || match root.get().map(|node| node.with(|row| row.direction)) {
+                Some(Direction::Callees) => "Callees",
+                _ => "Callers",
+            },
+        )
+        .style(|s| s.margin_left(10).margin_right(8)),
+        M3Button::new(move || {
+            match root.get().map(|node| node.with(|row| row.direction)) {
+                Some(Direction::Callees) => "Show Callers",
+                _ => "Show Callees",
+            }
+        })
+        .text()
+        .colors(move || crate::widgets::m3_from_config(config))
+        .on_click(move || switch.switch_call_direction()),
+    ))
+    .style(move |s| {
+        s.width_full().items_center().apply_if(
+            !root.get().is_some_and(|node| node.with(|row| row.dart)),
+            |s| s.hide(),
+        )
+    });
+    let tree = sparrow_scroll(
         virtual_stack(
             move || VirtualList::new(call_hierarchy_data.root.get()),
             move |(_, _, item)| item.get_untracked().view_id,
@@ -154,7 +189,7 @@ pub fn show_hierarchy_panel(
                     container(
                         svg(move || {
                             let config = config.get();
-                            if rw_data.with(|row| row.state == CallerState::Ready && row.children.with(Vec::is_empty)) {
+                            if rw_data.with(|row| row.state == CallState::Ready && row.children.with(Vec::is_empty)) {
                                 return String::new();
                             }
                             let svg_str = match open.get() {
@@ -177,9 +212,9 @@ pub fn show_hierarchy_panel(
                             open.update(|x| {
                                 *x = !*x;
                             });
-                            if open.get_untracked() && rw_data.get_untracked().state == CallerState::Unloaded {
+                            if open.get_untracked() && rw_data.get_untracked().state == CallState::Unloaded {
                                 window_tab_data.common.internal_command.send(
-                                    InternalCommand::CallHierarchyIncoming {
+                                    InternalCommand::ExpandCallHierarchy {
                                         item_id: rw_data.get_untracked().view_id,
                                     },
                                 );
@@ -204,13 +239,18 @@ pub fn show_hierarchy_panel(
                     data.item.name.clone().into_view(),
                     label(move || {
                         let row = rw_data.get();
-                        let site = row.from_range.start;
+                        let site = row.jump_range.start;
                         let suffix = match row.state {
-                            CallerState::Loading => " · Loading…",
-                            CallerState::Ready if row.children.with(Vec::is_empty) => " · No callers",
+                            CallState::Loading => " · Loading…",
+                            CallState::Ready if row.children.with(Vec::is_empty) => match row.direction {
+                                Direction::Callers => " · No callers",
+                                Direction::Callees => " · No callees",
+                            },
                             _ => "",
                         };
-                        if level == 0 {
+                        if row.call_count > 1 {
+                            format!(" · {} calls{suffix}", row.call_count)
+                        } else if level == 0 || row.direction == Direction::Callees {
                             suffix.to_owned()
                         } else {
                             format!("  {}:{}{suffix}", site.line + 1, site.character + 1)
@@ -251,7 +291,7 @@ pub fn show_hierarchy_panel(
                                 .internal_command
                                 .send(InternalCommand::JumpToLocation { location: EditorLocation {
                                     path,
-                                    position: Some(crate::editor::location::EditorPosition::Position(data.from_range.start)),
+                                    position: Some(crate::editor::location::EditorPosition::Position(data.jump_range.start)),
                                     scroll_offset: None,
                                     ignore_unconfirmed: false,
                                     same_editor_tab: false,
@@ -263,7 +303,7 @@ pub fn show_hierarchy_panel(
         ).item_size_fixed(move || ui_line_height.get())
         .style(|s| s.flex_col().absolute().min_width_full()),
     )
-    .style(|s| s.absolute().size_full())
+    .style(|s| s.width_full().min_height(0).flex_grow(1.0_f32))
     .scroll_to(move || {
         if let Some(line) = scroll_to_line.get() {
             let line_height = ui_line_height.get();
@@ -271,5 +311,6 @@ pub fn show_hierarchy_panel(
         } else {
             None
         }
-    })
+    });
+    stack((toolbar, tree)).style(|s| s.flex_col().size_full())
 }
