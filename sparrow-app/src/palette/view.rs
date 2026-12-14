@@ -63,7 +63,7 @@ fn palette_content(
     let items = window_tab_data.palette.filtered_items;
     let kind = window_tab_data.palette.kind;
     let bookmarks = window_tab_data.common.bookmarks;
-    let usage_message = window_tab_data.palette.usage_message;
+    let source_message = window_tab_data.palette.source_message;
     let keymaps = window_tab_data
         .palette
         .keypress
@@ -141,8 +141,8 @@ fn palette_content(
                 .set(PropagatePointerWheel, false)
         }),
         label(move || {
-            if kind.get() == PaletteKind::ShowUsages {
-                usage_message.get()
+            if matches!(kind.get(), PaletteKind::ShowUsages | PaletteKind::ContextInfo) {
+                source_message.get()
             } else if kind.get() == PaletteKind::Bookmarks
                 && bookmarks
                     .with(|items| items.values().all(|lines| lines.is_empty()))

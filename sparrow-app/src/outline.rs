@@ -101,6 +101,49 @@ pub(crate) fn adjacent_method(
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct DeclarationContext {
+    pub name: String,
+    pub position: Position,
+}
+
+fn enclosing_declarations(
+    symbols: &[DocumentSymbol],
+    caret: Position,
+) -> Vec<DeclarationContext> {
+    let Some(symbol) = symbols
+        .iter()
+        .find(|symbol| symbol.range.start <= caret && caret < symbol.range.end)
+    else {
+        return Vec::new();
+    };
+    let mut chain = enclosing_declarations(
+        symbol.children.as_deref().unwrap_or_default(),
+        caret,
+    );
+    if matches!(
+        symbol.kind,
+        SymbolKind::CLASS
+            | SymbolKind::ENUM
+            | SymbolKind::STRUCT
+            | SymbolKind::INTERFACE
+            | SymbolKind::NAMESPACE
+            | SymbolKind::METHOD
+            | SymbolKind::FUNCTION
+            | SymbolKind::CONSTRUCTOR
+            | SymbolKind::PROPERTY
+            | SymbolKind::OPERATOR
+    ) && symbol.range.start <= symbol.selection_range.start
+        && symbol.selection_range.start < symbol.range.end
+    {
+        chain.push(DeclarationContext {
+            name: symbol.name.clone(),
+            position: symbol.selection_range.start,
+        });
+    }
+    chain
+}
+
 /// One node in the outline tree.
 #[derive(Clone)]
 pub struct OutlineNodeData {
@@ -236,6 +279,32 @@ impl OutlineData {
         })
     }
 
+    pub(crate) fn context(
+        &self,
+        doc: &Doc,
+        caret: Position,
+    ) -> Option<Vec<DeclarationContext>> {
+        self.methods(doc)?;
+        self.roots.with_untracked(|roots| {
+            if roots.is_empty() {
+                return None;
+            }
+            let chain = roots
+                .iter()
+                .find_map(|root| {
+                    root.with_untracked(|node| {
+                        let chain = enclosing_declarations(
+                            std::slice::from_ref(&node.symbol),
+                            caret,
+                        );
+                        (!chain.is_empty()).then_some(chain)
+                    })
+                })
+                .unwrap_or_default();
+            Some(chain)
+        })
+    }
+
     pub fn clear(&self) {
         if self.methods.with_untracked(Option::is_some) {
             batch(|| {
@@ -300,6 +369,36 @@ mod tests {
     }
 
     #[test]
+    fn context_prefers_inner_declarations_and_excludes_the_end_boundary() {
+        use lsp_types::Range;
+        let symbol = |name, kind, start, end, children| {
+            let range = Range::new(Position::new(start, 0), Position::new(end, 0));
+            serde_json::from_value::<DocumentSymbol>(serde_json::json!({
+                "name": name,
+                "kind": kind,
+                "range": range,
+                "selectionRange": Range::new(range.start, range.start),
+                "children": children,
+            }))
+            .unwrap()
+        };
+        let method = symbol("build", SymbolKind::METHOD, 3, 8, Vec::new());
+        let class = symbol("Screen", SymbolKind::CLASS, 1, 10, vec![method]);
+        let names = |line| {
+            enclosing_declarations(
+                std::slice::from_ref(&class),
+                Position::new(line, 0),
+            )
+            .into_iter()
+            .map(|declaration| declaration.name)
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(names(4), ["build", "Screen"]);
+        assert_eq!(names(8), ["Screen"]);
+        assert!(names(10).is_empty());
+    }
+
+    #[test]
     #[ignore = "requires an installed Dart SDK"]
     fn methods_follow_real_dart_document_symbols_in_source_order() {
         use std::{fs, sync::mpsc};
@@ -359,6 +458,20 @@ mod tests {
                 at(6, "update"),
                 at(6, "nested"),
                 at(8, "read"),
+            ]
+        );
+        let context = enclosing_declarations(&symbols, at(6, "print"));
+        assert_eq!(
+            context,
+            [
+                DeclarationContext {
+                    name: "update".into(),
+                    position: at(6, "update")
+                },
+                DeclarationContext {
+                    name: "Counter".into(),
+                    position: at(1, "Counter")
+                },
             ]
         );
     }

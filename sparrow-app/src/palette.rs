@@ -31,6 +31,7 @@ use crate::{
     keypress::{KeyPressData, KeyPressFocus, condition::Condition},
     lsp::path_from_url,
     main_split::MainSplitData,
+    outline::OutlineData,
     source_control::SourceControlData,
     window_tab::{CommonData, Focus},
     workspace::{SparrowWorkspace, SparrowWorkspaceType, SshHost},
@@ -61,6 +62,7 @@ use tracing::error;
 pub mod item;
 pub mod kind;
 mod usages;
+mod context_info;
 
 pub const DEFAULT_RUN_TOML: &str = include_str!("../../defaults/run.toml");
 
@@ -106,8 +108,9 @@ pub struct PaletteData {
     pub executed_commands: Rc<RefCell<HashMap<String, Instant>>>,
     pub executed_run_configs: Rc<RefCell<HashMap<(RunDebugMode, String), Instant>>>,
     pub main_split: MainSplitData,
+    outline: OutlineData,
     pub references: RwSignal<Vec<EditorLocation>>,
-    usage_message: RwSignal<String>,
+    source_message: RwSignal<String>,
     pub source_control: SourceControlData,
     pub common: Rc<CommonData>,
     left_diff_path: RwSignal<Option<PathBuf>>,
@@ -125,6 +128,7 @@ impl PaletteData {
         cx: Scope,
         workspace: Arc<SparrowWorkspace>,
         main_split: MainSplitData,
+        outline: OutlineData,
         keypress: ReadSignal<KeyPressData>,
         source_control: SourceControlData,
         common: Rc<CommonData>,
@@ -221,6 +225,7 @@ impl PaletteData {
         let palette = Self {
             run_id_counter,
             main_split,
+            outline,
             run_id,
             workspace,
             status,
@@ -238,7 +243,7 @@ impl PaletteData {
             executed_commands: Rc::new(RefCell::new(HashMap::new())),
             executed_run_configs: Rc::new(RefCell::new(HashMap::new())),
             references,
-            usage_message: cx.create_rw_signal(String::new()),
+            source_message: cx.create_rw_signal(String::new()),
             source_control,
             common,
             left_diff_path,
@@ -354,6 +359,7 @@ impl PaletteData {
         match self.kind.get() {
             PaletteKind::Bookmarks => "Search line bookmarks",
             PaletteKind::QuickDefinition => "Filter definitions",
+            PaletteKind::ContextInfo => "Filter enclosing declarations",
             PaletteKind::ShowUsages => "Filter usages by path or line",
             PaletteKind::RecentFiles => "Search recent files",
             PaletteKind::RecentLocations => "Search recent locations",
@@ -417,6 +423,7 @@ impl PaletteData {
                 self.get_references();
             }
             PaletteKind::ShowUsages => self.get_usages(),
+            PaletteKind::ContextInfo => self.get_context_info(),
             PaletteKind::DocumentSymbol => {
                 self.get_document_symbols();
             }

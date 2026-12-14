@@ -1964,6 +1964,11 @@ pub fn window_menu(
                     .enabled(context.dart_editor)
                     .action(move || workbench_command.send(QuickDefinition)),
             )
+            .entry(
+                MenuItem::new("Context Info")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(ContextInfo)),
+            )
             .entry(MenuItem::new("Recent Files").action(move || {
                 workbench_command.send(RecentFiles);
             }))

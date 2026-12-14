@@ -659,6 +659,7 @@ impl WindowTabData {
             cx,
             workspace.clone(),
             main_split.clone(),
+            outline.clone(),
             keypress.read_only(),
             source_control.clone(),
             common.clone(),
@@ -2514,6 +2515,7 @@ impl WindowTabData {
             GoToTest => self.go_to_test(),
             GoToSuper => self.go_to_declaration(DeclarationQuery::Super),
             QuickDefinition => self.go_to_declaration(DeclarationQuery::QuickDefinition),
+            ContextInfo => self.palette.run(PaletteKind::ContextInfo),
             ImplementMethods => self.implement_methods(),
             OverrideMethods => self.override_methods(),
             GoToImplementation => {

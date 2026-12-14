@@ -21,7 +21,7 @@ impl PaletteData {
         self.filtered_items.set(Vector::new());
         let active_editor = self.main_split.active_editor;
         let Some(editor) = active_editor.get_untracked() else {
-            self.usage_message
+            self.source_message
                 .set("Place the caret on a Dart symbol.".into());
             return;
         };
@@ -31,21 +31,21 @@ impl PaletteData {
             .with_untracked(|content| content.path().cloned())
             .filter(|path| doc.loaded() && crate::dart::is_dart_path(path))
         else {
-            self.usage_message
+            self.source_message
                 .set("Place the caret on a Dart symbol.".into());
             return;
         };
         let lsp = &self.common.dart_lsp;
         if self.workspace.kind.is_remote() {
-            self.usage_message
+            self.source_message
                 .set("Show Usages requires a local Dart analysis session.".into());
             return;
         }
         if !lsp.is_available() {
-            self.usage_message.set(lsp.unavailable_reason());
+            self.source_message.set(lsp.unavailable_reason());
             return;
         }
-        self.usage_message.set("Finding Dart usages…".into());
+        self.source_message.set("Finding Dart usages…".into());
         let offset = editor.cursor().with_untracked(|cursor| cursor.offset());
         let revision = doc.rev();
         let position = doc
@@ -74,7 +74,7 @@ impl PaletteData {
                                 == offset
                     })
                 {
-                    palette.usage_message.set(
+                    palette.source_message.set(
                         "The source changed. Reopen Show Usages to search again."
                             .into(),
                     );
@@ -93,11 +93,11 @@ impl PaletteData {
                             "No matching usages"
                         };
                         batch(|| {
-                            palette.usage_message.set(message.into());
+                            palette.source_message.set(message.into());
                             palette.items.set(items);
                         });
                     }
-                    Err(error) => palette.usage_message.set(error),
+                    Err(error) => palette.source_message.set(error),
                 }
             },
         );

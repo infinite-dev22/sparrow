@@ -75,6 +75,11 @@ command = "show_usages"
 when = "editor_focus"
 
 [[keymaps]]
+key = "ctrl+shift+q"
+command = "context_info"
+when = "editor_focus"
+
+[[keymaps]]
 key = "meta+alt+/"
 command = "toggle_block_comment"
 when = "editor_focus"

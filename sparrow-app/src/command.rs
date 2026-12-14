@@ -211,6 +211,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Quick Definition")]
     QuickDefinition,
 
+    #[strum(serialize = "context_info")]
+    #[strum(message = "Context Info")]
+    ContextInfo,
+
     #[strum(serialize = "recent_files")]
     #[strum(message = "Recent Files")]
     RecentFiles,
