@@ -247,6 +247,14 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Toggle Case")]
     ToggleCase,
 
+    #[strum(serialize = "sort_lines")]
+    #[strum(message = "Sort Lines")]
+    SortLines,
+
+    #[strum(serialize = "reverse_lines")]
+    #[strum(message = "Reverse Lines")]
+    ReverseLines,
+
     #[strum(serialize = "move_statement_down")]
     #[strum(message = "Move Statement Down")]
     MoveStatementDown,

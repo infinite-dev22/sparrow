@@ -1910,6 +1910,12 @@ pub fn window_menu(
             .entry(MenuItem::new("Toggle Case").action(move || {
                 workbench_command.send(ToggleCase);
             }))
+            .entry(MenuItem::new("Sort Lines").action(move || {
+                workbench_command.send(SortLines);
+            }))
+            .entry(MenuItem::new("Reverse Lines").action(move || {
+                workbench_command.send(ReverseLines);
+            }))
             .entry(MenuItem::new("Join Lines").action(move || {
                 sparrow_command.send(SparrowCommand {
                     kind: CommandKind::Edit(EditCommand::JoinLines),

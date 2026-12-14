@@ -97,6 +97,7 @@ pub mod location;
 mod block_comment;
 mod complete_statement;
 mod duplicate;
+mod line_order;
 mod toggle_case;
 mod postfix;
 pub(crate) mod syntax_move;

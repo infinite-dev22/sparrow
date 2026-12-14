@@ -2121,6 +2121,16 @@ impl WindowTabData {
                     editor.toggle_case();
                 }
             }
+            SortLines => {
+                if let Some(editor) = self.main_split.active_editor.get_untracked() {
+                    editor.sort_lines();
+                }
+            }
+            ReverseLines => {
+                if let Some(editor) = self.main_split.active_editor.get_untracked() {
+                    editor.reverse_lines();
+                }
+            }
             NextMethod => self.navigate_method(MoveDirection::Later),
             MoveStatementUp => {
                 self.move_dart_syntax(DartMove::Statement, MoveDirection::Earlier);
