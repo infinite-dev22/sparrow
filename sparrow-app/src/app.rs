@@ -1907,6 +1907,9 @@ pub fn window_menu(
             .entry(MenuItem::new("Duplicate Line or Selection").action(move || {
                 workbench_command.send(DuplicateLineOrSelection);
             }))
+            .entry(MenuItem::new("Toggle Case").action(move || {
+                workbench_command.send(ToggleCase);
+            }))
             .entry(MenuItem::new("Join Lines").action(move || {
                 sparrow_command.send(SparrowCommand {
                     kind: CommandKind::Edit(EditCommand::JoinLines),

@@ -243,6 +243,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Duplicate Line or Selection")]
     DuplicateLineOrSelection,
 
+    #[strum(serialize = "toggle_case")]
+    #[strum(message = "Toggle Case")]
+    ToggleCase,
+
     #[strum(serialize = "move_statement_down")]
     #[strum(message = "Move Statement Down")]
     MoveStatementDown,

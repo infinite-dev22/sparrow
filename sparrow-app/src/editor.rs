@@ -97,6 +97,7 @@ pub mod location;
 mod block_comment;
 mod complete_statement;
 mod duplicate;
+mod toggle_case;
 mod postfix;
 pub(crate) mod syntax_move;
 mod syntax_selection;
@@ -435,6 +436,33 @@ impl EditorData {
 
     pub fn rope_text(&self) -> RopeTextVal {
         self.editor.rope_text()
+    }
+
+    fn apply_selection_edits(
+        &self,
+        mut cursor: Cursor,
+        edits: &[(Selection, &str)],
+        cursor_after: impl FnOnce(&CursorMode, &RopeDelta) -> CursorMode,
+    ) {
+        let doc = self.doc();
+        batch(|| {
+            let Some(delta) = doc.do_raw_edit(edits, EditType::Other) else {
+                return;
+            };
+            let before = cursor.mode.clone();
+            cursor.mode = cursor_after(&before, &delta.1);
+            cursor.horiz = None;
+            doc.buffer.update(|buffer| {
+                buffer.set_cursor_before(before);
+                buffer.set_cursor_after(cursor.mode.clone());
+            });
+            self.cursor().set(cursor);
+            self.snippet.set(None);
+            self.cancel_completion();
+            self.cancel_inline_completion();
+            self.cancel_signature_help();
+            self.apply_deltas(&[delta]);
+        })
     }
 
     fn run_edit_command(&self, cmd: &EditCommand) -> CommandExecuted {

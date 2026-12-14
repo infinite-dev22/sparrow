@@ -532,6 +532,13 @@ command = "duplicate_line_or_selection"
 when = "editor_focus && !search_focus && !replace_focus"
 mode = "i"
 
+# Toggle Case
+[[keymaps]]
+key = "ctrl+shift+u"
+command = "toggle_case"
+when = "editor_focus && !search_focus && !replace_focus"
+mode = "i"
+
 # Delete Line
 [[keymaps]]
 key = "ctrl+y"

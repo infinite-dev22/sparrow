@@ -2116,6 +2116,11 @@ impl WindowTabData {
                     editor.duplicate_line_or_selection();
                 }
             }
+            ToggleCase => {
+                if let Some(editor) = self.main_split.active_editor.get_untracked() {
+                    editor.toggle_case();
+                }
+            }
             NextMethod => self.navigate_method(MoveDirection::Later),
             MoveStatementUp => {
                 self.move_dart_syntax(DartMove::Statement, MoveDirection::Earlier);

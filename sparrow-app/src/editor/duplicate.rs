@@ -1,11 +1,10 @@
 use std::{collections::BTreeMap, ops::Range};
 
-use floem::reactive::{SignalGet, SignalUpdate, SignalWith, batch};
+use floem::reactive::{SignalGet, SignalWith};
 use lapce_xi_rope::{Rope, RopeDelta, Transformer};
 use sparrow_core::{
     buffer::rope_text::RopeText,
     cursor::{Cursor, CursorMode},
-    editor::EditType,
     line_ending::LineEnding,
     mode::VisualMode,
     selection::{SelRegion, Selection},
@@ -189,7 +188,7 @@ impl EditorData {
         {
             return;
         }
-        let mut cursor = self.cursor().get_untracked();
+        let cursor = self.cursor().get_untracked();
         let text = self.rope_text();
         let Some(plan) = DuplicatePlan::new(text.text(), &cursor, doc.line_ending())
         else {
@@ -200,31 +199,16 @@ impl EditorData {
             .iter()
             .map(|(&offset, text)| (Selection::caret(offset), text.as_str()))
             .collect::<Vec<_>>();
-        batch(|| {
-            let Some(delta) = doc.do_raw_edit(&edits, EditType::Other) else {
-                return;
-            };
-            let before = cursor.mode.clone();
-            cursor.mode = plan.cursor_after(&before, &delta.1);
-            cursor.horiz = None;
-            doc.buffer.update(|buffer| {
-                buffer.set_cursor_before(before);
-                buffer.set_cursor_after(cursor.mode.clone());
-            });
-            self.cursor().set(cursor);
-            self.snippet.set(None);
-            self.cancel_completion();
-            self.cancel_inline_completion();
-            self.cancel_signature_help();
-            self.apply_deltas(&[delta]);
-        })
+        self.apply_selection_edits(cursor, &edits, |before, delta| {
+            plan.cursor_after(before, delta)
+        });
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sparrow_core::buffer::Buffer;
+    use sparrow_core::{buffer::Buffer, editor::EditType};
 
     fn duplicate(source: &str, mode: CursorMode) -> (String, CursorMode) {
         let mut buffer = Buffer::new(source);
