@@ -1536,6 +1536,7 @@ impl WindowTabData {
             CommandKind::Scroll(_)
             | CommandKind::Focus(_)
             | CommandKind::Edit(_)
+            | CommandKind::MultiSelection(_)
             | CommandKind::Move(_) => {
                 if self.palette.status.get_untracked() != PaletteStatus::Inactive {
                     self.palette.run_command(&cmd, None, Modifiers::empty());
@@ -1559,7 +1560,6 @@ impl WindowTabData {
                 }
             }
             CommandKind::MotionMode(_) => {}
-            CommandKind::MultiSelection(_) => {}
         }
     }
 

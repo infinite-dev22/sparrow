@@ -1823,6 +1823,15 @@ pub fn window_menu(
     );
 
     // ── EDIT ────────────────────────────────────────────────────────
+    let selection_item = |command| {
+        let kind = CommandKind::MultiSelection(command);
+        MenuItem::new(kind.desc().unwrap_or(kind.str())).action(move || {
+            sparrow_command.send(SparrowCommand {
+                kind: kind.clone(),
+                data: None,
+            });
+        })
+    };
     menu = menu.entry(
         Menu::new("Edit")
             .entry(MenuItem::new("Undo").action(move || {
@@ -1892,14 +1901,11 @@ pub fn window_menu(
                     .action(move || workbench_command.send(JumpHighlightPrev)),
             )
             .separator()
-            .entry(MenuItem::new("Select All").action(move || {
-                sparrow_command.send(SparrowCommand {
-                    kind: CommandKind::MultiSelection(
-                        MultiSelectionCommand::SelectAllCurrent,
-                    ),
-                    data: None,
-                });
-            }))
+            .entry(selection_item(MultiSelectionCommand::SelectAll))
+            .entry(selection_item(MultiSelectionCommand::SelectNextCurrent))
+            .entry(selection_item(MultiSelectionCommand::SelectSkipCurrent))
+            .entry(selection_item(MultiSelectionCommand::SelectUndo))
+            .entry(selection_item(MultiSelectionCommand::SelectAllCurrent))
             .entry(MenuItem::new("Extend Selection").action(move || {
                 sparrow_command.send(SparrowCommand {
                     kind: CommandKind::Focus(FocusCommand::SelectNextSyntaxItem),

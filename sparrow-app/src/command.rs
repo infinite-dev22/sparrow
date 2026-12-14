@@ -58,7 +58,17 @@ impl CommandKind {
             CommandKind::Scroll(cmd) => cmd.get_message(),
             CommandKind::Focus(cmd) => cmd.get_message(),
             CommandKind::MotionMode(cmd) => cmd.get_message(),
-            CommandKind::MultiSelection(cmd) => cmd.get_message(),
+            CommandKind::MultiSelection(cmd) => match cmd {
+                MultiSelectionCommand::SelectNextCurrent => {
+                    Some("Add Selection for Next Occurrence")
+                }
+                MultiSelectionCommand::SelectSkipCurrent => Some("Skip Occurrence"),
+                MultiSelectionCommand::SelectUndo => Some("Unselect Occurrence"),
+                MultiSelectionCommand::SelectAllCurrent => {
+                    Some("Select All Occurrences")
+                }
+                _ => cmd.get_message(),
+            },
         }
     }
 

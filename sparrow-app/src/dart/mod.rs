@@ -50,6 +50,10 @@ pub(crate) fn is_dart_path(path: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
+pub(crate) fn is_identifier_continue(character: char) -> bool {
+    character.is_alphanumeric() || matches!(character, '_' | '$')
+}
+
 pub mod assets;
 pub mod project_wizard;
 

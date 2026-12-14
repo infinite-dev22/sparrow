@@ -163,6 +163,12 @@ key = "ctrl+g"
 command = "select_next_current"
 mode = "i"
 
+# Skip Occurrence
+[[keymaps]]
+key = "meta+k meta+d"
+command = "select_skip_current"
+mode = "i"
+
 # Unselect Occurrence
 [[keymaps]]
 key = "ctrl+shift+g"

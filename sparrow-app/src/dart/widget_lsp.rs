@@ -14,6 +14,7 @@
 //! Result: the widget tree is more accurate than pure regex and no slower
 //! for typical files.
 
+use super::is_identifier_continue;
 use std::collections::HashMap;
 
 use lsp_types::{DocumentSymbol, SymbolKind};
@@ -188,10 +189,6 @@ fn skip_header_trivia(
         offset += character.len_utf8();
     }
     None
-}
-
-fn is_identifier_continue(character: char) -> bool {
-    character.is_alphanumeric() || matches!(character, '_' | '$')
 }
 
 fn offset_of_position(source: &str, pos: lsp_types::Position) -> Option<usize> {
