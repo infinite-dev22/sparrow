@@ -1,3 +1,5 @@
+mod requests;
+
 use std::{ops::AddAssign, rc::Rc};
 
 use floem::{
@@ -22,6 +24,7 @@ use crate::{
 
 #[derive(Clone, Debug)]
 pub struct CallHierarchyData {
+    pub(crate) request: RwSignal<u64>,
     pub root: RwSignal<Option<RwSignal<CallHierarchyItemData>>>,
     pub common: Rc<CommonData>,
     pub scroll_to_line: RwSignal<Option<f64>>,
@@ -32,16 +35,24 @@ pub struct CallHierarchyItemData {
     pub view_id: ViewId,
     pub item: Rc<CallHierarchyItem>,
     pub from_range: Range,
-    pub init: bool,
+    state: CallerState,
+    dart: bool,
     pub open: RwSignal<bool>,
     pub children: RwSignal<Vec<RwSignal<CallHierarchyItemData>>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CallerState {
+    Unloaded,
+    Loading,
+    Ready,
 }
 
 impl CallHierarchyItemData {
     pub fn child_count(&self) -> usize {
         let mut count = 1;
         if self.open.get() {
-            for child in self.children.get_untracked() {
+            for child in self.children.get() {
                 count += child.with(|x| x.child_count())
             }
         }
@@ -79,7 +90,7 @@ fn get_children(
     }
     next.add_assign(1);
     if data.get_untracked().open.get() {
-        for child in data.get().children.get_untracked() {
+        for child in data.get().children.get() {
             let child_children = get_children(child, next, min, max, level + 1);
             children.extend(child_children);
             if *next > max {
@@ -143,6 +154,9 @@ pub fn show_hierarchy_panel(
                     container(
                         svg(move || {
                             let config = config.get();
+                            if rw_data.with(|row| row.state == CallerState::Ready && row.children.with(Vec::is_empty)) {
+                                return String::new();
+                            }
                             let svg_str = match open.get() {
                                 true => SparrowIcons::ITEM_OPENED,
                                 false => SparrowIcons::ITEM_CLOSED,
@@ -163,7 +177,7 @@ pub fn show_hierarchy_panel(
                             open.update(|x| {
                                 *x = !*x;
                             });
-                            if !rw_data.get_untracked().init {
+                            if open.get_untracked() && rw_data.get_untracked().state == CallerState::Unloaded {
                                 window_tab_data.common.internal_command.send(
                                     InternalCommand::CallHierarchyIncoming {
                                         item_id: rw_data.get_untracked().view_id,
@@ -188,6 +202,20 @@ pub fn show_hierarchy_panel(
                                 }))
                         }),
                     data.item.name.clone().into_view(),
+                    label(move || {
+                        let row = rw_data.get();
+                        let site = row.from_range.start;
+                        let suffix = match row.state {
+                            CallerState::Loading => " · Loading…",
+                            CallerState::Ready if row.children.with(Vec::is_empty) => " · No callers",
+                            _ => "",
+                        };
+                        if level == 0 {
+                            suffix.to_owned()
+                        } else {
+                            format!("  {}:{}{suffix}", site.line + 1, site.character + 1)
+                        }
+                    }).style(move |s| s.color(config.get().color(SparrowColor::EDITOR_DIM))),
                     if data.item.detail.is_some() {
                         label(move || {
                             data.item.detail.clone().unwrap_or_default().replace('\n', "↵")
@@ -216,11 +244,6 @@ pub fn show_hierarchy_panel(
                     let window_tab_data = window_tab_data.clone();
                     let data = rw_data;
                     move |_| {
-                        if !rw_data.get_untracked().init {
-                            window_tab_data.common.internal_command.send(
-                                InternalCommand::CallHierarchyIncoming { item_id: rw_data.get_untracked().view_id },
-                            );
-                        }
                         let data = data.get_untracked();
                         if let Ok(path) = data.item.uri.to_file_path() {
                             window_tab_data

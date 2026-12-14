@@ -1,7 +1,6 @@
 use crate::widgets::popup_menu::show_context_menu;
 use crate::widgets::popup_menu::{Menu, MenuItem};
 use floem::{
-    ViewId,
     action::{TimerToken, exec_after},
     ext_event::create_ext_action,
     keyboard::Modifiers,
@@ -29,7 +28,7 @@ use lapce_xi_rope::{Rope, RopeDelta, Transformer};
 use lsp_types::{
     CompletionItem, CompletionTextEdit, GotoDefinitionResponse, HoverContents,
     InlayHint, InlayHintLabel, InlineCompletionTriggerKind, Location, MarkedString,
-    MarkupKind, Range, TextEdit,
+    MarkupKind, TextEdit,
 };
 use nucleo::Utf32Str;
 use serde::{Deserialize, Serialize};
@@ -84,7 +83,6 @@ use crate::{
         MarkdownContent, from_marked_string, from_plaintext, parse_markdown,
     },
     panel::{
-        call_hierarchy_view::CallHierarchyItemData,
         implementation_view::{init_implementation_root, map_to_location},
         kind::PanelKind,
     },
@@ -1390,60 +1388,6 @@ impl EditorData {
                     }
                 }
             },
-        );
-    }
-
-    pub fn call_hierarchy(&self, window_tab_data: WindowTabData) {
-        let doc = self.doc();
-        let path = match if doc.loaded() {
-            doc.content.with_untracked(|c| c.path().cloned())
-        } else {
-            None
-        } {
-            Some(path) => path,
-            None => return,
-        };
-
-        let offset = self.cursor().with_untracked(|c| c.offset());
-        let (_start_position, position) = doc.buffer.with_untracked(|buffer| {
-            let start_offset = buffer.prev_code_boundary(offset);
-            let start_position = buffer.offset_to_position(start_offset);
-            let position = buffer.offset_to_position(offset);
-            (start_position, position)
-        });
-        let scope = window_tab_data.scope;
-        let range = Range {
-            start: _start_position,
-            end: position,
-        };
-        self.common.proxy.show_call_hierarchy(
-            path,
-            position,
-            create_ext_action(self.scope, move |result| {
-                if let Ok(ProxyResponse::ShowCallHierarchyResponse { items, .. }) =
-                    result
-                    && let Some(item) = items.and_then(|x| x.into_iter().next())
-                {
-                    let root = scope.create_rw_signal(CallHierarchyItemData {
-                        view_id: ViewId::new(),
-                        item: Rc::new(item),
-                        from_range: range,
-                        init: false,
-                        open: scope.create_rw_signal(true),
-                        children: scope.create_rw_signal(Vec::with_capacity(0)),
-                    });
-                    let item = root;
-                    window_tab_data.call_hierarchy_data.root.update(|x| {
-                        *x = Some(root);
-                    });
-                    window_tab_data.show_panel(PanelKind::CallHierarchy);
-                    window_tab_data.common.internal_command.send(
-                        InternalCommand::CallHierarchyIncoming {
-                            item_id: item.get_untracked().view_id,
-                        },
-                    );
-                }
-            }),
         );
     }
 

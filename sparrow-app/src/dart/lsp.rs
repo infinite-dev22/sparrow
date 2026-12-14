@@ -23,7 +23,10 @@
 //! - Old approach:     500 ms – 2 s **per keystroke**
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, unbounded};
-use lsp_types::{CompletionItem, CompletionResponse, Diagnostic};
+use lsp_types::{
+    CallHierarchyIncomingCall, CallHierarchyItem, CompletionItem,
+    CompletionResponse, Diagnostic,
+};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::io::BufWriter;
@@ -684,6 +687,33 @@ impl DartLspService {
                 callback(highlights);
             },
         );
+    }
+
+    pub(crate) fn prepare_call_hierarchy(
+        &self,
+        path: &Path,
+        position: lsp_types::Position,
+        callback: impl FnOnce(Result<Vec<CallHierarchyItem>, String>) + Send + 'static,
+    ) -> i64 {
+        self.request_async(
+            "textDocument/prepareCallHierarchy",
+            json!({ "textDocument": { "uri": path_to_uri(path) }, "position": position }),
+            move |response| callback(call_hierarchy_result(response)),
+        )
+    }
+
+    pub(crate) fn call_hierarchy_incoming(
+        &self,
+        item: &CallHierarchyItem,
+        callback: impl FnOnce(Result<Vec<CallHierarchyIncomingCall>, String>)
+        + Send
+        + 'static,
+    ) -> i64 {
+        self.request_async(
+            "callHierarchy/incomingCalls",
+            json!({ "item": item }),
+            move |response| callback(call_hierarchy_result(response)),
+        )
     }
 
     pub(crate) fn references_result(
@@ -1444,6 +1474,7 @@ fn initialize(
                 "hover": { "contentFormat": ["markdown", "plaintext"] },
                 "definition": { "linkSupport": true },
                 "typeDefinition": { "linkSupport": true },
+                "callHierarchy": { "dynamicRegistration": false },
                 "typeHierarchy": { "dynamicRegistration": false },
                 "implementation": { "linkSupport": true },
                 "formatting": { "dynamicRegistration": false },
@@ -1726,6 +1757,8 @@ fn analyzer_task_title(method: &str) -> String {
         }
         "workspace/executeCommand" => "Applying Dart analyzer command",
         "workspace/symbol" => "Searching Dart symbols",
+        "textDocument/prepareCallHierarchy" => "Finding Dart call hierarchy",
+        "callHierarchy/incomingCalls" => "Finding Dart callers",
         "textDocument/typeDefinition" => "Finding Dart type declaration",
         "dart/textDocument/super" => "Finding Dart super declaration",
         "textDocument/prepareTypeHierarchy" => "Finding Dart type",
@@ -1924,6 +1957,24 @@ fn read_lsp_message(input: &mut impl BufRead) -> std::io::Result<String> {
     input.read_exact(&mut buf)?;
     String::from_utf8(buf)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+}
+
+fn call_hierarchy_result<T: serde::de::DeserializeOwned>(
+    mut response: Value,
+) -> Result<Vec<T>, String> {
+    if let Some(error) = response.get("error") {
+        return Err(error
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("Dart analysis could not resolve the call hierarchy.")
+            .into());
+    }
+    match response.get_mut("result").map(Value::take) {
+        Some(Value::Null) => Ok(Vec::new()),
+        Some(items) => serde_json::from_value(items)
+            .map_err(|_| "Dart analysis returned an invalid call hierarchy.".into()),
+        None => Err("Dart analysis did not return a call hierarchy.".into()),
+    }
 }
 
 fn workspace_symbol_results(response: Value) -> Vec<lsp_types::SymbolInformation> {
@@ -2401,6 +2452,75 @@ pub(super) fn test_workspace(
             Notification::Error(error) => panic!("{error}"),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod call_hierarchy_tests {
+    use super::*;
+    use lsp_types::Position;
+    use std::sync::mpsc::channel;
+
+    #[test]
+    fn distinguishes_no_callers_from_analyzer_failures() {
+        let parse = call_hierarchy_result::<CallHierarchyIncomingCall>;
+        assert!(parse(json!({"result": null})).unwrap().is_empty());
+        assert!(parse(json!({"result": []})).unwrap().is_empty());
+        assert!(parse(json!({})).is_err());
+        assert!(parse(json!({"result": [{}]})).is_err());
+        assert_eq!(
+            parse(json!({"error": {"message": "Analysis unavailable"}}))
+                .unwrap_err(),
+            "Analysis unavailable"
+        );
+    }
+
+    #[test]
+    #[ignore = "requires SPARROW_TEST_DART_SDK"]
+    fn finds_cross_file_call_sites_and_expands_the_caller() {
+        let (service, root) = test_workspace(&[
+            ("target.dart", "void target() {}\n"),
+            ("main.dart", ""),
+        ]);
+        let path = root.path().join("main.dart");
+        let source = "import 'target.dart';\nvoid caller() { target(); target(); }\nvoid main() => caller();\n";
+        service.send_change(path.clone(), source.into(), 1);
+        let timeout = Duration::from_secs(30);
+        let (tx, rx) = channel();
+        service.prepare_call_hierarchy(&path, Position::new(1, 18), move |items| {
+            tx.send(items).unwrap();
+        });
+        let items = rx.recv_timeout(timeout).unwrap().unwrap();
+        let target = &items[0];
+        assert_eq!(target.name, "target");
+        assert_eq!(
+            target.uri.to_file_path().unwrap(),
+            root.path().join("target.dart")
+        );
+        assert_eq!(target.selection_range.start, Position::new(0, 5));
+
+        let incoming = |item: &CallHierarchyItem| {
+            let (tx, rx) = channel();
+            service.call_hierarchy_incoming(item, move |calls| {
+                tx.send(calls).unwrap();
+            });
+            rx.recv_timeout(timeout).unwrap().unwrap()
+        };
+        let callers = incoming(target);
+        let caller = &callers[0];
+        assert_eq!(caller.from.uri.to_file_path().unwrap(), path);
+        assert_eq!(caller.from.name, "caller");
+        assert_eq!(caller.from_ranges.len(), 2);
+        for column in [16, 26] {
+            assert!(
+                caller
+                    .from_ranges
+                    .iter()
+                    .any(|range| range.start == Position::new(1, column))
+            );
+        }
+        let parents = incoming(&caller.from);
+        assert_eq!(parents[0].from.name, "main");
     }
 }
 

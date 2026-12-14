@@ -93,7 +93,7 @@ use crate::{
     main_split::{MainSplitData, SplitData, SplitDirection, SplitMoveDirection},
     palette::{DEFAULT_RUN_TOML, PaletteData, PaletteStatus, kind::PaletteKind},
     panel::{
-        call_hierarchy_view::{CallHierarchyData, CallHierarchyItemData},
+        call_hierarchy_view::CallHierarchyData,
         data::{
             PanelData, PanelSection, default_panel_order, normalize_panel_layout,
         },
@@ -854,6 +854,7 @@ impl WindowTabData {
                 common.clone(),
             ),
             call_hierarchy_data: CallHierarchyData {
+                request: cx.create_rw_signal(0),
                 root: cx.create_rw_signal(None),
                 common: common.clone(),
                 scroll_to_line: cx.create_rw_signal(None),
@@ -2569,7 +2570,7 @@ impl WindowTabData {
                 if let Some(editor_data) =
                     self.main_split.active_editor.get_untracked()
                 {
-                    editor_data.call_hierarchy(self.clone());
+                    self.show_call_hierarchy(&editor_data);
                 }
             }
             FindReferences => {
@@ -5133,59 +5134,6 @@ impl WindowTabData {
                     })
                     .collect(),
             });
-    }
-
-    pub fn call_hierarchy_incoming(&self, item_id: ViewId) {
-        let Some(root) = self.call_hierarchy_data.root.get_untracked() else {
-            return;
-        };
-        let Some(item) = CallHierarchyItemData::find_by_id(root, item_id) else {
-            return;
-        };
-        let root_item = item;
-        let path: PathBuf = item.get_untracked().item.uri.to_file_path().unwrap();
-        let scope = self.scope;
-        let send =
-            create_ext_action(scope, move |_rs: Result<ProxyResponse, RpcError>| {
-                match _rs {
-                    Ok(ProxyResponse::CallHierarchyIncomingResponse { items }) => {
-                        if let Some(items) = items {
-                            let mut item_children = Vec::new();
-                            for x in items {
-                                let item = Rc::new(x.from);
-                                for range in x.from_ranges {
-                                    item_children.push(scope.create_rw_signal(
-                                        CallHierarchyItemData {
-                                            view_id: ViewId::new(),
-                                            item: item.clone(),
-                                            from_range: range,
-                                            init: false,
-                                            open: scope.create_rw_signal(false),
-                                            children:
-                                                scope.create_rw_signal(Vec::new()),
-                                        },
-                                    ))
-                                }
-                            }
-                            root_item.update(|x| {
-                                x.init = true;
-                                x.children.update(|children| {
-                                    *children = item_children;
-                                })
-                            });
-                        }
-                    }
-                    Err(err) => {
-                        error!("{:?}", err);
-                    }
-                    Ok(_) => {}
-                }
-            });
-        self.common.proxy.call_hierarchy_incoming(
-            path,
-            item.get_untracked().item.as_ref().clone(),
-            send,
-        );
     }
 
     fn reference_appearance_values()
