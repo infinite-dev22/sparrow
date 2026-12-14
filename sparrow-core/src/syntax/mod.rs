@@ -1,6 +1,7 @@
 mod block_comment;
 mod complete_statement;
 mod element_move;
+mod join_lines;
 mod lexical;
 mod postfix;
 mod statement_move;
@@ -57,6 +58,7 @@ pub mod highlight;
 pub mod util;
 pub use block_comment::BlockComment;
 pub use complete_statement::StatementCompletion;
+pub use join_lines::JoinBoundary;
 pub use postfix::{PostfixKind, PostfixTemplate};
 pub use unwrap::UnwrapEdit;
 

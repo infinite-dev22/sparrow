@@ -98,6 +98,7 @@ mod block_comment;
 mod complete_statement;
 mod cyclic_word;
 mod duplicate;
+mod join_lines;
 mod line_order;
 mod occurrences;
 mod toggle_case;
@@ -489,6 +490,9 @@ impl EditorData {
     }
 
     fn run_edit_command(&self, cmd: &EditCommand) -> CommandExecuted {
+        if *cmd == EditCommand::JoinLines && self.join_dart_lines() {
+            return CommandExecuted::Yes;
+        }
         if *cmd == EditCommand::InsertTab && self.expand_dart_postfix() {
             return CommandExecuted::Yes;
         }
