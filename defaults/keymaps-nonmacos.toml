@@ -72,6 +72,11 @@ command = "context_info"
 when = "editor_focus"
 
 [[keymaps]]
+key = "ctrl+alt+p"
+command = "parameter_info"
+when = "editor_focus"
+
+[[keymaps]]
 key = "ctrl+f7"
 command = "jump_highlight_next"
 when = "editor_focus"

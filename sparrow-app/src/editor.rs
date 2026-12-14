@@ -1929,74 +1929,97 @@ impl EditorData {
         self.doc().clear_completion_lens()
     }
 
-    /// Ask the Dart LSP for signature help at the cursor.
-    ///
-    /// `trigger_char` is `Some("(")` or `Some(",")` when the user just
-    /// typed one of those, `None` when re-fetching because the cursor
-    /// moved (active-param update).
     fn update_signature_help(&self, trigger_char: Option<char>) {
-        use floem::ext_event::create_ext_action;
-        use lsp_types::Position as LspPosition;
+        use lsp_types::SignatureHelpTriggerKind;
+        let kind = if trigger_char.is_some() {
+            SignatureHelpTriggerKind::TRIGGER_CHARACTER
+        } else {
+            SignatureHelpTriggerKind::CONTENT_CHANGE
+        };
+        self.request_signature_help(kind, trigger_char);
+    }
+
+    pub(crate) fn show_parameter_info(&self) {
+        self.request_signature_help(
+            lsp_types::SignatureHelpTriggerKind::INVOKED,
+            None,
+        );
+    }
+
+    fn request_signature_help(
+        &self,
+        trigger_kind: lsp_types::SignatureHelpTriggerKind,
+        trigger_char: Option<char>,
+    ) {
+        use lsp_types::{SignatureHelpContext, SignatureHelpTriggerKind};
 
         let doc = self.doc();
-        let path = match if doc.loaded() {
-            doc.content.with_untracked(|c| c.path().cloned())
-        } else {
-            None
-        } {
-            Some(p) => p,
-            None => return,
+        let Some(path) = doc
+            .content
+            .with_untracked(|content| content.path().cloned())
+            .filter(|path| doc.loaded() && crate::dart::is_dart_path(path))
+        else {
+            return;
         };
-        if !crate::dart::is_dart_path(&path) || !self.common.dart_lsp.is_available()
-        {
+        let lsp = &self.common.dart_lsp;
+        if !lsp.is_available() {
             return;
         }
 
-        let offset = self.cursor().with_untracked(|c| c.offset());
-        let revision = doc.rev();
-        let position: LspPosition =
-            doc.buffer.with_untracked(|b| b.offset_to_position(offset));
+        let offset = self.cursor().with_untracked(|cursor| cursor.offset());
+        let (position, revision) = doc.buffer.with_untracked(|buffer| {
+            (buffer.offset_to_position(offset), buffer.rev())
+        });
+        let invoked = trigger_kind == SignatureHelpTriggerKind::INVOKED;
+        if invoked {
+            self.cancel_completion();
+            self.cancel_inline_completion();
+        }
 
-        let (trigger_kind, trigger_str) = match trigger_char {
-            Some(ch) => (2u32, Some(ch.to_string())),
-            None => (3u32, None),
-        };
-
-        let request_id = self
+        let (request_id, is_retrigger) = self
             .common
             .signature_help
-            .with_untracked(|s| s.request_id.wrapping_add(1));
-        self.common.signature_help.update(|s| {
-            s.request_id = request_id;
-            s.editor_id = Some(self.id());
-            s.offset = offset;
-            // Do not clear existing signatures until the response arrives
-            // — keeps the popup from flickering during re-fetch.
-        });
+            .try_update(|state| {
+                if state.editor_id != Some(self.id()) || state.buffer_id != Some(doc.buffer_id) {
+                    state.cancel();
+                }
+                state.request_id = state.request_id.wrapping_add(1);
+                state.editor_id = Some(self.id());
+                state.buffer_id = Some(doc.buffer_id);
+                (state.request_id, !invoked && state.is_active())
+            })
+            .unwrap();
 
+        lsp.sync_document_if_needed(&path, revision as i64, || {
+            doc.buffer.with_untracked(|buffer| buffer.to_string())
+        });
         let editor = self.clone();
-        let common = self.common.clone();
         let trigger = create_ext_action(
             self.scope,
             move |help: Option<lsp_types::SignatureHelp>| {
-                let current_offset = editor.cursor().with_untracked(|c| c.offset());
-                // Reject stale responses if the cursor or document changed.
-                let req_offset = common.signature_help.with_untracked(|s| s.offset);
-                if current_offset != req_offset || editor.doc().rev() != revision {
+                if editor.cursor().with_untracked(|cursor| cursor.offset()) != offset
+                    || !Rc::ptr_eq(&editor.doc(), &doc)
+                    || doc.rev() != revision
+                    || editor.common.focus.get_untracked() != Focus::Workbench
+                {
                     return;
                 }
-                let mut data = common.signature_help.get_untracked();
-                data.receive(request_id, help);
-                common.signature_help.set(data);
+                editor
+                    .common
+                    .signature_help
+                    .update(|state| state.receive(request_id, help));
             },
         );
 
-        self.common.dart_lsp.signature_help(
+        lsp.signature_help(
             &path,
-            position.line,
-            position.character,
-            trigger_kind,
-            trigger_str.as_deref(),
+            position,
+            SignatureHelpContext {
+                trigger_kind,
+                trigger_character: trigger_char.map(|ch| ch.to_string()),
+                is_retrigger,
+                active_signature_help: None,
+            },
             trigger,
         );
     }

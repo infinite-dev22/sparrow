@@ -910,28 +910,19 @@ impl DartLspService {
     pub fn signature_help<F>(
         &self,
         path: &Path,
-        line: u32,
-        character: u32,
-        trigger_kind: u32,
-        trigger_character: Option<&str>,
+        position: lsp_types::Position,
+        context: lsp_types::SignatureHelpContext,
         cb: F,
     ) -> i64
     where
         F: FnOnce(Option<lsp_types::SignatureHelp>) + Send + 'static,
     {
         let uri = path_to_uri(path);
-        let mut context = json!({
-            "triggerKind": trigger_kind,
-            "isRetrigger": false,
-        });
-        if let Some(ch) = trigger_character {
-            context["triggerCharacter"] = json!(ch);
-        }
         self.request_async(
             "textDocument/signatureHelp",
             json!({
                 "textDocument": { "uri": uri },
-                "position": { "line": line, "character": character },
+                "position": position,
                 "context": context
             }),
             move |resp| {

@@ -2516,6 +2516,11 @@ impl WindowTabData {
             GoToSuper => self.go_to_declaration(DeclarationQuery::Super),
             QuickDefinition => self.go_to_declaration(DeclarationQuery::QuickDefinition),
             ContextInfo => self.palette.run(PaletteKind::ContextInfo),
+            ParameterInfo => {
+                if let Some(editor) = self.main_split.active_editor.get_untracked() {
+                    editor.show_parameter_info();
+                }
+            }
             ImplementMethods => self.implement_methods(),
             OverrideMethods => self.override_methods(),
             GoToImplementation => {
@@ -4190,12 +4195,14 @@ impl WindowTabData {
         use floem::peniko::kurbo::Vec2;
         use sparrow_core::cursor::CursorAffinity;
 
-        let sh = self.common.signature_help.get_untracked();
-        if !sh.is_active() {
+        let sh = self.common.signature_help.get();
+        if !sh.is_active() || self.common.focus.get() != Focus::Workbench {
             return None;
         }
-        let editor_data = self.main_split.active_editor.get_untracked()?;
-        if Some(editor_data.id()) != sh.editor_id {
+        let editor_data = self.main_split.active_editor.get()?;
+        if Some(editor_data.id()) != sh.editor_id
+            || Some(editor_data.doc_signal().get().buffer_id) != sh.buffer_id
+        {
             return None;
         }
         let (window_origin, viewport, editor) = (
@@ -4204,7 +4211,7 @@ impl WindowTabData {
             &editor_data.editor,
         );
         let offset = editor_data.cursor().with_untracked(|c| c.offset());
-        let (_, point_below) =
+        let (point_above, point_below) =
             editor.points_of_offset(offset, CursorAffinity::Forward);
         let window_origin =
             window_origin.get() - self.common.window_origin.get().to_vec2();
@@ -4223,6 +4230,13 @@ impl WindowTabData {
         }
         if origin.x < 0.0 {
             origin.x = 0.0;
+        }
+        if origin.y + sh_size.height + 8.0 > tab_size.height {
+            origin.y = (window_origin.y + point_above.y
+                - viewport.y0
+                - sh_size.height
+                - 4.0)
+                .max(0.0);
         }
 
         Some(origin)
