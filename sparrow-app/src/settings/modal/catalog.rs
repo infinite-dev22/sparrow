@@ -170,7 +170,7 @@ pub(super) fn owner(kind: &str, field: &str) -> Page {
         ("core", "dart-sdk-path") => Dart,
         ("core", "flutter-sdk-path") => Flutter,
         ("core", "color-theme" | "icon-theme" | "custom-titlebar") => Appearance,
-        ("core", "file-explorer-double-click") => Project,
+        ("core", "file-explorer-double-click" | "always-select-opened-file") => Project,
         ("core", "modal") => Editing,
         ("core", _) => System,
         ("ui", "quick-actions") => Menus,
@@ -270,6 +270,13 @@ mod tests {
     };
     use crate::config::ui::UIConfig;
     use std::collections::BTreeSet;
+
+    #[test]
+    fn follow_opened_file_is_an_opt_in_project_setting() {
+        use crate::config::core::CoreConfig;
+        assert_eq!(owner("core", "always-select-opened-file"), Project);
+        assert!(!CoreConfig::default().always_select_opened_file);
+    }
 
     #[test]
     fn reduce_motion_setting_is_exposed_under_appearance_workbench() {

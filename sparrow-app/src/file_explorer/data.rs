@@ -59,6 +59,48 @@ fn relative_name(name: &str) -> Option<&Path> {
     .then_some(path)
 }
 
+#[derive(Debug, PartialEq)]
+enum RevealStep {
+    Select(f64),
+    Read(PathBuf),
+    Missing,
+}
+
+fn prepare_reveal(root: &mut FileNodeItem, path: &Path) -> RevealStep {
+    if root.path.as_os_str().is_empty() || !path.starts_with(&root.path) {
+        return RevealStep::Missing;
+    }
+
+    if root.get_file_node(path).is_none() {
+        return path
+            .ancestors()
+            .find_map(|ancestor| {
+                let node = root.get_file_node(ancestor)?;
+                Some(if node.is_dir && !node.read {
+                    RevealStep::Read(ancestor.to_path_buf())
+                } else {
+                    RevealStep::Missing
+                })
+            })
+            .unwrap_or(RevealStep::Missing);
+    }
+
+    for ancestor in path.ancestors() {
+        if let Some(node) = root.get_file_node_mut(ancestor)
+            && node.is_dir
+        {
+            node.open = true;
+        }
+    }
+    root.update_node_count_recursive(path);
+    let (found, line) = root.find_file_at_line(path);
+    if found {
+        RevealStep::Select(line)
+    } else {
+        RevealStep::Missing
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct FileExplorerData {
     pub root: RwSignal<FileNodeItem>,
@@ -68,6 +110,7 @@ pub struct FileExplorerData {
     pub scroll_to_line: RwSignal<Option<f64>>,
     left_diff_path: RwSignal<Option<PathBuf>>,
     pub select: RwSignal<Option<FileNodeViewKind>>,
+    reveal_id: RwSignal<u64>,
     file_clipboard: RwSignal<Option<(PathBuf, bool)>>,
 }
 
@@ -155,6 +198,7 @@ impl FileExplorerData {
             scroll_to_line: cx.create_rw_signal(None),
             left_diff_path: cx.create_rw_signal(None),
             select: cx.create_rw_signal(None),
+            reveal_id: cx.create_rw_signal(0),
             file_clipboard: cx.create_rw_signal(None),
         };
         if data.common.workspace.path.is_some() {
@@ -640,55 +684,41 @@ impl FileExplorerData {
     }
 
     pub fn reveal_in_file_tree(&self, path: PathBuf) {
-        let done = self
-            .root
-            .try_update(|root| {
-                // the directories in which the file are located are all read and opened
-                if root.get_file_node(&path).is_some() {
-                    for current_path in path.ancestors() {
-                        if let Some(file) = root.get_file_node_mut(current_path)
-                            && file.is_dir
-                        {
-                            file.open = true;
-                        }
-                    }
-                    root.update_node_count_recursive(&path);
-                    true
-                } else {
-                    // read and open the directories in which the file are located
-                    let mut read_dir = None;
-                    // Whether the file is in the workspace
-                    let mut exist = false;
-                    for current_path in path.ancestors() {
-                        if let Some(file) = root.get_file_node_mut(current_path) {
-                            exist = true;
-                            if file.is_dir {
-                                file.open = true;
-                                if !file.read {
-                                    read_dir = Some(current_path.to_path_buf())
-                                }
-                            }
-                            break;
-                        }
-                    }
-                    if let (true, Some(dir)) = (exist, read_dir) {
-                        let explorer = self.clone();
-                        let select_path = path.clone();
-                        self.read_dir_cb(&dir, move |_| {
-                            explorer.reveal_in_file_tree(select_path);
-                        })
-                    }
-                    false
-                }
-            })
-            .unwrap_or(false);
-        if done {
-            let (found, line) =
-                self.root.with_untracked(|x| x.find_file_at_line(&path));
-            if found {
+        self.reveal_while_current(path, || true);
+    }
+
+    pub(crate) fn reveal_while_current(
+        &self,
+        path: PathBuf,
+        is_current: impl Fn() -> bool + 'static,
+    ) {
+        let reveal_id = self.reveal_id;
+        let request = reveal_id.get_untracked().wrapping_add(1);
+        reveal_id.set(request);
+        self.reveal_step(
+            path,
+            Rc::new(move || reveal_id.get_untracked() == request && is_current()),
+        );
+    }
+
+    fn reveal_step(&self, path: PathBuf, is_current: Rc<dyn Fn() -> bool>) {
+        if !is_current() {
+            return;
+        }
+        match self.root.try_update(|root| prepare_reveal(root, &path)) {
+            Some(RevealStep::Select(line)) => {
                 self.scroll_to_line.set(Some(line));
                 self.select.set(Some(FileNodeViewKind::Path(path)));
             }
+            Some(RevealStep::Read(directory)) => {
+                let explorer = self.clone();
+                self.read_dir_cb(&directory, move |read| {
+                    if read {
+                        explorer.reveal_step(path, is_current);
+                    }
+                });
+            }
+            _ => {}
         }
     }
 
@@ -1167,6 +1197,52 @@ fn visible_project_nodes(root: &FileNodeItem) -> Vec<(PathBuf, bool, bool)> {
 #[cfg(test)]
 mod project_navigation_tests {
     use super::*;
+
+    #[test]
+    fn revealing_a_file_reads_only_the_unloaded_ancestor_then_expands_its_path() {
+        let root_path = PathBuf::from("/project");
+        let lib = root_path.join("lib");
+        let sibling = root_path.join("test");
+        let file = lib.join("widgets.dart");
+        let node = |path: PathBuf, is_dir, read| FileNodeItem {
+            path,
+            is_dir,
+            read,
+            open: false,
+            children: HashMap::new(),
+            children_open_count: 0,
+        };
+
+        let mut root = node(root_path, true, true);
+        root.children
+            .insert(lib.clone(), node(lib.clone(), true, false));
+        root.children
+            .insert(sibling.clone(), node(sibling.clone(), true, false));
+        assert_eq!(
+            prepare_reveal(&mut root, &file),
+            RevealStep::Read(lib.clone())
+        );
+        assert!(!root.open);
+        assert_eq!(
+            prepare_reveal(&mut root, Path::new("/another/project.dart")),
+            RevealStep::Missing
+        );
+
+        let directory = root.children.get_mut(&lib).unwrap();
+        directory.read = true;
+        assert_eq!(prepare_reveal(&mut root, &file), RevealStep::Missing);
+
+        root.children
+            .get_mut(&lib)
+            .unwrap()
+            .children
+            .insert(file.clone(), node(file.clone(), false, true));
+        assert_eq!(prepare_reveal(&mut root, &file), RevealStep::Select(2.0));
+        assert!(root.open && root.children[&lib].open);
+        assert!(!root.children[&sibling].open);
+        assert_eq!(root.children_open_count, 3);
+    }
+
     #[test]
     fn project_popup_accepts_nested_names_and_rejects_parent_paths() {
         assert_eq!(

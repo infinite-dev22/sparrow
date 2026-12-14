@@ -6,6 +6,7 @@ color-theme = "Islands Dark"
 icon-theme = "sparrow Modern"
 custom-titlebar = true
 file-explorer-double-click = true
+always-select-opened-file = false
 
 [ai-commit]
 enabled = true

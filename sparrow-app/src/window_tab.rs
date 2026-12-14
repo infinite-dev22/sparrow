@@ -1040,6 +1040,49 @@ impl WindowTabData {
             );
         }
 
+        {
+            let explorer = window_tab_data.file_explorer.clone();
+            let panel = window_tab_data.panel.clone();
+            let active_editor = main_split.active_editor;
+            let config = window_tab_data.common.config;
+            let generation = cx.create_rw_signal(0u64);
+            cx.create_effect(move |previous: Option<Option<PathBuf>>| {
+                let target = if config
+                    .with(|config| config.core.always_select_opened_file)
+                {
+                    panel.panels.track();
+                    panel.styles.track();
+                    if panel.is_panel_visible(&PanelKind::FileExplorer)
+                        && explorer.naming.with(|naming| naming.state().is_none())
+                    {
+                        active_editor.get().and_then(|editor| {
+                            editor
+                                .doc_signal()
+                                .get()
+                                .content
+                                .with(|content| content.path().cloned())
+                        })
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if previous.as_ref() != Some(&target) {
+                    let request = generation.get_untracked().wrapping_add(1);
+                    generation.set(request);
+                    if let Some(path) = &target {
+                        floem::reactive::untrack(|| {
+                            explorer.reveal_while_current(path.clone(), move || {
+                                generation.get_untracked() == request
+                            });
+                        });
+                    }
+                }
+                target
+            });
+        }
+
         // Only a run-state transition opens the console. Device discovery and
         // manual panel toggles must not steal editor space in an idle workspace.
         {
