@@ -282,7 +282,7 @@ fn outline_row(
         19.0,
         || 22.0,
         move || open.get(),
-        has_children,
+        move || has_children,
         filtering,
         move || open.update(|expanded| *expanded = !*expanded),
         config,

@@ -234,7 +234,7 @@ fn widget_row(
         12.0,
         row_height,
         move || open.get(),
-        has_children,
+        move || has_children,
         filtering,
         move || open.update(|expanded| *expanded = !*expanded),
         config,

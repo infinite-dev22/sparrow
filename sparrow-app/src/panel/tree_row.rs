@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use floem::{
     IntoView, View,
@@ -18,7 +18,7 @@ pub(crate) fn tree_row(
     indent_per_level: f32,
     row_height: impl Fn() -> f32 + 'static,
     expanded: impl Fn() -> bool + 'static,
-    has_children: bool,
+    has_children: impl Fn() -> bool + 'static,
     filtering: bool,
     on_toggle: impl Fn() + 'static,
     config: ReadSignal<Arc<SparrowConfig>>,
@@ -27,16 +27,21 @@ pub(crate) fn tree_row(
     content: impl View + 'static,
     on_activate: impl Fn() + 'static,
 ) -> impl View {
-    let can_expand = has_children && !filtering;
-    let chevron =
-        tree_chevron(config, expanded, move || can_expand).style(move |s| {
+    let can_expand = Rc::new(move || has_children() && !filtering);
+    let initially_expandable = can_expand();
+    let chevron_can_expand = Rc::clone(&can_expand);
+    let chevron = tree_chevron(config, expanded, move || chevron_can_expand())
+        .style(move |s| {
             s.margin_left(depth as f32 * indent_per_level)
                 .margin_right(4.0)
         });
-    let chevron = if can_expand {
+    let chevron = if initially_expandable {
+        let click_can_expand = Rc::clone(&can_expand);
         chevron
             .on_click_stop(move |_| {
-                on_toggle();
+                if click_can_expand() {
+                    on_toggle();
+                }
             })
             .into_any()
     } else {

@@ -90,7 +90,7 @@ pub(super) fn test_tree(
                     14.0,
                     || 22.0,
                     move || !collapsed.with(|rows| rows.contains(&chevron_key)),
-                    test.is_none(),
+                    move || test.is_none(),
                     false,
                     move || toggle_collapsed(collapsed, &toggle_key),
                     config,

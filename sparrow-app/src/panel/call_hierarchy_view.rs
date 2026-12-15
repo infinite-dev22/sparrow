@@ -5,15 +5,11 @@ use std::{ops::AddAssign, rc::Rc};
 use floem::{
     IntoView, View, ViewId,
     reactive::{RwSignal, SignalGet, SignalUpdate, SignalWith},
-    style::CursorStyle,
-    views::{
-        Decorators, VirtualVector, container, empty, label, stack, svg,
-        virtual_stack,
-    },
+    views::{Decorators, VirtualVector, empty, label, stack, svg, virtual_stack},
 };
 use lsp_types::{CallHierarchyItem, Range};
 
-use super::position::PanelPosition;
+use super::{position::PanelPosition, tree_row::tree_row};
 use crate::widgets::{M3Button, sparrow_scroll};
 use crate::{
     command::InternalCommand,
@@ -185,42 +181,7 @@ pub fn show_hierarchy_panel(
                 let data = rw_data.get_untracked();
                 let open = data.open;
                 let kind = data.item.kind;
-                stack((
-                    container(
-                        svg(move || {
-                            let config = config.get();
-                            if rw_data.with(|row| row.state == CallState::Ready && row.children.with(Vec::is_empty)) {
-                                return String::new();
-                            }
-                            let svg_str = match open.get() {
-                                true => SparrowIcons::ITEM_OPENED,
-                                false => SparrowIcons::ITEM_CLOSED,
-                            };
-                            config.ui_svg(svg_str)
-                        })
-                        .style(move |s| {
-                            let config = config.get();
-                            let size = config.ui.icon_size() as f32;
-                            s.size(size, size)
-                                .color(config.color(SparrowColor::SPARROW_ICON_ACTIVE))
-                        })
-                    )
-                    .style(|s| s.padding(4.0).margin_left(6.0).margin_right(2.0))
-                    .on_click_stop({
-                        let window_tab_data = window_tab_data.clone();
-                        move |_x| {
-                            open.update(|x| {
-                                *x = !*x;
-                            });
-                            if open.get_untracked() && rw_data.get_untracked().state == CallState::Unloaded {
-                                window_tab_data.common.internal_command.send(
-                                    InternalCommand::ExpandCallHierarchy {
-                                        item_id: rw_data.get_untracked().view_id,
-                                    },
-                                );
-                            }
-                        }
-                    }),
+                let content = stack((
                     svg(move || {
                         let config = config.get();
                         config
@@ -266,39 +227,60 @@ pub fn show_hierarchy_panel(
                         empty().into_any()
                     },
                 ))
-                .style(move |s| {
-                    s.padding_right(5.0)
-                        .height(ui_line_height.get())
-                        .padding_left((level * 10) as f32)
-                        .items_center()
-                        .hover(|s| {
-                            s.background(
-                                config
-                                    .get()
-                                    .color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                            )
-                            .cursor(CursorStyle::Pointer)
+                .style(|s| s.items_center().flex_grow(1.0_f32).min_width(0.0).padding_right(5.0));
+                let toggle_window = window_tab_data.clone();
+                let activate_window = window_tab_data.clone();
+
+                tree_row(
+                    level,
+                    10.0,
+                    move || ui_line_height.get() as f32,
+                    move || open.get(),
+                    move || {
+                        rw_data.with(|row| {
+                            row.state != CallState::Ready
+                                || !row.children.with(Vec::is_empty)
                         })
-                })
-                .on_click_stop({
-                    let window_tab_data = window_tab_data.clone();
-                    let data = rw_data;
-                    move |_| {
-                        let data = data.get_untracked();
+                    },
+                    false,
+                    move || {
+                        open.update(|expanded| *expanded = !*expanded);
+                        if open.get_untracked()
+                            && rw_data.get_untracked().state == CallState::Unloaded
+                        {
+                            toggle_window.common.internal_command.send(
+                                InternalCommand::ExpandCallHierarchy {
+                                    item_id: rw_data.get_untracked().view_id,
+                                },
+                            );
+                        }
+                    },
+                    config,
+                    RwSignal::new(false),
+                    || false,
+                    content,
+                    move || {
+                        let data = rw_data.get_untracked();
                         if let Ok(path) = data.item.uri.to_file_path() {
-                            window_tab_data
+                            activate_window
                                 .common
                                 .internal_command
-                                .send(InternalCommand::JumpToLocation { location: EditorLocation {
-                                    path,
-                                    position: Some(crate::editor::location::EditorPosition::Position(data.jump_range.start)),
-                                    scroll_offset: None,
-                                    ignore_unconfirmed: false,
-                                    same_editor_tab: false,
-                                } });
+                                .send(InternalCommand::JumpToLocation {
+                                    location: EditorLocation {
+                                        path,
+                                        position: Some(
+                                            crate::editor::location::EditorPosition::Position(
+                                                data.jump_range.start,
+                                            ),
+                                        ),
+                                        scroll_offset: None,
+                                        ignore_unconfirmed: false,
+                                        same_editor_tab: false,
+                                    },
+                                });
                         }
-                    }
-                })
+                    },
+                )
             },
         ).item_size_fixed(move || ui_line_height.get())
         .style(|s| s.flex_col().absolute().min_width_full()),
