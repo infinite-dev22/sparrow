@@ -231,7 +231,9 @@ pub(super) fn view(tab: Rc<WindowTabData>) -> impl View {
                 ))
                 .on_click_stop(move |_| command.run(workbench, window, config))
                 .style(move |s| {
-                    s.width(140)
+                    let config = config.get();
+                    let style = s
+                        .width(140)
                         .height(82)
                         .gap(8)
                         .flex_col()
@@ -239,17 +241,9 @@ pub(super) fn view(tab: Rc<WindowTabData>) -> impl View {
                         .justify_center()
                         .border_radius(10)
                         .background(
-                            config
-                                .get()
-                                .color(SparrowColor::SPARROW_WINDOW_BACKGROUND),
-                        )
-                        .hover(|s| {
-                            s.background(
-                                config
-                                    .get()
-                                    .color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                            )
-                        })
+                            config.color(SparrowColor::SPARROW_WINDOW_BACKGROUND),
+                        );
+                    selectable_row_style(style, &config, false)
                 })
             }),
     )
