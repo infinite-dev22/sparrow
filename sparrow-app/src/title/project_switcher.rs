@@ -16,7 +16,7 @@ use floem::{
         ReadSignal, RwSignal, SignalGet, SignalUpdate, SignalWith, create_effect,
         use_context,
     },
-    style::{CursorStyle, Display},
+    style::Display,
     text::Weight,
     views::{Decorators, container, dyn_stack, empty, label, stack, svg},
 };
@@ -27,7 +27,10 @@ use crate::{
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     db::SparrowDb,
     listener::Listener,
-    widgets::{divider::Divider, sparrow_scroll},
+    widgets::{
+        divider::Divider, selectable_row_style_with_selection_background,
+        sparrow_scroll,
+    },
     window_tab::WindowTabData,
     workspace::SparrowWorkspace,
 };
@@ -428,13 +431,13 @@ fn item_view(ctx: Ctx, item: Item) -> AnyView {
 
 fn row_style(ctx: Ctx, s: floem::style::Style, sel: usize) -> floem::style::Style {
     let c = ctx.config.get();
-    let bg = selected_bg(&c);
     let selected = ctx.sel.get() == sel;
-    s.width_full()
-        .padding_horiz(9.0)
-        .border_radius(5.0)
-        .apply_if(selected, |s| s.background(bg))
-        .hover(|s| s.cursor(CursorStyle::Pointer))
+    selectable_row_style_with_selection_background(
+        s.width_full().padding_horiz(9.0).border_radius(5.0),
+        &c,
+        selected,
+        selected_bg(&c),
+    )
 }
 
 // ───────────────────────────── helpers ─────────────────────────────
