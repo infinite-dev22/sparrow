@@ -6,7 +6,7 @@ use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
 use floem::{
     IntoView, Renderer, View,
     event::{Event, EventListener, EventPropagation},
-    kurbo::{BezPath, Line, Stroke},
+    kurbo::{Line, Stroke},
     peniko::Color,
     reactive::{ReadSignal, RwSignal, SignalGet, SignalUpdate, create_memo},
     style::CursorStyle,
@@ -21,7 +21,7 @@ use super::{glyphs::widget_glyph, properties::property_inspector_view};
 use crate::{
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     dart::vm_service::{FlutterInspectorData, InspectorNodeData, InspectorState},
-    widgets::{TextField, clickable_icon, m3_from_config},
+    widgets::{TextField, clickable_icon, m3_from_config, tree_chevron},
 };
 
 pub(super) fn tree_and_properties_view(
@@ -302,7 +302,13 @@ fn inspector_row(
 
     stack((
         indentation,
-        chevron(open, node, config),
+        tree_chevron(
+            config,
+            move || open.get(),
+            move || node.with(|data| !data.children.is_empty()),
+        )
+        .on_click_stop(move |_| open.update(|open| *open = !*open))
+        .style(|s| s.size(12.0, 16.0)),
         stack((
             canvas(move |cx, _| {
                 let open_chain =
@@ -374,35 +380,6 @@ fn inspector_row(
             .width(viewport_width.get())
             .cursor(CursorStyle::Pointer)
     })
-}
-
-fn chevron(
-    open: RwSignal<bool>,
-    node: RwSignal<InspectorNodeData>,
-    config: ReadSignal<Arc<SparrowConfig>>,
-) -> impl View {
-    canvas(move |cx, _| {
-        if node.with(|data| data.children.is_empty()) {
-            return;
-        }
-        let mut path = BezPath::new();
-        if open.get() {
-            path.move_to((3.0, 7.0));
-            path.line_to((6.0, 10.0));
-            path.line_to((9.0, 7.0));
-        } else {
-            path.move_to((4.0, 5.0));
-            path.line_to((7.0, 8.0));
-            path.line_to((4.0, 11.0));
-        }
-        cx.stroke(
-            &path,
-            config.get().color(SparrowColor::PANEL_FOREGROUND),
-            &Stroke::new(1.35),
-        );
-    })
-    .on_click_stop(move |_| open.update(|open| *open = !*open))
-    .style(|s| s.size(12.0, 16.0))
 }
 
 fn short_description(s: &str) -> String {
