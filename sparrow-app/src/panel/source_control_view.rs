@@ -19,6 +19,7 @@ use crate::{
     ai_commit::{ChangeTask, providers::Provider},
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     editor::view::editor_view,
+    panel::tree_row::tree_row,
     widgets::{CheckboxState, M3Checkbox, M3Colors, m3_from_config},
     window_tab::{Focus, WindowTabData},
 };
@@ -982,66 +983,83 @@ pub fn source_control_panel(
             })
         });
         let count = move || selection.with(|(total, _)| *total);
-        stack((
-            stack((
-                crate::widgets::tree_chevron(config, move || open.get(), || true)
-                    .on_click_stop(move |_| open.update(|v| *v = !*v))
-                    .style(|s| s.margin_right(6.0)),
-                M3Checkbox::tri(move || {
-                    selection.with(|&(total, selected)| {
-                        CheckboxState::from_selection(total, selected)
-                    })
+        let content = stack((
+            M3Checkbox::tri(move || {
+                selection.with(|&(total, selected)| {
+                    CheckboxState::from_selection(total, selected)
                 })
-                .compact()
-                .config(config)
-                .colors(move || commit_colors(config))
-                .on_change(move |selected| {
-                    untracked.with_untracked(|untracked| {
-                        files.update(|items| {
-                            for (diff, checked) in items.values_mut() {
-                                if untracked.contains(diff.path()) == unversioned {
-                                    *checked = selected;
-                                }
+            })
+            .compact()
+            .config(config)
+            .colors(move || commit_colors(config))
+            .on_change(move |selected| {
+                untracked.with_untracked(|untracked| {
+                    files.update(|items| {
+                        for (diff, checked) in items.values_mut() {
+                            if untracked.contains(diff.path()) == unversioned {
+                                *checked = selected;
                             }
-                        });
+                        }
                     });
-                })
-                .into_view(),
-                label(move || {
-                    if unversioned {
-                        "Unversioned Files"
-                    } else {
-                        "Changes"
-                    }
-                })
-                .on_click_stop(move |_| {
-                    open.update(|expanded| *expanded = !*expanded)
-                })
-                .style(|s| s.font_bold().text_ellipsis().min_width(0.0)),
-                label(move || {
-                    let total = count();
-                    let noun = if total == 1 { "file" } else { "files" };
-                    format!("{total} {noun}")
-                })
-                .style(move |s| {
-                    s.flex_shrink(0.0_f32).font_size(11.0).color(
-                        config.get().color(SparrowColor::PANEL_FOREGROUND_DIM),
-                    )
-                }),
-            ))
+                });
+            })
+            .into_view(),
+            label(move || {
+                if unversioned {
+                    "Unversioned Files"
+                } else {
+                    "Changes"
+                }
+            })
+            .on_click_stop(move |_| open.update(|expanded| *expanded = !*expanded))
+            .style(|s| s.font_bold().text_ellipsis().min_width(0.0)),
+            label(move || {
+                let total = count();
+                let noun = if total == 1 { "file" } else { "files" };
+                format!("{total} {noun}")
+            })
             .style(move |s| {
-                s.height(24.0)
-                    .flex_shrink(0.0_f32)
-                    .width_full()
-                    .min_width(0.0)
-                    .items_center()
-                    .gap(5.0)
-                    .padding_horiz(5.0)
-                    .border_radius(4.0)
-                    .background(
-                        config.get().color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                    )
+                s.flex_shrink(0.0_f32)
+                    .font_size(11.0)
+                    .color(config.get().color(SparrowColor::PANEL_FOREGROUND_DIM))
             }),
+        ))
+        .style(|s| {
+            s.flex_grow(1.0_f32)
+                .min_width(0.0)
+                .items_center()
+                .gap(5.0)
+                .padding_right(5.0)
+        });
+        let header = tree_row(
+            0,
+            0.0,
+            || 24.0,
+            move || open.get(),
+            || true,
+            false,
+            move || open.update(|value| *value = !*value),
+            config,
+            create_rw_signal(false),
+            || false,
+            false,
+            content,
+            || {},
+        )
+        .style(move |s| {
+            s.height(24.0)
+                .flex_shrink(0.0_f32)
+                .width_full()
+                .min_width(0.0)
+                .items_center()
+                .padding_right(5.0)
+                .border_radius(4.0)
+                .background(
+                    config.get().color(SparrowColor::PANEL_HOVERED_BACKGROUND),
+                )
+        });
+        stack((
+            header,
             file_diffs_view(source.clone(), unversioned)
                 .style(move |s| s.apply_if(!open.get(), |s| s.hide())),
         ))
