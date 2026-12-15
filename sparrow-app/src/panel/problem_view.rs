@@ -7,7 +7,7 @@ use floem::{
         ReadSignal, SignalGet, SignalUpdate, SignalWith, create_effect,
         create_rw_signal,
     },
-    style::{CursorStyle, Style},
+    style::Style,
     views::{Decorators, container, dyn_stack, label, stack, svg},
 };
 use lsp_types::{DiagnosticRelatedInformation, DiagnosticSeverity};
@@ -21,6 +21,7 @@ use crate::{
     editor::location::{EditorLocation, EditorPosition},
     listener::Listener,
     lsp::path_from_url,
+    widgets::selectable_row_style,
     window_tab::WindowTabData,
     workspace::SparrowWorkspace,
 };
@@ -223,15 +224,16 @@ fn file_view(
             })
             .style(move |s| {
                 let config = config.get();
-                s.width_pct(100.0)
-                    .min_width(0.0)
-                    .padding_left(10.0 + (config.ui.icon_size() as f32 + 6.0) * 2.0)
-                    .padding_right(10.0)
-                    .hover(|s| {
-                        s.cursor(CursorStyle::Pointer).background(
-                            config.color(SparrowColor::PANEL_HOVERED_BACKGROUND),
+                selectable_row_style(
+                    s.width_pct(100.0)
+                        .min_width(0.0)
+                        .padding_left(
+                            10.0 + (config.ui.icon_size() as f32 + 6.0) * 2.0,
                         )
-                    })
+                        .padding_right(10.0),
+                    &config,
+                    false,
+                )
             }),
             stack((
                 svg(move || {
@@ -348,11 +350,12 @@ fn item_view(
                 }),
             ))
             .style(move |s| {
-                s.width_pct(100.0).min_width(0.0).hover(|s| {
-                    s.cursor(CursorStyle::Pointer).background(
-                        config.get().color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                    )
-                })
+                let config = config.get();
+                selectable_row_style(
+                    s.width_pct(100.0).min_width(0.0),
+                    &config,
+                    false,
+                )
             })
         })
         .on_click_stop(move |_| {
@@ -410,15 +413,16 @@ fn related_view(
                 })
                 .style(move |s| {
                     let config = config.get();
-                    s.padding_left(10.0 + (config.ui.icon_size() as f32 + 6.0) * 4.0)
+                    selectable_row_style(
+                        s.padding_left(
+                            10.0 + (config.ui.icon_size() as f32 + 6.0) * 4.0,
+                        )
                         .padding_right(10.0)
                         .width_pct(100.0)
-                        .min_width(0.0)
-                        .hover(|s| {
-                            s.cursor(CursorStyle::Pointer).background(
-                                config.color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                            )
-                        })
+                        .min_width(0.0),
+                        &config,
+                        false,
+                    )
                 })
             },
         )
