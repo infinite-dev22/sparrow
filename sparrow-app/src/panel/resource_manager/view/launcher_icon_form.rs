@@ -491,7 +491,7 @@ impl AndroidIconForm {
         .style(move |s| s.apply_if(!themed_icon.get(), |s| s.hide()));
         let customize = crate::widgets::toggle_row(
             "Customize Android adaptive layers",
-            Some("Choose separate PNGs or a solid background color. Legacy icons use the primary PNG."),
+            Some("Choose separate PNG files or a solid background color. Legacy icons use the primary PNG."),
             customize_adaptive,
             move |_| invalidate(),
             config,

@@ -5,13 +5,13 @@ use floem::{
     kurbo::Point,
     peniko::Color,
     reactive::{ReadSignal, RwSignal, SignalGet, SignalUpdate},
-    style::CursorStyle,
     views::{Decorators, container, drag_window_area, empty, label, stack, svg},
 };
 use std::{rc::Rc, sync::Arc};
 
 use crate::{
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
+    widgets::selectable_row_style,
     window_tab::WindowTabData,
 };
 
@@ -87,14 +87,14 @@ pub(super) fn workspace_controls(
     })
     .style(move |s| {
         let config = config.get();
-        s.height(28.0)
-            .padding_horiz(10.0)
-            .items_center()
-            .border_radius(6.0)
-            .hover(|s| {
-                s.cursor(CursorStyle::Pointer)
-                    .background(config.color(SparrowColor::PANEL_HOVERED_BACKGROUND))
-            })
+        selectable_row_style(
+            s.height(28.0)
+                .padding_horiz(10.0)
+                .items_center()
+                .border_radius(6.0),
+            &config,
+            false,
+        )
     });
 
     // Branch Chip
@@ -128,16 +128,16 @@ pub(super) fn workspace_controls(
     })
     .style(move |s| {
         let config = config.get();
-        s.height(28.0)
-            .padding_horiz(10.0)
-            .margin_left(4.0)
-            .items_center()
-            .border_radius(6.0)
-            .apply_if(branch().is_empty(), |s| s.hide())
-            .hover(|s| {
-                s.cursor(CursorStyle::Pointer)
-                    .background(config.color(SparrowColor::PANEL_HOVERED_BACKGROUND))
-            })
+        selectable_row_style(
+            s.height(28.0)
+                .padding_horiz(10.0)
+                .margin_left(4.0)
+                .items_center()
+                .border_radius(6.0)
+                .apply_if(branch().is_empty(), |s| s.hide()),
+            &config,
+            false,
+        )
     });
 
     stack((

@@ -618,6 +618,12 @@ pub enum SparrowWorkbenchCommand {
     #[strum(serialize = "toggle_breakpoint")]
     #[strum(message = "Toggle Breakpoint")]
     ToggleBreakpoint,
+    #[strum(serialize = "collapse_all_regions")]
+    #[strum(message = "Collapse All Regions")]
+    CollapseAllRegions,
+    #[strum(serialize = "expand_all_regions")]
+    #[strum(message = "Expand All Regions")]
+    ExpandAllRegions,
     #[strum(serialize = "run_to_cursor")]
     #[strum(message = "Run to Cursor")]
     RunToCursor,

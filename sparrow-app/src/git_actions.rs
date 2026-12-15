@@ -491,7 +491,10 @@ pub fn menu(
             "Update submodules",
             vec!["submodule", "update", "--init", "--recursive"],
         ),
-        ("Preview untracked cleanup", vec!["clean", "-nd"]),
+        (
+            "Preview untracked cleanup",
+            vec!["clean", "--dry-run", "-d"],
+        ),
         ("Verify repository", vec!["fsck"]),
         ("Custom Git command…", vec!["status"]),
     ] {

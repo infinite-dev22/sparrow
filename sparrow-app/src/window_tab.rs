@@ -2904,6 +2904,13 @@ impl WindowTabData {
             }
             ToggleBreakpoint => self.toggle_breakpoint_at_cursor(),
             RunToCursor => self.run_to_cursor(),
+            CollapseAllRegions | ExpandAllRegions => {
+                if let Some(editor) = self.main_split.active_editor.get_untracked() {
+                    editor.doc().folding_ranges.update(|ranges| {
+                        ranges.set_all_folded(cmd == CollapseAllRegions);
+                    });
+                }
+            }
             RunSelectedConfiguration | DebugSelectedConfiguration => {
                 let mode = if cmd == RunSelectedConfiguration { RunDebugMode::Run } else { RunDebugMode::Debug };
                 self.launch_selected_configuration(mode);

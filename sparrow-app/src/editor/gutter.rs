@@ -337,6 +337,16 @@ pub struct FoldingRanges(pub Vec<FoldingRange>);
 pub struct FoldedRanges(pub Vec<FoldedRange>);
 
 impl FoldingRanges {
+    pub fn set_all_folded(&mut self, folded: bool) {
+        for range in &mut self.0 {
+            range.status = if folded {
+                FoldingRangeStatus::Fold
+            } else {
+                FoldingRangeStatus::Unfold
+            };
+        }
+    }
+
     pub fn replace(&mut self, mut ranges: Vec<FoldingRange>) {
         let statuses: HashMap<_, _> = self
             .0

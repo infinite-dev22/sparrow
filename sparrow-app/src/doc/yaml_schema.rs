@@ -733,7 +733,7 @@ mod tests {
     }
     #[test]
     fn typo_key_and_boolean_fixes_work_but_aliases_are_not_rewritten() {
-        let text = "analyzer:\n  langauge: {strict-casts: true}\n";
+        let text = "analyzer:\n  langauge: {strict-casts: true}\n"; // spellchecker:disable-line
         let actions = code_actions(Path::new(OPT), text, 1);
         assert_eq!(actions.len(), 1);
         let text = "analyzer:\n  language:\n    strict-casts: 'true' # keep me\n";
