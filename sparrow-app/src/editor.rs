@@ -54,6 +54,7 @@ use sparrow_rpc::{
 use std::path::PathBuf;
 use std::{
     collections::{HashMap, HashSet},
+    ops::Range,
     rc::Rc,
     str::FromStr,
     sync::Arc,
@@ -4008,7 +4009,16 @@ impl EditorData {
 
     pub fn visual_line(&self, line: usize) -> usize {
         self.kind.with_untracked(|kind| match kind {
-            EditorViewKind::Normal => line,
+            EditorViewKind::Normal => {
+                let doc = self.doc();
+                let folded = doc
+                    .folding_ranges
+                    .with_untracked(|ranges| ranges.get_folded_range());
+                let folded_vlines = folded_visual_ranges(&folded, |line| {
+                    self.editor.vline_of_line(line).get()
+                });
+                visible_vline_for_raw(line, &folded_vlines)
+            }
             EditorViewKind::Diff(diff) => {
                 let is_right = diff.is_right;
                 let mut last_change: Option<&DiffLines> = None;
@@ -4530,6 +4540,112 @@ fn show_inline_completion(cmd: &EditCommand) -> bool {
 }
 
 // TODO(minor): Should we just put this on view, since it only requires those values?
+fn folded_visual_ranges(
+    folded: &gutter::FoldedRanges,
+    mut vline_of_line: impl FnMut(usize) -> usize,
+) -> Vec<Range<usize>> {
+    let mut ranges: Vec<_> = folded
+        .0
+        .iter()
+        .filter_map(|range| {
+            let start_line = range.start.line as usize + 1;
+            let end_line = range.end.line as usize;
+            if start_line >= end_line {
+                return None;
+            }
+            let start = vline_of_line(start_line);
+            let end = vline_of_line(end_line);
+            (start < end).then_some(start..end)
+        })
+        .collect();
+    ranges.sort_by_key(|range| (range.start, range.end));
+
+    let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        if let Some(previous) = merged.last_mut()
+            && range.start <= previous.end
+        {
+            previous.end = previous.end.max(range.end);
+        } else {
+            merged.push(range);
+        }
+    }
+    merged
+}
+
+fn visible_vline_for_raw(raw_vline: usize, folded: &[Range<usize>]) -> usize {
+    let mut hidden_before = 0;
+    for range in folded {
+        if raw_vline < range.start {
+            break;
+        }
+        if raw_vline < range.end {
+            return range.start.saturating_sub(hidden_before);
+        }
+        hidden_before += range.end - range.start;
+    }
+    raw_vline.saturating_sub(hidden_before)
+}
+
+fn raw_vline_for_visible(visible_vline: usize, folded: &[Range<usize>]) -> usize {
+    let mut hidden_before = 0;
+    for range in folded {
+        let visible_start = range.start.saturating_sub(hidden_before);
+        if visible_vline < visible_start {
+            break;
+        }
+        hidden_before += range.end - range.start;
+    }
+    visible_vline + hidden_before
+}
+
+#[cfg(test)]
+mod folding_visual_line_tests {
+    use super::*;
+
+    #[test]
+    fn maps_compact_viewport_lines_to_and_from_source_lines() {
+        let folded = vec![2..6, 8..10];
+        let visible_to_raw: Vec<_> = (0..7)
+            .map(|visible| raw_vline_for_visible(visible, &folded))
+            .collect();
+        assert_eq!(visible_to_raw, vec![0, 1, 6, 7, 10, 11, 12]);
+
+        let raw_to_visible: Vec<_> = [0, 1, 2, 5, 6, 7, 8, 9, 10, 11]
+            .into_iter()
+            .map(|raw| visible_vline_for_raw(raw, &folded))
+            .collect();
+        assert_eq!(raw_to_visible, vec![0, 1, 2, 2, 2, 3, 4, 4, 4, 5]);
+    }
+
+    #[test]
+    fn merges_overlapping_folded_visual_ranges() {
+        let folded = gutter::FoldedRanges(vec![
+            gutter::FoldedRange {
+                start: gutter::FoldingPosition {
+                    line: 1,
+                    character: None,
+                },
+                end: gutter::FoldingPosition {
+                    line: 6,
+                    character: None,
+                },
+            },
+            gutter::FoldedRange {
+                start: gutter::FoldingPosition {
+                    line: 3,
+                    character: None,
+                },
+                end: gutter::FoldingPosition {
+                    line: 8,
+                    character: None,
+                },
+            },
+        ]);
+        assert_eq!(folded_visual_ranges(&folded, |line| line), vec![2..8]);
+    }
+}
+
 pub(crate) fn compute_screen_lines(
     config: ReadSignal<Arc<SparrowConfig>>,
     base: RwSignal<ScreenLinesBase>,
@@ -4556,13 +4672,23 @@ pub(crate) fn compute_screen_lines(
     doc.content.track();
     doc.loaded.track();
 
+    let view_kind = view_kind.get();
+    let folded_ranges = match &view_kind {
+        EditorViewKind::Normal => doc.folding_ranges.get().get_folded_range(),
+        EditorViewKind::Diff(_) => gutter::FoldedRanges::default(),
+    };
+    let folded_vlines = folded_visual_ranges(&folded_ranges, |line| {
+        lines.vline_of_line(&text_prov, line).get()
+    });
+    let raw_min_vline = raw_vline_for_visible(min_vline.get(), &folded_vlines);
+
     let min_info = once_cell::sync::Lazy::new(|| {
         lines
-            .iter_vlines(text_prov.clone(), false, min_vline)
+            .iter_vlines(text_prov.clone(), false, VLine(raw_min_vline))
             .next()
     });
 
-    match view_kind.get() {
+    match view_kind {
         EditorViewKind::Normal => {
             let mut rvlines = Vec::new();
             let mut info = HashMap::new();
@@ -4576,35 +4702,35 @@ pub(crate) fn compute_screen_lines(
                 };
             };
 
-            // TODO: the original was min_line..max_line + 1, are we iterating too little now?
-            // the iterator is from min_vline..max_vline
             let count = max_vline.get() - min_vline.get();
             let iter = lines.iter_rvlines_init(
-                text_prov,
+                text_prov.clone(),
                 cache_rev,
                 config_id,
                 min_info.rvline,
                 false,
             );
 
-            // let range = doc.folding_ranges.get().get_folded_range();
-            // let mut init_index = 0;
+            let mut visible_count = 0;
+            for vline_info in iter {
+                if folded_ranges.contains_line(vline_info.rvline.line as u32) {
+                    continue;
+                }
 
-            for (i, vline_info) in iter.enumerate() {
-                if rvlines.len() >= count {
+                let raw_vline =
+                    lines.vline_of_rvline(&text_prov, vline_info.rvline).get();
+                let visible_vline = visible_vline_for_raw(raw_vline, &folded_vlines);
+                if visible_vline < min_vline.get() {
+                    continue;
+                }
+                if visible_vline >= max_vline.get() || visible_count >= count {
                     break;
                 }
 
-                // let (folded, next_index) =
-                //     range.contain_line(init_index, vline_info.rvline.line as u32);
-                // init_index = next_index;
-                // if folded {
-                //     continue;
-                // }
                 rvlines.push(vline_info.rvline);
+                visible_count += 1;
 
-                let y_idx = min_vline.get() + i;
-                let vline_y = y_idx * line_height;
+                let vline_y = visible_vline * line_height;
                 let line_y = vline_y - vline_info.rvline.line_index * line_height;
 
                 // Add the information to make it cheap to get in the future.

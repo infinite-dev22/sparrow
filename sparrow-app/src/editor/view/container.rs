@@ -157,9 +157,13 @@ pub fn editor_container_view(
 
         // A comparison can be split into multiple views. Release its private
         // document scope only after the final view is closed.
-        if doc.content.with_untracked(|c| c.clipboard_label().is_some()) {
+        if doc
+            .content
+            .with_untracked(|c| c.clipboard_label().is_some())
+        {
             if !editors.with_editors_untracked(|all| {
-                all.values().any(|other| other.doc().buffer_id == doc.buffer_id)
+                all.values()
+                    .any(|other| other.doc().buffer_id == doc.buffer_id)
             }) {
                 doc.scope.dispose();
             }

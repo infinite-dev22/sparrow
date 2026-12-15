@@ -417,11 +417,7 @@ pub(super) fn editor_gutter_folding_range(
     .style(move |s| {
         let config = config.get();
         let width = config.ui.icon_size() as f32;
-        // hide for now
-        s.width(width)
-            .height_full()
-            .margin_left(-width / 2.0)
-            .hide()
+        s.width(width).height_full().margin_left(-width / 2.0)
     })
     .debug_name("Folding Range Stack")
 }

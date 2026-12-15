@@ -20,7 +20,9 @@ use crate::{
     dart::FlutterHotReloadData,
     listener::Listener,
     update::ReleaseInfo,
-    widgets::{clickable_icon, not_clickable_icon, tooltip_label},
+    widgets::{
+        clickable_icon, interactive_row_style, not_clickable_icon, tooltip_label,
+    },
     window_tab::WindowTabData,
 };
 
@@ -301,14 +303,10 @@ pub(super) fn run_actions(inputs: RunActionsInputs) -> impl View {
             })
             .style(move |s| {
                 let config = config.get();
-                s.padding(4.0)
-                    .margin_horiz(2.0)
-                    .border_radius(6.0)
-                    .hover(|s| {
-                        s.cursor(CursorStyle::Pointer).background(
-                            config.color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                        )
-                    })
+                interactive_row_style(
+                    s.padding(4.0).margin_horiz(2.0).border_radius(6.0),
+                    &config,
+                )
             }),
             || "Hot Reload (Ctrl+F5)",
         )
@@ -339,14 +337,10 @@ pub(super) fn run_actions(inputs: RunActionsInputs) -> impl View {
             })
             .style(move |s| {
                 let config = config.get();
-                s.padding(4.0)
-                    .margin_horiz(2.0)
-                    .border_radius(6.0)
-                    .hover(|s| {
-                        s.cursor(CursorStyle::Pointer).background(
-                            config.color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                        )
-                    })
+                interactive_row_style(
+                    s.padding(4.0).margin_horiz(2.0).border_radius(6.0),
+                    &config,
+                )
             }),
             || "Hot Restart (Ctrl+Shift+F5)",
         )
@@ -373,15 +367,13 @@ pub(super) fn run_actions(inputs: RunActionsInputs) -> impl View {
             })
             .style(move |s| {
                 let config = config.get();
-                s.padding(4.0)
-                    .margin_horiz(2.0)
-                    .border_radius(4.0)
-                    .background(config.color(SparrowColor::SPARROW_STOP_ICON))
-                    .hover(|s| {
-                        s.cursor(CursorStyle::Pointer).background(
-                            config.color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                        )
-                    })
+                interactive_row_style(
+                    s.padding(4.0)
+                        .margin_horiz(2.0)
+                        .border_radius(4.0)
+                        .background(config.color(SparrowColor::SPARROW_STOP_ICON)),
+                    &config,
+                )
             }),
             || "Stop (Ctrl+F2)",
         )
@@ -409,14 +401,10 @@ pub(super) fn run_actions(inputs: RunActionsInputs) -> impl View {
             })
             .style(move |s| {
                 let config = config.get();
-                s.padding(4.0)
-                    .margin_horiz(2.0)
-                    .border_radius(6.0)
-                    .hover(|s| {
-                        s.cursor(CursorStyle::Pointer).background(
-                            config.color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                        )
-                    })
+                interactive_row_style(
+                    s.padding(4.0).margin_horiz(2.0).border_radius(6.0),
+                    &config,
+                )
             }),
             || "Flutter Inspector",
         )

@@ -337,6 +337,39 @@ pub struct FoldingRanges(pub Vec<FoldingRange>);
 pub struct FoldedRanges(pub Vec<FoldedRange>);
 
 impl FoldingRanges {
+    pub fn replace(&mut self, mut ranges: Vec<FoldingRange>) {
+        let statuses: HashMap<_, _> = self
+            .0
+            .iter()
+            .map(|range| ((range.start, range.end), range.status.clone()))
+            .collect();
+        for range in &mut ranges {
+            if let Some(status) = statuses.get(&(range.start, range.end)) {
+                range.status = status.clone();
+            }
+        }
+        ranges.sort_by(|left, right| {
+            left.start
+                .line
+                .cmp(&right.start.line)
+                .then_with(|| right.end.line.cmp(&left.end.line))
+                .then_with(|| left.start.character.cmp(&right.start.character))
+        });
+        self.0 = ranges;
+    }
+
+    pub fn unfold_containing_line(&mut self, line: u32) -> bool {
+        let Some(range) = self.0.iter_mut().find(|range| {
+            range.status.is_folded()
+                && range.start.line < line
+                && range.end.line > line
+        }) else {
+            return false;
+        };
+        range.status.click();
+        true
+    }
+
     pub fn get_folded_range(&self) -> FoldedRanges {
         let mut range = Vec::new();
         let mut limit_line = 0;
@@ -392,11 +425,23 @@ impl FoldingRanges {
             unfold_start.insert(key, val);
         }
 
-        unfold_start.into_iter().map(|x| x.1).collect()
+        let mut items: Vec<_> =
+            unfold_start.into_iter().map(|(_, item)| item).collect();
+        items.sort_by_key(|item| {
+            let position = item.position();
+            (position.line, position.character)
+        });
+        items
     }
 }
 
 impl FoldedRanges {
+    pub fn contains_line(&self, line: u32) -> bool {
+        self.0
+            .iter()
+            .any(|range| range.start.line < line && range.end.line > line)
+    }
+
     pub fn contain_line(&self, start_index: usize, line: u32) -> (bool, usize) {
         if start_index >= self.0.len() {
             return (false, start_index);
@@ -407,7 +452,7 @@ impl FoldedRanges {
                 return (false, last_index);
             } else if range.start.line < line && range.end.line > line {
                 return (true, last_index);
-            } else if range.end.line < line {
+            } else if range.end.line <= line {
                 last_index += 1;
             }
         }
@@ -427,6 +472,7 @@ pub struct FoldingRange {
     pub end: FoldingPosition,
     pub status: FoldingRangeStatus,
     pub collapsed_text: Option<String>,
+    pub kind: Option<FoldingRangeKind>,
 }
 
 impl FoldingRange {
@@ -437,6 +483,7 @@ impl FoldingRange {
             end_line,
             end_character,
             collapsed_text,
+            kind,
             ..
         } = value;
         let status = FoldingRangeStatus::Unfold;
@@ -453,6 +500,7 @@ impl FoldingRange {
             },
             status,
             collapsed_text,
+            kind: kind.map(Into::into),
         }
     }
 }
@@ -473,14 +521,11 @@ pub enum FoldingRangeStatus {
 
 impl FoldingRangeStatus {
     pub fn click(&mut self) {
-        // match self {
-        //     FoldingRangeStatus::Fold => {
-        //         *self = FoldingRangeStatus::Unfold;
-        //     }
-        //     FoldingRangeStatus::Unfold => {
-        //         *self = FoldingRangeStatus::Fold;
-        //     }
-        // }
+        *self = if self.is_folded() {
+            Self::Unfold
+        } else {
+            Self::Fold
+        };
     }
     pub fn is_folded(&self) -> bool {
         *self == Self::Fold
@@ -570,5 +615,67 @@ mod lane_tests {
         assert_eq!(full.bookmark, full.colors + 28.0);
         assert_eq!(full.run, full.bookmark + 14.0);
         assert!(full.padding > minimal.padding + 100.0);
+    }
+}
+
+#[cfg(test)]
+mod folding_tests {
+    use super::*;
+
+    fn folding_range(
+        start: u32,
+        end: u32,
+        status: FoldingRangeStatus,
+    ) -> FoldingRange {
+        FoldingRange {
+            start: FoldingPosition {
+                line: start,
+                character: None,
+            },
+            end: FoldingPosition {
+                line: end,
+                character: None,
+            },
+            status,
+            collapsed_text: None,
+            kind: None,
+        }
+    }
+
+    #[test]
+    fn folding_state_toggles_and_persists_across_lsp_refreshes() {
+        let mut ranges =
+            FoldingRanges(vec![folding_range(2, 8, FoldingRangeStatus::Unfold)]);
+        ranges.0[0].status.click();
+        ranges.replace(vec![folding_range(2, 8, FoldingRangeStatus::Unfold)]);
+
+        assert!(ranges.0[0].status.is_folded());
+        ranges.0[0].status.click();
+        assert!(!ranges.0[0].status.is_folded());
+    }
+
+    #[test]
+    fn folded_ranges_hide_only_the_lines_between_the_boundaries() {
+        let ranges = FoldingRanges(vec![
+            folding_range(2, 10, FoldingRangeStatus::Fold),
+            folding_range(4, 7, FoldingRangeStatus::Fold),
+        ]);
+        let folded = ranges.get_folded_range();
+
+        assert!(!folded.contains_line(2));
+        assert!(folded.contains_line(3));
+        assert!(folded.contains_line(9));
+        assert!(!folded.contains_line(10));
+        assert_eq!(folded.0.len(), 1);
+    }
+
+    #[test]
+    fn moving_into_a_folded_range_unfolds_it() {
+        let mut ranges =
+            FoldingRanges(vec![folding_range(2, 8, FoldingRangeStatus::Fold)]);
+
+        assert!(ranges.unfold_containing_line(5));
+        assert!(!ranges.0[0].status.is_folded());
+        assert!(!ranges.unfold_containing_line(5));
     }
 }

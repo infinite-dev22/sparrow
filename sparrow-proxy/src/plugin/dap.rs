@@ -126,6 +126,32 @@ impl DapClient {
                     "context": if watch { "watch" } else { "repl" }
                 }),
             ),
+            DebugAction::SetVariable {
+                variables_reference,
+                name,
+                value,
+                ..
+            } => {
+                if !self.capabilities.as_ref().is_some_and(|capabilities| {
+                    capabilities.supports_set_variable == Some(true)
+                }) {
+                    return Err(anyhow!(
+                        "The debug adapter does not support editing variables."
+                    ));
+                }
+                let result = self
+                    .dap_rpc
+                    .request::<dap_types::SetVariable>(
+                        dap_types::SetVariableArguments {
+                            variables_reference,
+                            name,
+                            value,
+                            format: None,
+                        },
+                    )
+                    .map_err(|error| anyhow!(error.message))?;
+                Ok(serde_json::to_value(result)?)
+            }
             DebugAction::UpdateOptions {
                 debug_sdk,
                 debug_external,
@@ -492,6 +518,13 @@ impl DapClient {
                     current.extend(delta.as_object().cloned().unwrap_or_default());
                 }
                 self.capabilities = Some(serde_json::from_value(merged)?);
+                self.plugin_rpc.core_rpc.dap_session_event(
+                    self.config.dap_id,
+                    serde_json::json!({
+                        "type": "capabilities",
+                        "body": self.capabilities
+                    }),
+                );
             }
             DapEvent::Memory(_) => {}
         }
@@ -670,10 +703,23 @@ impl DapRpcHandler {
                     };
                     let target_request =
                         matches!(action, dap_types::DebugAction::StepTargets { .. });
+                    let set_variable = match &action {
+                        dap_types::DebugAction::SetVariable {
+                            name,
+                            parent,
+                            pause_generation,
+                            ..
+                        } => Some(serde_json::json!({
+                            "name": name,
+                            "parent": parent,
+                            "pauseGeneration": pause_generation
+                        })),
+                        _ => None,
+                    };
                     let result = dap_client.advanced_action(action);
                     dap_client.plugin_rpc.core_rpc.dap_session_event(self.dap_id,
-                        serde_json::json!({"type": if evaluation_id.is_some() { "sparrow.evaluation" } else if target_request { "sparrow.stepTargets" } else { "sparrow.debugAction" },
-                            "requestId": evaluation_id, "body": result.as_ref().ok(), "error": result.err().map(|e|e.to_string())}));
+                        serde_json::json!({"type": if evaluation_id.is_some() { "sparrow.evaluation" } else if target_request { "sparrow.stepTargets" } else if set_variable.is_some() { "sparrow.setVariable" } else { "sparrow.debugAction" },
+                            "requestId": evaluation_id, "setVariable": set_variable, "body": result.as_ref().ok(), "error": result.err().map(|e|e.to_string())}));
                 }
                 DapRpc::UpdateBreakpoints(path, breakpoints) => {
                     dap_client
@@ -1480,6 +1526,8 @@ mod advanced_tests {
                     message: Some("test rejection".into()),
                     body: Some(if request.command == "setBreakpoints" {
                         serde_json::json!({"breakpoints":[]})
+                    } else if request.command == "setVariable" {
+                        serde_json::json!({"value":"9","type":"int"})
                     } else if request.command == "stepInTargets" {
                         serde_json::json!({"targets":[{"id":7,"label":"work()"}]})
                     } else {
@@ -1511,6 +1559,49 @@ mod advanced_tests {
             assert_eq!(args["frameId"], 42);
             assert_eq!(args["context"], if watch { "watch" } else { "repl" });
         }
+    }
+    #[test]
+    fn set_variable_requires_capability_and_uses_dap_request() {
+        let mut unsupported = client();
+        assert!(
+            unsupported
+                .advanced_action(dap_types::DebugAction::SetVariable {
+                    variables_reference: 7,
+                    name: "count".into(),
+                    value: "9".into(),
+                    parent: vec![7],
+                    pause_generation: 1,
+                })
+                .is_err()
+        );
+        assert!(unsupported.dap_rpc.io_rx.try_recv().is_err());
+
+        let mut client = client();
+        client.capabilities = Some(
+            serde_json::from_value(serde_json::json!({
+                "supportsSetVariable": true
+            }))
+            .unwrap(),
+        );
+        let peer = peer(&client, 1, false);
+        let result = client
+            .advanced_action(dap_types::DebugAction::SetVariable {
+                variables_reference: 7,
+                name: "count".into(),
+                value: "9".into(),
+                parent: vec![7],
+                pause_generation: 1,
+            })
+            .unwrap();
+        let requests = peer.join().unwrap();
+        assert_eq!(requests[0].command, "setVariable");
+        assert_eq!(
+            requests[0].arguments.as_ref().unwrap()["variablesReference"],
+            7
+        );
+        assert_eq!(requests[0].arguments.as_ref().unwrap()["name"], "count");
+        assert_eq!(requests[0].arguments.as_ref().unwrap()["value"], "9");
+        assert_eq!(result["value"], "9");
     }
     #[test]
     fn force_step_restores_breakpoints_and_filters_on_stop() {

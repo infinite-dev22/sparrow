@@ -491,6 +491,7 @@ pub struct DapData {
     pub variables_id: RwSignal<usize>,
     pub(crate) variable_requests: VariableRequests,
     pub variables: RwSignal<DapVariable>,
+    pub supports_set_variable: RwSignal<bool>,
     pub breakline: Memo<Option<(usize, PathBuf)>>,
     pub temporary_breakpoint: RwSignal<Option<(PathBuf, usize, Option<bool>)>>,
     pub common: Rc<CommonData>,
@@ -556,6 +557,7 @@ impl DapData {
                 children: Vec::new(),
                 children_expanded_count: 0,
             }),
+            supports_set_variable: cx.create_rw_signal(false),
             breakline,
             temporary_breakpoint: cx.create_rw_signal(None),
             common,
@@ -680,6 +682,16 @@ impl DapData {
                 }
             }
         });
+    }
+
+    pub fn refresh_variable_container(&self, parent: Vec<usize>, reference: usize) {
+        self.variables.update(|variables| {
+            if let Some(container) = variables.get_var_mut(&parent, reference) {
+                container.expanded = true;
+                container.read = false;
+            }
+        });
+        self.read_var_children(&parent, reference);
     }
 
     fn read_var_children(&self, parent: &[usize], reference: usize) {

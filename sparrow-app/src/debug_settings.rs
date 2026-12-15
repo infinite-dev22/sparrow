@@ -198,12 +198,44 @@ impl WindowTabData {
         else {
             return;
         };
+        if event["type"] == "capabilities" {
+            dap.supports_set_variable
+                .set(event["body"]["supportsSetVariable"].as_bool() == Some(true));
+            return;
+        }
         if let Some(error) = event.get("error").and_then(|e| e.as_str()) {
             self.show_alert(
                 "Debugger action failed".into(),
                 error.into(),
                 Vec::new(),
             );
+            return;
+        }
+        if event["type"] == "sparrow.setVariable" {
+            if !dap.supports_set_variable.get_untracked()
+                || !dap.stopped.get_untracked()
+                || dap.pause_generation.get_untracked()
+                    != event["setVariable"]["pauseGeneration"]
+                        .as_u64()
+                        .unwrap_or_default()
+                || self
+                    .terminal
+                    .get_active_dap(false)
+                    .is_none_or(|active| active.dap_id != dap_id)
+            {
+                return;
+            }
+            let Ok(parent) = serde_json::from_value::<Vec<usize>>(
+                event["setVariable"]["parent"].clone(),
+            ) else {
+                return;
+            };
+            if let Some(reference) = parent.last().copied() {
+                dap.refresh_variable_container(
+                    parent[..parent.len() - 1].to_vec(),
+                    reference,
+                );
+            }
             return;
         }
         if event["type"] != "sparrow.stepTargets"

@@ -14,7 +14,8 @@ use crate::{
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     dart::vm_service::{FlutterInspectorData, InspectorState},
     widgets::{
-        IconButtonStyle, M3Button, icon_button, m3_from_config,
+        IconButtonStyle, M3Button, icon_button, interactive_row_style,
+        m3_from_config,
         popup_menu::{Menu, MenuItem, PopupMenuExt},
         tooltip_label,
     },

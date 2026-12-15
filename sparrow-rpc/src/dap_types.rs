@@ -957,6 +957,58 @@ pub struct VariablesResponse {
     pub variables: Vec<Variable>,
 }
 
+#[derive(Debug, Default, PartialEq, Eq, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetVariableArguments {
+    pub variables_reference: usize,
+    pub name: String,
+    pub value: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<ValueFormat>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetVariableResponse {
+    pub value: String,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub ty: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub variables_reference: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub named_variables: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub indexed_variables: Option<usize>,
+}
+
+#[derive(Debug)]
+pub enum SetVariable {}
+
+impl Request for SetVariable {
+    type Arguments = SetVariableArguments;
+    type Result = SetVariableResponse;
+    const COMMAND: &'static str = "setVariable";
+}
+
+#[cfg(test)]
+mod set_variable_tests {
+    use super::*;
+
+    #[test]
+    fn set_variable_arguments_use_dap_camel_case_fields() {
+        let args = SetVariableArguments {
+            variables_reference: 42,
+            name: "count".into(),
+            value: "7".into(),
+            format: None,
+        };
+        let encoded = serde_json::to_value(args).unwrap();
+        assert_eq!(encoded["variablesReference"], 42);
+        assert_eq!(encoded["name"], "count");
+        assert_eq!(encoded["value"], "7");
+    }
+}
+
 #[derive(Debug)]
 pub enum Variables {}
 
@@ -1173,6 +1225,13 @@ pub enum DebugAction {
         frame_id: usize,
         request_id: u64,
         watch: bool,
+    },
+    SetVariable {
+        variables_reference: usize,
+        name: String,
+        value: String,
+        parent: Vec<usize>,
+        pause_generation: u64,
     },
     ForceStep {
         thread_id: ThreadId,
