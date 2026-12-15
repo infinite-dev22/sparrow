@@ -96,6 +96,7 @@ pub(super) fn test_tree(
                     config,
                     hovered,
                     selected_row,
+                    true,
                     content,
                     move || {
                         if let Some(id) = test {

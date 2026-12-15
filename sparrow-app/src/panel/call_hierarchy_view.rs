@@ -258,6 +258,7 @@ pub fn show_hierarchy_panel(
                     config,
                     RwSignal::new(false),
                     || false,
+                    true,
                     content,
                     move || {
                         let data = rw_data.get_untracked();

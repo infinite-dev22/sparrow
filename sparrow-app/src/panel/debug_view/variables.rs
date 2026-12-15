@@ -4,17 +4,14 @@ use std::rc::Rc;
 
 use floem::{
     View,
-    peniko::Color,
-    reactive::{SignalGet, SignalWith},
-    views::{Decorators, container, stack, svg, text, virtual_stack},
+    reactive::{RwSignal, SignalGet, SignalWith},
+    views::{Decorators, container, stack, text, virtual_stack},
 };
 
 use crate::widgets::sparrow_scroll;
-use crate::{
-    config::{color::SparrowColor, icon::SparrowIcons},
-    debug::DapVariable,
-    window_tab::WindowTabData,
-};
+use crate::{debug::DapVariable, window_tab::WindowTabData};
+
+use super::super::tree_row::tree_row;
 
 pub(in crate::panel) fn variables_view(
     window_tab_data: Rc<WindowTabData>,
@@ -68,26 +65,7 @@ pub(in crate::panel) fn variables_view(
                     let ty = node.item.ty();
                     let type_exists = ty.map(|ty| !ty.is_empty()).unwrap_or(false);
                     let has_value = node.item.value().is_some();
-                    stack((
-                        svg(move || {
-                            let config = config.get();
-                            let svg_str = match node.expanded {
-                                true => SparrowIcons::ITEM_OPENED,
-                                false => SparrowIcons::ITEM_CLOSED,
-                            };
-                            config.ui_svg(svg_str)
-                        })
-                        .style(move |s| {
-                            let config = config.get();
-                            let size = config.ui.icon_size() as f32;
-
-                            let color = if reference > 0 {
-                                config.color(SparrowColor::SPARROW_ICON_ACTIVE)
-                            } else {
-                                Color::TRANSPARENT
-                            };
-                            s.size(size, size).margin_left(10.0).color(color)
-                        }),
+                    let content = stack((
                         text(name),
                         text(": ").style(move |s| {
                             s.apply_if(!type_exists || reference == 0, |s| s.hide())
@@ -101,18 +79,26 @@ pub(in crate::panel) fn variables_view(
                         text(format!(" = {}", node.item.value().unwrap_or("")))
                             .style(move |s| s.apply_if(!has_value, |s| s.hide())),
                     ))
-                    .on_click_stop(move |_| {
+                    .style(|s| {
+                        s.items_center()
+                            .flex_grow(1.0_f32)
+                            .min_width(0.0)
+                            .padding_right(10.0)
+                    });
+                    let toggle_terminal = local_terminal.clone();
+                    let toggle_parent = node.parent.clone();
+                    let toggle = Rc::new(move || {
                         if reference > 0 {
-                            let dap = local_terminal.get_active_dap(false);
+                            let dap = toggle_terminal.get_active_dap(false);
                             if let Some(dap) = dap {
-                                let process_stopped = local_terminal
+                                let process_stopped = toggle_terminal
                                     .get_terminal(&dap.term_id)
                                     .and_then(|t| {
                                         t.run_debug
                                             .with(|r| r.as_ref().map(|r| r.stopped))
                                     })
                                     .unwrap_or(
-                                        local_terminal
+                                        toggle_terminal
                                             .debug
                                             .active_dap
                                             .get_untracked()
@@ -120,26 +106,29 @@ pub(in crate::panel) fn variables_view(
                                     );
                                 if !process_stopped {
                                     dap.toggle_expand(
-                                        node.parent.clone(),
+                                        toggle_parent.clone(),
                                         reference,
                                     );
                                 }
                             }
                         }
-                    })
-                    .style(move |s| {
-                        s.items_center()
-                            .padding_right(10.0)
-                            .padding_left((level * 10) as f32)
-                            .min_width_pct(100.0)
-                            .hover(|s| {
-                                s.apply_if(reference > 0, |s| {
-                                    s.background(config.get().color(
-                                        SparrowColor::PANEL_HOVERED_BACKGROUND,
-                                    ))
-                                })
-                            })
-                    })
+                    });
+                    let on_toggle = toggle.clone();
+                    tree_row(
+                        level,
+                        10.0,
+                        move || ui_line_height.get() as f32,
+                        move || node.expanded,
+                        move || reference > 0,
+                        false,
+                        move || on_toggle(),
+                        config,
+                        RwSignal::new(false),
+                        || false,
+                        reference > 0,
+                        content,
+                        move || toggle(),
+                    )
                 },
             )
             .item_size_fixed(move || ui_line_height.get())

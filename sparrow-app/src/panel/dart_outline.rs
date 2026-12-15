@@ -288,6 +288,7 @@ fn outline_row(
         config,
         hovered,
         selected_row,
+        true,
         content,
         move || {
             if let Some(path) = source_path.get_untracked() {

@@ -240,6 +240,7 @@ fn widget_row(
         config,
         hovered,
         move || widget_row_selected(source_path, selected, jump_target),
+        true,
         content,
         move || {
             if let (Some((start, _)), Some(path)) =

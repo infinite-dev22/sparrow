@@ -24,6 +24,7 @@ pub(crate) fn tree_row(
     config: ReadSignal<Arc<SparrowConfig>>,
     hovered: RwSignal<bool>,
     is_selected: impl Fn() -> bool + 'static,
+    interactive: bool,
     content: impl View + 'static,
     on_activate: impl Fn() + 'static,
 ) -> impl View {
@@ -51,21 +52,25 @@ pub(crate) fn tree_row(
     stack((chevron, content))
         .on_event_cont(EventListener::PointerEnter, move |_| hovered.set(true))
         .on_event_cont(EventListener::PointerLeave, move |_| hovered.set(false))
-        .on_click_stop(move |_| on_activate())
+        .on_click_stop(move |_| {
+            if interactive {
+                on_activate();
+            }
+        })
         .style(move |s| {
             s.padding_left(5.0)
                 .height(row_height())
                 .items_center()
                 .width_pct(100.0)
                 .border_radius(4.0)
-                .cursor(CursorStyle::Pointer)
+                .apply_if(interactive, |s| s.cursor(CursorStyle::Pointer))
                 .font_size(13.0)
                 .apply_if(is_selected(), |s| {
                     s.background(
                         config.get().color(SparrowColor::PANEL_CURRENT_BACKGROUND),
                     )
                 })
-                .apply_if(hovered.get() && !is_selected(), |s| {
+                .apply_if(hovered.get() && !is_selected() && interactive, |s| {
                     s.background(
                         config.get().color(SparrowColor::PANEL_HOVERED_BACKGROUND),
                     )
