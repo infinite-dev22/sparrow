@@ -7,14 +7,17 @@ use floem::{
     reactive::{
         ReadSignal, RwSignal, SignalGet, SignalUpdate, create_effect, create_memo,
     },
-    style::{CursorStyle, Display},
+    style::Display,
     text::Weight,
     views::{Decorators, container, dyn_stack, empty, label, stack, svg},
 };
 use std::{rc::Rc, sync::Arc};
 
 use crate::dart::hot_reload::FlutterDevice;
-use crate::widgets::sparrow_scroll;
+use crate::widgets::{
+    selectable_row_style, selectable_row_style_with_selection_background,
+    sparrow_scroll,
+};
 use crate::{
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     dart::FlutterHotReloadData,
@@ -96,16 +99,16 @@ pub(super) fn device_selector(
     })
     .style(move |s| {
         let c = config.get();
-        s.height(28.0)
-            .padding_horiz(10.0)
-            .margin_right(8.0)
-            .items_center()
-            .border_radius(6.0)
-            .apply_if(!is_flutter(), |s| s.hide())
-            .hover(|s| {
-                s.cursor(CursorStyle::Pointer)
-                    .background(c.color(SparrowColor::PANEL_HOVERED_BACKGROUND))
-            })
+        selectable_row_style(
+            s.height(28.0)
+                .padding_horiz(10.0)
+                .margin_right(8.0)
+                .items_center()
+                .border_radius(6.0)
+                .apply_if(!is_flutter(), |s| s.hide()),
+            &c,
+            false,
+        )
     })
     .debug_name("Flutter Device Chip")
 }
@@ -211,20 +214,16 @@ pub fn device_selector_overlay(
         })
         .style(move |s| {
             let c = config_get.get();
-            s.width_full()
-                .height(32.0)
-                .padding_horiz(10.0)
-                .items_center()
-                .apply_if(is_current(), |s| {
-                    s.background(
-                        c.color(SparrowColor::SPARROW_BUTTON_PRIMARY_BACKGROUND)
-                            .multiply_alpha(0.25),
-                    )
-                })
-                .hover(|s| {
-                    s.background(c.color(SparrowColor::PANEL_HOVERED_BACKGROUND))
-                        .cursor(CursorStyle::Pointer)
-                })
+            selectable_row_style_with_selection_background(
+                s.width_full()
+                    .height(32.0)
+                    .padding_horiz(10.0)
+                    .items_center(),
+                &c,
+                is_current(),
+                c.color(SparrowColor::SPARROW_BUTTON_PRIMARY_BACKGROUND)
+                    .multiply_alpha(0.25),
+            )
         })
     };
 
@@ -266,14 +265,14 @@ pub fn device_selector_overlay(
         })
         .style(move |s| {
             let c = config_get.get();
-            s.width_full()
-                .height(32.0)
-                .padding_horiz(10.0)
-                .items_center()
-                .hover(|s| {
-                    s.background(c.color(SparrowColor::PANEL_HOVERED_BACKGROUND))
-                        .cursor(CursorStyle::Pointer)
-                })
+            selectable_row_style(
+                s.width_full()
+                    .height(32.0)
+                    .padding_horiz(10.0)
+                    .items_center(),
+                &c,
+                false,
+            )
         })
     };
 
@@ -387,16 +386,14 @@ pub fn device_selector_overlay(
                     })
                     .style(move |s| {
                         let c = config.get();
-                        s.width_full()
-                            .height(32.0)
-                            .padding_horiz(10.0)
-                            .items_center()
-                            .hover(|s| {
-                                s.background(
-                                    c.color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                                )
-                                .cursor(CursorStyle::Pointer)
-                            })
+                        selectable_row_style(
+                            s.width_full()
+                                .height(32.0)
+                                .padding_horiz(10.0)
+                                .items_center(),
+                            &c,
+                            false,
+                        )
                     }),
                     // Restart Flutter Daemon Action
                     container(
@@ -427,16 +424,14 @@ pub fn device_selector_overlay(
                     })
                     .style(move |s| {
                         let c = config.get();
-                        s.width_full()
-                            .height(32.0)
-                            .padding_horiz(10.0)
-                            .items_center()
-                            .hover(|s| {
-                                s.background(
-                                    c.color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                                )
-                                .cursor(CursorStyle::Pointer)
-                            })
+                        selectable_row_style(
+                            s.width_full()
+                                .height(32.0)
+                                .padding_horiz(10.0)
+                                .items_center(),
+                            &c,
+                            false,
+                        )
                     }),
                 ))
                 .style(|s| s.flex_col().width_full().padding_vert(4.0)),
