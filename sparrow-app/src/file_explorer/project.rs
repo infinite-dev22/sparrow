@@ -2,6 +2,7 @@
 use crate::{
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
+    widgets::selectable_row_style,
     window_tab::CommonData,
 };
 use floem::{
@@ -379,28 +380,24 @@ pub fn external_libraries(
                     }
                 })
                 .style(move |s| {
-                    s.height(line_height.get())
-                        .items_center()
-                        .padding_left(10.0 + entry.level as f32 * 10.0)
-                        .min_width_full()
-                        .border_radius(4.0)
-                        .hover(|s| {
+                    let config = config.get();
+                    selectable_row_style(
+                        s.height(line_height.get())
+                            .items_center()
+                            .padding_left(10.0 + entry.level as f32 * 10.0)
+                            .min_width_full()
+                            .border_radius(4.0),
+                        &config,
+                        false,
+                    )
+                    .apply_if(
+                        selected.with(|p| p.as_ref() == Some(&style_path)),
+                        |s| {
                             s.background(
-                                config
-                                    .get()
-                                    .color(SparrowColor::PANEL_HOVERED_BACKGROUND),
+                                config.color(SparrowColor::PANEL_CURRENT_BACKGROUND),
                             )
-                        })
-                        .apply_if(
-                            selected.with(|p| p.as_ref() == Some(&style_path)),
-                            |s| {
-                                s.background(
-                                    config.get().color(
-                                        SparrowColor::PANEL_CURRENT_BACKGROUND,
-                                    ),
-                                )
-                            },
-                        )
+                        },
+                    )
                 })
             },
         )
