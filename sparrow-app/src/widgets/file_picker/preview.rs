@@ -23,6 +23,7 @@ use super::{Browser, Config, tree};
 use crate::widgets::image_preview::{decode_raster, fitted_image};
 use crate::{
     config::color::SparrowColor,
+    panel::tree_row::tree_row,
     widgets::{ButtonKind, sparrow_scroll},
 };
 
@@ -274,91 +275,92 @@ pub(super) fn view(browser: Browser, config: Config) -> impl View {
                 let path = entry.path.clone();
                 let chevron_path = path.clone();
                 let depth = entry.depth;
-                let row = stack((
-                    crate::widgets::tree_chevron(
-                        config,
-                        move || {
-                            folder.with(|rows| {
-                                rows.iter()
-                                    .position(|row| row.path == chevron_path)
-                                    .and_then(|index| rows.get(index + 1))
-                                    .is_some_and(|next| next.depth > depth)
-                            })
-                        },
-                        move || is_dir,
-                    ),
-                    tree::entry_icon(path, is_dir, config),
+                let content = stack((
+                    tree::entry_icon(path.clone(), is_dir, config),
                     label(move || name.clone())
                         .style(|s| s.min_width(0).text_ellipsis()),
                 ))
-                .style(move |s| {
-                    s.width_full()
-                        .height(23)
-                        .items_center()
-                        .gap(4)
-                        .padding_left(7.0 + entry.depth as f64 * 14.0)
-                        .hover(|s| {
-                            s.background(
-                                config
-                                    .get()
-                                    .color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                            )
-                        })
+                .style(|s| {
+                    s.flex_grow(1.0_f32).min_width(0.0).items_center().gap(4)
                 });
-                row.on_click_stop(move |_| {
-                    if entry.directory {
-                        // Expand the nested folder inside the preview only.
-                        let path = entry.path.clone();
-                        let ready = floem::ext_event::create_ext_action(
-                            scope,
-                            move |(path, children): (PathBuf, Vec<tree::Entry>)| {
-                                if !path.starts_with(selected.get_untracked()) {
-                                    return;
-                                }
-                                folder.update(|rows| {
-                                    if let Some(index) =
-                                        rows.iter().position(|row| row.path == path)
-                                    {
-                                        let end = index
-                                            + 1
-                                            + rows[index + 1..]
-                                                .iter()
-                                                .take_while(|row| {
-                                                    row.depth > rows[index].depth
-                                                })
-                                                .count();
-                                        if end > index + 1 {
-                                            rows.drain(index + 1..end);
-                                        } else {
-                                            rows.splice(
-                                                index + 1..index + 1,
-                                                children,
-                                            );
-                                        }
-                                    }
-                                });
-                            },
-                        );
-                        let dotfiles = hidden.get_untracked();
-                        let depth = entry.depth;
-                        std::thread::spawn(move || {
-                            let mut children = tree::scan(
-                                &path,
-                                &HashSet::new(),
-                                dotfiles,
-                                100,
-                                &|_, _| true,
-                            )
-                            .unwrap_or_default();
-                            for child in &mut children {
-                                child.depth = depth + 1;
+                let toggle_path = path.clone();
+                let toggle_folder = std::rc::Rc::new(move || {
+                    // Expand the nested folder inside the preview only.
+                    let path = toggle_path.clone();
+                    let ready = floem::ext_event::create_ext_action(
+                        scope,
+                        move |(path, children): (PathBuf, Vec<tree::Entry>)| {
+                            if !path.starts_with(selected.get_untracked()) {
+                                return;
                             }
-                            ready((path, children));
-                        });
-                    } else {
-                        preview_path.set(entry.path.clone());
-                    }
-                })
+                            folder.update(|rows| {
+                                if let Some(index) =
+                                    rows.iter().position(|row| row.path == path)
+                                {
+                                    let end = index
+                                        + 1
+                                        + rows[index + 1..]
+                                            .iter()
+                                            .take_while(|row| {
+                                                row.depth > rows[index].depth
+                                            })
+                                            .count();
+                                    if end > index + 1 {
+                                        rows.drain(index + 1..end);
+                                    } else {
+                                        rows.splice(index + 1..index + 1, children);
+                                    }
+                                }
+                            });
+                        },
+                    );
+                    let dotfiles = hidden.get_untracked();
+                    std::thread::spawn(move || {
+                        let mut children = tree::scan(
+                            &path,
+                            &HashSet::new(),
+                            dotfiles,
+                            100,
+                            &|_, _| true,
+                        )
+                        .unwrap_or_default();
+                        for child in &mut children {
+                            child.depth = depth + 1;
+                        }
+                        ready((path, children));
+                    });
+                });
+                let on_toggle = toggle_folder.clone();
+                let on_activate = toggle_folder.clone();
+                let activate_path = path.clone();
+                tree_row(
+                    depth,
+                    14.0,
+                    || 23.0,
+                    move || {
+                        folder.with(|rows| {
+                            rows.iter()
+                                .position(|row| row.path == chevron_path)
+                                .and_then(|index| rows.get(index + 1))
+                                .is_some_and(|next| next.depth > depth)
+                        })
+                    },
+                    move || is_dir,
+                    false,
+                    move || on_toggle(),
+                    config,
+                    create_rw_signal(false),
+                    || false,
+                    true,
+                    content,
+                    move || {
+                        if is_dir {
+                            on_activate();
+                        } else {
+                            preview_path.set(activate_path.clone());
+                        }
+                    },
+                )
             },
         )
         .style(|s| s.flex_col().width_full()),
