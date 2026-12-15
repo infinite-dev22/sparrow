@@ -1,7 +1,7 @@
 //! Grouped notification cards and dismissal controls.
 
 use super::{crash_report_button, record};
-use crate::panel::kind::PanelKind;
+use crate::panel::{kind::PanelKind, tree_row::tree_row};
 use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
     widgets::{action_link, clickable_icon, sparrow_scroll},
@@ -54,14 +54,38 @@ pub fn notifications(window: Rc<WindowTabData>) -> impl View {
         sparrow_scroll(dyn_stack(move ||groups.get(),|title|title.clone(),move |title|{
             let count_title=title.clone();let toggle_title=title.clone();let dismiss_title=title.clone();let rows_title=title.clone();
             let report_window=report_window.clone();let chevron_title=title.clone();
-            stack((
-                stack((crate::widgets::tree_chevron(config, move ||open_groups.with(|g|g.contains(&chevron_title)), ||true),label(move ||{
+            let toggle_group = Rc::new(move || {
+                open_groups.update(|groups| {
+                    if !groups.remove(&toggle_title) {
+                        groups.insert(toggle_title.clone());
+                    }
+                });
+            });
+            let on_toggle = toggle_group.clone();
+            let on_activate = toggle_group.clone();
+            let header = stack((
+                label(move ||{
                     let count=notices.with(|items|items.iter().filter(|n|n.title==count_title).count());
                     format!("{count_title}  ({count})")
                 }).style(|s|s.flex_grow(1.0_f32).font_weight(floem::text::Weight(600))),
-                    clickable_icon(||SparrowIcons::CLOSE,move ||notices.update(|items|items.retain(|n|n.title!=dismiss_title)),||false,||false,||"Dismiss group",config)
-                )).on_click_stop(move |_|open_groups.update(|groups|{if !groups.remove(&toggle_title){groups.insert(toggle_title.clone());}}))
-                  .style(|s|s.height(28.0).width_full().items_center().padding_horiz(6.0).gap(4)),
+                clickable_icon(||SparrowIcons::CLOSE,move ||notices.update(|items|items.retain(|n|n.title!=dismiss_title)),||false,||false,||"Dismiss group",config)
+            )).style(|s|s.width_full().min_width(0.0).items_center().gap(4).padding_right(6.0));
+            stack((
+                tree_row(
+                    0,
+                    0.0,
+                    || 28.0,
+                    move || open_groups.with(|groups| groups.contains(&chevron_title)),
+                    || true,
+                    false,
+                    move || on_toggle(),
+                    config,
+                    create_rw_signal(false),
+                    || false,
+                    true,
+                    header,
+                    move || on_activate(),
+                ),
                 dyn_stack(move ||{
                     let all=open_groups.with(|groups|groups.contains(&rows_title));
                     notices.with(|items|items.iter().rev().filter(|n|n.title==rows_title).take(if all{usize::MAX}else{1}).cloned().collect::<Vec<_>>())
