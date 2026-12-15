@@ -340,3 +340,94 @@ command = "run_current_file"
 [[keymaps]]
 key = "ctrl+shift+d"
 command = "debug_current_file"
+
+# Numbered bookmarks
+[[keymaps]]
+key = "meta+shift+1"
+command = "set_bookmark_1"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+1"
+command = "goto_bookmark_1"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+2"
+command = "set_bookmark_2"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+2"
+command = "goto_bookmark_2"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+3"
+command = "set_bookmark_3"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+3"
+command = "goto_bookmark_3"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+4"
+command = "set_bookmark_4"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+4"
+command = "goto_bookmark_4"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+5"
+command = "set_bookmark_5"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+5"
+command = "goto_bookmark_5"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+6"
+command = "set_bookmark_6"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+6"
+command = "goto_bookmark_6"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+7"
+command = "set_bookmark_7"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+7"
+command = "goto_bookmark_7"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+8"
+command = "set_bookmark_8"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+8"
+command = "goto_bookmark_8"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+9"
+command = "set_bookmark_9"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+9"
+command = "goto_bookmark_9"
+when = "editor_focus"

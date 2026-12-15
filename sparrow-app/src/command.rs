@@ -624,6 +624,61 @@ pub enum SparrowWorkbenchCommand {
     #[strum(serialize = "previous_line_bookmark")]
     #[strum(message = "Previous Line Bookmark")]
     PreviousLineBookmark,
+    #[strum(serialize = "set_bookmark_1")]
+    #[strum(message = "Set Numbered Bookmark 1")]
+    SetBookmark1,
+    #[strum(serialize = "goto_bookmark_1")]
+    #[strum(message = "Go to Numbered Bookmark 1")]
+    GoToBookmark1,
+    #[strum(serialize = "set_bookmark_2")]
+    #[strum(message = "Set Numbered Bookmark 2")]
+    SetBookmark2,
+    #[strum(serialize = "goto_bookmark_2")]
+    #[strum(message = "Go to Numbered Bookmark 2")]
+    GoToBookmark2,
+    #[strum(serialize = "set_bookmark_3")]
+    #[strum(message = "Set Numbered Bookmark 3")]
+    SetBookmark3,
+    #[strum(serialize = "goto_bookmark_3")]
+    #[strum(message = "Go to Numbered Bookmark 3")]
+    GoToBookmark3,
+    #[strum(serialize = "set_bookmark_4")]
+    #[strum(message = "Set Numbered Bookmark 4")]
+    SetBookmark4,
+    #[strum(serialize = "goto_bookmark_4")]
+    #[strum(message = "Go to Numbered Bookmark 4")]
+    GoToBookmark4,
+    #[strum(serialize = "set_bookmark_5")]
+    #[strum(message = "Set Numbered Bookmark 5")]
+    SetBookmark5,
+    #[strum(serialize = "goto_bookmark_5")]
+    #[strum(message = "Go to Numbered Bookmark 5")]
+    GoToBookmark5,
+    #[strum(serialize = "set_bookmark_6")]
+    #[strum(message = "Set Numbered Bookmark 6")]
+    SetBookmark6,
+    #[strum(serialize = "goto_bookmark_6")]
+    #[strum(message = "Go to Numbered Bookmark 6")]
+    GoToBookmark6,
+    #[strum(serialize = "set_bookmark_7")]
+    #[strum(message = "Set Numbered Bookmark 7")]
+    SetBookmark7,
+    #[strum(serialize = "goto_bookmark_7")]
+    #[strum(message = "Go to Numbered Bookmark 7")]
+    GoToBookmark7,
+    #[strum(serialize = "set_bookmark_8")]
+    #[strum(message = "Set Numbered Bookmark 8")]
+    SetBookmark8,
+    #[strum(serialize = "goto_bookmark_8")]
+    #[strum(message = "Go to Numbered Bookmark 8")]
+    GoToBookmark8,
+    #[strum(serialize = "set_bookmark_9")]
+    #[strum(message = "Set Numbered Bookmark 9")]
+    SetBookmark9,
+    #[strum(serialize = "goto_bookmark_9")]
+    #[strum(message = "Go to Numbered Bookmark 9")]
+    GoToBookmark9,
+
     #[strum(serialize = "next_change")]
     #[strum(message = "Next Change")]
     NextChange,

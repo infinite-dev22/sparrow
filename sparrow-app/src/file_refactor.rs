@@ -330,6 +330,17 @@ impl State {
                                 items.insert(completion.new.clone(), value);
                             }
                         });
+                        w.common.numbered_bookmarks.update(|items| {
+                            if completion.deleting {
+                                items.retain(|_, mark| mark.path != completion.old);
+                            } else {
+                                for mark in items.values_mut() {
+                                    if mark.path == completion.old {
+                                        mark.path = completion.new.clone();
+                                    }
+                                }
+                            }
+                        });
                         w.common.dart_lsp.send_close(completion.old.clone());
                         w.file_explorer.reload();
                         w.file_explorer.reveal_in_file_tree(completion.new.clone());

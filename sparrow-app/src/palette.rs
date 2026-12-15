@@ -872,7 +872,7 @@ impl PaletteData {
 
     fn get_bookmarks(&self) {
         let root = self.workspace.path.as_deref();
-        let items = self.common.bookmarks.with_untracked(|bookmarks| {
+        let mut items: Vec<PaletteItem> = self.common.bookmarks.with_untracked(|bookmarks| {
             bookmarks
                 .iter()
                 .flat_map(|(full_path, lines)| {
@@ -885,6 +885,7 @@ impl PaletteData {
                             content: PaletteItemContent::Bookmark {
                                 path: path.to_path_buf(),
                                 line: display_line,
+                                number: None,
                                 location: crate::bookmarks::location(full_path, line),
                             },
                             filter_text: format!(
@@ -898,7 +899,26 @@ impl PaletteData {
                 })
                 .collect()
         });
-        self.items.set(items);
+        self.common.numbered_bookmarks.with_untracked(|bookmarks| {
+            for (&number, target) in bookmarks {
+                let path = root
+                    .and_then(|root| target.path.strip_prefix(root).ok())
+                    .unwrap_or(&target.path);
+                let line = target.line.saturating_add(1);
+                items.push(PaletteItem {
+                    content: PaletteItemContent::Bookmark {
+                        path: path.to_path_buf(),
+                        line,
+                        number: Some(number),
+                        location: crate::bookmarks::location(&target.path, target.line),
+                    },
+                    filter_text: format!("{} [{number}]:{line}", path.display()),
+                    score: 0,
+                    indices: vec![],
+                });
+            }
+        });
+        self.items.set(items.into());
     }
 
     /// Initialize the list of references in the file, from the current editor location.

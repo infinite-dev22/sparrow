@@ -136,3 +136,31 @@ fn jumps_to_the_first_nonblank_character_on_the_bookmarked_line() {
         source.find("runApp").unwrap()
     );
 }
+
+#[test]
+fn numbered_bookmarks_replace_toggle_and_keep_slots_independent() {
+    let mut marks = NumberedBookmarks::default();
+    let first = BookmarkTarget {
+        path: "lib/a.dart".into(),
+        line: 4,
+    };
+    let second = BookmarkTarget {
+        path: "lib/b.dart".into(),
+        line: 12,
+    };
+    toggle_numbered(&mut marks, 3, first.clone());
+    toggle_numbered(&mut marks, 7, second.clone());
+    assert_eq!(marks[&3], first);
+    assert_eq!(marks[&7], second);
+    let replacement = BookmarkTarget {
+        path: "lib/c.dart".into(),
+        line: 2,
+    };
+    toggle_numbered(&mut marks, 3, replacement.clone());
+    assert_eq!(marks[&3], replacement.clone());
+    toggle_numbered(&mut marks, 3, replacement);
+    assert!(!marks.contains_key(&3));
+    assert!(marks.contains_key(&7));
+    toggle_numbered(&mut marks, 0, first);
+    assert_eq!(marks.len(), 1);
+}

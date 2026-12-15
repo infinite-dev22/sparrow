@@ -52,6 +52,7 @@ pub enum PaletteItemContent {
     Bookmark {
         path: PathBuf,
         line: usize,
+        number: Option<u8>,
         location: EditorLocation,
     },
     Reference {

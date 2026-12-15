@@ -52,6 +52,9 @@ fn paths(info: &mut WorkspaceInfo, mut visit: impl FnMut(&mut PathBuf)) {
             (path, points)
         })
         .collect();
+    for target in info.numbered_bookmarks.values_mut() {
+        visit(&mut target.path);
+    }
     info.bookmarks = std::mem::take(&mut info.bookmarks)
         .into_iter()
         .map(|(mut path, lines)| {
@@ -192,6 +195,13 @@ mod tests {
                 },
             },
             breakpoints: Default::default(),
+            numbered_bookmarks: std::collections::BTreeMap::from([(
+                3,
+                crate::bookmarks::BookmarkTarget {
+                    path: root.join("lib/main.dart"),
+                    line: 8,
+                },
+            )]),
             bookmarks: std::collections::BTreeMap::from([(
                 root.join("lib/main.dart"),
                 [12usize].into(),
@@ -214,6 +224,13 @@ mod tests {
         std::fs::create_dir(other.path().join(".sparrow")).unwrap();
         std::fs::write(other.path().join(".sparrow/workspace.json"), text).unwrap();
         let restored = read(other.path()).unwrap().unwrap();
+        assert_eq!(
+            restored.numbered_bookmarks[&3],
+            crate::bookmarks::BookmarkTarget {
+                path: other.path().join("lib/main.dart"),
+                line: 8,
+            }
+        );
         assert_eq!(restored.recent_files, [
             other.path().join("test/main_test.dart"),
             other.path().join("lib/main.dart"),

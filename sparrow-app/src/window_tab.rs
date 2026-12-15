@@ -161,6 +161,7 @@ pub struct CommonData {
     pub project_color: RwSignal<Option<[u8; 3]>>,
     pub document_views: RwSignal<BTreeMap<PathBuf, String>>,
     pub bookmarks: RwSignal<crate::bookmarks::Bookmarks>,
+    pub numbered_bookmarks: RwSignal<crate::bookmarks::NumberedBookmarks>,
     pub last_edit: RwSignal<Option<(PathBuf, lsp_types::Position)>>,
     pub(crate) recent_files: RwSignal<crate::recent_files::RecentFiles>,
     pub(crate) recent_locations: RwSignal<crate::recent_locations::RecentLocations>,
@@ -568,6 +569,12 @@ impl WindowTabData {
                 workspace_info
                     .as_ref()
                     .map(|info| info.document_views.clone())
+                    .unwrap_or_default(),
+            ),
+            numbered_bookmarks: cx.create_rw_signal(
+                workspace_info
+                    .as_ref()
+                    .map(|info| info.numbered_bookmarks.clone())
                     .unwrap_or_default(),
             ),
             bookmarks: cx.create_rw_signal(
@@ -2829,6 +2836,25 @@ impl WindowTabData {
                 }
             }
             ToggleBookmark => self.main_split.toggle_bookmark(),
+            SetBookmark1 => self.main_split.set_numbered_bookmark(1),
+            GoToBookmark1 => self.main_split.jump_to_numbered_bookmark(1),
+            SetBookmark2 => self.main_split.set_numbered_bookmark(2),
+            GoToBookmark2 => self.main_split.jump_to_numbered_bookmark(2),
+            SetBookmark3 => self.main_split.set_numbered_bookmark(3),
+            GoToBookmark3 => self.main_split.jump_to_numbered_bookmark(3),
+            SetBookmark4 => self.main_split.set_numbered_bookmark(4),
+            GoToBookmark4 => self.main_split.jump_to_numbered_bookmark(4),
+            SetBookmark5 => self.main_split.set_numbered_bookmark(5),
+            GoToBookmark5 => self.main_split.jump_to_numbered_bookmark(5),
+            SetBookmark6 => self.main_split.set_numbered_bookmark(6),
+            GoToBookmark6 => self.main_split.jump_to_numbered_bookmark(6),
+            SetBookmark7 => self.main_split.set_numbered_bookmark(7),
+            GoToBookmark7 => self.main_split.jump_to_numbered_bookmark(7),
+            SetBookmark8 => self.main_split.set_numbered_bookmark(8),
+            GoToBookmark8 => self.main_split.jump_to_numbered_bookmark(8),
+            SetBookmark9 => self.main_split.set_numbered_bookmark(9),
+            GoToBookmark9 => self.main_split.jump_to_numbered_bookmark(9),
+
             NextLineBookmark | PreviousLineBookmark => {
                 self.main_split.jump_to_bookmark(cmd == PreviousLineBookmark);
             }
@@ -4219,6 +4245,7 @@ impl WindowTabData {
             }),
             document_views: self.common.document_views.get_untracked(),
             bookmarks: self.common.bookmarks.get_untracked(),
+            numbered_bookmarks: self.common.numbered_bookmarks.get_untracked(),
             recent_files: self.common.recent_files.with_untracked(|files| files.paths().to_vec()),
             split: main_split_data.get_untracked().split_info(self)?,
             panel: self.panel.panel_info(),

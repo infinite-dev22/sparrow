@@ -146,6 +146,34 @@ mod tests {
     use crate::keypress::keymap::KeyMapKey;
 
     #[test]
+    fn numbered_bookmark_bindings_cover_all_slots_on_each_platform() {
+        use crate::keypress::{
+            DEFAULT_KEYMAPS_COMMON, DEFAULT_KEYMAPS_MACOS, DEFAULT_KEYMAPS_NONMACOS,
+        };
+        for (platform, modifier) in [
+            (DEFAULT_KEYMAPS_MACOS, "meta"),
+            (DEFAULT_KEYMAPS_NONMACOS, "ctrl"),
+        ] {
+            let mut loader = KeyMapLoader::new();
+            loader.load_from_str(DEFAULT_KEYMAPS_COMMON, false).unwrap();
+            loader.load_from_str(platform, false).unwrap();
+            let (bindings, _) = loader.finalize();
+            for number in 1..=9 {
+                let set = KeyMapPress::parse(&format!("{modifier}+shift+{number}"));
+                assert_eq!(
+                    bindings[&set][0].command,
+                    format!("set_bookmark_{number}")
+                );
+                let go = KeyMapPress::parse(&format!("{modifier}+{number}"));
+                assert_eq!(
+                    bindings[&go][0].command,
+                    format!("goto_bookmark_{number}")
+                );
+            }
+        }
+    }
+
+    #[test]
     fn shift_enter_starts_a_line_in_the_editor_and_searches_backward_in_find() {
         use crate::keypress::{
             DEFAULT_KEYMAPS_COMMON, DEFAULT_KEYMAPS_MACOS, DEFAULT_KEYMAPS_NONMACOS,

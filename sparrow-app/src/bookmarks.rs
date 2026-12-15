@@ -17,6 +17,29 @@ mod tests;
 
 pub type Bookmarks = BTreeMap<PathBuf, BTreeSet<usize>>;
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct BookmarkTarget {
+    pub path: PathBuf,
+    pub line: usize,
+}
+
+pub type NumberedBookmarks = BTreeMap<u8, BookmarkTarget>;
+
+fn toggle_numbered(
+    marks: &mut NumberedBookmarks,
+    number: u8,
+    target: BookmarkTarget,
+) {
+    if !(1..=9).contains(&number) {
+        return;
+    }
+    if marks.get(&number) == Some(&target) {
+        marks.remove(&number);
+    } else {
+        marks.insert(number, target);
+    }
+}
+
 pub(crate) fn toggle(marks: &mut Bookmarks, path: PathBuf, line: usize) {
     use std::collections::btree_map::Entry;
     match marks.entry(path) {
@@ -110,6 +133,35 @@ fn adjacent<'a>(
 }
 
 impl MainSplitData {
+    pub(crate) fn set_numbered_bookmark(&self, number: u8) {
+        if !(1..=9).contains(&number) {
+            return;
+        }
+        let Some((path, line)) = self.bookmark_origin() else {
+            return;
+        };
+        self.common.numbered_bookmarks.update(|marks| {
+            toggle_numbered(marks, number, BookmarkTarget { path, line });
+        });
+    }
+
+    pub(crate) fn jump_to_numbered_bookmark(&self, number: u8) {
+        if let Some(mark) = self
+            .common
+            .numbered_bookmarks
+            .with_untracked(|marks| marks.get(&number).cloned())
+        {
+            let remote = self.common.workspace.kind.is_remote();
+            let available = self.docs.with_untracked(|docs| {
+                docs.get(&mark.path).is_some_and(|doc| doc.loaded())
+            }) || remote
+                || mark.path.is_file();
+            if available {
+                self.jump_to_location(location(&mark.path, mark.line), None);
+            }
+        }
+    }
+
     fn bookmark_origin(&self) -> Option<(PathBuf, usize)> {
         let editor = self.active_editor.get_untracked()?;
         let doc = editor.doc();

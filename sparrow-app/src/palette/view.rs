@@ -63,6 +63,7 @@ fn palette_content(
     let items = window_tab_data.palette.filtered_items;
     let kind = window_tab_data.palette.kind;
     let bookmarks = window_tab_data.common.bookmarks;
+    let numbered_bookmarks = window_tab_data.common.numbered_bookmarks;
     let source_message = window_tab_data.palette.source_message;
     let keymaps = window_tab_data
         .palette
@@ -153,6 +154,7 @@ fn palette_content(
             } else if kind.get() == PaletteKind::Bookmarks
                 && bookmarks
                     .with(|items| items.values().all(|lines| lines.is_empty()))
+                && numbered_bookmarks.with(|items| items.is_empty())
             {
                 "Use Toggle Bookmark in the editor to add a line bookmark.".into()
             } else {

@@ -3012,6 +3012,9 @@ impl MainSplitData {
                 }
                 self.common.recent_files.update(|files| files.remove(path));
                 self.common.recent_locations.update(|locations| locations.remove(path));
+                self.common.numbered_bookmarks.update(|marks| {
+                    marks.retain(|_, mark| !mark.path.starts_with(path));
+                });
                 if doc.is_none() {
                     self.closed_tabs.update(|tabs| tabs.remove(path));
                     return;

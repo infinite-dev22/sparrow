@@ -35,7 +35,10 @@ pub(super) fn palette_item(
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            if let PaletteItemContent::Bookmark { line, .. } = &item.content {
+            if let PaletteItemContent::Bookmark { line, number, .. } = &item.content {
+                if let Some(number) = number {
+                    file_name.push_str(&format!(" [{number}]"));
+                }
                 file_name.push_str(&format!(":{line}"));
             }
             let folder = path

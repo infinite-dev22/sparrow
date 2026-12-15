@@ -722,3 +722,94 @@ command = "debug_current_file"
 # [[keymaps]]
 # key = "ctrl+k"
 # command = "source_control_commit"
+
+# Numbered bookmarks
+[[keymaps]]
+key = "ctrl+shift+1"
+command = "set_bookmark_1"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+1"
+command = "goto_bookmark_1"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+2"
+command = "set_bookmark_2"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+2"
+command = "goto_bookmark_2"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+3"
+command = "set_bookmark_3"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+3"
+command = "goto_bookmark_3"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+4"
+command = "set_bookmark_4"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+4"
+command = "goto_bookmark_4"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+5"
+command = "set_bookmark_5"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+5"
+command = "goto_bookmark_5"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+6"
+command = "set_bookmark_6"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+6"
+command = "goto_bookmark_6"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+7"
+command = "set_bookmark_7"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+7"
+command = "goto_bookmark_7"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+8"
+command = "set_bookmark_8"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+8"
+command = "goto_bookmark_8"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+9"
+command = "set_bookmark_9"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+9"
+command = "goto_bookmark_9"
+when = "editor_focus"
