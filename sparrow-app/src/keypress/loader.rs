@@ -146,6 +146,35 @@ mod tests {
     use crate::keypress::keymap::KeyMapKey;
 
     #[test]
+    fn shift_enter_starts_a_line_in_the_editor_and_searches_backward_in_find() {
+        use crate::keypress::{
+            DEFAULT_KEYMAPS_COMMON, DEFAULT_KEYMAPS_MACOS, DEFAULT_KEYMAPS_NONMACOS,
+        };
+
+        for platform in [DEFAULT_KEYMAPS_MACOS, DEFAULT_KEYMAPS_NONMACOS] {
+            let mut loader = KeyMapLoader::new();
+            loader.load_from_str(DEFAULT_KEYMAPS_COMMON, false).unwrap();
+            loader.load_from_str(platform, false).unwrap();
+            let (bindings, _) = loader.finalize();
+            let actions = &bindings[&KeyMapPress::parse("shift+enter")];
+            assert_eq!(actions.len(), 2);
+            for (command, condition) in [
+                (
+                    "new_line_below",
+                    "editor_focus && !search_focus && !replace_focus",
+                ),
+                ("search_backward", "search_focus"),
+            ] {
+                assert!(actions.iter().any(|action| {
+                    action.command == command
+                        && action.modes == Modes::INSERT
+                        && action.when.as_deref() == Some(condition)
+                }));
+            }
+        }
+    }
+
+    #[test]
     fn reopen_is_global_and_preserves_go_to_test() {
         use crate::{
             command::SparrowWorkbenchCommand::{GoToTest, ReopenClosedTab},

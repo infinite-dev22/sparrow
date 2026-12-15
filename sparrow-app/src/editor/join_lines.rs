@@ -12,20 +12,7 @@ mod cursor;
 mod tests;
 
 impl EditorData {
-    /// Only non-Dart documents should fall through to the generic editor join.
-    pub(super) fn join_dart_lines(&self) -> bool {
-        let doc = self.doc();
-        if !doc.content.with_untracked(|c| {
-            c.path().is_some_and(|p| crate::dart::is_dart_path(p))
-        }) {
-            return false;
-        }
-        if !doc.loaded()
-            || self.editor.read_only.get_untracked()
-            || doc.content.with_untracked(|c| c.read_only())
-        {
-            return true;
-        }
+    pub(super) fn join_dart_lines(&self, doc: &super::Doc) {
         let caret = self.cursor().get_untracked();
         let edits = doc.syntax.with_untracked(|syntax| {
             if syntax.rev != doc.rev() {
@@ -38,7 +25,6 @@ impl EditorData {
         if !edits.is_empty() {
             self.apply_selection_edits(caret, &edits, cursor::after);
         }
-        true
     }
 }
 

@@ -3,6 +3,7 @@ mod complete_statement;
 mod element_move;
 mod join_lines;
 mod lexical;
+mod new_line;
 mod postfix;
 mod statement_move;
 mod unwrap;

@@ -100,6 +100,7 @@ mod cyclic_word;
 mod duplicate;
 mod join_lines;
 mod line_order;
+mod new_line;
 mod occurrences;
 mod toggle_case;
 mod postfix;
@@ -465,7 +466,7 @@ impl EditorData {
     fn apply_selection_edits(
         &self,
         mut cursor: Cursor,
-        edits: &[(Selection, &str)],
+        edits: &[(impl AsRef<Selection>, &str)],
         cursor_after: impl FnOnce(&CursorMode, &RopeDelta) -> CursorMode,
     ) {
         let doc = self.doc();
@@ -489,8 +490,34 @@ impl EditorData {
         })
     }
 
+    fn run_dart_line_command(&self, cmd: &EditCommand) -> bool {
+        let doc = self.doc();
+        if !doc.content.with_untracked(|c| {
+            c.path().is_some_and(|p| crate::dart::is_dart_path(p))
+        }) {
+            return false;
+        }
+        if !doc.loaded()
+            || self.editor.read_only.get_untracked()
+            || doc.content.with_untracked(|c| c.read_only())
+        {
+            return true;
+        }
+        if *cmd == EditCommand::JoinLines {
+            self.join_dart_lines(&doc);
+            return true;
+        }
+        self.start_dart_line(&doc, *cmd == EditCommand::NewLineAbove)
+    }
+
     fn run_edit_command(&self, cmd: &EditCommand) -> CommandExecuted {
-        if *cmd == EditCommand::JoinLines && self.join_dart_lines() {
+        if matches!(
+            cmd,
+            EditCommand::JoinLines
+                | EditCommand::NewLineBelow
+                | EditCommand::NewLineAbove
+        ) && self.run_dart_line_command(cmd)
+        {
             return CommandExecuted::Yes;
         }
         if *cmd == EditCommand::InsertTab && self.expand_dart_postfix() {
