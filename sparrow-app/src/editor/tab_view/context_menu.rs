@@ -2,6 +2,7 @@
 
 use crate::widgets::popup_menu::show_context_menu;
 use crate::widgets::popup_menu::{Menu, MenuItem};
+use floem::reactive::{RwSignal, SignalGet, SignalUpdate};
 use std::path::PathBuf;
 
 use crate::{
@@ -19,6 +20,7 @@ pub(super) struct TabContextMenu {
     pub(super) commands: Listener<SparrowCommand>,
     pub(super) editor_tab_id: EditorTabId,
     pub(super) child: EditorTabChild,
+    pub(super) confirmed: Option<RwSignal<bool>>,
     pub(super) index: usize,
     pub(super) count: usize,
     pub(super) path: Option<PathBuf>,
@@ -31,12 +33,23 @@ pub(super) fn tab_secondary_click(context: TabContextMenu) {
         commands,
         editor_tab_id,
         child,
+        confirmed,
         index,
         count,
         path,
         workspace,
     } = context;
     let mut menu = Menu::new("");
+    if let Some(confirmed) = confirmed {
+        let label = if confirmed.get_untracked() {
+            "Unpin Tab"
+        } else {
+            "Pin Tab"
+        };
+        menu = menu.entry(MenuItem::new(label).action(move || {
+            confirmed.set(!confirmed.get_untracked());
+        }));
+    }
     let child_unmodified = child.clone();
     let child_other = child.clone();
     let child_right = child.clone();

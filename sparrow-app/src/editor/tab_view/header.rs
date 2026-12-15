@@ -301,6 +301,7 @@ pub(super) fn editor_tab_header(
                         commands: tab_commands,
                         editor_tab_id,
                         child: child_for_mouse_close_2.clone(),
+                        confirmed,
                         index,
                         count,
                         path,
