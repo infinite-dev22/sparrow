@@ -7,7 +7,6 @@ use floem::{
     IntoView, Renderer, View,
     event::{Event, EventListener, EventPropagation},
     kurbo::{Line, Stroke},
-    peniko::Color,
     reactive::{ReadSignal, RwSignal, SignalGet, SignalUpdate, create_memo},
     style::CursorStyle,
     unit::Px,
@@ -21,7 +20,8 @@ use super::{glyphs::widget_glyph, properties::property_inspector_view};
 use crate::{
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     dart::vm_service::{FlutterInspectorData, InspectorNodeData, InspectorState},
-    widgets::{TextField, clickable_icon, m3_from_config, tree_chevron},
+    panel::tree_row::tree_row,
+    widgets::{TextField, clickable_icon, m3_from_config},
 };
 
 pub(super) fn tree_and_properties_view(
@@ -300,15 +300,8 @@ fn inspector_row(
         },
     ));
 
-    stack((
+    let content = stack((
         indentation,
-        tree_chevron(
-            config,
-            move || open.get(),
-            move || node.with(|data| !data.children.is_empty()),
-        )
-        .on_click_stop(move |_| open.update(|open| *open = !*open))
-        .style(|s| s.size(12.0, 16.0)),
         stack((
             canvas(move |cx, _| {
                 let open_chain =
@@ -345,40 +338,34 @@ fn inspector_row(
                     .translate_y(Px(1.0))
             }),
         ))
-        .style(move |s| {
-            let c = config.get();
-            let background = c.color(SparrowColor::PANEL_BACKGROUND);
+        .style(|s| {
             s.items_center()
                 .height_full()
                 .flex_grow(1.0_f32)
                 .margin_right(12.0)
-                .apply_if(selected_node.get() == Some(node), |s| {
-                    let selection = if background.to_rgba8()
-                        == Color::from_rgb8(25, 26, 28).to_rgba8()
-                    {
-                        Color::from_rgb8(94, 94, 98)
-                    } else {
-                        background.lerp_rect(Color::WHITE, 0.30)
-                    };
-                    s.background(selection)
-                })
-                .hover(|s| {
-                    s.apply_if(selected_node.get() != Some(node), |s| {
-                        s.background(c.color(SparrowColor::PANEL_HOVERED_BACKGROUND))
-                    })
-                })
         }),
     ))
-    .on_click_stop(move |_| {
-        inspector.select_widget(Some(node));
-    })
+    .style(|s| s.flex_grow(1.0_f32).min_width(0.0).items_center());
+
+    tree_row(
+        0,
+        0.0,
+        || 20.0,
+        move || open.get(),
+        move || node.with(|data| !data.children.is_empty()),
+        false,
+        move || open.update(|open| *open = !*open),
+        config,
+        RwSignal::new(false),
+        move || selected_node.get() == Some(node),
+        true,
+        content,
+        move || inspector.select_widget(Some(node)),
+    )
     .style(move |s| {
         s.padding_left(12.0)
-            .height(20.0)
             .font_size(12.0)
-            .items_center()
             .width(viewport_width.get())
-            .cursor(CursorStyle::Pointer)
     })
 }
 
