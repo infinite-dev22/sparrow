@@ -8,7 +8,7 @@ use floem::{
     View,
     event::{Event, EventListener},
     reactive::{SignalGet, SignalUpdate, SignalWith},
-    style::{CursorStyle, Style},
+    style::Style,
     views::{Decorators, dyn_stack, label, stack, svg},
 };
 use sparrow_rpc::source_control::FileDiff;
@@ -20,6 +20,7 @@ use crate::{
     },
     config::color::SparrowColor,
     source_control::SourceControlData,
+    widgets::selectable_row_style,
 };
 
 pub(super) fn file_diffs_view(
@@ -137,7 +138,8 @@ pub(super) fn file_diffs_view(
         })
         .style(move |s| {
             let config = config.get();
-            s.height(24.0)
+            let style = s
+                .height(24.0)
                 .flex_shrink(0.0_f32)
                 .padding_left(40.0)
                 .padding_right(12.0)
@@ -145,11 +147,8 @@ pub(super) fn file_diffs_view(
                 .width_full()
                 .min_width(0.0)
                 .border_radius(4.0)
-                .items_center()
-                .cursor(CursorStyle::Pointer)
-                .hover(|s| {
-                    s.background(config.color(SparrowColor::PANEL_HOVERED_BACKGROUND))
-                })
+                .items_center();
+            selectable_row_style(style, &config, false)
         })
     };
 
