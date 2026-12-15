@@ -10,6 +10,7 @@ use crate::{
         item::{PaletteItem, PaletteItemContent},
         kind::PaletteKind,
     },
+    widgets::selectable_row_style,
     window_tab::WindowTabData,
 };
 use floem::{
@@ -17,7 +18,7 @@ use floem::{
     event::EventListener,
     peniko::kurbo::{Point, Rect, Size},
     reactive::{ReadSignal, SignalGet, SignalUpdate, SignalWith},
-    style::{AlignItems, CursorStyle, Display, Position},
+    style::{AlignItems, Display, Position},
     unit::PxPctAuto,
     views::{
         Decorators, VirtualVector, container, label, scroll::PropagatePointerWheel,
@@ -115,13 +116,8 @@ fn palette_content(
                         clicked_index.set(Some(i));
                     })
                     .style(move |s| {
-                        s.width_full().cursor(CursorStyle::Pointer).hover(|s| {
-                            s.background(
-                                config
-                                    .get()
-                                    .color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                            )
-                        })
+                        let config = config.get();
+                        selectable_row_style(s.width_full(), &config, false)
                     })
                 },
             )
