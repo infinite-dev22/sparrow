@@ -2854,6 +2854,50 @@ mod startup_regression_tests {
             );
         }
     }
+
+    #[test]
+    fn flutter_outline_notification_preserves_document_path_and_payload() {
+        let (service, _) = DartLspService::spawn_unavailable();
+        let (notifications, received) = std::sync::mpsc::channel();
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("lib/main.dart");
+        let outline = json!({
+            "kind": "UNIT",
+            "children": [{
+                "kind": "NEW_INSTANCE",
+                "className": "Text",
+                "codeRange": {
+                    "start": {"line": 0, "character": 0},
+                    "end": {"line": 0, "character": 10}
+                }
+            }]
+        });
+
+        dispatch(
+            &service.state,
+            &notifications,
+            json!({
+                "jsonrpc": "2.0",
+                "method": "dart/textDocument/publishFlutterOutline",
+                "params": {
+                    "uri": path_to_uri(&path),
+                    "outline": outline
+                }
+            }),
+        );
+
+        match received.try_recv().unwrap() {
+            Notification::FlutterOutline {
+                path: received_path,
+                outline: received_outline,
+            } => {
+                assert_eq!(received_path, path);
+                assert_eq!(received_outline["children"][0]["className"], "Text");
+            }
+            other => panic!("expected Flutter outline notification, got {other:?}"),
+        }
+    }
+
     #[test]
     fn progress_snapshot_survives_notification_bursts_and_server_exit() {
         let reporter = crate::background_tasks::Reporter::for_test();
