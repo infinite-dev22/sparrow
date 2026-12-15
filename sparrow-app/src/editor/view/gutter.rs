@@ -60,6 +60,7 @@ pub(crate) fn toggle_gutter_breakpoint(
                         condition: None,
                         hit_condition: None,
                         log_message: None,
+                        temporary: false,
                     });
                 } else {
                     let mut toggle_active = false;

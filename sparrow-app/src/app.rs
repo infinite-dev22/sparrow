@@ -2343,6 +2343,11 @@ pub fn window_menu(
                     .enabled(context.dart_editor)
                     .action(move || workbench_command.send(ToggleBreakpoint)),
             )
+            .entry(
+                MenuItem::new("Run to Cursor")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(RunToCursor)),
+            )
             .entry(MenuItem::new("View Breakpoints...").action(move || {
                 sparrow_command.send(SparrowCommand {
                     kind: CommandKind::Workbench(ShowPanel),

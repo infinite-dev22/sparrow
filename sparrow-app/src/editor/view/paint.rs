@@ -912,6 +912,7 @@ mod breakpoint_background_tests {
                 condition: None,
                 hit_condition: None,
                 log_message: None,
+                temporary: false,
             },
         )]);
         for scroll_y in [0.0, 100.0, 200.5, 415.0] {

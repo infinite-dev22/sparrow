@@ -73,7 +73,10 @@ use crate::{
     completion::{CompletionData, CompletionStatus},
     config::SparrowConfig,
     db::SparrowDb,
-    debug::{DapData, RunDebugMode, RunDebugProcess, SparrowBreakpoint},
+    debug::{
+        DapData, RunDebugMode, RunDebugProcess, SparrowBreakpoint,
+        restore_temporary_breakpoint, temporary_breakpoint_was_hit,
+    },
     doc::DocContent,
     editor::{
         EditorData, InlineFindDirection,
@@ -2862,6 +2865,7 @@ impl WindowTabData {
                 self.main_split.jump_to_change(cmd == PreviousChange);
             }
             ToggleBreakpoint => self.toggle_breakpoint_at_cursor(),
+            RunToCursor => self.run_to_cursor(),
             RunSelectedConfiguration | DebugSelectedConfiguration => {
                 let mode = if cmd == RunSelectedConfiguration { RunDebugMode::Run } else { RunDebugMode::Debug };
                 self.launch_selected_configuration(mode);
@@ -3939,6 +3943,21 @@ impl WindowTabData {
                 stack_frames,
                 variables,
             } => {
+                if let Some(dap) = self
+                    .terminal
+                    .debug
+                    .daps
+                    .with_untracked(|daps| daps.get(dap_id).cloned())
+                    && dap.temporary_breakpoint.with_untracked(|temporary| {
+                        temporary_breakpoint_was_hit(
+                            temporary.as_ref(),
+                            stopped,
+                            stack_frames,
+                        )
+                    })
+                {
+                    self.cleanup_run_to_cursor_breakpoint(&dap);
+                }
                 crate::background_tasks::debug_ready(
                     &self.common.background_tasks.reporter(),
                     dap_id,
@@ -4256,7 +4275,13 @@ impl WindowTabData {
                 .get_untracked()
                 .into_iter()
                 .map(|(path, breakpoints)| {
-                    (path, breakpoints.into_values().collect::<Vec<_>>())
+                    (
+                        path,
+                        breakpoints
+                            .into_values()
+                            .filter(|breakpoint| !breakpoint.temporary)
+                            .collect::<Vec<_>>(),
+                    )
                 })
                 .collect(),
         })
@@ -4766,6 +4791,79 @@ impl WindowTabData {
                 self.common.clone(),
             );
         }
+    }
+
+    fn run_to_cursor(&self) {
+        let Some(editor) = self.main_split.active_editor.get_untracked() else {
+            return;
+        };
+        let Some(dap) = self.terminal.get_active_dap(false) else {
+            return;
+        };
+        if !dap.stopped.get_untracked() {
+            return;
+        }
+        let Some(thread_id) = dap.thread_id.get_untracked() else {
+            return;
+        };
+        let doc = editor.doc();
+        let Some(path) = doc.content.get_untracked().path().cloned() else {
+            return;
+        };
+        let offset = editor.cursor().with_untracked(|cursor| cursor.offset());
+        let line = doc
+            .buffer
+            .with_untracked(|buffer| buffer.line_of_offset(offset));
+        let offset = doc.buffer.with_untracked(|buffer| buffer.offset_of_line(line));
+        let prior_active = self
+            .terminal
+            .debug
+            .breakpoints
+            .with_untracked(|all| {
+                all.get(&path)
+                    .and_then(|items| items.get(&line))
+                    .map(|breakpoint| breakpoint.active)
+            });
+        if prior_active == Some(true) {
+            self.common.proxy.dap_continue(dap.dap_id, thread_id);
+            return;
+        }
+        self.terminal.debug.breakpoints.update(|all| {
+            let breakpoint = all
+                .entry(path.clone())
+                .or_default()
+                .entry(line)
+                .or_insert(SparrowBreakpoint {
+                    id: None,
+                    verified: false,
+                    message: None,
+                    line,
+                    offset,
+                    dap_line: None,
+                    active: true,
+                    condition: None,
+                    hit_condition: None,
+                    log_message: None,
+                    temporary: true,
+                });
+            breakpoint.active = true;
+            breakpoint.temporary = true;
+        });
+        dap.temporary_breakpoint
+            .set(Some((path, line, prior_active)));
+        self.common.proxy.dap_continue(dap.dap_id, thread_id);
+    }
+
+    fn cleanup_run_to_cursor_breakpoint(&self, dap: &DapData) {
+        let Some((path, line, prior_active)) =
+            dap.temporary_breakpoint.get_untracked()
+        else {
+            return;
+        };
+        dap.temporary_breakpoint.set(None);
+        self.terminal.debug.breakpoints.update(|all| {
+            restore_temporary_breakpoint(all, &path, line, prior_active);
+        });
     }
 
     pub fn launch_selected_configuration(&self, mode: RunDebugMode) {

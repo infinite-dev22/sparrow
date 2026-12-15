@@ -612,6 +612,9 @@ pub enum SparrowWorkbenchCommand {
     #[strum(serialize = "toggle_breakpoint")]
     #[strum(message = "Toggle Breakpoint")]
     ToggleBreakpoint,
+    #[strum(serialize = "run_to_cursor")]
+    #[strum(message = "Run to Cursor")]
+    RunToCursor,
     #[strum(serialize = "toggle_bookmark")]
     #[strum(message = "Toggle Bookmark")]
     ToggleBookmark,
