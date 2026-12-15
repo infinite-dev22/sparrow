@@ -1,12 +1,11 @@
 //! Linkification shared by adapter consoles. Plain text remains selectable.
 use crate::{
     config::color::SparrowColor, editor::location::EditorLocation,
-    window_tab::WindowTabData,
+    widgets::selectable_row_style, window_tab::WindowTabData,
 };
 use floem::{
     IntoView, View,
     reactive::{SignalGet, SignalUpdate},
-    style::CursorStyle,
     views::{Decorators, label, stack_from_iter},
 };
 use std::{path::Path, rc::Rc, sync::LazyLock};
@@ -172,15 +171,7 @@ pub(super) fn row(line: String, window: Rc<WindowTabData>) -> impl View {
                     s.selectable(true)
                         .flex_shrink(0.0_f32)
                         .color(foreground)
-                        .apply_if(linked, |s| {
-                            s.cursor(CursorStyle::Pointer).hover(|s| {
-                                s.background(
-                                    config.get().color(
-                                        SparrowColor::PANEL_HOVERED_BACKGROUND,
-                                    ),
-                                )
-                            })
-                        })
+                        .apply_if(linked, |s| selectable_row_style(s, &c, false))
                 })
                 .into_any()
         });
