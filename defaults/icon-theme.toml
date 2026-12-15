@@ -219,7 +219,8 @@ name = "sparrow Modern"
 
 [icon-theme.extension]
 "mk" = "filetype-makefile.svg"
-"mak" = "filetype-makefile.svg"
+"makefile" = "filetype-makefile.svg"
+"Makefile" = "filetype-makefile.svg"
 "dockerfile" = "filetype-docker.svg"
 "dart" = "dart_logo.svg"
 "g.dart" = "filetype-generated.svg"

@@ -15,3 +15,8 @@ extend-ignore-re = [
 [default.extend-identifiers]
 
 [default.extend-words]
+Configurables = "Configurables"
+Darcula = "Darcula"
+flourescent = "flourescent"
+langauge = "langauge"
+nd = "nd"

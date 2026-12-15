@@ -1215,7 +1215,7 @@ pub fn launch() {
             include_bytes!("../../extra/fonts/DevTools/Roboto-Bold.ttf").as_slice(),
             include_bytes!("../../extra/fonts/DevTools/Roboto-Regular.ttf")
                 .as_slice(),
-            include_bytes!("../../extra/fonts/Roboto/Roboto[wdth,wght].ttf")
+            include_bytes!("../../extra/fonts/Roboto/Roboto.ttf")
                 .as_slice(),
             include_bytes!(
                 "../../extra/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf"

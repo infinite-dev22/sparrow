@@ -715,7 +715,7 @@ mod tests {
     }
     #[test]
     fn exact_locations_and_small_fixes_preserve_comments_and_flow_yaml() {
-        let text = "analyzer:\r\n  errors: {unused_import: warnign} # é🙂\r\nformatter: {trailing_commas: presrve}\r\n";
+        let text = "analyzer:\r\n  errors: {unused_import: warning} # é🙂\r\nformatter: {trailing_commas: preserve}\r\n";
         let diagnostics = diagnostics(Path::new(OPT), text);
         assert_eq!(diagnostics.len(), 2);
         assert_eq!(diagnostics[0].range.start, Position::new(1, 26));

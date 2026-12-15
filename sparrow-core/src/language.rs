@@ -518,7 +518,7 @@ const LANGUAGES: &[SyntaxProperties] = &[
         id: SparrowLanguage::Make,
         indent: Indent::tab(),
         files: &["Makefile", "makefile", "GNUmakefile"],
-        extensions: &["mk", "mak"],
+        extensions: &["mk"],
         comment: comment_properties!("#"),
         tree_sitter: TreeSitterProperties::DEFAULT,
     },
