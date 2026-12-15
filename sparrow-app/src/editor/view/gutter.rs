@@ -29,7 +29,7 @@ use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
     debug::{DapData, SparrowBreakpoint},
     editor::gutter::FoldingDisplayItem,
-    widgets::clickable_icon,
+    widgets::{clickable_icon, interactive_row_style},
     window_tab::{CommonData, WindowTabData},
 };
 
@@ -249,17 +249,13 @@ fn editor_gutter_code_lens_view(
     )
     .style(move |s| {
         let config = config.get();
-        s.padding(4.0)
-            .border_radius(6.0)
-            .hover(|s| {
-                s.cursor(CursorStyle::Pointer)
-                    .background(config.color(SparrowColor::PANEL_HOVERED_BACKGROUND))
-            })
-            .active(|s| {
+        interactive_row_style(s.padding(4.0).border_radius(6.0), &config).active(
+            |s| {
                 s.background(
                     config.color(SparrowColor::PANEL_HOVERED_ACTIVE_BACKGROUND),
                 )
-            })
+            },
+        )
     })
     .on_click_stop({
         move |_| {
@@ -308,17 +304,13 @@ fn editor_gutter_folding_view(
     )
     .style(move |s| {
         let config = config.get();
-        s.padding(4.0)
-            .border_radius(6.0)
-            .hover(|s| {
-                s.cursor(CursorStyle::Pointer)
-                    .background(config.color(SparrowColor::PANEL_HOVERED_BACKGROUND))
-            })
-            .active(|s| {
+        interactive_row_style(s.padding(4.0).border_radius(6.0), &config).active(
+            |s| {
                 s.background(
                     config.color(SparrowColor::PANEL_HOVERED_ACTIVE_BACKGROUND),
                 )
-            })
+            },
+        )
     });
     container(view).style(move |s| {
         let line = folding_display_item.position().line;
@@ -475,18 +467,13 @@ pub(super) fn editor_gutter_code_actions(
         })
         .style(move |s| {
             let config = config.get();
-            s.padding(4.0)
-                .border_radius(6.0)
-                .hover(|s| {
-                    s.cursor(CursorStyle::Pointer).background(
-                        config.color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                    )
-                })
-                .active(|s| {
+            interactive_row_style(s.padding(4.0).border_radius(6.0), &config).active(
+                |s| {
                     s.background(
                         config.color(SparrowColor::PANEL_HOVERED_ACTIVE_BACKGROUND),
                     )
-                })
+                },
+            )
         }),
     )
     .style(move |s| {
@@ -559,13 +546,11 @@ fn editor_gutter_tests(
                         ),
                     )
                     .style(move |s| {
-                        s.padding(4.0).border_radius(6.0).hover(|s| {
-                            s.cursor(CursorStyle::Pointer).background(
-                                config
-                                    .get()
-                                    .color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                            )
-                        })
+                        let config = config.get();
+                        interactive_row_style(
+                            s.padding(4.0).border_radius(6.0),
+                            &config,
+                        )
                     })
                     .on_click_stop(move |_| {
                         internal.send(InternalCommand::FlutterRunTest {
