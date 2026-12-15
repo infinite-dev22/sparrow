@@ -5,7 +5,7 @@ use super::{
     BranchKind, ChangedFile, ChipKind, Details, Filters, Log, TreeRow, build_tree,
     files, load, ref_chips,
 };
-use crate::panel::{kind::PanelKind, reference_tools::output};
+use crate::panel::{kind::PanelKind, reference_tools::output, tree_row::tree_row};
 use crate::widgets::{TextField, m3_from_config};
 use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
@@ -332,30 +332,51 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         })
                         .into_any()
                 }
-                TreeRow::Section { id, title, open } => stack((
-                    crate::widgets::tree_chevron(config, move || open, || true),
-                    label(move || title),
-                ))
-                .on_click_stop(move |_| toggle_tree(id.to_string()))
-                .style(|s| s.height(24.0).items_center().gap(5.0).padding_left(8.0))
-                .into_any(),
+                TreeRow::Section { id, title, open } => {
+                    let toggle = Rc::new(move || toggle_tree(id.to_string()));
+                    let on_toggle = toggle.clone();
+                    tree_row(
+                        0,
+                        14.0,
+                        || 24.0,
+                        move || open,
+                        || true,
+                        false,
+                        move || on_toggle(),
+                        config,
+                        RwSignal::new(false),
+                        || false,
+                        true,
+                        label(move || title).style(|s| s.padding_left(4.0)),
+                        move || toggle(),
+                    )
+                    .into_any()
+                }
                 TreeRow::Folder {
                     id,
                     name,
                     depth,
                     open,
-                } => stack((
-                    crate::widgets::tree_chevron(config, move || open, || true),
-                    label(move || name.clone()),
-                ))
-                .on_click_stop(move |_| toggle_tree(id.clone()))
-                .style(move |s| {
-                    s.height(24.0)
-                        .items_center()
-                        .gap(5.0)
-                        .padding_left(16.0 + depth as f32 * 14.0)
-                })
-                .into_any(),
+                } => {
+                    let toggle = Rc::new(move || toggle_tree(id.clone()));
+                    let on_toggle = toggle.clone();
+                    tree_row(
+                        depth,
+                        14.0,
+                        || 24.0,
+                        move || open,
+                        || true,
+                        false,
+                        move || on_toggle(),
+                        config,
+                        RwSignal::new(false),
+                        || false,
+                        true,
+                        label(move || name.clone()).style(|s| s.padding_left(12.0)),
+                        move || toggle(),
+                    )
+                    .into_any()
+                }
                 TreeRow::Ref {
                     branch: item,
                     name,
