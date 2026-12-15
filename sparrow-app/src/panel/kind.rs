@@ -108,7 +108,9 @@ impl PanelKind {
             PanelKind::Search => SparrowIcons::SEARCH,
             PanelKind::Problem => "dart_analysis",
             PanelKind::Debug => SparrowIcons::DEBUG,
-            PanelKind::CallHierarchy | PanelKind::TypeHierarchy => SparrowIcons::TYPE_HIERARCHY,
+            PanelKind::CallHierarchy | PanelKind::TypeHierarchy => {
+                SparrowIcons::TYPE_HIERARCHY
+            }
             PanelKind::References => SparrowIcons::REFERENCES,
             PanelKind::Implementation => SparrowIcons::IMPLEMENTATION,
             PanelKind::DartOutline | PanelKind::DocumentSymbol => "structure",
@@ -149,7 +151,9 @@ impl PanelKind {
             PanelKind::Search => PanelPosition::BottomLeft,
             PanelKind::Problem => PanelPosition::BottomLeft,
             PanelKind::Debug => PanelPosition::BottomLeft,
-            PanelKind::CallHierarchy | PanelKind::TypeHierarchy => PanelPosition::BottomLeft,
+            PanelKind::CallHierarchy | PanelKind::TypeHierarchy => {
+                PanelPosition::BottomLeft
+            }
             PanelKind::References => PanelPosition::BottomLeft,
             PanelKind::Implementation => PanelPosition::BottomLeft,
             PanelKind::WidgetTree => PanelPosition::RightTop,

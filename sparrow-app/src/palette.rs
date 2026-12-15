@@ -39,11 +39,11 @@ use anyhow::Result;
 use floem::{
     ext_event::{create_ext_action, create_signal_from_channel},
     keyboard::Modifiers,
-    views::editor::id::EditorId,
     reactive::{
         ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith, batch,
         use_context,
     },
+    views::editor::id::EditorId,
 };
 use im::Vector;
 use itertools::Itertools;
@@ -55,16 +55,19 @@ use sparrow_core::{
     line_ending::LineEnding, mode::Mode, movement::Movement, selection::Selection,
     syntax::Syntax,
 };
-use sparrow_rpc::{buffer::BufferId, proxy::{PathRequest, ProxyResponse}};
+use sparrow_rpc::{
+    buffer::BufferId,
+    proxy::{PathRequest, ProxyResponse},
+};
 use strum::{EnumMessage, IntoEnumIterator};
 use tracing::error;
 
 mod clipboard;
+mod context_info;
 pub mod item;
 pub mod kind;
 mod usages;
 mod workspace_symbols;
-mod context_info;
 
 pub const DEFAULT_RUN_TOML: &str = include_str!("../../defaults/run.toml");
 
@@ -416,7 +419,10 @@ impl PaletteData {
                 self.get_workspaces();
             }
             PaletteKind::ClipboardHistory => {
-                let target = self.main_split.active_editor.get_untracked()
+                let target = self
+                    .main_split
+                    .active_editor
+                    .get_untracked()
                     .map(|editor| (editor.id(), editor.doc().buffer_id));
                 self.paste_target.set(target);
                 let items: Vector<_> = self
@@ -872,33 +878,36 @@ impl PaletteData {
 
     fn get_bookmarks(&self) {
         let root = self.workspace.path.as_deref();
-        let mut items: Vec<PaletteItem> = self.common.bookmarks.with_untracked(|bookmarks| {
-            bookmarks
-                .iter()
-                .flat_map(|(full_path, lines)| {
-                    let path = root
-                        .and_then(|root| full_path.strip_prefix(root).ok())
-                        .unwrap_or(full_path);
-                    lines.iter().map(move |&line| {
-                        let display_line = line.saturating_add(1);
-                        PaletteItem {
-                            content: PaletteItemContent::Bookmark {
-                                path: path.to_path_buf(),
-                                line: display_line,
-                                number: None,
-                                location: crate::bookmarks::location(full_path, line),
-                            },
-                            filter_text: format!(
-                                "{}:{display_line}",
-                                path.display()
-                            ),
-                            score: 0,
-                            indices: vec![],
-                        }
+        let mut items: Vec<PaletteItem> =
+            self.common.bookmarks.with_untracked(|bookmarks| {
+                bookmarks
+                    .iter()
+                    .flat_map(|(full_path, lines)| {
+                        let path = root
+                            .and_then(|root| full_path.strip_prefix(root).ok())
+                            .unwrap_or(full_path);
+                        lines.iter().map(move |&line| {
+                            let display_line = line.saturating_add(1);
+                            PaletteItem {
+                                content: PaletteItemContent::Bookmark {
+                                    path: path.to_path_buf(),
+                                    line: display_line,
+                                    number: None,
+                                    location: crate::bookmarks::location(
+                                        full_path, line,
+                                    ),
+                                },
+                                filter_text: format!(
+                                    "{}:{display_line}",
+                                    path.display()
+                                ),
+                                score: 0,
+                                indices: vec![],
+                            }
+                        })
                     })
-                })
-                .collect()
-        });
+                    .collect()
+            });
         self.common.numbered_bookmarks.with_untracked(|bookmarks| {
             for (&number, target) in bookmarks {
                 let path = root
@@ -910,7 +919,10 @@ impl PaletteData {
                         path: path.to_path_buf(),
                         line,
                         number: Some(number),
-                        location: crate::bookmarks::location(&target.path, target.line),
+                        location: crate::bookmarks::location(
+                            &target.path,
+                            target.line,
+                        ),
                     },
                     filter_text: format!("{} [{number}]:{line}", path.display()),
                     score: 0,
@@ -1420,7 +1432,8 @@ impl PaletteData {
             match &item.content {
                 PaletteItemContent::Clipboard { text } => {
                     if self.kind.get_untracked() == PaletteKind::ClipboardHistory
-                        && let Some(editor) = self.main_split.active_editor.get_untracked()
+                        && let Some(editor) =
+                            self.main_split.active_editor.get_untracked()
                         && self.paste_target.get_untracked()
                             == Some((editor.id(), editor.doc().buffer_id))
                     {
@@ -1854,8 +1867,9 @@ impl PaletteData {
                 return;
             }
             let index = palette.index.get();
-            let matches_selection = palette.filtered_items.with(|items| {
-                items.get(index).is_some_and(|item| match &item.content {
+            let matches_selection =
+                palette.filtered_items.with(|items| {
+                    items.get(index).is_some_and(|item| match &item.content {
                     PaletteItemContent::Bookmark {
                         location: target, ..
                     }
@@ -1868,7 +1882,7 @@ impl PaletteData {
                     } => target == &location,
                     _ => false,
                 })
-            });
+                });
             if !matches_selection {
                 scope.dispose();
             } else if doc.loaded.get() {

@@ -157,7 +157,10 @@ mod tests {
             commit_message: "Draft commit".into(),
             amend_commit: true,
             selected_run_configuration: Some("main.dart".into()),
-            recent_files: vec![root.join("test/main_test.dart"), root.join("lib/main.dart")],
+            recent_files: vec![
+                root.join("test/main_test.dart"),
+                root.join("lib/main.dart"),
+            ],
             split: SplitInfo {
                 children: vec![SplitContentInfo::EditorTab(
                     crate::editor_tab::EditorTabInfo {
@@ -231,10 +234,13 @@ mod tests {
                 line: 8,
             }
         );
-        assert_eq!(restored.recent_files, [
-            other.path().join("test/main_test.dart"),
-            other.path().join("lib/main.dart"),
-        ]);
+        assert_eq!(
+            restored.recent_files,
+            [
+                other.path().join("test/main_test.dart"),
+                other.path().join("lib/main.dart"),
+            ]
+        );
         assert!(
             restored.bookmarks[&other.path().join("lib/main.dart")].contains(&12)
         );

@@ -941,7 +941,9 @@ pub struct Syntax {
 }
 
 /// The Dart grammar represents member access and calls as selectors beside the receiver.
-fn dart_selector_receiver(mut node: tree_sitter::Node<'_>) -> Option<tree_sitter::Node<'_>> {
+fn dart_selector_receiver(
+    mut node: tree_sitter::Node<'_>,
+) -> Option<tree_sitter::Node<'_>> {
     loop {
         node = node.prev_named_sibling()?;
         if !node.is_extra() && node.kind() != "selector" {

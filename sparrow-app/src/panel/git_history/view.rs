@@ -636,7 +636,9 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                     .padding_horiz(10.0)
                     .items_center()
                     .border_radius(3.0)
-                    .background(config.get().color(SparrowColor::PANEL_HOVERED_BACKGROUND))
+                    .background(
+                        config.get().color(SparrowColor::PANEL_HOVERED_BACKGROUND),
+                    )
             }),
         ),
         stack((
@@ -648,14 +650,14 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                 crate::widgets::sparrow_scroll(branch_tree)
                     .style(|s| s.flex_grow(1.0_f32).width_full().min_height(0.0)),
             ))
-                .style(move |s| {
-                    s.width_pct(24.0)
-                        .height_full()
-                        .padding(6.0)
-                        .flex_col()
-                        .border_right(1.0)
-                        .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
-                }),
+            .style(move |s| {
+                s.width_pct(24.0)
+                    .height_full()
+                    .padding(6.0)
+                    .flex_col()
+                    .border_right(1.0)
+                    .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
+            }),
             // ── log ──
             stack((
                 stack((
@@ -689,7 +691,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         },
                         |_| {},
                     )
-                        .style(|s| s.max_width(130.0)),
+                    .style(|s| s.max_width(130.0)),
                     TextField::new(path)
                         .colors(move || m3_from_config(config))
                         .placeholder("Paths")
@@ -713,13 +715,13 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         config,
                     ),
                 ))
-                    .style(|s| {
-                        s.min_height(30.0)
-                            .width_full()
-                            .gap(6.0)
-                            .padding_horiz(6.0)
-                            .items_center()
-                    }),
+                .style(|s| {
+                    s.min_height(30.0)
+                        .width_full()
+                        .gap(6.0)
+                        .padding_horiz(6.0)
+                        .items_center()
+                }),
                 label(move || state.with(|s| s.error.clone())).style(move |s| {
                     s.width_full()
                         .padding(12.0)
@@ -731,13 +733,19 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                 }),
                 log_rows,
             ))
-                .style(|s| s.width_pct(50.0).height_full().flex_col()),
+            .style(|s| s.width_pct(50.0).height_full().flex_col()),
             // ── details ──
             stack((
                 crate::widgets::sparrow_scroll(
                     dyn_stack(
                         move || detail.with(|d| file_tree(&d.files, &closed.get())),
-                        move |file| (selected.get_untracked(), file.path.clone(), file.directory),
+                        move |file| {
+                            (
+                                selected.get_untracked(),
+                                file.path.clone(),
+                                file.directory,
+                            )
+                        },
                         move |file| {
                             let target = file.path.clone();
                             let selection = file.path.clone();
@@ -792,11 +800,11 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                                         folder.clone()
                                     }
                                 })
-                                    .style(move |s| {
-                                        s.min_width(0.0)
-                                            .text_ellipsis()
-                                            .color(config.get().color(SparrowColor::EDITOR_DIM))
-                                    }),
+                                .style(move |s| {
+                                    s.min_width(0.0).text_ellipsis().color(
+                                        config.get().color(SparrowColor::EDITOR_DIM),
+                                    )
+                                }),
                             ))
                             .style(|s| {
                                 s.flex_grow(1.0_f32)
@@ -857,15 +865,17 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                             })
                         },
                     )
-                        .style(|s| s.flex_col().width_full()),
+                    .style(|s| s.flex_col().width_full()),
                 )
-                    .style(move |s| {
-                        s.width_full()
-                            .height_pct(50.0)
-                            .min_height(40.0)
-                            .border_bottom(1.0)
-                            .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
-                    }),
+                .style(move |s| {
+                    s.width_full()
+                        .height_pct(50.0)
+                        .min_height(40.0)
+                        .border_bottom(1.0)
+                        .border_color(
+                            config.get().color(SparrowColor::SPARROW_BORDER),
+                        )
+                }),
                 crate::widgets::sparrow_scroll(
                     label(move || {
                         detail.with(|d| {
@@ -876,19 +886,19 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                             }
                         })
                     })
-                        .style(|s| s.width_full().padding(12.0)),
+                    .style(|s| s.width_full().padding(12.0)),
                 )
-                    .style(|s| s.width_full().flex_grow(1.0_f32).min_height(0.0)),
+                .style(|s| s.width_full().flex_grow(1.0_f32).min_height(0.0)),
             ))
-                .style(move |s| {
-                    s.width_pct(26.0)
-                        .height_full()
-                        .flex_col()
-                        .border_left(1.0)
-                        .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
-                }),
+            .style(move |s| {
+                s.width_pct(26.0)
+                    .height_full()
+                    .flex_col()
+                    .border_left(1.0)
+                    .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
+            }),
         ))
-            .style(|s| s.width_full().flex_grow(1.0_f32).min_height(0.0)),
+        .style(|s| s.width_full().flex_grow(1.0_f32).min_height(0.0)),
     ))
-        .style(|s| s.absolute().size_full().flex_col().font_size(13.0))
+    .style(|s| s.absolute().size_full().flex_col().font_size(13.0))
 }

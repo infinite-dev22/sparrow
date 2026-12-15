@@ -399,7 +399,12 @@ impl DartLspService {
         version: i64,
         content: impl FnOnce() -> String,
     ) {
-        if self.last_sent.lock().get(path).is_some_and(|sent| *sent >= version) {
+        if self
+            .last_sent
+            .lock()
+            .get(path)
+            .is_some_and(|sent| *sent >= version)
+        {
             return;
         }
         self.send_change(path.to_path_buf(), content(), version);
@@ -747,16 +752,24 @@ impl DartLspService {
             }),
             move |mut response| {
                 if let Some(error) = response.get("error") {
-                    callback(Err(error.get("message").and_then(Value::as_str)
-                        .unwrap_or("Dart analysis could not find usages.").into()));
+                    callback(Err(error
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Dart analysis could not find usages.")
+                        .into()));
                     return;
                 }
-                let result = response.as_object_mut().and_then(|response| response.remove("result"));
+                let result = response
+                    .as_object_mut()
+                    .and_then(|response| response.remove("result"));
                 callback(match result {
                     Some(Value::Null) => Ok(Vec::new()),
-                    Some(value) => serde_json::from_value(value)
-                        .map_err(|_| "Dart analysis returned invalid usage locations.".into()),
-                    None => Err("Dart analysis did not return a usages result.".into()),
+                    Some(value) => serde_json::from_value(value).map_err(|_| {
+                        "Dart analysis returned invalid usage locations.".into()
+                    }),
+                    None => {
+                        Err("Dart analysis did not return a usages result.".into())
+                    }
                 });
             },
         )
@@ -2982,7 +2995,11 @@ mod startup_regression_tests {
                 tx.send(response).unwrap();
             }),
         );
-        dispatch(&service.state, &notifications, json!({"id": 1, "result": []}));
+        dispatch(
+            &service.state,
+            &notifications,
+            json!({"id": 1, "result": []}),
+        );
         assert_eq!(rx.try_recv().unwrap()["result"], json!([]));
     }
 

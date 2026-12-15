@@ -632,10 +632,7 @@ impl Doc {
             .buffer
             .try_update(|buffer| buffer.reload(content, set_pristine))
             .unwrap();
-        self.update_after_deltas(
-            &[delta],
-            crate::workspace_undo::ChangeKind::Other,
-        );
+        self.update_after_deltas(&[delta], crate::workspace_undo::ChangeKind::Other);
     }
 
     pub fn handle_file_changed(&self, content: Rope) {
@@ -750,9 +747,11 @@ impl Doc {
 
         let mut clipboard = crate::clipboard_history::EditorClipboard {
             system: floem::views::editor::text::SystemClipboard::new(),
-            history: (matches!(cmd, EditCommand::ClipboardCopy | EditCommand::ClipboardCut)
-                && !self.content.with_untracked(DocContent::is_local))
-                .then_some(&self.common.clipboard_history),
+            history: (matches!(
+                cmd,
+                EditCommand::ClipboardCopy | EditCommand::ClipboardCut
+            ) && !self.content.with_untracked(DocContent::is_local))
+            .then_some(&self.common.clipboard_history),
             paste,
         };
         let kind = crate::workspace_undo::ChangeKind::command(cmd, cursor);
@@ -802,11 +801,15 @@ impl Doc {
         self.update_after_deltas(deltas, kind);
         if let Some(offset) =
             last_delta_offset(deltas.iter().map(|(_, delta, _)| delta))
-            && let Some(path) =
-                self.content.with_untracked(|content| content.path().cloned())
+            && let Some(path) = self
+                .content
+                .with_untracked(|content| content.path().cloned())
         {
-            let position = self.buffer.with_untracked(|b| b.offset_to_position(offset));
-            self.common.recent_locations.update(|locations| locations.edit(path.clone(), position));
+            let position =
+                self.buffer.with_untracked(|b| b.offset_to_position(offset));
+            self.common
+                .recent_locations
+                .update(|locations| locations.edit(path.clone(), position));
             self.common.last_edit.set(Some((path, position)));
         }
     }
@@ -1525,15 +1528,22 @@ impl Doc {
         } else {
             delta
         };
-        if self.common.recent_locations.with_untracked(|locations| locations.contains(path)) {
+        if self
+            .common
+            .recent_locations
+            .with_untracked(|locations| locations.contains(path))
+        {
             self.common.recent_locations.update(|locations| {
-                let first_changed_line = old_text.line_of_offset(delta.summary().0.start());
+                let first_changed_line =
+                    old_text.line_of_offset(delta.summary().0.start());
                 locations.rebase(path, |position| {
                     if (position.line as usize) < first_changed_line {
                         return position;
                     }
                     let offset = old_text.offset_of_position(&position);
-                    new_text.offset_to_position(Transformer::new(delta).transform(offset, false))
+                    new_text.offset_to_position(
+                        Transformer::new(delta).transform(offset, false),
+                    )
                 });
             });
         }
@@ -2078,9 +2088,11 @@ impl Doc {
         );
         if crate::dart::is_dart_path(&path) && self.common.dart_lsp.is_available() {
             // A caret or buffer effect can run before the regular Dart sync effect.
-            self.common.dart_lsp.sync_document_if_needed(&path, rev as i64, || {
-                self.buffer.with_untracked(|buffer| buffer.to_string())
-            });
+            self.common
+                .dart_lsp
+                .sync_document_if_needed(&path, rev as i64, || {
+                    self.buffer.with_untracked(|buffer| buffer.to_string())
+                });
             self.common
                 .dart_lsp
                 .document_highlights(&path, position, receive);
@@ -2590,7 +2602,10 @@ impl CommonAction for Doc {
                 )
             })
             .unwrap();
-        self.apply_deltas_with_kind(&deltas, crate::workspace_undo::ChangeKind::Other);
+        self.apply_deltas_with_kind(
+            &deltas,
+            crate::workspace_undo::ChangeKind::Other,
+        );
     }
 
     fn do_edit(
@@ -3173,8 +3188,12 @@ mod last_edit_tests {
     fn finds_the_last_actual_edit_after_a_trailing_no_op() {
         let first = RopeDelta::simple_edit(Interval::new(0, 0), Rope::from("a"), 3);
         let last = RopeDelta::simple_edit(Interval::new(3, 4), Rope::from(""), 4);
-        let identity = RopeDelta::simple_edit(Interval::new(0, 0), Rope::from(""), 3);
-        assert_eq!(last_delta_offset([&first, &last, &identity].into_iter()), Some(3));
+        let identity =
+            RopeDelta::simple_edit(Interval::new(0, 0), Rope::from(""), 3);
+        assert_eq!(
+            last_delta_offset([&first, &last, &identity].into_iter()),
+            Some(3)
+        );
         assert_eq!(last_delta_offset([&identity].into_iter()), None);
     }
 }

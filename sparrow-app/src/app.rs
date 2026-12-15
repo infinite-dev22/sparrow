@@ -1834,7 +1834,8 @@ pub fn window_menu(
             });
         })
     };
-    let selection_item = |command| command_item(CommandKind::MultiSelection(command));
+    let selection_item =
+        |command| command_item(CommandKind::MultiSelection(command));
     menu = menu.entry(
         Menu::new("Edit")
             .entry(MenuItem::new("Undo").action(move || {
@@ -1922,9 +1923,11 @@ pub fn window_menu(
                     data: None,
                 });
             }))
-            .entry(MenuItem::new("Duplicate Line or Selection").action(move || {
-                workbench_command.send(DuplicateLineOrSelection);
-            }))
+            .entry(
+                MenuItem::new("Duplicate Line or Selection").action(move || {
+                    workbench_command.send(DuplicateLineOrSelection);
+                }),
+            )
             .entry(MenuItem::new("Toggle Case").action(move || {
                 workbench_command.send(ToggleCase);
             }))
@@ -2152,8 +2155,9 @@ pub fn window_menu(
                     .action(move || workbench_command.send(CyclicExpandWord)),
             )
             .entry(
-                MenuItem::new("Cyclic Expand Word (Backward)")
-                    .action(move || workbench_command.send(CyclicExpandWordBackward)),
+                MenuItem::new("Cyclic Expand Word (Backward)").action(move || {
+                    workbench_command.send(CyclicExpandWordBackward)
+                }),
             )
             .entry(MenuItem::new("Inspect Code…").action(move || {
                 workbench_command.send(InspectCode);
@@ -2198,7 +2202,9 @@ pub fn window_menu(
             .entry(
                 MenuItem::new("Complete Current Statement")
                     .enabled(context.dart_editor)
-                    .action(move || workbench_command.send(CompleteCurrentStatement)),
+                    .action(move || {
+                        workbench_command.send(CompleteCurrentStatement)
+                    }),
             )
             .entry(
                 MenuItem::new("Expand Postfix Template")

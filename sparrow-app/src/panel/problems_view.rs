@@ -484,141 +484,139 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     });
 
     let rows_window = window.clone();
-    let list =
-        sparrow_scroll(
-            dyn_stack(
-                move || groups.get().into_iter().enumerate(),
-                |(index, (group, rows))| {
-                    (
-                        *index,
-                        group.clone(),
-                        rows.iter()
-                            .map(|issue| {
-                                (
-                                    issue.path.clone(),
-                                    issue.diagnostic.range.start,
-                                    issue.diagnostic.range.end,
-                                    issue.rule(),
-                                    issue.diagnostic.message.clone(),
-                                    rank(&issue.diagnostic),
-                                    issue.offset,
-                                )
-                            })
-                            .collect::<Vec<_>>(),
-                    )
-                },
-                move |(_, (group, rows))| {
-                    let name = match &group {
-                        Group::File(path) => rows_window
-                            .workspace
-                            .path
-                            .as_deref()
-                            .and_then(|root| path.strip_prefix(root).ok())
-                            .unwrap_or(path)
-                            .display()
-                            .to_string(),
-                        Group::Rule(rule) => rule.replace('_', " "),
-                    };
-                    let counts = colors::counts(&rows);
-                    let group_in_expanded = group.clone();
-                    let group_in_toggle = group.clone();
-                    let row_window = rows_window.clone();
-                    let toggle_group = Rc::new(move || {
-                        collapsed.update(|closed| {
-                            if !closed.remove(&group_in_toggle) {
-                                closed.insert(group_in_toggle.clone());
-                            }
-                        });
-                        if let Some(id) = view_id.get_untracked() {
-                            id.request_focus();
+    let list = sparrow_scroll(
+        dyn_stack(
+            move || groups.get().into_iter().enumerate(),
+            |(index, (group, rows))| {
+                (
+                    *index,
+                    group.clone(),
+                    rows.iter()
+                        .map(|issue| {
+                            (
+                                issue.path.clone(),
+                                issue.diagnostic.range.start,
+                                issue.diagnostic.range.end,
+                                issue.rule(),
+                                issue.diagnostic.message.clone(),
+                                rank(&issue.diagnostic),
+                                issue.offset,
+                            )
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            },
+            move |(_, (group, rows))| {
+                let name = match &group {
+                    Group::File(path) => rows_window
+                        .workspace
+                        .path
+                        .as_deref()
+                        .and_then(|root| path.strip_prefix(root).ok())
+                        .unwrap_or(path)
+                        .display()
+                        .to_string(),
+                    Group::Rule(rule) => rule.replace('_', " "),
+                };
+                let counts = colors::counts(&rows);
+                let group_in_expanded = group.clone();
+                let group_in_toggle = group.clone();
+                let row_window = rows_window.clone();
+                let toggle_group = Rc::new(move || {
+                    collapsed.update(|closed| {
+                        if !closed.remove(&group_in_toggle) {
+                            closed.insert(group_in_toggle.clone());
                         }
                     });
-                    let on_toggle = toggle_group.clone();
-                    let on_activate = toggle_group.clone();
-                    let content = stack((
-                        label(move || name.clone()).style(|s| {
-                            s.min_width(0.0)
-                                .text_ellipsis()
-                                .font_weight(floem::text::Weight(600))
-                        }),
-                        colors::badges(config, move || counts, true),
-                    ))
-                    .style(|s| s.width_full().items_center().gap(7.0));
-                    stack((
-                        tree_row(
-                            0,
-                            14.0,
-                            || 24.0,
-                            move || {
-                                !collapsed.with(|closed| {
-                                    closed.contains(&group_in_expanded)
-                                })
-                            },
-                            || true,
-                            false,
-                            move || on_toggle(),
-                            config,
-                            RwSignal::new(false),
-                            || false,
-                            true,
-                            content,
-                            move || on_activate(),
-                        ),
-                        dyn_stack(
-                            move || {
-                                if collapsed.with(|closed| closed.contains(&group)) {
-                                    Vec::new()
-                                } else {
-                                    rows.clone()
-                                }
-                            },
-                            |issue| {
-                                (
-                                    issue.path.clone(),
-                                    issue.diagnostic.range.start,
-                                    issue.diagnostic.range.end,
-                                    issue.rule(),
-                                    issue.diagnostic.message.clone(),
-                                )
-                            },
-                            move |issue| {
-                                row::row(
-                                    row_window.clone(),
-                                    issue,
-                                    selection,
-                                    excluded,
-                                    options,
-                                    view_id,
-                                )
-                            },
-                        )
-                        .style(|s| s.flex_col().width_full()),
-                    ))
-                    .style(|s| s.flex_col().width_full())
-                },
-            )
-            .style(|s| s.flex_col().width_full()),
-        )
-        .scroll_to(move || {
-            let issue = selection.get()?;
-            let mut y = 0.0_f64;
-            for (group, rows) in groups.get() {
-                y += 24.0;
-                if !collapsed.with(|closed| closed.contains(&group)) {
-                    if let Some(index) = rows.iter().position(|row| row == &issue) {
-                        return Some(
-                            (0.0, (y + index as f64 * 23.0 - 65.0).max(0.0)).into(),
-                        );
+                    if let Some(id) = view_id.get_untracked() {
+                        id.request_focus();
                     }
-                    y += rows.len() as f64 * 23.0;
+                });
+                let on_toggle = toggle_group.clone();
+                let on_activate = toggle_group.clone();
+                let content = stack((
+                    label(move || name.clone()).style(|s| {
+                        s.min_width(0.0)
+                            .text_ellipsis()
+                            .font_weight(floem::text::Weight(600))
+                    }),
+                    colors::badges(config, move || counts, true),
+                ))
+                .style(|s| s.width_full().items_center().gap(7.0));
+                stack((
+                    tree_row(
+                        0,
+                        14.0,
+                        || 24.0,
+                        move || {
+                            !collapsed
+                                .with(|closed| closed.contains(&group_in_expanded))
+                        },
+                        || true,
+                        false,
+                        move || on_toggle(),
+                        config,
+                        RwSignal::new(false),
+                        || false,
+                        true,
+                        content,
+                        move || on_activate(),
+                    ),
+                    dyn_stack(
+                        move || {
+                            if collapsed.with(|closed| closed.contains(&group)) {
+                                Vec::new()
+                            } else {
+                                rows.clone()
+                            }
+                        },
+                        |issue| {
+                            (
+                                issue.path.clone(),
+                                issue.diagnostic.range.start,
+                                issue.diagnostic.range.end,
+                                issue.rule(),
+                                issue.diagnostic.message.clone(),
+                            )
+                        },
+                        move |issue| {
+                            row::row(
+                                row_window.clone(),
+                                issue,
+                                selection,
+                                excluded,
+                                options,
+                                view_id,
+                            )
+                        },
+                    )
+                    .style(|s| s.flex_col().width_full()),
+                ))
+                .style(|s| s.flex_col().width_full())
+            },
+        )
+        .style(|s| s.flex_col().width_full()),
+    )
+    .scroll_to(move || {
+        let issue = selection.get()?;
+        let mut y = 0.0_f64;
+        for (group, rows) in groups.get() {
+            y += 24.0;
+            if !collapsed.with(|closed| closed.contains(&group)) {
+                if let Some(index) = rows.iter().position(|row| row == &issue) {
+                    return Some(
+                        (0.0, (y + index as f64 * 23.0 - 65.0).max(0.0)).into(),
+                    );
                 }
+                y += rows.len() as f64 * 23.0;
             }
-            None
-        })
-        .style(move |s| {
-            s.size_full()
-                .apply_if(groups.with(|g| g.is_empty()), |s| s.hide())
-        });
+        }
+        None
+    })
+    .style(move |s| {
+        s.size_full()
+            .apply_if(groups.with(|g| g.is_empty()), |s| s.hide())
+    });
 
     let summary = stack((
         label(|| "Dart inspection")

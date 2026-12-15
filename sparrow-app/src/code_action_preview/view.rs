@@ -217,7 +217,10 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                     if let Some(editor) =
                         retry_window.main_split.active_editor.get_untracked()
                     {
-                        editor.show_code_actions_with_kind(false, request.request_kind);
+                        editor.show_code_actions_with_kind(
+                            false,
+                            request.request_kind,
+                        );
                     }
                 })
                 .style(move |s| {

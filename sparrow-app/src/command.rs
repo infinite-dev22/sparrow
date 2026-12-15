@@ -2,7 +2,9 @@ use std::{path::PathBuf, rc::Rc};
 
 pub use floem::views::editor::command::CommandExecuted;
 use floem::{
-    ViewId, keyboard::Modifiers, peniko::kurbo::Vec2,
+    ViewId,
+    keyboard::Modifiers,
+    peniko::kurbo::Vec2,
     views::editor::{command::Command, id::EditorId},
 };
 use indexmap::IndexMap;

@@ -327,9 +327,10 @@ impl FileExplorerData {
             move |response: Result<ProxyResponse, sparrow_rpc::RpcError>| {
                 match response {
                     Ok(_) => {
-                    recent_files.update(|files| files.remove(&removed));
-                    recent_locations.update(|locations| locations.remove(&removed));
-                }
+                        recent_files.update(|files| files.remove(&removed));
+                        recent_locations
+                            .update(|locations| locations.remove(&removed));
+                    }
                     Err(error) => tracing::warn!("Failed to trash path: {error:?}"),
                 }
             },

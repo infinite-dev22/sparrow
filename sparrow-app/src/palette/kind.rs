@@ -41,9 +41,13 @@ impl PaletteKind {
     pub(super) fn uses_read_only_preview(self) -> bool {
         matches!(
             self,
-            Self::WorkspaceClass | Self::WorkspaceSymbol | Self::QuickDefinition
-                | Self::ContextInfo | Self::ShowUsages
-                | Self::RecentLocations | Self::RecentEdits
+            Self::WorkspaceClass
+                | Self::WorkspaceSymbol
+                | Self::QuickDefinition
+                | Self::ContextInfo
+                | Self::ShowUsages
+                | Self::RecentLocations
+                | Self::RecentEdits
         )
     }
 
@@ -128,11 +132,17 @@ impl PaletteKind {
                 Some(SparrowWorkbenchCommand::PasteFromHistory)
             }
             PaletteKind::RecentFiles => Some(SparrowWorkbenchCommand::RecentFiles),
-            PaletteKind::RecentLocations => Some(SparrowWorkbenchCommand::RecentLocations),
-            PaletteKind::RecentEdits => Some(SparrowWorkbenchCommand::RecentEditLocations),
+            PaletteKind::RecentLocations => {
+                Some(SparrowWorkbenchCommand::RecentLocations)
+            }
+            PaletteKind::RecentEdits => {
+                Some(SparrowWorkbenchCommand::RecentEditLocations)
+            }
             PaletteKind::Bookmarks => Some(SparrowWorkbenchCommand::ShowBookmarks),
             PaletteKind::Reference => None, // InternalCommand::PaletteReferences
-            PaletteKind::QuickDefinition => Some(SparrowWorkbenchCommand::QuickDefinition),
+            PaletteKind::QuickDefinition => {
+                Some(SparrowWorkbenchCommand::QuickDefinition)
+            }
             PaletteKind::ContextInfo => Some(SparrowWorkbenchCommand::ContextInfo),
             PaletteKind::ShowUsages => Some(SparrowWorkbenchCommand::ShowUsages),
             PaletteKind::SshHost => Some(SparrowWorkbenchCommand::ConnectSshHost),

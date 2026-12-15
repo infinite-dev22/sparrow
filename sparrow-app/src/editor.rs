@@ -92,24 +92,24 @@ use crate::{
     window_tab::{CommonData, Focus, WindowTabData},
 };
 
-pub mod diff;
-pub mod gutter;
-pub mod location;
 mod block_comment;
 mod complete_statement;
 mod cyclic_word;
+pub mod diff;
 mod duplicate;
+mod format_selection;
+pub mod gutter;
 mod join_lines;
 mod line_order;
+pub mod location;
 mod new_line;
 mod occurrences;
-mod format_selection;
-mod toggle_case;
 mod postfix;
+pub(crate) mod signature_help;
 pub(crate) mod syntax_move;
 mod syntax_selection;
-pub(crate) mod signature_help;
 pub(crate) mod tab_view;
+mod toggle_case;
 pub mod view;
 
 #[derive(Clone, Copy, Debug)]
@@ -537,9 +537,9 @@ impl EditorData {
         let doc = self.doc();
         if !doc.loaded()
             || self.editor.read_only.get_untracked()
-            || doc.content.with_untracked(|content| {
-                content.read_only() || content.is_local()
-            })
+            || doc
+                .content
+                .with_untracked(|content| content.read_only() || content.is_local())
         {
             return;
         }
@@ -571,7 +571,14 @@ impl EditorData {
             };
 
         let deltas = batch(|| {
-            doc.edit_with_paste(&mut cursor, cmd, modal, &mut register, smart_tab, paste)
+            doc.edit_with_paste(
+                &mut cursor,
+                cmd,
+                modal,
+                &mut register,
+                smart_tab,
+                paste,
+            )
         });
 
         if !deltas.is_empty()
@@ -984,9 +991,11 @@ impl EditorData {
                 self.go_to_definition();
             }
             FocusCommand::GotoTypeDefinition => {
-                self.common.internal_command.send(InternalCommand::GoToTypeDefinition {
-                    editor_id: self.id(),
-                });
+                self.common.internal_command.send(
+                    InternalCommand::GoToTypeDefinition {
+                        editor_id: self.id(),
+                    },
+                );
             }
             FocusCommand::ShowCodeActions => {
                 self.show_code_actions(false);
@@ -1923,7 +1932,9 @@ impl EditorData {
             .common
             .signature_help
             .try_update(|state| {
-                if state.editor_id != Some(self.id()) || state.buffer_id != Some(doc.buffer_id) {
+                if state.editor_id != Some(self.id())
+                    || state.buffer_id != Some(doc.buffer_id)
+                {
                     state.cancel();
                 }
                 state.request_id = state.request_id.wrapping_add(1);
@@ -2922,7 +2933,9 @@ impl EditorData {
             if kind.as_deref() == Some(crate::code_action::DART_UNWRAP_KIND) {
                 let actions = doc.syntax.with_untracked(|syntax| {
                     doc.buffer.with_untracked(|buffer| {
-                        crate::code_action::dart_unwrap_actions(&path, buffer, syntax, offset)
+                        crate::code_action::dart_unwrap_actions(
+                            &path, buffer, syntax, offset,
+                        )
                     })
                 });
                 callback(Ok((PluginId(0), actions)));
@@ -2939,7 +2952,9 @@ impl EditorData {
                 doc.buffer.with_untracked(|b| cursor.edit_selection(b))
             });
             if surround && selection.regions().len() != 1 {
-                callback(Err("Select one contiguous range of Dart statements.".into()));
+                callback(Err(
+                    "Select one contiguous range of Dart statements.".into()
+                ));
                 return;
             }
             let range = if self.cursor().with_untracked(|cursor| cursor.offset())
@@ -3778,15 +3793,21 @@ impl EditorData {
         }
         let sparrow_command = self.common.sparrow_command;
         let is_dart = path.as_deref().is_some_and(crate::dart::is_dart_path);
-        let executable = is_dart && doc.buffer.with_untracked(|b| {
+        let executable = is_dart
+            && doc.buffer.with_untracked(|b| {
                 crate::dart::regex::has_entry_point(&b.to_string())
             });
         for cmd in cmds {
             if let Some(cmd) = cmd {
-                if !is_dart && matches!(&cmd, CommandKind::Workbench(
-                    SparrowWorkbenchCommand::GoToSuper | SparrowWorkbenchCommand::CopyReference
-                        | SparrowWorkbenchCommand::FlutterRunTestFile
-                ))
+                if !is_dart
+                    && matches!(
+                        &cmd,
+                        CommandKind::Workbench(
+                            SparrowWorkbenchCommand::GoToSuper
+                                | SparrowWorkbenchCommand::CopyReference
+                                | SparrowWorkbenchCommand::FlutterRunTestFile
+                        )
+                    )
                 {
                     continue;
                 }

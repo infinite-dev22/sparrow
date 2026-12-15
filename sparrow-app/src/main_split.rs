@@ -486,8 +486,10 @@ impl MainSplitData {
                 }
                 let doc = editor.doc_signal().get();
                 if doc.loaded.get()
-                    && let Some(path) = doc.content.with(|content| content.path().cloned())
-                    && !recent_files.with_untracked(|files| files.paths().first() == Some(&path))
+                    && let Some(path) =
+                        doc.content.with(|content| content.path().cloned())
+                    && !recent_files
+                        .with_untracked(|files| files.paths().first() == Some(&path))
                 {
                     recent_files.update(|files| files.visit(path));
                 }
@@ -651,8 +653,12 @@ impl MainSplitData {
         if let Some(doc) = self.docs.with_untracked(|docs| docs.get(&path).cloned())
             && doc.loaded()
         {
-            let position = doc.buffer.with_untracked(|buffer| buffer.offset_to_position(offset));
-            self.common.recent_locations.update(|locations| locations.visit(path.clone(), position));
+            let position = doc
+                .buffer
+                .with_untracked(|buffer| buffer.offset_to_position(offset));
+            self.common
+                .recent_locations
+                .update(|locations| locations.visit(path.clone(), position));
         }
         let mut locations = self.locations.get_untracked();
         if let Some(last_location) = locations.last()
@@ -1010,7 +1016,12 @@ impl MainSplitData {
         ignore_unconfirmed: bool,
         same_editor_tab: bool,
     ) -> EditorTabChild {
-        self.select_or_insert_child(source, ignore_unconfirmed, same_editor_tab, None)
+        self.select_or_insert_child(
+            source,
+            ignore_unconfirmed,
+            same_editor_tab,
+            None,
+        )
     }
 
     fn select_or_insert_child(
@@ -1112,8 +1123,9 @@ impl MainSplitData {
                                         .get(diff_editor_id)
                                         .map(|diff_editor| {
                                             let left = diff_editor.left.doc();
-                                            left.content.with_untracked(|c| c.clipboard_label().is_none())
-                                                && left.is_pristine()
+                                            left.content.with_untracked(|c| {
+                                                c.clipboard_label().is_none()
+                                            }) && left.is_pristine()
                                                 && diff_editor
                                                     .right
                                                     .doc()
@@ -3011,7 +3023,9 @@ impl MainSplitData {
                     return;
                 }
                 self.common.recent_files.update(|files| files.remove(path));
-                self.common.recent_locations.update(|locations| locations.remove(path));
+                self.common
+                    .recent_locations
+                    .update(|locations| locations.remove(path));
                 self.common.numbered_bookmarks.update(|marks| {
                     marks.retain(|_, mark| !mark.path.starts_with(path));
                 });

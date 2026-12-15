@@ -8,9 +8,9 @@ use crate::{
     window_tab::WindowTabData,
 };
 use floem::{
-    reactive::{SignalGet, SignalUpdate, SignalWith},
-    views::{dyn_stack, empty, label, stack, svg, Decorators},
     View,
+    reactive::{SignalGet, SignalUpdate, SignalWith},
+    views::{Decorators, dyn_stack, empty, label, stack, svg},
 };
 use std::rc::Rc;
 

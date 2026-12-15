@@ -170,7 +170,9 @@ pub(super) fn owner(kind: &str, field: &str) -> Page {
         ("core", "dart-sdk-path") => Dart,
         ("core", "flutter-sdk-path") => Flutter,
         ("core", "color-theme" | "icon-theme" | "custom-titlebar") => Appearance,
-        ("core", "file-explorer-double-click" | "always-select-opened-file") => Project,
+        ("core", "file-explorer-double-click" | "always-select-opened-file") => {
+            Project
+        }
         ("core", "modal") => Editing,
         ("core", _) => System,
         ("ui", "quick-actions") => Menus,

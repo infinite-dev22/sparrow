@@ -35,7 +35,8 @@ pub(super) fn palette_item(
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            if let PaletteItemContent::Bookmark { line, number, .. } = &item.content {
+            if let PaletteItemContent::Bookmark { line, number, .. } = &item.content
+            {
                 if let Some(number) = number {
                     file_name.push_str(&format!(" [{number}]"));
                 }
@@ -198,7 +199,9 @@ pub(super) fn palette_item(
             let text = name.to_string();
             let kind = *kind;
 
-            let path = workspace.path.as_ref()
+            let path = workspace
+                .path
+                .as_ref()
                 .and_then(|root| location.path.strip_prefix(root).ok())
                 .unwrap_or(&location.path);
             let hint = match container_name {
@@ -222,9 +225,8 @@ pub(super) fn palette_item(
                             .color(config.color(SparrowColor::SPARROW_ICON_ACTIVE))
                     }),
                     label(move || text.clone())
-                    .style(|s| s.margin_right(6.0).max_width_full()),
-                    label(move || hint.clone())
-                    .style(move |s| {
+                        .style(|s| s.margin_right(6.0).max_width_full()),
+                    label(move || hint.clone()).style(move |s| {
                         s.color(config.get().color(SparrowColor::EDITOR_DIM))
                             .min_width(0.0)
                             .flex_grow(1.0f32)
