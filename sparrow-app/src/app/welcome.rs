@@ -2,7 +2,9 @@ mod projects;
 
 use std::{rc::Rc, sync::Arc};
 
-use crate::widgets::{IconButtonStyle, TextField, icon_button, m3_from_config};
+use crate::widgets::{
+    IconButtonStyle, TextField, icon_button, m3_from_config, selectable_row_style,
+};
 use crate::{
     command::{SparrowWorkbenchCommand as Command, WindowCommand},
     config::{color::SparrowColor, icon::SparrowIcons},
@@ -194,9 +196,19 @@ pub(super) fn view(tab: Rc<WindowTabData>) -> impl View {
             .on_click_stop(move |_| {
                 if exists { window.send(WindowCommand::SetWorkspace { workspace: open.clone() }); }
             })
-            .style(move |s| s.width_full().min_height(56).padding(8).gap(12)
-                .border_radius(8).items_center()
-                .hover(|s| s.background(config.get().color(SparrowColor::PANEL_HOVERED_BACKGROUND))))
+            .style(move |s| {
+                let config = config.get();
+                selectable_row_style(
+                    s.width_full()
+                        .min_height(56)
+                        .padding(8)
+                        .gap(12)
+                        .border_radius(8)
+                        .items_center(),
+                    &config,
+                    false,
+                )
+            })
         },
     ).style(|s| s.width_full().flex_col().gap(4));
     let initial_actions = floem::views::stack_from_iter(
