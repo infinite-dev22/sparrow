@@ -17,9 +17,10 @@ pub(crate) fn tree_row(
     depth: usize,
     indent_per_level: f32,
     row_height: impl Fn() -> f32 + 'static,
-    open: RwSignal<bool>,
+    expanded: impl Fn() -> bool + 'static,
     has_children: bool,
     filtering: bool,
+    on_toggle: impl Fn() + 'static,
     config: ReadSignal<Arc<SparrowConfig>>,
     hovered: RwSignal<bool>,
     is_selected: impl Fn() -> bool + 'static,
@@ -27,15 +28,15 @@ pub(crate) fn tree_row(
     on_activate: impl Fn() + 'static,
 ) -> impl View {
     let can_expand = has_children && !filtering;
-    let chevron = tree_chevron(config, move || open.get(), move || can_expand)
-        .style(move |s| {
+    let chevron =
+        tree_chevron(config, expanded, move || can_expand).style(move |s| {
             s.margin_left(depth as f32 * indent_per_level)
                 .margin_right(4.0)
         });
     let chevron = if can_expand {
         chevron
             .on_click_stop(move |_| {
-                open.update(|expanded| *expanded = !*expanded);
+                on_toggle();
             })
             .into_any()
     } else {
