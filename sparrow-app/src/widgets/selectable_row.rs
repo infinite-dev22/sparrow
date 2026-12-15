@@ -9,10 +9,22 @@ pub(crate) fn selectable_row_style(
     config: &SparrowConfig,
     selected: bool,
 ) -> Style {
+    selectable_row_style_with_selection_color(
+        style,
+        config,
+        selected,
+        SparrowColor::PANEL_SELECTION_BACKGROUND,
+    )
+}
+
+pub(crate) fn selectable_row_style_with_selection_color(
+    style: Style,
+    config: &SparrowConfig,
+    selected: bool,
+    selection_color: &'static str,
+) -> Style {
     style
-        .apply_if(selected, |s| {
-            s.background(config.color(SparrowColor::PANEL_SELECTION_BACKGROUND))
-        })
+        .apply_if(selected, |s| s.background(config.color(selection_color)))
         .hover(|s| {
             s.cursor(CursorStyle::Pointer).apply_if(!selected, |s| {
                 s.background(config.color(SparrowColor::PANEL_HOVERED_BACKGROUND))

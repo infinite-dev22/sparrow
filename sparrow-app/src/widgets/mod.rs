@@ -62,7 +62,9 @@ pub(crate) use panel_title_bar::{
 };
 pub use progress_bar::progress_bar;
 pub use radio_group::M3RadioGroup;
-pub(crate) use selectable_row::selectable_row_style;
+pub(crate) use selectable_row::{
+    selectable_row_style, selectable_row_style_with_selection_color,
+};
 pub(crate) use sparrow_scroll::sparrow_scroll_with_callback;
 pub use sparrow_scroll::{horizontal_scroll, sparrow_scroll};
 pub use tab::{TabStrip, tab_button, tab_strip};
