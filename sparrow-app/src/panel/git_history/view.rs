@@ -740,52 +740,51 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         move |file| (selected.get_untracked(), file.path.clone(), file.directory),
                         move |file| {
                             let target = file.path.clone();
-                            let folder_toggle = file.path.clone();
                             let selection = file.path.clone();
-                            let highlight = file.path.clone();
                             let directory = file.directory;
                             let level = file.level;
                             let count = file.count;
                             let revision = selected.get_untracked();
                             let split = split.clone();
                             let root = state.with_untracked(|s| s.root.clone());
+                            let file_name = file
+                                .path
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .to_string();
                             let folder = file
                                 .path
                                 .parent()
                                 .unwrap_or(Path::new(""))
                                 .to_string_lossy()
                                 .to_string();
-                            stack((
-                                crate::widgets::tree_chevron(
-                                    config,
-                                    move || !closed.with(|set| set.contains(&folder_toggle)),
-                                    move || directory,
-                                ),
+                            let row_color = match file.status.as_str() {
+                                "A" => SparrowColor::SOURCE_CONTROL_ADDED,
+                                "D" => SparrowColor::SOURCE_CONTROL_REMOVED,
+                                _ if directory => SparrowColor::PANEL_FOREGROUND,
+                                _ => SparrowColor::SOURCE_CONTROL_MODIFIED,
+                            };
+                            let icon_path = file.path.clone();
+                            let content = stack((
                                 svg({
-                                    let path = file.path.clone();
                                     move || {
                                         if directory {
-                                            config.get().folder_svg(&path).0
+                                            config.get().folder_svg(&icon_path).0
                                         } else {
-                                            config.get().file_svg(&path).0
+                                            config.get().file_svg(&icon_path).0
                                         }
                                     }
                                 })
-                                    .style(|s| s.size(14.0, 14.0)),
+                                .style(|s| s.size(14.0, 14.0)),
                                 label(move || {
-                                    let name = file
-                                        .path
-                                        .file_name()
-                                        .unwrap_or_default()
-                                        .to_string_lossy()
-                                        .to_string();
                                     if directory {
-                                        format!("{name}  {count} files")
+                                        format!("{file_name}  {count} files")
                                     } else {
-                                        name
+                                        file_name.clone()
                                     }
                                 })
-                                    .style(|s| s.text_ellipsis()),
+                                .style(|s| s.text_ellipsis()),
                                 label(move || {
                                     if directory {
                                         String::new()
@@ -799,49 +798,63 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                                             .color(config.get().color(SparrowColor::EDITOR_DIM))
                                     }),
                             ))
-                                .on_click_stop(move |_| {
-                                    selected_file.set(Some(selection.clone()));
-                                    if directory {
-                                        closed.update(|set| {
-                                            if !set.remove(&selection) {
-                                                set.insert(selection.clone());
-                                            }
-                                        });
-                                    }
-                                })
-                                .on_double_click_stop(move |_| {
-                                    if !directory {
-                                        split.open_revision_diff(
-                                            root.join(&target),
-                                            revision.clone(),
-                                            root.clone(),
-                                        );
-                                    }
-                                })
-                                .style(move |s| {
-                                    s.height(24.0)
-                                        .width_full()
-                                        .items_center()
-                                        .gap(6.0)
-                                        .padding_left((level * 14 + 6) as f32)
-                                        .padding_right(6.0)
-                                        .apply_if(
-                                            selected_file.with(|sel| sel.as_ref() == Some(&highlight)),
-                                            |s| {
-                                                s.background(
-                                                    config
-                                                        .get()
-                                                        .color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                                                )
-                                            },
-                                        )
-                                        .color(config.get().color(match file.status.as_str() {
-                                            "A" => SparrowColor::SOURCE_CONTROL_ADDED,
-                                            "D" => SparrowColor::SOURCE_CONTROL_REMOVED,
-                                            _ if directory => SparrowColor::PANEL_FOREGROUND,
-                                            _ => SparrowColor::SOURCE_CONTROL_MODIFIED,
-                                        }))
-                                })
+                            .style(|s| {
+                                s.flex_grow(1.0_f32)
+                                    .min_width(0.0)
+                                    .items_center()
+                                    .gap(6.0)
+                                    .margin_left(2.0)
+                            });
+                            let activate = Rc::new(move || {
+                                selected_file.set(Some(selection.clone()));
+                                if directory {
+                                    closed.update(|set| {
+                                        if !set.remove(&selection) {
+                                            set.insert(selection.clone());
+                                        }
+                                    });
+                                }
+                            });
+                            let on_toggle = activate.clone();
+                            let on_activate = activate.clone();
+                            let selected_path = file.path.clone();
+                            let expanded_path = file.path.clone();
+                            tree_row(
+                                level,
+                                14.0,
+                                || 24.0,
+                                move || {
+                                    !closed.with(|set| set.contains(&expanded_path))
+                                },
+                                move || directory,
+                                false,
+                                move || on_toggle(),
+                                config,
+                                create_rw_signal(false),
+                                move || {
+                                    selected_file.with(|selected| {
+                                        selected.as_ref() == Some(&selected_path)
+                                    })
+                                },
+                                true,
+                                content,
+                                move || on_activate(),
+                            )
+                            .on_double_click_stop(move |_| {
+                                if !directory {
+                                    split.open_revision_diff(
+                                        root.join(&target),
+                                        revision.clone(),
+                                        root.clone(),
+                                    );
+                                }
+                            })
+                            .style(move |s| {
+                                s.width_full()
+                                    .padding_left(6.0)
+                                    .padding_right(6.0)
+                                    .color(config.get().color(row_color))
+                            })
                         },
                     )
                         .style(|s| s.flex_col().width_full()),
