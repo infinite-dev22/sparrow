@@ -7,11 +7,10 @@ use floem::{
     IntoView, View,
     peniko::Color,
     reactive::{ReadSignal, RwSignal, SignalGet, SignalUpdate, SignalWith},
-    style::CursorStyle,
     views::{Decorators, VirtualVector, empty, label, stack, svg, virtual_stack},
 };
 
-use super::position::PanelPosition;
+use super::{position::PanelPosition, tree_row::tree_row};
 use crate::widgets::{TextField, clickable_icon, m3_from_config, sparrow_scroll};
 use crate::{
     command::InternalCommand,
@@ -114,6 +113,7 @@ pub fn widget_tree_panel(
                 widget_row(
                     depth,
                     node,
+                    move || ui_line_height.get() as f32,
                     config,
                     internal_command,
                     source_path,
@@ -171,6 +171,7 @@ pub fn widget_tree_panel(
 fn widget_row(
     depth: usize,
     node: RwSignal<WidgetNodeData>,
+    row_height: impl Fn() -> f32 + 'static,
     config: ReadSignal<Arc<SparrowConfig>>,
     internal_command: crate::listener::Listener<InternalCommand>,
     source_path: ReadSignal<Option<PathBuf>>,
@@ -187,12 +188,12 @@ fn widget_row(
                 n.open,
             )
         });
-    let indent = (depth as f32) * 12.0;
     let kind_label = kind.label();
+    let hovered = RwSignal::new(false);
+    let selected_row =
+        move || widget_row_selected(source_path, selected, jump_target);
 
-    stack((
-        chevron(open, has_children && !filtering, config)
-            .style(move |s| s.margin_left(indent).margin_right(3.0)),
+    let content = stack((
         svg(move || config.get().ui_svg(kind.icon())).style(move |s| {
             let c = config.get();
             let size = (c.ui.icon_size() as f32).max(14.0);
@@ -212,7 +213,7 @@ fn widget_row(
                 .flex_grow(1.0_f32)
                 .min_width(0.0)
                 .text_ellipsis()
-                .color(if widget_row_selected(source_path, selected, jump_target) {
+                .color(if selected_row() {
                     c.color(SparrowColor::PANEL_CURRENT_FOREGROUND)
                 } else {
                     c.color(SparrowColor::PANEL_FOREGROUND)
@@ -226,40 +227,36 @@ fn widget_row(
                 .selectable(false)
         }),
     ))
-    .on_click_stop(move |_| {
-        if let (Some((start, _)), Some(path)) =
-            (jump_target, source_path.get_untracked())
-        {
-            selected.set(Some((path.clone(), start)));
-            internal_command.send(InternalCommand::JumpToLocation {
-                location: EditorLocation {
-                    path,
-                    position: Some(EditorPosition::Offset(start)),
-                    scroll_offset: None,
-                    ignore_unconfirmed: false,
-                    same_editor_tab: false,
-                },
-            });
-        }
-    })
-    .style(move |s| {
-        let selected_row = widget_row_selected(source_path, selected, jump_target);
-        s.padding_left(6.0)
-            .items_center()
-            .width_pct(100.0)
-            .border_radius(4.0)
-            .cursor(CursorStyle::Pointer)
-            .apply_if(selected_row, |s| {
-                s.background(
-                    config.get().color(SparrowColor::PANEL_CURRENT_BACKGROUND),
-                )
-            })
-            .hover(|s| {
-                s.background(
-                    config.get().color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                )
-            })
-    })
+    .style(|s| s.flex_grow(1.0_f32).min_width(0.0).items_center());
+
+    tree_row(
+        depth,
+        12.0,
+        row_height,
+        open,
+        has_children,
+        filtering,
+        config,
+        hovered,
+        move || widget_row_selected(source_path, selected, jump_target),
+        content,
+        move || {
+            if let (Some((start, _)), Some(path)) =
+                (jump_target, source_path.get_untracked())
+            {
+                selected.set(Some((path.clone(), start)));
+                internal_command.send(InternalCommand::JumpToLocation {
+                    location: EditorLocation {
+                        path,
+                        position: Some(EditorPosition::Offset(start)),
+                        scroll_offset: None,
+                        ignore_unconfirmed: false,
+                        same_editor_tab: false,
+                    },
+                });
+            }
+        },
+    )
 }
 
 fn widget_kind_tint(kind: WidgetKind, background: Color, fallback: Color) -> Color {
@@ -298,35 +295,6 @@ fn widget_row_selected(
     source_path
         .get()
         .is_some_and(|path| selected.get() == Some((path, start)))
-}
-
-/// Chevron that toggles a node's `open` signal. For leaves, renders an
-/// invisible 16×16 spacer so text stays aligned with siblings.
-fn chevron(
-    open: RwSignal<bool>,
-    has_children: bool,
-    config: ReadSignal<Arc<SparrowConfig>>,
-) -> impl View {
-    if has_children {
-        clickable_icon(
-            move || {
-                if open.get() {
-                    SparrowIcons::ITEM_OPENED
-                } else {
-                    SparrowIcons::ITEM_CLOSED
-                }
-            },
-            move || open.update(|o| *o = !*o),
-            || false,
-            || false,
-            || "",
-            config,
-        )
-        .style(|s| s.size(16.0, 16.0).padding(0.0))
-        .into_any()
-    } else {
-        empty().style(|s| s.size(16.0, 16.0)).into_any()
-    }
 }
 
 fn set_expanded(nodes: &[RwSignal<WidgetNodeData>], expanded: bool) {

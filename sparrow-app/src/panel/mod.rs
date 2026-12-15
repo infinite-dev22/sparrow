@@ -20,6 +20,7 @@ pub mod problem_view;
 pub mod references_view;
 pub mod source_control_view;
 pub mod style;
+mod tree_row;
 pub mod terminal_view;
 pub mod view;
 pub mod widget_tree;
