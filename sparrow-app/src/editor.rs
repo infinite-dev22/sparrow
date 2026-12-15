@@ -102,6 +102,7 @@ mod join_lines;
 mod line_order;
 mod new_line;
 mod occurrences;
+mod format_selection;
 mod toggle_case;
 mod postfix;
 pub(crate) mod syntax_move;
@@ -3168,6 +3169,9 @@ impl EditorData {
         if let DocContent::File { path, .. } = content {
             if crate::dart::is_dart_path(&path) {
                 if !self.common.dart_lsp.is_available() {
+                    return;
+                }
+                if self.format_selected_range(&path) {
                     return;
                 }
                 let tab_size = u32::try_from(

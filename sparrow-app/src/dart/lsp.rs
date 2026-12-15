@@ -1222,6 +1222,45 @@ impl DartLspService {
             },
         )
     }
+
+    /// `textDocument/rangeFormatting` applies the Dart formatter to a selection.
+    pub fn range_formatting<F>(
+        &self,
+        path: &Path,
+        range: lsp_types::Range,
+        tab_size: u32,
+        insert_spaces: bool,
+        cb: F,
+    ) -> i64
+    where
+        F: FnOnce(Vec<lsp_types::TextEdit>) + Send + 'static,
+    {
+        let uri = path_to_uri(path);
+        self.request_async(
+            "textDocument/rangeFormatting",
+            json!({
+                "textDocument": { "uri": uri },
+                "range": range,
+                "options": {
+                    "tabSize": tab_size.max(1),
+                    "insertSpaces": insert_spaces
+                }
+            }),
+            move |resp| {
+                let edits = resp
+                    .get("result")
+                    .filter(|value| !value.is_null())
+                    .and_then(|value| {
+                        serde_json::from_value::<Vec<lsp_types::TextEdit>>(
+                            value.clone(),
+                        )
+                        .ok()
+                    })
+                    .unwrap_or_default();
+                cb(edits);
+            },
+        )
+    }
 }
 
 impl Drop for DartLspService {
