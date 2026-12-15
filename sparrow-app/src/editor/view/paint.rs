@@ -909,6 +909,9 @@ mod breakpoint_background_tests {
                 offset: 0,
                 dap_line: None,
                 active: true,
+                condition: None,
+                hit_condition: None,
+                log_message: None,
             },
         )]);
         for scroll_y in [0.0, 100.0, 200.5, 415.0] {

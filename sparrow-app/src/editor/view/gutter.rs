@@ -57,6 +57,9 @@ pub(crate) fn toggle_gutter_breakpoint(
                         offset,
                         dap_line: None,
                         active: true,
+                        condition: None,
+                        hit_condition: None,
+                        log_message: None,
                     });
                 } else {
                     let mut toggle_active = false;
@@ -77,13 +80,7 @@ pub(crate) fn toggle_gutter_breakpoint(
             .values()
             .filter_map(|b| {
                 if b.active {
-                    Some(SourceBreakpoint {
-                        line: b.line + 1,
-                        column: None,
-                        condition: None,
-                        hit_condition: None,
-                        log_message: None,
-                    })
+                    Some(b.to_source_breakpoint())
                 } else {
                     None
                 }

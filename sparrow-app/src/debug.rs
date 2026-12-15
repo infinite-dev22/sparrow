@@ -151,13 +151,7 @@ impl RunDebugData {
                         .values()
                         .filter_map(|b| {
                             if b.active && !self.muted.get_untracked() {
-                                Some(SourceBreakpoint {
-                                    line: b.line + 1,
-                                    column: None,
-                                    condition: None,
-                                    hit_condition: None,
-                                    log_message: None,
-                                })
+                                Some(b.to_source_breakpoint())
                             } else {
                                 None
                             }
@@ -185,6 +179,62 @@ pub struct SparrowBreakpoint {
     pub offset: usize,
     pub dap_line: Option<usize>,
     pub active: bool,
+    #[serde(default)]
+    pub condition: Option<String>,
+    #[serde(default)]
+    pub hit_condition: Option<String>,
+    #[serde(default)]
+    pub log_message: Option<String>,
+}
+
+impl SparrowBreakpoint {
+    pub fn to_source_breakpoint(&self) -> SourceBreakpoint {
+        SourceBreakpoint {
+            line: self.line + 1,
+            column: None,
+            condition: self.condition.clone(),
+            hit_condition: self.hit_condition.clone(),
+            log_message: self.log_message.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod breakpoint_tests {
+    use super::*;
+
+    #[test]
+    fn breakpoint_options_round_trip_and_convert_to_dap() {
+        let breakpoint = SparrowBreakpoint {
+            id: None,
+            verified: false,
+            message: None,
+            line: 4,
+            offset: 0,
+            dap_line: None,
+            active: true,
+            condition: Some("count > 3".into()),
+            hit_condition: Some("%2".into()),
+            log_message: Some("count={count}".into()),
+        };
+        let encoded = serde_json::to_string(&breakpoint).unwrap();
+        let decoded: SparrowBreakpoint = serde_json::from_str(&encoded).unwrap();
+        let dap = decoded.to_source_breakpoint();
+        assert_eq!(dap.line, 5);
+        assert_eq!(dap.condition.as_deref(), Some("count > 3"));
+        assert_eq!(dap.hit_condition.as_deref(), Some("%2"));
+        assert_eq!(dap.log_message.as_deref(), Some("count={count}"));
+    }
+
+    #[test]
+    fn old_breakpoint_data_defaults_new_options() {
+        let decoded: SparrowBreakpoint = serde_json::from_str(
+            r#"{"id":null,"verified":false,"message":null,"line":1,"offset":0,"dap_line":null,"active":true}"#,
+        ).unwrap();
+        assert_eq!(decoded.condition, None);
+        assert_eq!(decoded.hit_condition, None);
+        assert_eq!(decoded.log_message, None);
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
