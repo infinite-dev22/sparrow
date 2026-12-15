@@ -1,18 +1,8 @@
-//! Widget tree backed by LSP `documentSymbol`.
+//! Flutter outline decoding and Dart widget inference.
 //!
-//! The regex analyzer from `dart/regex.rs` remains useful for *instantiations*
-//! (`Container(`, `Row(` etc.) which `documentSymbol` doesn't report. But it
-//! can only guess which classes are widgets. This module combines both:
-//!
-//! 1. `documentSymbol` gives us the exact list of class declarations and
-//!    their byte ranges (handles `sealed`, `base`, multi-line generics, etc.).
-//! 2. We extract each class's `extends X` clause from that range.
-//! 3. The regex analyzer produces instantiations.
-//! 4. We enrich every instantiation with the accurate superclass chain and
-//!    keep only those whose superclass is a widget.
-//!
-//! Result: the widget tree is more accurate than pure regex and no slower
-//! for typical files.
+//! The Dart analysis server's `publishFlutterOutline` notification provides
+//! the authoritative Flutter widget hierarchy and source ranges. When that
+//! service is unavailable, a local regex-based fallback remains available.
 
 use super::is_identifier_continue;
 use std::collections::HashMap;
@@ -23,6 +13,70 @@ use crate::{
     dart::regex::{analyze_dart_file, skip_ranges},
     widget_kind::{FlutterWidgetInfo, WidgetKind},
 };
+
+/// Convert the Dart analysis server's Flutter outline notification into the
+/// flat, depth-annotated model consumed by the Flutter Outline panel.
+pub fn analyze_flutter_outline(
+    source: &str,
+    outline: &serde_json::Value,
+) -> Option<Vec<FlutterWidgetInfo>> {
+    outline.as_object()?;
+    let mut widgets = Vec::new();
+    collect_flutter_outline_widgets(source, outline, 0, &mut widgets);
+    Some(widgets)
+}
+
+fn collect_flutter_outline_widgets(
+    source: &str,
+    outline: &serde_json::Value,
+    depth: usize,
+    widgets: &mut Vec<FlutterWidgetInfo>,
+) {
+    let mut child_depth = depth;
+    if let Some(class_name) =
+        outline.get("className").and_then(serde_json::Value::as_str)
+        && !class_name.is_empty()
+        && let Some((start, end)) = outline_range(source, outline)
+        && let Some(snippet) = source.get(start..end)
+    {
+        widgets.push(FlutterWidgetInfo {
+            class_name: class_name.to_owned(),
+            instantiation_range: Some((start, end)),
+            snippet: Some(snippet.to_owned()),
+            depth,
+            ..Default::default()
+        });
+        child_depth += 1;
+    }
+
+    if let Some(children) = outline
+        .get("children")
+        .and_then(serde_json::Value::as_array)
+    {
+        for child in children {
+            collect_flutter_outline_widgets(source, child, child_depth, widgets);
+        }
+    }
+}
+
+fn outline_range(
+    source: &str,
+    outline: &serde_json::Value,
+) -> Option<(usize, usize)> {
+    let range = outline
+        .get("codeRange")
+        .and_then(|value| {
+            serde_json::from_value::<lsp_types::Range>(value.clone()).ok()
+        })
+        .or_else(|| {
+            outline.get("range").and_then(|value| {
+                serde_json::from_value::<lsp_types::Range>(value.clone()).ok()
+            })
+        })?;
+    let start = offset_of_position(source, range.start)?;
+    let end = offset_of_position(source, range.end)?;
+    (start < end && source.get(start..end).is_some()).then_some((start, end))
+}
 
 /// Widget bases as defined by Flutter. Keep in sync with
 /// `dart/regex.rs::WIDGET_BASES`.
@@ -192,25 +246,111 @@ fn skip_header_trivia(
 }
 
 fn offset_of_position(source: &str, pos: lsp_types::Position) -> Option<usize> {
-    let mut offset = 0usize;
-    for (line, chunk) in source.split_inclusive('\n').enumerate() {
-        if line == pos.line as usize {
-            // `pos.character` is a UTF-16 code-unit offset. For the majority
-            // of Dart source files this equals the byte offset; for files
-            // containing non-BMP characters the returned offset will be
-            // approximate. This is only used to bound the `extends` search
-            // window, so approximate is fine.
-            return Some(offset + pos.character as usize);
-        }
-        offset += chunk.len();
+    let mut lines = source.split('\n');
+    let mut line_start = 0usize;
+    for _ in 0..pos.line {
+        line_start += lines.next()?.len() + 1;
     }
-    None
+    let line = lines.next()?;
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    let target = pos.character as usize;
+    let mut utf16_offset = 0usize;
+    for (byte_offset, character) in line.char_indices() {
+        if utf16_offset == target {
+            return Some(line_start + byte_offset);
+        }
+        utf16_offset += character.len_utf16();
+        if utf16_offset > target {
+            return None;
+        }
+    }
+    (utf16_offset == target).then_some(line_start + line.len())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use lsp_types::{DocumentSymbol, Position, Range, SymbolKind};
+    use serde_json::json;
+
+    #[test]
+    fn parses_nested_flutter_outline_nodes_and_source_ranges() {
+        let source =
+            "MaterialApp(\n  home: Scaffold(\n    body: Text('Hi'),\n  ),\n)";
+        let outline = json!({
+            "kind": "UNIT",
+            "children": [{
+                "kind": "NEW_INSTANCE",
+                "className": "MaterialApp",
+                "codeRange": {"start": {"line": 0, "character": 0}, "end": {"line": 4, "character": 1}},
+                "children": [{
+                    "kind": "NEW_INSTANCE",
+                    "className": "Scaffold",
+                    "codeRange": {"start": {"line": 1, "character": 8}, "end": {"line": 3, "character": 3}},
+                    "children": [{
+                        "kind": "NEW_INSTANCE",
+                        "className": "Text",
+                        "codeRange": {"start": {"line": 2, "character": 10}, "end": {"line": 2, "character": 20}},
+                        "children": []
+                    }]
+                }]
+            }]
+        });
+
+        let widgets = analyze_flutter_outline(source, &outline)
+            .expect("the server outline should be an object");
+
+        assert_eq!(
+            widgets
+                .iter()
+                .map(|widget| (widget.class_name.as_str(), widget.depth))
+                .collect::<Vec<_>>(),
+            [("MaterialApp", 0), ("Scaffold", 1), ("Text", 2)],
+        );
+        let text_widget = widgets.last().unwrap();
+        let (start, end) = text_widget.instantiation_range.unwrap();
+        assert_eq!(&source[start..end], "Text('Hi')");
+        assert_eq!(text_widget.snippet.as_deref(), Some("Text('Hi')"));
+    }
+
+    #[test]
+    fn maps_flutter_outline_utf16_positions_to_utf8_byte_ranges() {
+        let source = "'😀'; Text('ok')";
+        let outline = json!({
+            "kind": "UNIT",
+            "children": [{
+                "kind": "NEW_INSTANCE",
+                "className": "Text",
+                "codeRange": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 16}}
+            }]
+        });
+
+        let widgets = analyze_flutter_outline(source, &outline).unwrap();
+
+        assert_eq!(widgets[0].instantiation_range, Some((8, source.len())));
+        assert_eq!(widgets[0].snippet.as_deref(), Some("Text('ok')"));
+    }
+
+    #[test]
+    fn ignores_invalid_flutter_outline_ranges_and_rejects_non_object_roots() {
+        let source = "Text('ok')";
+        let outline = json!({
+            "children": [{
+                "className": "Text",
+                "codeRange": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}
+            }, {
+                "className": "Text",
+                "codeRange": {"start": {"line": 3, "character": 0}, "end": {"line": 3, "character": 4}}
+            }]
+        });
+
+        assert!(
+            analyze_flutter_outline(source, &outline)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(analyze_flutter_outline(source, &serde_json::Value::Null).is_none());
+    }
 
     fn class_sym(name: &str, start_line: u32) -> DocumentSymbol {
         #[allow(deprecated)]

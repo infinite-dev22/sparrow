@@ -333,6 +333,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Override Methods")]
     OverrideMethods,
 
+    #[strum(serialize = "generate_code")]
+    #[strum(message = "Generate Code…")]
+    GenerateCode,
+
     #[strum(serialize = "go_to_test")]
     #[strum(message = "Go to Test or Test Subject")]
     GoToTest,

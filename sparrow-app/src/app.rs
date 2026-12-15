@@ -2135,7 +2135,11 @@ pub fn window_menu(
                     .enabled(context.dart_editor)
                     .action(move || workbench_command.send(ImplementMethods)),
             )
-            .entry(MenuItem::new("Generate...").enabled(false))
+            .entry(
+                MenuItem::new("Generate…")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(GenerateCode)),
+            )
             .separator()
             .entry(MenuItem::new("Code Completion").action(move || {
                 sparrow_command.send(SparrowCommand {

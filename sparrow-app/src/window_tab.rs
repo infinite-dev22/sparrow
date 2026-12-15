@@ -1193,6 +1193,7 @@ impl WindowTabData {
                     widget_tree.clear();
                     return;
                 }
+                widget_tree.set_source_path(path);
                 // Track loaded + rev so both async-load and edits trigger.
                 let _ = doc.loaded.get();
                 let _ = doc.buffer.with(|b| b.rev());
@@ -1257,6 +1258,7 @@ impl WindowTabData {
             let notices = window_tab_data.notifications;
             let messages = window_tab_data.messages;
             let main_split_apply = main_split.clone();
+            let widget_tree_apply = widget_tree.clone();
             let notification = create_signal_from_channel(dart_lsp_rx);
 
             cx.create_effect(move |_| {
@@ -1296,6 +1298,19 @@ impl WindowTabData {
                             {
                                 doc.closing_labels.set(Some(labels.clone()));
                                 doc.clear_text_cache();
+                            }
+                        }
+                        DartNotification::FlutterOutline { path, outline } => {
+                            let widgets = main_split_apply.docs.with_untracked(|docs| {
+                                let doc = docs.get(path)?;
+                                let source =
+                                    doc.buffer.with_untracked(|buffer| buffer.to_string());
+                                crate::dart::widget_lsp::analyze_flutter_outline(
+                                    &source, outline,
+                                )
+                            });
+                            if let Some(widgets) = widgets {
+                                widget_tree_apply.apply_update(path.clone(), widgets);
                             }
                         }
                         DartNotification::Log(msg) => {
@@ -2627,6 +2642,12 @@ impl WindowTabData {
             }
             ImplementMethods => self.implement_methods(),
             OverrideMethods => self.override_methods(),
+            GenerateCode => self.with_dart_syntax("Generate Code", |editor| {
+                editor.show_code_actions_with_kind(
+                    false,
+                    Some("source.generate".into()),
+                );
+            }),
             GoToImplementation => {
                 if let Some(editor_data) =
                     self.main_split.active_editor.get_untracked()

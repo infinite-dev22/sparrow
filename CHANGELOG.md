@@ -9,6 +9,7 @@
   variables, and system paths. Allow SDK paths to be set in Settings.
 - Add Flutter closing labels, widget guides, color and icon previews, and a
   gutter with separate lanes for breakpoints, test controls, and bookmarks.
+- Populate Flutter Outline from Dart analyzer widget hierarchy and source ranges.
 - Add contextual completion and live validation for `pubspec.yaml` and
   `analysis_options.yaml`. Complete package names and versions from pub.dev,
   and explain dependency conflicts using Pub's solver output. Preview proposed

@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex};
 use std::{collections::HashMap, path::PathBuf, rc::Rc};
 
 use crate::dart::DartLspService;
-use crate::dart::widget_lsp::analyze_with_symbols;
 use crate::{
     config::SparrowConfig, dart::analyze_dart_file, editor::EditorData,
     widget_kind::FlutterWidgetInfo, window_tab::CommonData,
@@ -64,8 +63,8 @@ impl WidgetTreeData {
         }
     }
 
-    /// Request an analysis of `editor`'s current content. LSP-first,
-    /// regex fallback.
+    /// Analyze `editor`'s current content when the Dart LSP is unavailable.
+    /// Otherwise, the server's Flutter outline notification is authoritative.
     pub fn analyze(&self, editor: &EditorData, lsp: &DartLspService) {
         let doc = editor.doc();
         let Some(path) = doc.content.with_untracked(|c| c.path().cloned()) else {
@@ -76,29 +75,26 @@ impl WidgetTreeData {
             self.clear();
             return;
         }
-        let source = doc.buffer.with_untracked(|b| b.to_string());
-        if self.source_path.with_untracked(|current| {
-            current.as_ref().is_some_and(|current| current != &path)
-        }) {
-            self.roots.set(Vec::new());
-        }
-        self.source_path.set(Some(path.clone()));
-
+        self.set_source_path(path.clone());
         if lsp.is_available() {
-            let sender = self.sender.clone();
-            let path_for_cb = path.clone();
-            let source_arc = Arc::new(source);
-            lsp.document_symbols(&path, move |symbols| {
-                let widgets = analyze_with_symbols(&source_arc, &symbols);
-                if let Ok(tx) = sender.lock() {
-                    let _ = tx.send((path_for_cb, widgets));
-                }
-            });
-        } else {
-            let analysis = analyze_dart_file(&source);
-            if let Ok(tx) = self.sender.lock() {
-                let _ = tx.send((path, analysis.widgets.into_iter().collect()));
-            }
+            return;
+        }
+        let source = doc.buffer.with_untracked(|b| b.to_string());
+        let analysis = analyze_dart_file(&source);
+        if let Ok(tx) = self.sender.lock() {
+            let _ = tx.send((path, analysis.widgets.into_iter().collect()));
+        }
+    }
+
+    /// Set the active Dart file before its asynchronous outline notification
+    /// arrives, so the first server result is not discarded as stale.
+    pub fn set_source_path(&self, path: PathBuf) {
+        if self
+            .source_path
+            .with_untracked(|current| current.as_ref() != Some(&path))
+        {
+            self.roots.set(Vec::new());
+            self.source_path.set(Some(path));
         }
     }
 
