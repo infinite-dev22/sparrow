@@ -21,6 +21,7 @@ use sparrow_rpc::file::{FileNodeItem, FileNodeViewData, FileNodeViewKind};
 use crate::file_explorer::{
     data::FileExplorerData, node::FileNodeVirtualList, project,
 };
+use crate::panel::tree_row::tree_row;
 use crate::widgets::sparrow_scroll_with_callback;
 use crate::{
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
@@ -307,55 +308,50 @@ pub(super) fn file_explorer_view(
                             let role = kind.path().and_then(|path| {
                                 project::role(path, workspace_root.as_deref())
                             });
-
-                            let view = stack((
-                                crate::widgets::tree_chevron(
-                                    config,
-                                    move || {
-                                        directory.as_deref().map_or(open, |path| {
-                                            root.with(|tree| {
-                                                tree.get_file_node(path)
-                                                    .is_some_and(|node| node.open)
-                                            })
-                                        })
-                                    },
-                                    move || is_dir,
-                                )
-                                .style(move |s| {
-                                    let config = config.get();
-                                    let size = config.ui.icon_size().min(13) as f32;
-                                    s.size(config.ui.icon_size() as f32, size)
-                                        .flex_shrink(0.0f32)
-                                        .margin_left(CHEVRON_MARGIN)
-                                }),
-                                {
+                            let row_activate: Rc<dyn Fn()> =
+                                if let FileNodeViewKind::Path(path) = &kind {
+                                    let path = path.clone();
                                     let kind = kind.clone();
-                                    let kind_for_style = kind.clone();
-                                    // TODO: use the current naming input as the path for the file svg
-                                    svg(move || {
-                                        let config = config.get();
-                                        if is_root
-                                            && project_info.with(|p| p.flutter)
-                                        {
-                                            config.ui_svg(SparrowIcons::FLUTTER)
-                                        } else if is_dir {
-                                            kind.path()
-                                                .map(|path| {
-                                                    config.folder_svg(path).0
-                                                })
-                                                .unwrap_or_else(|| {
-                                                    config.ui_svg(
-                                                        SparrowIcons::DIRECTORY,
-                                                    )
-                                                })
-                                        } else if let Some(path) = kind.path() {
-                                            config.file_svg(path).0
-                                        } else {
-                                            config.ui_svg(SparrowIcons::FILE)
-                                        }
+                                    Rc::new(move || {
+                                        click_data.click(&path, config);
+                                        select.set(Some(kind.clone()));
+                                        focus.set(Focus::Panel(
+                                            PanelKind::FileExplorer,
+                                        ));
                                     })
-                                    .style(
-                                        move |s| {
+                                } else {
+                                    Rc::new(|| {})
+                                };
+
+                            let content =
+                                stack((
+                                    {
+                                        let kind = kind.clone();
+                                        let kind_for_style = kind.clone();
+                                        // TODO: use the current naming input as the path for the file svg
+                                        svg(move || {
+                                            let config = config.get();
+                                            if is_root
+                                                && project_info.with(|p| p.flutter)
+                                            {
+                                                config.ui_svg(SparrowIcons::FLUTTER)
+                                            } else if is_dir {
+                                                kind.path()
+                                                    .map(|path| {
+                                                        config.folder_svg(path).0
+                                                    })
+                                                    .unwrap_or_else(|| {
+                                                        config.ui_svg(
+                                                            SparrowIcons::DIRECTORY,
+                                                        )
+                                                    })
+                                            } else if let Some(path) = kind.path() {
+                                                config.file_svg(path).0
+                                            } else {
+                                                config.ui_svg(SparrowIcons::FILE)
+                                            }
+                                        })
+                                        .style(move |s| {
                                             let config = config.get();
                                             let size = config.ui.icon_size() as f32;
 
@@ -412,17 +408,42 @@ pub(super) fn file_explorer_view(
                                                     ),
                                                     Style::color,
                                                 )
-                                        },
-                                    )
+                                        })
+                                    },
+                                    file_node_text_view(
+                                        data,
+                                        node,
+                                        source_control.clone(),
+                                        project_info,
+                                        main_split.clone(),
+                                    ),
+                                ))
+                                .style(|s| s.items_center());
+
+                            let toggle_activate = Rc::clone(&row_activate);
+                            let activate = Rc::clone(&row_activate);
+                            let view = tree_row(
+                                level as usize,
+                                TREE_INDENT as f32,
+                                move || ui_line_height.get() as f32,
+                                move || {
+                                    directory.as_deref().map_or(open, |path| {
+                                        root.with(|tree| {
+                                            tree.get_file_node(path)
+                                                .is_some_and(|node| node.open)
+                                        })
+                                    })
                                 },
-                                file_node_text_view(
-                                    data,
-                                    node,
-                                    source_control.clone(),
-                                    project_info,
-                                    main_split.clone(),
-                                ),
-                            ))
+                                move || is_dir,
+                                false,
+                                move || toggle_activate(),
+                                config,
+                                create_rw_signal(false),
+                                || false,
+                                true,
+                                content,
+                                move || activate(),
+                            )
                             .style({
                                 let kind = kind.clone();
                                 move |s| {
@@ -430,7 +451,7 @@ pub(super) fn file_explorer_view(
                                         .padding_right(ROW_END_PADDING)
                                         .border_radius(4.0)
                                         .min_width_full()
-                                        .padding_left(level as f64 * TREE_INDENT)
+                                        .padding_left(CHEVRON_MARGIN)
                                         .align_items(AlignItems::Center)
                                         .apply_if(role == Some("excluded"), |s| {
                                             s.background(Color::from_rgba8(
@@ -455,21 +476,10 @@ pub(super) fn file_explorer_view(
 
                             // Only handle click events if we are not naming the file node
                             if let FileNodeViewKind::Path(path) = &kind {
-                                let click_path = path.clone();
                                 let double_click_path = path.clone();
                                 let secondary_click_path = path.clone();
                                 let aux_click_path = path.clone();
-                                view.on_click_stop({
-                                    let kind = kind.clone();
-                                    move |_| {
-                                        click_data.click(&click_path, config);
-                                        select.update(|x| *x = Some(kind.clone()));
-                                        focus.set(Focus::Panel(
-                                            PanelKind::FileExplorer,
-                                        ));
-                                    }
-                                })
-                                .on_double_click({
+                                view.on_double_click({
                                     move |_| {
                                         double_click_data
                                             .double_click(&double_click_path, config)
