@@ -6,7 +6,7 @@ use crate::{
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
     editor::location::{EditorLocation, EditorPosition},
-    widgets::clickable_icon,
+    widgets::{clickable_icon, selectable_row_style},
     window_tab::WindowTabData,
 };
 use floem::{
@@ -326,14 +326,21 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                                 if let Some(description)=diagnostic.code_description.as_ref(){let url=description.href.to_string();menu=menu.entry(MenuItem::new("Open documentation").action(move ||{let _=open::that(&url);}));}menu
                             })
                             .style(move |s| {
-                                s.height(height).apply_if(selected.with(|selected|selected.as_ref()==Some(&check)),|s|s.background(config.get().color(SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND)))
+                                let style = s
+                                    .height(height)
+                                    .apply_if(
+                                        selected.with(|selected| {
+                                            selected.as_ref() == Some(&check)
+                                        }),
+                                        |s| {
+                                            s.background(config.get().color(
+                                                SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND,
+                                            ))
+                                        },
+                                    )
                                     .width_full()
-                                    .items_center()
-                                    .hover(|s| {
-                                        s.background(config.get().color(
-                                            SparrowColor::PANEL_HOVERED_BACKGROUND,
-                                        ))
-                                    })
+                                    .items_center();
+                                selectable_row_style(style, &config.get(), false)
                             })
                         },
                     )
