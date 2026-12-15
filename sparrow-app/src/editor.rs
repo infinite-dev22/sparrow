@@ -752,10 +752,15 @@ impl EditorData {
             ScrollCommand::ScrollDown => {
                 self.scroll(true, count.unwrap_or(1), mods);
             }
-            // TODO:
-            ScrollCommand::CenterOfWindow => {}
-            ScrollCommand::TopOfWindow => {}
-            ScrollCommand::BottomOfWindow => {}
+            ScrollCommand::CenterOfWindow => self.editor.center_window(),
+            ScrollCommand::TopOfWindow => {
+                let line_height = f64::from(self.editor.line_height(0)).max(1.0);
+                let sticky_lines = (self.sticky_header_height.get_untracked()
+                    / line_height)
+                    .ceil() as usize;
+                self.editor.top_of_window(sticky_lines);
+            }
+            ScrollCommand::BottomOfWindow => self.editor.bottom_of_window(0),
         }
 
         let current_completion_index = self
