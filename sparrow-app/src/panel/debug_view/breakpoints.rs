@@ -16,8 +16,8 @@ use crate::{
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
     editor::location::{EditorLocation, EditorPosition},
-    widgets::clickable_icon,
     widgets::text_input::TextInputBuilder,
+    widgets::{clickable_icon, selectable_row_style},
     window_tab::WindowTabData,
 };
 
@@ -212,14 +212,11 @@ pub(in crate::panel) fn breakpoints_view(
                         }),
                     ))
                     .style(move |s| {
-                        s.items_center().padding_horiz(10.0).width_pct(100.0).hover(
-                            |s| {
-                                s.background(
-                                    config.get().color(
-                                        SparrowColor::PANEL_HOVERED_BACKGROUND,
-                                    ),
-                                )
-                            },
+                        let config = config.get();
+                        selectable_row_style(
+                            s.items_center().padding_horiz(10.0).width_pct(100.0),
+                            &config,
+                            false,
                         )
                     })
                     .on_click_stop(move |_| {
