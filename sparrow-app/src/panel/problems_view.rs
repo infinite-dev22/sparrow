@@ -18,7 +18,9 @@ use floem::{
 };
 use lsp_types::{Diagnostic, DiagnosticSeverity};
 
-use super::{data::PanelSection, kind::PanelKind, position::PanelPosition};
+use super::{
+    data::PanelSection, kind::PanelKind, position::PanelPosition, tree_row::tree_row,
+};
 use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
     editor::location::{EditorLocation, EditorPosition},
@@ -518,57 +520,50 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         Group::Rule(rule) => rule.replace('_', " "),
                     };
                     let counts = colors::counts(&rows);
-                    let group_in_style = group.clone();
-                    let group_in_click = group.clone();
+                    let group_in_expanded = group.clone();
+                    let group_in_toggle = group.clone();
                     let row_window = rows_window.clone();
-                    stack((
-                        stack((
-                            svg(move || {
-                                config.get().ui_svg(
-                                    if collapsed.with(|closed| {
-                                        closed.contains(&group_in_style)
-                                    }) {
-                                        SparrowIcons::ITEM_CLOSED
-                                    } else {
-                                        SparrowIcons::ITEM_OPENED
-                                    },
-                                )
-                            })
-                            .style(|s| s.size(14.0, 14.0)),
-                            label(move || name.clone()).style(|s| {
-                                s.min_width(0.0)
-                                    .text_ellipsis()
-                                    .font_weight(floem::text::Weight(600))
-                            }),
-                            colors::badges(config, move || counts, true),
-                        ))
-                        .style(move |s| {
-                            let config = config.get();
-                            s.height(24.0)
-                                .width_full()
-                                .items_center()
-                                .gap(7.0)
-                                .padding_horiz(8.0)
-                                .padding_vert(2.0)
-                                .background(colors::surface(&config))
-                                .color(config.color(SparrowColor::PANEL_FOREGROUND))
-                                .cursor(CursorStyle::Pointer)
-                                .hover(|s| {
-                                    s.background(config.color(
-                                        SparrowColor::PANEL_HOVERED_BACKGROUND,
-                                    ))
-                                })
-                        })
-                        .on_click_stop(move |_| {
-                            collapsed.update(|closed| {
-                                if !closed.remove(&group_in_click) {
-                                    closed.insert(group_in_click.clone());
-                                }
-                            });
-                            if let Some(id) = view_id.get_untracked() {
-                                id.request_focus();
+                    let toggle_group = Rc::new(move || {
+                        collapsed.update(|closed| {
+                            if !closed.remove(&group_in_toggle) {
+                                closed.insert(group_in_toggle.clone());
                             }
+                        });
+                        if let Some(id) = view_id.get_untracked() {
+                            id.request_focus();
+                        }
+                    });
+                    let on_toggle = toggle_group.clone();
+                    let on_activate = toggle_group.clone();
+                    let content = stack((
+                        label(move || name.clone()).style(|s| {
+                            s.min_width(0.0)
+                                .text_ellipsis()
+                                .font_weight(floem::text::Weight(600))
                         }),
+                        colors::badges(config, move || counts, true),
+                    ))
+                    .style(|s| s.width_full().items_center().gap(7.0));
+                    stack((
+                        tree_row(
+                            0,
+                            14.0,
+                            || 24.0,
+                            move || {
+                                !collapsed.with(|closed| {
+                                    closed.contains(&group_in_expanded)
+                                })
+                            },
+                            || true,
+                            false,
+                            move || on_toggle(),
+                            config,
+                            RwSignal::new(false),
+                            || false,
+                            true,
+                            content,
+                            move || on_activate(),
+                        ),
                         dyn_stack(
                             move || {
                                 if collapsed.with(|closed| closed.contains(&group)) {
