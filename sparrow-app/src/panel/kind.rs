@@ -14,6 +14,7 @@ pub enum PanelKind {
     RunningDevices,
     MobilePreview,
     Problems,
+    Todos,
     Logcat,
     GitHistory,
     FileExplorer,
@@ -55,6 +56,7 @@ impl PanelKind {
             Self::Search => "Find",
             Self::Problem => "Dart Analysis",
             Self::Problems => "Problems",
+            Self::Todos => "TODO",
             Self::Logcat => "Logcat",
             Self::GitHistory => "Git",
             Self::Terminal => "Terminal",
@@ -98,6 +100,7 @@ impl PanelKind {
             PanelKind::RunningDevices => "running_devices",
             PanelKind::MobilePreview => SparrowIcons::WIDGET_LAYOUT,
             PanelKind::Problems => SparrowIcons::ERROR,
+            PanelKind::Todos => SparrowIcons::CHECK,
             PanelKind::Logcat => "logcat",
             PanelKind::GitHistory => SparrowIcons::SCM,
             PanelKind::Terminal => SparrowIcons::TERMINAL,
@@ -135,9 +138,10 @@ impl PanelKind {
 
     pub fn default_position(&self) -> PanelPosition {
         match self.canonical() {
-            PanelKind::Problems | PanelKind::Logcat | PanelKind::GitHistory => {
-                PanelPosition::BottomLeft
-            }
+            PanelKind::Problems
+            | PanelKind::Todos
+            | PanelKind::Logcat
+            | PanelKind::GitHistory => PanelPosition::BottomLeft,
             PanelKind::Notifications
             | PanelKind::RunningDevices
             | PanelKind::MobilePreview => PanelPosition::RightTop,

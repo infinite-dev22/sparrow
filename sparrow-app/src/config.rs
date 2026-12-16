@@ -89,6 +89,50 @@ static DEFAULT_ICON_THEME_ICON_CONFIG: Lazy<IconThemeConfig> = Lazy::new(|| {
     .expect("Failed to load default icon theme. This is likely due to a missing or misnamed field in icon-theme.toml")
 });
 
+fn validate_settings_types(
+    defaults: &toml::Value,
+    imported: &toml::Value,
+    parent: &str,
+) -> Result<(), String> {
+    let defaults = defaults
+        .as_table()
+        .ok_or("Bundled settings defaults must be a table")?;
+    let imported = imported
+        .as_table()
+        .ok_or("Settings file must contain a TOML table")?;
+    for (key, default) in defaults {
+        let Some(value) = imported.get(key) else {
+            continue;
+        };
+        let setting = if parent.is_empty() {
+            key.clone()
+        } else {
+            format!("{parent}.{key}")
+        };
+        match (default, value) {
+            (toml::Value::Table(defaults), toml::Value::Table(values)) => {
+                validate_settings_types(
+                    &toml::Value::Table(defaults.clone()),
+                    &toml::Value::Table(values.clone()),
+                    &setting,
+                )?;
+            }
+            (toml::Value::Table(_), _) => {
+                return Err(format!("{setting} must be a TOML table."));
+            }
+            (toml::Value::String(_), toml::Value::String(_))
+            | (toml::Value::Integer(_), toml::Value::Integer(_))
+            | (toml::Value::Float(_), toml::Value::Integer(_))
+            | (toml::Value::Float(_), toml::Value::Float(_))
+            | (toml::Value::Boolean(_), toml::Value::Boolean(_))
+            | (toml::Value::Array(_), toml::Value::Array(_))
+            | (toml::Value::Datetime(_), toml::Value::Datetime(_)) => {}
+            _ => return Err(format!("{setting} has the wrong TOML value type.")),
+        }
+    }
+    Ok(())
+}
+
 /// Used for creating a `DropdownData` for a setting
 #[derive(Debug, Clone)]
 pub struct DropdownInfo {
@@ -590,6 +634,25 @@ impl SparrowConfig {
         }
 
         Some(path)
+    }
+
+    pub fn validate_settings_content(contents: &str) -> Result<(), String> {
+        let defaults = DEFAULT_SETTINGS
+            .parse::<toml::Value>()
+            .expect("bundled settings defaults are valid TOML");
+        let imported = contents
+            .parse::<toml::Value>()
+            .map_err(|error| error.to_string())?;
+        validate_settings_types(&defaults, &imported, "")?;
+        let config = config::Config::builder()
+            .add_source(DEFAULT_CONFIG.clone())
+            .add_source(config::File::from_str(contents, config::FileFormat::Toml))
+            .build()
+            .map_err(|error| error.to_string())?;
+        config
+            .try_deserialize::<Self>()
+            .map(|_| ())
+            .map_err(|error| error.to_string())
     }
 
     pub fn keymaps_file() -> Option<PathBuf> {

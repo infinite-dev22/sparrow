@@ -1930,11 +1930,19 @@ impl PaletteData {
     }
 
     fn next_page(&self) {
-        // TODO: implement
+        const PAGE_SIZE: usize = 10;
+        let index = self.index.get_untracked();
+        let len = self.filtered_items.with_untracked(|items| items.len());
+        let new_index = Movement::Down.update_index(index, len, PAGE_SIZE, false);
+        self.index.set(new_index);
     }
 
     fn previous_page(&self) {
-        // TODO: implement
+        const PAGE_SIZE: usize = 10;
+        let index = self.index.get_untracked();
+        let len = self.filtered_items.with_untracked(|items| items.len());
+        let new_index = Movement::Up.update_index(index, len, PAGE_SIZE, false);
+        self.index.set(new_index);
     }
 
     fn run_focus_command(&self, cmd: &FocusCommand) -> CommandExecuted {

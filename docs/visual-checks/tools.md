@@ -32,6 +32,10 @@ Verified against Sparrow's actual repository: selected a master-branch commit an
 
 This is not full Android Studio parity. Exact JetBrains glyphs, font metrics, Problems action rail, Git branch grouping/graph edges, Git Console and advanced history filters, Logcat query syntax, and multi-session Logcat tabs remain absent. Git details currently show file-change statistics, rather than an interactive diff browser. Logcat uses bounded snapshots rather than an unbounded stream.
 
+## Current source audit — 2026-12-16
+
+The gap list above records the 2026-11-15 capture and is stale for several features. The current Problems panel includes a vertical action rail for filtering, quick fixes, editor preview, group expansion/collapse, and saved-file inspection. Logcat has a live structured query parser with field filters, boolean operators, grouping, negation, regex, and query history; `name:` is metadata for the saved-query label, not a log predicate. Git History renders a colored, merge-aware commit graph alongside refs and the branch tree. Parser and graph behavior have unit coverage, but these later UI changes have not received fresh native visual captures. Git Console, advanced history filters, an interactive diff browser, and unbounded Logcat streaming remain outside this verified implementation.
+
 Validation: final `cargo build -p sparrow --bin sparrow --offline` passed with existing warnings; `cargo test -p sparrow-app --lib --offline` passed (128 passed, 0 failed, 1 ignored); `git diff --check` passed. Added tests for Git record parsing and adb connected/offline/unauthorized device parsing.
 
 Capture timing: Problems/Logcat captures and Git interaction captures were taken before the final small change that clears selection when its commit is filtered out. The final build and library tests include that guard; a fresh native verification of that guard was inconclusive because preview window focus became unreliable. The earlier Git filtering and selection captures remain valid for those independently verified behaviors.

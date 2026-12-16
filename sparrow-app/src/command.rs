@@ -327,6 +327,14 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Next Method")]
     NextMethod,
 
+    #[strum(serialize = "previous_todo")]
+    #[strum(message = "Previous TODO")]
+    PreviousTodo,
+
+    #[strum(serialize = "next_todo")]
+    #[strum(message = "Next TODO")]
+    NextTodo,
+
     #[strum(serialize = "implement_methods")]
     #[strum(message = "Implement Methods")]
     ImplementMethods,
@@ -1078,6 +1086,9 @@ pub enum InternalCommand {
     },
     MakeConfirmed,
     OpenFileChanges {
+        path: PathBuf,
+    },
+    ExternalFileChangeConflict {
         path: PathBuf,
     },
     ReloadFileExplorer,

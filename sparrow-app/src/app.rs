@@ -1215,8 +1215,7 @@ pub fn launch() {
             include_bytes!("../../extra/fonts/DevTools/Roboto-Bold.ttf").as_slice(),
             include_bytes!("../../extra/fonts/DevTools/Roboto-Regular.ttf")
                 .as_slice(),
-            include_bytes!("../../extra/fonts/Roboto/Roboto.ttf")
-                .as_slice(),
+            include_bytes!("../../extra/fonts/Roboto/Roboto.ttf").as_slice(),
             include_bytes!(
                 "../../extra/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf"
             )
@@ -2104,6 +2103,16 @@ pub fn window_menu(
                 MenuItem::new("Next Method")
                     .enabled(context.dart_editor)
                     .action(move || workbench_command.send(NextMethod)),
+            )
+            .entry(
+                MenuItem::new("Previous TODO")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(PreviousTodo)),
+            )
+            .entry(
+                MenuItem::new("Next TODO")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(NextTodo)),
             )
             .entry(MenuItem::new("Call Hierarchy").action(move || {
                 workbench_command.send(ShowCallHierarchy);

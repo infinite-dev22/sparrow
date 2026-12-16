@@ -6,7 +6,7 @@ use crate::{
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
     debug::RunDebugMode,
-    widgets::clickable_icon,
+    widgets::{clickable_icon, interactive_row_style},
     window_tab::WindowTabData,
 };
 use floem::{
@@ -691,16 +691,16 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             .on_click_stop(move |_| popups.env.set(true))
             .style(move |s| {
                 let c = config.get();
-                s.size(26.0, 26.0)
-                    .margin_left(6.0)
-                    .items_center()
-                    .justify_center()
-                    .border(1.0)
-                    .border_radius(4.0)
-                    .border_color(c.color(SparrowColor::SPARROW_BORDER))
-                    .hover(|s| {
-                        s.background(c.color(SparrowColor::PANEL_HOVERED_BACKGROUND))
-                    })
+                interactive_row_style(
+                    s.size(26.0, 26.0)
+                        .margin_left(6.0)
+                        .items_center()
+                        .justify_center()
+                        .border(1.0)
+                        .border_radius(4.0)
+                        .border_color(c.color(SparrowColor::SPARROW_BORDER)),
+                    &c,
+                )
             }),
     );
     let add_new_task = keyboard.icon(

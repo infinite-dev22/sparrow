@@ -145,19 +145,16 @@ pub(super) fn run_actions(inputs: RunActionsInputs) -> impl View {
                 }
             })
             .style(move |s| {
-                s.padding(4.0)
-                    .margin_horiz(2.0)
-                    .border_radius(4.0)
-                    .apply_if(is_running() && !debugging.get(), |s| {
-                        s.background(Color::from_rgb8(0x2D, 0x85, 0x50))
-                    })
-                    .hover(|s| {
-                        s.cursor(CursorStyle::Pointer).background(
-                            config
-                                .get()
-                                .color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                        )
-                    })
+                let config = config.get();
+                interactive_row_style(
+                    s.padding(4.0)
+                        .margin_horiz(2.0)
+                        .border_radius(4.0)
+                        .apply_if(is_running() && !debugging.get(), |s| {
+                            s.background(Color::from_rgb8(0x2D, 0x85, 0x50))
+                        }),
+                    &config,
+                )
             }),
             move || match debug_target.get() {
                 Some((_, true)) => "Resume Debugger",
@@ -224,16 +221,14 @@ pub(super) fn run_actions(inputs: RunActionsInputs) -> impl View {
     let execution_window = window_tab_data.clone();
     let execution_menu = label(|| "⋮")
         .style(move |s| {
-            s.size(24.0, 28.0)
-                .items_center()
-                .justify_center()
-                .cursor(CursorStyle::Pointer)
-                .hover(|s| {
-                    s.background(
-                        config.get().color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                    )
-                    .border_radius(4.0)
-                })
+            let config = config.get();
+            interactive_row_style(
+                s.size(24.0, 28.0)
+                    .items_center()
+                    .justify_center()
+                    .border_radius(4.0),
+                &config,
+            )
         })
         .ide_popout_menu({
             let menu_window = execution_window.clone();

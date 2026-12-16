@@ -9,7 +9,6 @@ use floem::{
         RwSignal, Scope, SignalGet, SignalUpdate, SignalWith, create_effect,
         create_memo, create_rw_signal,
     },
-    style::CursorStyle,
     views::{Decorators, container, dyn_stack, label, stack},
 };
 use indexmap::IndexMap;
@@ -18,8 +17,11 @@ use sparrow_rpc::plugin::VoltID;
 use super::{SettingsData, setting_row::settings_item_view};
 use crate::widgets::{sparrow_scroll, sparrow_scroll_with_callback};
 use crate::{
-    config::color::SparrowColor, main_split::Editors, plugin::InstalledVoltData,
-    widgets::text_input::TextInputBuilder, window_tab::CommonData,
+    config::color::SparrowColor,
+    main_split::Editors,
+    plugin::InstalledVoltData,
+    widgets::{interactive_row_style, text_input::TextInputBuilder},
+    window_tab::CommonData,
 };
 
 pub fn settings_view(
@@ -93,45 +95,44 @@ pub fn settings_view(
         })
     };
 
-    let switcher_item = move |k: String,
-                              pos: Box<dyn Fn() -> Option<RwSignal<Point>>>,
-                              margin: f32| {
-        let kind = k.clone();
-        container(
-            label(move || k.clone())
-                .style(move |s| s.text_ellipsis().padding_left(margin)),
-        )
-        .on_click_stop(move |_| {
-            if let Some(pos) = pos() {
-                ensure_visible.set(
-                    settings_content_size
-                        .get_untracked()
-                        .to_rect()
-                        .with_origin(pos.get_untracked()),
-                );
-            }
-        })
-        .style(move |s| {
-            let config = config.get();
-            s.padding_horiz(20.0)
-                .width_pct(100.0)
-                .apply_if(kind == current_kind.get(), |s| {
-                    s.background(
-                        config.color(SparrowColor::PANEL_CURRENT_BACKGROUND),
-                    )
-                })
-                .hover(|s| {
-                    s.cursor(CursorStyle::Pointer).background(
-                        config.color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                    )
-                })
-                .active(|s| {
-                    s.background(
-                        config.color(SparrowColor::PANEL_HOVERED_ACTIVE_BACKGROUND),
-                    )
-                })
-        })
-    };
+    let switcher_item =
+        move |k: String,
+              pos: Box<dyn Fn() -> Option<RwSignal<Point>>>,
+              margin: f32| {
+            let kind = k.clone();
+            container(
+                label(move || k.clone())
+                    .style(move |s| s.text_ellipsis().padding_left(margin)),
+            )
+            .on_click_stop(move |_| {
+                if let Some(pos) = pos() {
+                    ensure_visible.set(
+                        settings_content_size
+                            .get_untracked()
+                            .to_rect()
+                            .with_origin(pos.get_untracked()),
+                    );
+                }
+            })
+            .style(move |s| {
+                let config = config.get();
+                interactive_row_style(
+                    s.padding_horiz(20.0)
+                        .width_pct(100.0)
+                        .apply_if(kind == current_kind.get(), |s| {
+                            s.background(
+                                config.color(SparrowColor::PANEL_CURRENT_BACKGROUND),
+                            )
+                        })
+                        .active(|s| {
+                            s.background(config.color(
+                                SparrowColor::PANEL_HOVERED_ACTIVE_BACKGROUND,
+                            ))
+                        }),
+                    &config,
+                )
+            })
+        };
 
     let switcher = || {
         stack((

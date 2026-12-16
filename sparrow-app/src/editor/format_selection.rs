@@ -49,13 +49,14 @@ impl EditorData {
                 editor.do_text_edit(&edits);
             }
         });
-        let tab_size =
-            u32::try_from(self.common.config.get_untracked().editor.tab_width)
-                .unwrap_or(4)
-                .max(1);
+        let editor_config = self.common.config.get_untracked().editor.clone();
+        let tab_size = u32::try_from(editor_config.tab_width).unwrap_or(4).max(1);
+        let page_width = u32::try_from(editor_config.wrap_column)
+            .unwrap_or(80)
+            .max(1);
         self.common
             .dart_lsp
-            .range_formatting(path, range, tab_size, true, send);
+            .range_formatting(path, range, tab_size, page_width, true, send);
         true
     }
 }

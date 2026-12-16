@@ -77,7 +77,7 @@ use sparrow_rpc::{
 };
 
 use crate::{
-    command::{CommandKind, SparrowCommand},
+    command::{CommandKind, InternalCommand, SparrowCommand},
     config::{SparrowConfig, color::SparrowColor},
     editor::{EditorData, compute_screen_lines, gutter::FoldingRanges},
     find::{Find, FindProgress, FindResult},
@@ -330,9 +330,30 @@ pub struct Doc {
 
     autosave_timer: RwSignal<Option<TimerToken>>,
     disk_revision_stale: RwSignal<bool>,
+    external_change_pending: RwSignal<bool>,
 
     get_highlights_status: RwSignal<DocumentHighlightsStatus>,
     pub highlights: RwSignal<Option<(u64, Vec<DocumentHighlight>)>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExternalFileChangeAction {
+    Unchanged,
+    Reload,
+    PreserveLocalAndNotify,
+}
+
+fn external_file_change_action(
+    is_pristine: bool,
+    content_matches: bool,
+) -> ExternalFileChangeAction {
+    if content_matches {
+        ExternalFileChangeAction::Unchanged
+    } else if is_pristine {
+        ExternalFileChangeAction::Reload
+    } else {
+        ExternalFileChangeAction::PreserveLocalAndNotify
+    }
 }
 
 impl Doc {
@@ -388,6 +409,7 @@ impl Doc {
             folding_ranges: cx.create_rw_signal(FoldingRanges::default()),
             autosave_timer: cx.create_rw_signal(None),
             disk_revision_stale: cx.create_rw_signal(false),
+            external_change_pending: cx.create_rw_signal(false),
             get_highlights_status: cx
                 .create_rw_signal(DocumentHighlightsStatus::Ready),
             highlights: cx.create_rw_signal(None),
@@ -446,6 +468,7 @@ impl Doc {
             folding_ranges: cx.create_rw_signal(FoldingRanges::default()),
             autosave_timer: cx.create_rw_signal(None),
             disk_revision_stale: cx.create_rw_signal(false),
+            external_change_pending: cx.create_rw_signal(false),
             get_highlights_status: cx
                 .create_rw_signal(DocumentHighlightsStatus::Ready),
             highlights: cx.create_rw_signal(None),
@@ -504,6 +527,7 @@ impl Doc {
             folding_ranges: cx.create_rw_signal(FoldingRanges::default()),
             autosave_timer: cx.create_rw_signal(None),
             disk_revision_stale: cx.create_rw_signal(false),
+            external_change_pending: cx.create_rw_signal(false),
             get_highlights_status: cx
                 .create_rw_signal(DocumentHighlightsStatus::Ready),
             highlights: cx.create_rw_signal(None),
@@ -628,6 +652,9 @@ impl Doc {
     pub fn reload(&self, content: Rope, set_pristine: bool) {
         // self.code_actions.clear();
         // self.inlay_hints = None;
+        if set_pristine {
+            self.external_change_pending.set(false);
+        }
         let delta = self
             .buffer
             .try_update(|buffer| buffer.reload(content, set_pristine))
@@ -636,17 +663,36 @@ impl Doc {
     }
 
     pub fn handle_file_changed(&self, content: Rope) {
-        let changed = self.is_pristine()
-            && self.buffer.with_untracked(|buffer| {
-                let current = buffer.text();
-                current.len() != content.len()
-                    || current
-                        .iter_chunks(..)
-                        .flat_map(str::bytes)
-                        .ne(content.iter_chunks(..).flat_map(str::bytes))
-            });
-        if changed {
-            self.reload(content, true);
+        let content_matches = self.buffer.with_untracked(|buffer| {
+            let current = buffer.text();
+            current.len() == content.len()
+                && current
+                    .iter_chunks(..)
+                    .flat_map(str::bytes)
+                    .eq(content.iter_chunks(..).flat_map(str::bytes))
+        });
+
+        match external_file_change_action(self.is_pristine(), content_matches) {
+            ExternalFileChangeAction::Unchanged => {
+                self.external_change_pending.set(false);
+            }
+            ExternalFileChangeAction::Reload => {
+                self.external_change_pending.set(false);
+                self.reload(content, true);
+            }
+            ExternalFileChangeAction::PreserveLocalAndNotify => {
+                if !self.external_change_pending.get_untracked() {
+                    self.external_change_pending.set(true);
+                    if let Some(path) = self
+                        .content
+                        .with_untracked(|content| content.path().cloned())
+                    {
+                        self.common.internal_command.send(
+                            InternalCommand::ExternalFileChangeConflict { path },
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -1070,6 +1116,46 @@ impl Doc {
         let config = self.common.config.get_untracked();
         if !config.editor.format_on_save || !config.editor.format_on_autosave {
             self.save(|| {});
+            return;
+        }
+        if crate::dart::is_dart_path(&path) && self.common.dart_lsp.is_available() {
+            let doc = self.clone();
+            let save_path = path.clone();
+            let send = create_ext_action(
+                self.scope,
+                move |edits: Option<Vec<lsp_types::TextEdit>>| {
+                    if !doc.can_auto_save(&save_path, revision) {
+                        return;
+                    }
+                    let config = doc.common.config.get_untracked();
+                    if config.editor.format_on_save
+                        && config.editor.format_on_autosave
+                        && doc.preedit.preedit.with_untracked(Option::is_none)
+                        && let Some(edits) = edits
+                    {
+                        doc.do_text_edit(&edits);
+                    }
+                    doc.save(|| {});
+                },
+            );
+            let tab_size =
+                u32::try_from(config.editor.tab_width).unwrap_or(4).max(1);
+            let page_width = u32::try_from(config.editor.wrap_column)
+                .unwrap_or(80)
+                .max(1);
+            let (tx, rx) = crossbeam_channel::bounded(1);
+            self.common.dart_lsp.formatting(
+                &path,
+                tab_size,
+                page_width,
+                true,
+                move |edits| {
+                    let _ = tx.send(edits);
+                },
+            );
+            std::thread::spawn(move || {
+                send(rx.recv_timeout(Duration::from_secs(1)).ok());
+            });
             return;
         }
         let doc = self.clone();
@@ -1916,6 +2002,7 @@ impl Doc {
                 batch(|| {
                     buffer.update(|buffer| buffer.set_pristine());
                     doc.disk_revision_stale.set(false);
+                    doc.external_change_pending.set(false);
                 });
             }
             after_action(result.map_err(|error| format!("{display_path}: {error}")));
@@ -3089,6 +3176,22 @@ mod document_highlight_tests {
 #[cfg(test)]
 mod save_result_tests {
     use super::*;
+
+    #[test]
+    fn external_change_notifies_for_dirty_documents_without_reloading() {
+        assert_eq!(
+            external_file_change_action(false, false),
+            ExternalFileChangeAction::PreserveLocalAndNotify
+        );
+        assert_eq!(
+            external_file_change_action(true, false),
+            ExternalFileChangeAction::Reload
+        );
+        assert_eq!(
+            external_file_change_action(false, true),
+            ExternalFileChangeAction::Unchanged
+        );
+    }
 
     #[test]
     fn normalizing_matching_line_endings_preserves_redo() {

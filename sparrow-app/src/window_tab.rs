@@ -2147,6 +2147,7 @@ impl WindowTabData {
             RecentLocations => self.palette.run(PaletteKind::RecentLocations),
             RecentEditLocations => self.palette.run(PaletteKind::RecentEdits),
             PreviousMethod => self.navigate_method(MoveDirection::Earlier),
+            PreviousTodo => self.navigate_todo(MoveDirection::Earlier),
             ToggleBlockComment => self.with_dart_syntax(
                 "Block Comment",
                 EditorData::toggle_dart_block_comment,
@@ -2183,6 +2184,7 @@ impl WindowTabData {
                 }
             }
             NextMethod => self.navigate_method(MoveDirection::Later),
+            NextTodo => self.navigate_todo(MoveDirection::Later),
             MoveStatementUp => {
                 self.move_dart_syntax(DartMove::Statement, MoveDirection::Earlier);
             }
@@ -3016,6 +3018,20 @@ impl WindowTabData {
             }
             InternalCommand::OpenFileChanges { path } => {
                 self.main_split.open_file_changes(path);
+            }
+            InternalCommand::ExternalFileChangeConflict { path } => {
+                crate::panel::workflow_tools::announce(
+                    self.notifications,
+                    self.messages,
+                    "File Sync",
+                    &ShowMessageParams {
+                        typ: lsp_types::MessageType::WARNING,
+                        message: format!(
+                            "{} changed on disk while this document has unsaved edits. Sparrow kept the editor contents; saving may overwrite the external changes.",
+                            path.display()
+                        ),
+                    },
+                );
             }
             InternalCommand::ReloadFileExplorer => {
                 self.file_explorer.reload();
@@ -4650,6 +4666,7 @@ impl WindowTabData {
             | PanelKind::PullRequests
             | PanelKind::MobilePreview
             | PanelKind::RunningDevices
+            | PanelKind::Todos
             | PanelKind::FileExplorer => self.is_panel_focused(kind),
         };
         if should_hide {
@@ -5741,6 +5758,36 @@ impl WindowTabData {
         self.common.dart_lsp.document_symbols(&path, send);
     }
 
+    fn navigate_todo(&self, direction: MoveDirection) {
+        let Some(editor) = self.main_split.active_editor.get_untracked() else {
+            return;
+        };
+        let doc = editor.doc();
+        let Some(path) = doc
+            .content
+            .with_untracked(|content| content.path().cloned())
+            .filter(|path| crate::dart::is_dart_path(path))
+        else {
+            return;
+        };
+        let offset = editor.cursor().with_untracked(|cursor| cursor.offset());
+        let revision = doc.rev();
+        let position = doc.syntax.with_untracked(|syntax| {
+            (syntax.rev == revision)
+                .then(|| syntax.dart_todo_position(offset, direction))
+                .flatten()
+        });
+        let Some(position) = position else {
+            return;
+        };
+
+        let scroll = editor.viewport().get_untracked().origin().to_vec2();
+        self.main_split.save_jump_location(path, offset, scroll);
+        self.main_split.common.focus.set(Focus::Workbench);
+        editor.cancel_completion();
+        editor.go_to_position(EditorPosition::Offset(position), None, None);
+    }
+
     fn jump_to_file_usage(&self, direction: InlineFindDirection) {
         let active_editor = self.main_split.active_editor;
         let Some(editor) = active_editor.get_untracked() else {
@@ -5916,7 +5963,7 @@ impl WindowTabData {
         });
         let revision = doc.rev();
         let completion = self.common.completion;
-        let request = completion
+        let (request, _) = completion
             .try_update(|completion| {
                 completion.begin_direct(
                     editor.id(),

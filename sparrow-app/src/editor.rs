@@ -2317,17 +2317,7 @@ impl EditorData {
             None
         };
 
-        // LSP spec:
-        //   kind 1 (Invoked)          — typing an identifier character,
-        //                               Ctrl+Space, or programmatic
-        //   kind 2 (TriggerCharacter) — ONLY when a trigger char was typed
-        //                               (requires `triggerCharacter` field)
-        //
-        // We used to send kind=2 for every character, which violates the
-        // spec and makes Dart return empty/no-op for parameter positions.
-        let trigger_kind = if trigger_character.is_some() { 2 } else { 1 };
-
-        let request_id = self
+        let (request_id, previous_response_incomplete) = self
             .common
             .completion
             .try_update(|completion| {
@@ -2340,6 +2330,18 @@ impl EditorData {
                 )
             })
             .unwrap();
+        // LSP kind 3 (TriggerForIncompleteCompletions) asks the server to
+        // recompute the incomplete list after the user edits the prefix.
+        let trigger_kind = crate::completion::direct_completion_trigger_kind(
+            invoked,
+            trigger_character.is_some(),
+            previous_response_incomplete,
+        );
+        let request_trigger_character = if trigger_kind == 2 {
+            trigger_character.as_deref()
+        } else {
+            None
+        };
 
         let snippets = if char_before == "." {
             Vec::new()
@@ -2371,7 +2373,7 @@ impl EditorData {
         let trigger = create_ext_action(
             self.scope,
             move |result: (Option<Vec<lsp_types::CompletionItem>>, bool)| {
-                let (items, _is_incomplete) = result;
+                let (items, is_incomplete) = result;
                 if let Some(ref items) = items {
                     let labels: Vec<&str> =
                         items.iter().take(8).map(|i| i.label.as_str()).collect();
@@ -2391,32 +2393,23 @@ impl EditorData {
                     !snippets.iter().any(|snippet| snippet.label == item.label)
                 });
                 items.extend(snippets);
-                let items = Some(items);
                 let mut completion_data = common.completion.get_untracked();
-                match items {
-                    Some(items) if !items.is_empty() => {
-                        // IMPORTANT: `item.data` is preserved here. It's the
-                        // only thing that lets `completionItem/resolve` work
-                        // later, which is the only way to get auto-imports
-                        // and snippet-shaped `textEdit`s.
-                        completion_data.receive_direct(
-                            request_id,
-                            items,
-                            PluginId(0),
-                        );
-                        common.completion.set(completion_data);
-                        common
-                            .completion
-                            .get_untracked()
-                            .update_document_completion(&editor, cursor_offset);
-                    }
-                    _ => {
-                        if completion_data.request_id == request_id {
-                            completion_data.status = CompletionStatus::Inactive;
-                            completion_data.filtered_items.clear();
-                            common.completion.set(completion_data);
-                        }
-                    }
+                // IMPORTANT: `item.data` is preserved here. It's the only
+                // thing that lets `completionItem/resolve` work later, which
+                // is required for auto-imports and snippet-shaped `textEdit`s.
+                completion_data.receive_direct_with_incomplete(
+                    request_id,
+                    items,
+                    PluginId(0),
+                    is_incomplete,
+                );
+                let has_items = completion_data.status == CompletionStatus::Done;
+                common.completion.set(completion_data);
+                if has_items {
+                    common
+                        .completion
+                        .get_untracked()
+                        .update_document_completion(&editor, cursor_offset);
                 }
             },
         );
@@ -2426,7 +2419,7 @@ impl EditorData {
             position.line,
             position.character,
             trigger_kind,
-            trigger_character.as_deref(),
+            request_trigger_character,
             move |items, is_incomplete| trigger((items, is_incomplete)),
         );
     }
@@ -3148,6 +3141,41 @@ impl EditorData {
         let rev = doc.rev();
         let format_on_save = allow_formatting && config.editor.format_on_save;
         if format_on_save {
+            if crate::dart::is_dart_path(&path)
+                && self.common.dart_lsp.is_available()
+            {
+                let editor = self.clone();
+                let send = create_ext_action(
+                    self.scope,
+                    move |edits: Option<Vec<lsp_types::TextEdit>>| {
+                        if let Some(edits) = edits
+                            && editor.doc().rev() == rev
+                        {
+                            editor.do_text_edit(&edits);
+                        }
+                        editor.do_save(after_action);
+                    },
+                );
+                let tab_size =
+                    u32::try_from(config.editor.tab_width).unwrap_or(4).max(1);
+                let page_width = u32::try_from(config.editor.wrap_column)
+                    .unwrap_or(80)
+                    .max(1);
+                let (tx, rx) = crossbeam_channel::bounded(1);
+                self.common.dart_lsp.formatting(
+                    &path,
+                    tab_size,
+                    page_width,
+                    true,
+                    move |edits| {
+                        let _ = tx.send(edits);
+                    },
+                );
+                std::thread::spawn(move || {
+                    send(rx.recv_timeout(std::time::Duration::from_secs(1)).ok());
+                });
+                return;
+            }
             let editor = self.clone();
             let send = create_ext_action(self.scope, move |result| {
                 if let Ok(Ok(ProxyResponse::GetDocumentFormatting { edits })) =
@@ -3195,6 +3223,11 @@ impl EditorData {
                 )
                 .unwrap_or(4)
                 .max(1);
+                let page_width = u32::try_from(
+                    self.common.config.get_untracked().editor.wrap_column,
+                )
+                .unwrap_or(80)
+                .max(1);
                 let editor = self.clone();
                 let send =
                     create_ext_action(self.scope, move |edits: Vec<TextEdit>| {
@@ -3202,7 +3235,9 @@ impl EditorData {
                             editor.do_text_edit(&edits);
                         }
                     });
-                self.common.dart_lsp.formatting(&path, tab_size, true, send);
+                self.common
+                    .dart_lsp
+                    .formatting(&path, tab_size, page_width, true, send);
                 return;
             }
 

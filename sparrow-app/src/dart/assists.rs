@@ -12,9 +12,11 @@
 //! AnimatedSize, AnimatedSwitcher, Hero, AnimatedScale, AnimatedRotation, AnimatedSlide,
 //! AnimatedPositioned, Positioned, Container, SizedBox, Builder, Stack,
 //! SingleChildScrollView, ListView, GridView, PageView, SliverToBoxAdapter, SliverPadding,
-//! SliverFillRemaining, SliverOpacity, SliverAnimatedOpacity, SliverVisibility, SliverSafeArea,
+//! SliverFillRemaining, SliverOpacity, SliverAnimatedOpacity, SliverFadeTransition,
+//! SliverVisibility, SliverSafeArea,
 //! SliverIgnorePointer, SliverLayoutBuilder, SliverMainAxisGroup, SliverCrossAxisGroup,
-//! SliverOffstage,
+//! SliverOffstage, SliverClipRRect, SliverClipPath, SliverClipRect,
+//! SliverConstrainedCrossAxis, SliverCrossAxisExpanded,
 //! Scrollbar,
 //! SelectionArea, Semantics,
 //! ExcludeSemantics, MouseRegion, Listener, Focus, FocusTraversalGroup, FocusScope,
@@ -315,6 +317,15 @@ pub fn generate_flutter_code_actions(
             wrap_sliver_animated_opacity,
         ));
 
+        let wrap_sliver_fade_transition = format!(
+            "SliverFadeTransition(\n{}opacity: const AlwaysStoppedAnimation<double>(1.0),\n{}sliver: {},\n{})",
+            child_indent, child_indent, indented_snippet, target.indentation
+        );
+        actions.push(make_assist(
+            "Wrap with SliverFadeTransition",
+            wrap_sliver_fade_transition,
+        ));
+
         let wrap_sliver_visibility = format!(
             "SliverVisibility(\n{}visible: true,\n{}sliver: {},\n{})",
             child_indent, child_indent, indented_snippet, target.indentation
@@ -349,6 +360,33 @@ pub fn generate_flutter_code_actions(
         actions.push(make_assist(
             "Wrap with SliverOffstage",
             wrap_sliver_offstage,
+        ));
+
+        let wrap_sliver_clip_rrect = format!(
+            "SliverClipRRect(\n{}borderRadius: BorderRadius.circular(8.0),\n{}sliver: {},\n{})",
+            child_indent, child_indent, indented_snippet, target.indentation
+        );
+        actions.push(make_assist(
+            "Wrap with SliverClipRRect",
+            wrap_sliver_clip_rrect,
+        ));
+
+        let wrap_sliver_clip_path = format!(
+            "SliverClipPath(\n{}sliver: {},\n{})",
+            child_indent, indented_snippet, target.indentation
+        );
+        actions.push(make_assist(
+            "Wrap with SliverClipPath",
+            wrap_sliver_clip_path,
+        ));
+
+        let wrap_sliver_clip_rect = format!(
+            "SliverClipRect(\n{}sliver: {},\n{})",
+            child_indent, indented_snippet, target.indentation
+        );
+        actions.push(make_assist(
+            "Wrap with SliverClipRect",
+            wrap_sliver_clip_rect,
         ));
 
         let wrap_sliver_layout_builder = format!(
@@ -390,6 +428,15 @@ pub fn generate_flutter_code_actions(
             wrap_sliver_cross_axis_group,
         ));
 
+        let wrap_sliver_constrained_cross_axis = format!(
+            "SliverConstrainedCrossAxis(\n{}maxExtent: 600.0,\n{}sliver: {},\n{})",
+            child_indent, child_indent, indented_snippet, target.indentation
+        );
+        actions.push(make_assist(
+            "Wrap with SliverConstrainedCrossAxis",
+            wrap_sliver_constrained_cross_axis,
+        ));
+
         let wrap_sliver_offstage = format!(
             "SliverOffstage(\n{}offstage: false,\n{}sliver: {},\n{})",
             child_indent, child_indent, indented_snippet, target.indentation
@@ -397,6 +444,20 @@ pub fn generate_flutter_code_actions(
         actions.push(make_assist(
             "Wrap with SliverOffstage",
             wrap_sliver_offstage,
+        ));
+    }
+
+    // SliverCrossAxisExpanded is valid only as a direct child of SliverCrossAxisGroup.
+    if target.name.starts_with("Sliver")
+        && is_direct_child_of(&analysis, &target, &["SliverCrossAxisGroup"])
+    {
+        let wrap_sliver_cross_axis_expanded = format!(
+            "SliverCrossAxisExpanded(\n{}flex: 1,\n{}sliver: {},\n{})",
+            child_indent, child_indent, indented_snippet, target.indentation
+        );
+        actions.push(make_assist(
+            "Wrap with SliverCrossAxisExpanded",
+            wrap_sliver_cross_axis_expanded,
         ));
     }
 
@@ -1036,6 +1097,7 @@ Widget build(BuildContext context) {
         assert!(!titles.contains(&"Wrap with SliverPadding"));
         assert!(!titles.contains(&"Wrap with SliverOpacity"));
         assert!(!titles.contains(&"Wrap with SliverAnimatedOpacity"));
+        assert!(!titles.contains(&"Wrap with SliverFadeTransition"));
         assert!(!titles.contains(&"Wrap with SliverVisibility"));
         assert!(!titles.contains(&"Wrap with SliverSafeArea"));
         assert!(!titles.contains(&"Wrap with SliverIgnorePointer"));
@@ -1043,6 +1105,11 @@ Widget build(BuildContext context) {
         assert!(!titles.contains(&"Wrap with SliverMainAxisGroup"));
         assert!(!titles.contains(&"Wrap with SliverCrossAxisGroup"));
         assert!(!titles.contains(&"Wrap with SliverOffstage"));
+        assert!(!titles.contains(&"Wrap with SliverClipRRect"));
+        assert!(!titles.contains(&"Wrap with SliverClipPath"));
+        assert!(!titles.contains(&"Wrap with SliverClipRect"));
+        assert!(!titles.contains(&"Wrap with SliverConstrainedCrossAxis"));
+        assert!(!titles.contains(&"Wrap with SliverCrossAxisExpanded"));
         assert!(titles.contains(&"Wrap with SingleChildScrollView"));
         assert!(titles.contains(&"Wrap with ListView"));
         assert!(titles.contains(&"Wrap with GridView"));
@@ -3480,6 +3547,457 @@ Widget build(BuildContext context) {
                 action,
                 CodeActionOrCommand::CodeAction(action)
                     if action.title == "Wrap with SliverFillRemaining"
+            ))
+        );
+    }
+
+    #[test]
+    fn wraps_only_direct_custom_scroll_view_slivers_with_sliver_clip_rrect() {
+        let path = Path::new("/workspace/lib/main.dart");
+        let code = r#"
+Widget build(BuildContext context) {
+  return CustomScrollView(
+    slivers: [
+      SliverToBoxAdapter(child: Text("Hello")),
+    ],
+  );
+}
+"#;
+        let actions = generate_flutter_code_actions(path, code, 4, 7);
+        let replacement = actions.iter().find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SliverClipRRect" =>
+            {
+                action
+                    .edit
+                    .as_ref()?
+                    .changes
+                    .as_ref()?
+                    .values()
+                    .next()?
+                    .first()
+                    .map(|edit| edit.new_text.as_str())
+            }
+            _ => None,
+        });
+        assert_eq!(
+            replacement,
+            Some(
+                "SliverClipRRect(\n        borderRadius: BorderRadius.circular(8.0),\n        sliver: SliverToBoxAdapter(child: Text(\"Hello\")),\n      )"
+            )
+        );
+
+        let nested_code = r#"
+Widget build(BuildContext context) {
+  return CustomScrollView(
+    slivers: [
+      SliverPadding(
+        sliver: SliverToBoxAdapter(child: Text("Hello")),
+      ),
+    ],
+  );
+}
+"#;
+        let nested_actions = generate_flutter_code_actions(path, nested_code, 6, 18);
+        assert!(!nested_actions.iter().any(|action| matches!(
+            action,
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SliverClipRRect"
+        )));
+
+        let non_custom_scroll_view_code = r#"
+Widget build(BuildContext context) {
+  return Column(
+    children: [
+      SliverToBoxAdapter(child: Text("Hello")),
+    ],
+  );
+}
+"#;
+        let non_custom_scroll_view_actions =
+            generate_flutter_code_actions(path, non_custom_scroll_view_code, 4, 7);
+        assert!(
+            !non_custom_scroll_view_actions.iter().any(|action| matches!(
+                action,
+                CodeActionOrCommand::CodeAction(action)
+                    if action.title == "Wrap with SliverClipRRect"
+            ))
+        );
+    }
+
+    #[test]
+    fn wraps_only_direct_custom_scroll_view_slivers_with_sliver_clip_path() {
+        let path = Path::new("/workspace/lib/main.dart");
+        let code = r#"
+Widget build(BuildContext context) {
+  return CustomScrollView(
+    slivers: [
+      SliverToBoxAdapter(child: Text("Hello")),
+    ],
+  );
+}
+"#;
+        let actions = generate_flutter_code_actions(path, code, 4, 7);
+        let replacement = actions.iter().find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SliverClipPath" =>
+            {
+                action
+                    .edit
+                    .as_ref()?
+                    .changes
+                    .as_ref()?
+                    .values()
+                    .next()?
+                    .first()
+                    .map(|edit| edit.new_text.as_str())
+            }
+            _ => None,
+        });
+        assert_eq!(
+            replacement,
+            Some(
+                "SliverClipPath(\n        sliver: SliverToBoxAdapter(child: Text(\"Hello\")),\n      )"
+            )
+        );
+
+        let nested_code = r#"
+Widget build(BuildContext context) {
+  return CustomScrollView(
+    slivers: [
+      SliverPadding(
+        sliver: SliverToBoxAdapter(child: Text("Hello")),
+      ),
+    ],
+  );
+}
+"#;
+        let nested_actions = generate_flutter_code_actions(path, nested_code, 6, 18);
+        assert!(!nested_actions.iter().any(|action| matches!(
+            action,
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SliverClipPath"
+        )));
+
+        let non_custom_scroll_view_code = r#"
+Widget build(BuildContext context) {
+  return Column(
+    children: [
+      SliverToBoxAdapter(child: Text("Hello")),
+    ],
+  );
+}
+"#;
+        let non_custom_scroll_view_actions =
+            generate_flutter_code_actions(path, non_custom_scroll_view_code, 4, 7);
+        assert!(
+            !non_custom_scroll_view_actions.iter().any(|action| matches!(
+                action,
+                CodeActionOrCommand::CodeAction(action)
+                    if action.title == "Wrap with SliverClipPath"
+            ))
+        );
+    }
+
+    #[test]
+    fn wraps_only_direct_custom_scroll_view_slivers_with_sliver_clip_rect() {
+        let path = Path::new("/workspace/lib/main.dart");
+        let code = r#"
+Widget build(BuildContext context) {
+  return CustomScrollView(
+    slivers: [
+      SliverToBoxAdapter(child: Text("Hello")),
+    ],
+  );
+}
+"#;
+        let actions = generate_flutter_code_actions(path, code, 4, 7);
+        let replacement = actions.iter().find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SliverClipRect" =>
+            {
+                action
+                    .edit
+                    .as_ref()?
+                    .changes
+                    .as_ref()?
+                    .values()
+                    .next()?
+                    .first()
+                    .map(|edit| edit.new_text.as_str())
+            }
+            _ => None,
+        });
+        assert_eq!(
+            replacement,
+            Some(
+                "SliverClipRect(\n        sliver: SliverToBoxAdapter(child: Text(\"Hello\")),\n      )"
+            )
+        );
+
+        let nested_code = r#"
+Widget build(BuildContext context) {
+  return CustomScrollView(
+    slivers: [
+      SliverPadding(
+        sliver: SliverToBoxAdapter(child: Text("Hello")),
+      ),
+    ],
+  );
+}
+"#;
+        let nested_actions = generate_flutter_code_actions(path, nested_code, 6, 18);
+        assert!(!nested_actions.iter().any(|action| matches!(
+            action,
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SliverClipRect"
+        )));
+
+        let non_custom_scroll_view_code = r#"
+Widget build(BuildContext context) {
+  return Column(
+    children: [
+      SliverToBoxAdapter(child: Text("Hello")),
+    ],
+  );
+}
+"#;
+        let non_custom_scroll_view_actions =
+            generate_flutter_code_actions(path, non_custom_scroll_view_code, 4, 7);
+        assert!(
+            !non_custom_scroll_view_actions.iter().any(|action| matches!(
+                action,
+                CodeActionOrCommand::CodeAction(action)
+                    if action.title == "Wrap with SliverClipRect"
+            ))
+        );
+    }
+
+    #[test]
+    fn wraps_direct_slivers_with_constrained_cross_axis() {
+        let path = Path::new("/workspace/lib/main.dart");
+        let code = r#"
+Widget build(BuildContext context) {
+  return CustomScrollView(
+    slivers: [
+      SliverToBoxAdapter(child: Text("Hello")),
+    ],
+  );
+}
+"#;
+        let actions = generate_flutter_code_actions(path, code, 4, 7);
+        let replacement = actions.iter().find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SliverConstrainedCrossAxis" =>
+            {
+                action
+                    .edit
+                    .as_ref()?
+                    .changes
+                    .as_ref()?
+                    .values()
+                    .next()?
+                    .first()
+                    .map(|edit| edit.new_text.as_str())
+            }
+            _ => None,
+        });
+        assert_eq!(
+            replacement,
+            Some(
+                "SliverConstrainedCrossAxis(\n        maxExtent: 600.0,\n        sliver: SliverToBoxAdapter(child: Text(\"Hello\")),\n      )"
+            )
+        );
+
+        let nested_code = r#"
+Widget build(BuildContext context) {
+  return CustomScrollView(
+    slivers: [
+      SliverPadding(
+        sliver: SliverToBoxAdapter(child: Text("Hello")),
+      ),
+    ],
+  );
+}
+"#;
+        let nested_actions = generate_flutter_code_actions(path, nested_code, 6, 18);
+        assert!(!nested_actions.iter().any(|action| matches!(
+            action,
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SliverConstrainedCrossAxis"
+        )));
+
+        let non_custom_scroll_view_code = r#"
+Widget build(BuildContext context) {
+  return Column(
+    children: [
+      SliverToBoxAdapter(child: Text("Hello")),
+    ],
+  );
+}
+"#;
+        let non_custom_scroll_view_actions =
+            generate_flutter_code_actions(path, non_custom_scroll_view_code, 4, 7);
+        assert!(
+            !non_custom_scroll_view_actions.iter().any(|action| matches!(
+                action,
+                CodeActionOrCommand::CodeAction(action)
+                    if action.title == "Wrap with SliverConstrainedCrossAxis"
+            ))
+        );
+    }
+
+    #[test]
+    fn wraps_only_direct_sliver_cross_axis_group_children_with_cross_axis_expanded()
+    {
+        let path = Path::new("/workspace/lib/main.dart");
+        let code = r#"
+Widget build(BuildContext context) {
+  return CustomScrollView(
+    slivers: [
+      SliverCrossAxisGroup(
+        slivers: [
+          SliverToBoxAdapter(child: Text("Hello")),
+        ],
+      ),
+    ],
+  );
+}
+"#;
+        let actions = generate_flutter_code_actions(path, code, 6, 11);
+        let replacement = actions.iter().find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SliverCrossAxisExpanded" =>
+            {
+                action
+                    .edit
+                    .as_ref()?
+                    .changes
+                    .as_ref()?
+                    .values()
+                    .next()?
+                    .first()
+                    .map(|edit| edit.new_text.as_str())
+            }
+            _ => None,
+        });
+        assert_eq!(
+            replacement,
+            Some(
+                "SliverCrossAxisExpanded(\n            flex: 1,\n            sliver: SliverToBoxAdapter(child: Text(\"Hello\")),\n          )"
+            )
+        );
+
+        let nested_code = r#"
+Widget build(BuildContext context) {
+  return CustomScrollView(
+    slivers: [
+      SliverCrossAxisGroup(
+        slivers: [
+          SliverPadding(
+            sliver: SliverToBoxAdapter(child: Text("Hello")),
+          ),
+        ],
+      ),
+    ],
+  );
+}
+"#;
+        let nested_actions = generate_flutter_code_actions(path, nested_code, 8, 23);
+        assert!(!nested_actions.iter().any(|action| matches!(
+            action,
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SliverCrossAxisExpanded"
+        )));
+
+        let non_group_code = r#"
+Widget build(BuildContext context) {
+  return CustomScrollView(
+    slivers: [
+      SliverToBoxAdapter(child: Text("Hello")),
+    ],
+  );
+}
+"#;
+        let non_group_actions =
+            generate_flutter_code_actions(path, non_group_code, 4, 7);
+        assert!(!non_group_actions.iter().any(|action| matches!(
+            action,
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SliverCrossAxisExpanded"
+        )));
+    }
+
+    #[test]
+    fn wraps_only_direct_custom_scroll_view_slivers_with_sliver_fade_transition() {
+        let path = Path::new("/workspace/lib/main.dart");
+        let code = r#"
+Widget build(BuildContext context) {
+  return CustomScrollView(
+    slivers: [
+      SliverToBoxAdapter(child: Text("Hello")),
+    ],
+  );
+}
+"#;
+        let actions = generate_flutter_code_actions(path, code, 4, 7);
+        let replacement = actions.iter().find_map(|action| match action {
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SliverFadeTransition" =>
+            {
+                action
+                    .edit
+                    .as_ref()?
+                    .changes
+                    .as_ref()?
+                    .values()
+                    .next()?
+                    .first()
+                    .map(|edit| edit.new_text.as_str())
+            }
+            _ => None,
+        });
+        assert_eq!(
+            replacement,
+            Some(
+                "SliverFadeTransition(\n        opacity: const AlwaysStoppedAnimation<double>(1.0),\n        sliver: SliverToBoxAdapter(child: Text(\"Hello\")),\n      )"
+            )
+        );
+
+        let nested_code = r#"
+Widget build(BuildContext context) {
+  return CustomScrollView(
+    slivers: [
+      SliverPadding(
+        sliver: SliverToBoxAdapter(child: Text("Hello")),
+      ),
+    ],
+  );
+}
+"#;
+        let nested_actions = generate_flutter_code_actions(path, nested_code, 6, 18);
+        assert!(!nested_actions.iter().any(|action| matches!(
+            action,
+            CodeActionOrCommand::CodeAction(action)
+                if action.title == "Wrap with SliverFadeTransition"
+        )));
+
+        let non_custom_scroll_view_code = r#"
+Widget build(BuildContext context) {
+  return Column(
+    children: [
+      SliverToBoxAdapter(child: Text("Hello")),
+    ],
+  );
+}
+"#;
+        let non_custom_scroll_view_actions =
+            generate_flutter_code_actions(path, non_custom_scroll_view_code, 4, 7);
+        assert!(
+            !non_custom_scroll_view_actions.iter().any(|action| matches!(
+                action,
+                CodeActionOrCommand::CodeAction(action)
+                    if action.title == "Wrap with SliverFadeTransition"
             ))
         );
     }

@@ -32,6 +32,8 @@ mod form;
 mod layout;
 mod menu_editor;
 mod navigation;
+mod profiles;
+mod sdk_status;
 mod setting_row;
 mod tokens;
 
@@ -862,6 +864,30 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         accounts::view(config, window.notifications).style(move |s| {
             s.apply_if(displayed_page.get() != Page::VersionControl, |s| s.hide())
         });
+    let profiles_view = profiles::view(
+        keyboard.clone(),
+        config,
+        move || dirty.get_untracked(),
+        window.clone(),
+    )
+    .style(move |s| {
+        s.apply_if(
+            displayed_page.get() != Page::Profiles || !show_page_actions(),
+            |s| s.hide(),
+        )
+    });
+    let dart_sdk_status = sdk_status::view(
+        Page::Dart,
+        config,
+        move || displayed_page.get(),
+        window.workspace.path.clone(),
+    );
+    let flutter_sdk_status = sdk_status::view(
+        Page::Flutter,
+        config,
+        move || displayed_page.get(),
+        window.workspace.path.clone(),
+    );
     let ai_window = window.clone();
     let ai_keyboard = keyboard.clone();
     let ai_cloud_settings = dyn_stack(
@@ -1132,6 +1158,9 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                 startup_preview,
                 motion_lab,
                 external_buttons,
+                dart_sdk_status,
+                flutter_sdk_status,
+                profiles_view,
                 account_settings,
                 ai_cloud_settings,
                 menu_editor,

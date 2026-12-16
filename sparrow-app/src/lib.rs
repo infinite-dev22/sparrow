@@ -41,6 +41,7 @@ mod recent_files;
 mod recent_locations;
 pub mod rename;
 pub mod settings;
+mod settings_profiles;
 pub mod snippet;
 pub mod source_control;
 pub mod status;

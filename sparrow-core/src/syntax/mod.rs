@@ -6,6 +6,7 @@ mod lexical;
 mod new_line;
 mod postfix;
 mod statement_move;
+mod todo;
 mod unwrap;
 /*
  * This Source Code Form is subject to the terms of the Mozilla Public

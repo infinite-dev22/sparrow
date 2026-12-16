@@ -235,6 +235,46 @@ mod tests {
     }
 
     #[test]
+    fn todo_navigation_bindings_are_available_on_each_platform() {
+        use crate::keypress::{
+            DEFAULT_KEYMAPS_COMMON, DEFAULT_KEYMAPS_MACOS, DEFAULT_KEYMAPS_NONMACOS,
+        };
+
+        for (platform, bindings) in [
+            (
+                DEFAULT_KEYMAPS_MACOS,
+                [
+                    ("ctrl+alt+shift+up", "previous_todo"),
+                    ("ctrl+alt+shift+down", "next_todo"),
+                ],
+            ),
+            (
+                DEFAULT_KEYMAPS_NONMACOS,
+                [
+                    ("alt+shift+pageup", "previous_todo"),
+                    ("alt+shift+pagedown", "next_todo"),
+                ],
+            ),
+        ] {
+            let mut loader = KeyMapLoader::new();
+            loader.load_from_str(DEFAULT_KEYMAPS_COMMON, false).unwrap();
+            loader.load_from_str(platform, false).unwrap();
+            let (keymaps, _) = loader.finalize();
+
+            for (key, command) in bindings {
+                let actions = &keymaps[&KeyMapPress::parse(key)];
+                assert_eq!(
+                    actions.len(),
+                    1,
+                    "unexpected binding collision for {key}"
+                );
+                assert_eq!(actions[0].command, command);
+                assert_eq!(actions[0].when.as_deref(), Some("editor_focus"));
+            }
+        }
+    }
+
+    #[test]
     fn test_keymap() {
         let keymaps = r#"
 [[keymaps]]

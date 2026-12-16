@@ -39,7 +39,38 @@ impl Query {
         if parser.index != parser.tokens.len() {
             return Err("Unexpected closing parenthesis".into());
         }
-        Ok(q)
+        Ok(remove_filter_names(q).unwrap_or(Self::All))
+    }
+    pub fn display_name(input: &str) -> Option<String> {
+        let tokens = lex(input).ok()?;
+        let mut name = None;
+        let mut index = 0;
+        while index < tokens.len() {
+            if let Token::Word(word) = &tokens[index]
+                && let Some((key, value)) = word.split_once(':')
+            {
+                let key = key.strip_prefix('-').unwrap_or(key);
+                let key = key.strip_suffix('~').unwrap_or(key);
+                if key == "name" {
+                    let value = if value.is_empty() {
+                        index += 1;
+                        match tokens.get(index) {
+                            Some(Token::Word(value)) => Some(value.as_str()),
+                            _ => None,
+                        }
+                    } else {
+                        Some(value)
+                    };
+                    if let Some(value) =
+                        value.filter(|value| !value.trim().is_empty())
+                    {
+                        name = Some(value.to_string());
+                    }
+                }
+            }
+            index += 1;
+        }
+        name
     }
     pub fn matches(&self, e: &Entry, mine: &[String], now: i64) -> bool {
         match self {
@@ -91,6 +122,26 @@ impl Query {
                 matched != t.negated
             }
         }
+    }
+}
+fn remove_filter_names(query: Query) -> Option<Query> {
+    match query {
+        Query::Term(term) if term.key == "name" => None,
+        Query::And(queries) => combine_without_names(queries, true),
+        Query::Or(queries) => combine_without_names(queries, false),
+        query => Some(query),
+    }
+}
+fn combine_without_names(queries: Vec<Query>, conjunction: bool) -> Option<Query> {
+    let mut queries = queries
+        .into_iter()
+        .filter_map(remove_filter_names)
+        .collect::<Vec<_>>();
+    match queries.len() {
+        0 => None,
+        1 => Some(queries.remove(0)),
+        _ if conjunction => Some(Query::And(queries)),
+        _ => Some(Query::Or(queries)),
     }
 }
 fn age(s: &str) -> Option<i64> {
@@ -367,6 +418,25 @@ mod tests {
             Query::parse("Hello World tag:no | tag:Activity", false)
                 .unwrap()
                 .matches(&e, &[], 200)
+        );
+    }
+    #[test]
+    fn name_key_is_metadata_not_a_match_term() {
+        assert!(
+            !Query::parse("name:\"Saved filter\" | tag:Missing", false)
+                .unwrap()
+                .matches(&entry(), &[], 200)
+        );
+    }
+    #[test]
+    fn named_filter_label_uses_the_last_name_value() {
+        assert_eq!(
+            Query::display_name(r#"name:"Crash triage" level:ERROR"#).as_deref(),
+            Some("Crash triage")
+        );
+        assert_eq!(
+            Query::display_name("name:first name:second").as_deref(),
+            Some("second")
         );
     }
     #[test]

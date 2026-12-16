@@ -202,6 +202,7 @@ fn panel_view(
                 PanelKind::MobilePreview => crate::panel::mobile_preview::panel(window_tab_data.clone()).into_any(),
                 PanelKind::RunningDevices => crate::panel::workflow_tools::running_devices(window_tab_data.clone()).into_any(),
                 PanelKind::Problems => crate::panel::reference_tools::problems(window_tab_data.clone()).into_any(),
+                PanelKind::Todos => crate::panel::todo_view::todo_panel(window_tab_data.clone()).into_any(),
                 PanelKind::Logcat => crate::panel::reference_tools::logcat(window_tab_data.clone()).into_any(),
                 PanelKind::ResourceManager => crate::panel::resource_manager::panel(window_tab_data.clone()).into_any(),
                 PanelKind::GitHistory => crate::panel::reference_tools::history(window_tab_data.clone()).into_any(),

@@ -20,6 +20,7 @@ pub mod references_view;
 pub mod source_control_view;
 pub mod style;
 pub mod terminal_view;
+pub mod todo_view;
 pub(crate) mod tree_row;
 pub(crate) mod type_hierarchy_view;
 pub mod view;

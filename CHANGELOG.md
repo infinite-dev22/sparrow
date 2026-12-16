@@ -4,6 +4,10 @@
 
 ### Dart editing and dependencies
 
+- Refresh Dart completion suggestions when the analyzer marks a result list
+  incomplete.
+- Navigate between TODO and FIXME comments in Dart files from the Navigate menu
+  or platform-specific keyboard shortcuts.
 - Detect Jaspr packages and add a Dart SDK-backed `Jaspr serve` run configuration.
 - Detect Dart and Flutter SDKs from project configuration, FVM, environment
   variables, and system paths. Allow SDK paths to be set in Settings.

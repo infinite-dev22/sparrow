@@ -99,6 +99,16 @@ command = "next_method"
 when = "editor_focus"
 
 [[keymaps]]
+key = "alt+shift+pageup"
+command = "previous_todo"
+when = "editor_focus"
+
+[[keymaps]]
+key = "alt+shift+pagedown"
+command = "next_todo"
+when = "editor_focus"
+
+[[keymaps]]
 key = "alt+shift+f7"
 command = "show_usages"
 when = "editor_focus"

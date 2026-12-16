@@ -41,7 +41,7 @@ pub(super) fn history(state: State, pane: Pane, suggestions: bool) -> Menu {
     for query in filters.into_iter().take(50) {
         let p = pane.clone();
         let remember = state.clone();
-        let title = query.clone();
+        let title = Query::display_name(&query).unwrap_or_else(|| query.clone());
         let count = Query::parse(&query, pane.case.get_untracked())
             .ok()
             .map(|q| {

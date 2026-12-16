@@ -43,7 +43,7 @@ use sparrow_rpc::{
 };
 
 use crate::{
-    buffer::{Buffer, get_mod_time, load_file},
+    buffer::{Buffer, load_file},
     plugin::{PluginCatalogRpcHandler, catalog::PluginCatalog},
     terminal::{Terminal, TerminalSender},
     watcher::{FileWatcher, Notify, WatchToken},
@@ -119,15 +119,14 @@ impl ProxyHandler for Dispatcher {
             OpenFileChanged { path } => {
                 if path.exists() {
                     if let Some(buffer) = self.buffers.get(&path) {
-                        if get_mod_time(&buffer.path) == buffer.mod_time {
-                            return;
-                        }
                         match load_file(&buffer.path) {
                             Ok(content) => {
-                                self.core_rpc.open_file_changed(
-                                    path,
-                                    FileChanged::Change(content),
-                                );
+                                if !buffer.content_matches(&content) {
+                                    self.core_rpc.open_file_changed(
+                                        path,
+                                        FileChanged::Change(content),
+                                    );
+                                }
                             }
                             Err(err) => {
                                 tracing::event!(

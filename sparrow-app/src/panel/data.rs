@@ -44,6 +44,7 @@ pub fn default_panel_order() -> PanelOrder {
             PanelKind::FlutterTest,
             PanelKind::Problem,
             PanelKind::Problems,
+            PanelKind::Todos,
             PanelKind::Logcat,
             PanelKind::GitHistory,
             PanelKind::Terminal,

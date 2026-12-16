@@ -498,6 +498,15 @@ impl DartLspService {
         id
     }
 
+    fn notify(&self, method: impl Into<String>, params: Value) {
+        if self.is_available() {
+            let _ = self.tx.send(LspCommand::Notification {
+                method: method.into(),
+                params,
+            });
+        }
+    }
+
     // ── typed methods ─────────────────────────────────────────────
 
     /// `textDocument/documentSymbol` — returns the hierarchical symbol
@@ -867,7 +876,7 @@ impl DartLspService {
     /// `trigger_kind` per LSP spec:
     ///   1 = Invoked (Ctrl+Space) — "give me everything relevant here"
     ///   2 = TriggerCharacter — "user typed a char / trigger char"
-    ///   3 = TriggerForIncompleteCompletions (not used here)
+    ///   3 = TriggerForIncompleteCompletions — recompute an incomplete list
     ///
     /// `trigger_character` should only be set when the server's
     /// `completionProvider.triggerCharacters` contains it — otherwise
@@ -875,8 +884,8 @@ impl DartLspService {
     ///
     /// Returns `(items, is_incomplete)`. `is_incomplete = true` means
     /// the server has more items for this prefix than it sent; a
-    /// follow-up request with trigger_kind=3 would fetch more. We
-    /// currently ignore that case (Dart rarely triggers it).
+    /// follow-up request with trigger_kind=3 fetches a recomputed list when
+    /// the previous response was incomplete.
     pub fn completion_with_trigger<F>(
         &self,
         path: &Path,
@@ -1206,12 +1215,17 @@ impl DartLspService {
         &self,
         path: &Path,
         tab_size: u32,
+        page_width: u32,
         insert_spaces: bool,
         cb: F,
     ) -> i64
     where
         F: FnOnce(Vec<lsp_types::TextEdit>) + Send + 'static,
     {
+        self.notify(
+            "workspace/didChangeConfiguration",
+            dart_line_length_settings(page_width),
+        );
         let uri = path_to_uri(path);
         self.request_async(
             "textDocument/formatting",
@@ -1242,12 +1256,17 @@ impl DartLspService {
         path: &Path,
         range: lsp_types::Range,
         tab_size: u32,
+        page_width: u32,
         insert_spaces: bool,
         cb: F,
     ) -> i64
     where
         F: FnOnce(Vec<lsp_types::TextEdit>) + Send + 'static,
     {
+        self.notify(
+            "workspace/didChangeConfiguration",
+            dart_line_length_settings(page_width),
+        );
         let uri = path_to_uri(path);
         self.request_async(
             "textDocument/rangeFormatting",
@@ -1274,6 +1293,14 @@ impl DartLspService {
             },
         )
     }
+}
+
+fn dart_line_length_settings(page_width: u32) -> Value {
+    json!({
+        "settings": {
+            "dart": { "lineLength": page_width.max(1) }
+        }
+    })
 }
 
 impl Drop for DartLspService {
@@ -1313,6 +1340,10 @@ enum LspCommand {
     /// callback registered under `id` in `SharedState::pending_requests`.
     Request {
         id: i64,
+        method: String,
+        params: Value,
+    },
+    Notification {
         method: String,
         params: Value,
     },
@@ -1390,6 +1421,18 @@ fn run_writer(
         };
         let mut pending: HashMap<PathBuf, (String, i64)> = HashMap::new();
         match first {
+            LspCommand::Notification { method, params } => {
+                write_lsp_message(
+                    &mut out,
+                    &json!({
+                        "jsonrpc": "2.0",
+                        "method": method,
+                        "params": params
+                    }),
+                )
+                .map_err(|error| error.to_string())?;
+                continue;
+            }
             LspCommand::Request { id, method, params } => {
                 // Flush any queued didChanges BEFORE the request. Otherwise
                 // the server processes completion at position (line, char)
@@ -1459,6 +1502,17 @@ fn run_writer(
                             json!({"error": {"code": -1, "message": "write failed"}}),
                         );
                     }
+                }
+                Ok(LspCommand::Notification { method, params }) => {
+                    write_lsp_message(
+                        &mut out,
+                        &json!({
+                            "jsonrpc": "2.0",
+                            "method": method,
+                            "params": params
+                        }),
+                    )
+                    .map_err(|error| error.to_string())?;
                 }
                 Ok(LspCommand::Change {
                     path,
@@ -2075,6 +2129,18 @@ fn uri_to_path(uri: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formatter_line_length_is_sent_as_dart_workspace_configuration() {
+        assert_eq!(
+            dart_line_length_settings(100),
+            json!({"settings":{"dart":{"lineLength":100}}})
+        );
+        assert_eq!(
+            dart_line_length_settings(0),
+            json!({"settings":{"dart":{"lineLength":1}}})
+        );
+    }
 
     #[test]
     fn workspace_symbols_keep_resolved_locations_in_mixed_responses() {

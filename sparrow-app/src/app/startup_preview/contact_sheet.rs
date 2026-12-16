@@ -135,8 +135,7 @@ fn render(dark: SplashPalette, light: SplashPalette) -> Result<Pixmap, String> {
         ..Options::default()
     };
     options.fontdb_mut().load_font_data(
-        include_bytes!("../../../../extra/fonts/Roboto/Roboto.ttf")
-            .to_vec(),
+        include_bytes!("../../../../extra/fonts/Roboto/Roboto.ttf").to_vec(),
     );
     let tree = Tree::from_str(&svg, &options).map_err(|error| error.to_string())?;
     let mut output =

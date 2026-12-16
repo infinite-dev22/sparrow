@@ -36,11 +36,53 @@ pub struct ScoredCompletionItem {
 }
 
 #[derive(Clone)]
+struct DirectCompletionRequest {
+    request_id: usize,
+    revision: u64,
+    editor_id: EditorId,
+    path: PathBuf,
+    offset: usize,
+    is_incomplete: bool,
+}
+
+impl DirectCompletionRequest {
+    fn should_retrigger(
+        &self,
+        current_request_id: usize,
+        editor_id: EditorId,
+        path: &PathBuf,
+        offset: usize,
+    ) -> bool {
+        self.request_id == current_request_id
+            && self.is_incomplete
+            && self.editor_id == editor_id
+            && self.path == *path
+            && self.offset == offset
+    }
+}
+
+pub(crate) fn direct_completion_trigger_kind(
+    invoked: bool,
+    has_trigger_character: bool,
+    previous_response_incomplete: bool,
+) -> u32 {
+    if invoked {
+        1
+    } else if previous_response_incomplete {
+        3
+    } else if has_trigger_character {
+        2
+    } else {
+        1
+    }
+}
+
+#[derive(Clone)]
 pub struct CompletionData {
     pub status: CompletionStatus,
     /// The current request id. This is used to discard old requests.
     pub request_id: usize,
-    direct_revision: Option<(usize, u64)>,
+    direct_request: Option<DirectCompletionRequest>,
     /// An input id that is used for keeping track of whether the input has changed.
     pub input_id: usize,
     // TODO: A `PathBuf` has the issue that the proxy may not have the same format.
@@ -75,7 +117,7 @@ impl CompletionData {
         Self {
             status: CompletionStatus::Inactive,
             request_id: 0,
-            direct_revision: None,
+            direct_request: None,
             input_id: 0,
             path: PathBuf::new(),
             offset: 0,
@@ -131,9 +173,20 @@ impl CompletionData {
         offset: usize,
         input: String,
         revision: u64,
-    ) -> usize {
-        self.request_id += 1;
-        self.direct_revision = Some((self.request_id, revision));
+    ) -> (usize, bool) {
+        let retrigger_incomplete =
+            self.direct_request.as_ref().is_some_and(|request| {
+                request.should_retrigger(self.request_id, editor, &path, offset)
+            });
+        self.request_id = self.request_id.wrapping_add(1);
+        self.direct_request = Some(DirectCompletionRequest {
+            request_id: self.request_id,
+            revision,
+            editor_id: editor,
+            path: path.clone(),
+            offset,
+            is_incomplete: false,
+        });
         self.status = CompletionStatus::Started;
         self.path = path;
         self.offset = offset;
@@ -142,12 +195,12 @@ impl CompletionData {
         self.input_items.clear();
         self.active.set(0);
         self.latest_editor_id = Some(editor);
-        self.request_id
+        (self.request_id, retrigger_incomplete)
     }
 
     pub(crate) fn matches_revision(&self, revision: u64) -> bool {
-        self.direct_revision.is_none_or(|(request, expected)| {
-            request != self.request_id || expected == revision
+        self.direct_request.as_ref().is_none_or(|request| {
+            request.request_id != self.request_id || request.revision == revision
         })
     }
 
@@ -166,8 +219,31 @@ impl CompletionData {
         items: Vec<CompletionItem>,
         plugin_id: PluginId,
     ) {
+        self.receive_direct_with_incomplete(request_id, items, plugin_id, false);
+    }
+
+    pub(crate) fn receive_direct_with_incomplete(
+        &mut self,
+        request_id: usize,
+        items: Vec<CompletionItem>,
+        plugin_id: PluginId,
+        is_incomplete: bool,
+    ) {
         if self.status == CompletionStatus::Inactive || self.request_id != request_id
         {
+            return;
+        }
+
+        if let Some(request) = self.direct_request.as_mut()
+            && request.request_id == request_id
+        {
+            request.is_incomplete = is_incomplete;
+        }
+
+        if items.is_empty() {
+            self.status = CompletionStatus::Inactive;
+            self.active.set(0);
+            self.filtered_items.clear();
             return;
         }
 
@@ -232,12 +308,13 @@ impl CompletionData {
     /// Close the completion, clearing all the data.
     pub fn cancel(&mut self) {
         if self.status == CompletionStatus::Inactive {
+            self.direct_request = None;
             return;
         }
         self.status = CompletionStatus::Inactive;
         self.input_id = 0;
         self.latest_editor_id = None;
-        self.direct_revision = None;
+        self.direct_request = None;
         self.active.set(0);
         self.input.clear();
         self.input_items.clear();
@@ -509,5 +586,77 @@ fn completion_lens_text(
         Some(None)
     } else {
         Some(Some(item.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DirectCompletionRequest, direct_completion_trigger_kind};
+    use floem::views::editor::id::EditorId;
+    use std::path::PathBuf;
+
+    #[test]
+    fn incomplete_direct_completion_retriggers_only_for_its_original_context() {
+        let editor_id = EditorId::next();
+        let request = DirectCompletionRequest {
+            request_id: 7,
+            revision: 12,
+            editor_id,
+            path: PathBuf::from("lib/main.dart"),
+            offset: 42,
+            is_incomplete: true,
+        };
+
+        assert!(request.should_retrigger(
+            7,
+            editor_id,
+            &PathBuf::from("lib/main.dart"),
+            42,
+        ));
+        assert!(!request.should_retrigger(
+            8,
+            editor_id,
+            &PathBuf::from("lib/main.dart"),
+            42,
+        ));
+        assert!(!request.should_retrigger(
+            7,
+            EditorId::next(),
+            &PathBuf::from("lib/main.dart"),
+            42,
+        ));
+        assert!(!request.should_retrigger(
+            7,
+            editor_id,
+            &PathBuf::from("lib/other.dart"),
+            42,
+        ));
+        assert!(!request.should_retrigger(
+            7,
+            editor_id,
+            &PathBuf::from("lib/main.dart"),
+            43,
+        ));
+        assert!(
+            !DirectCompletionRequest {
+                is_incomplete: false,
+                ..request
+            }
+            .should_retrigger(
+                7,
+                editor_id,
+                &PathBuf::from("lib/main.dart"),
+                42,
+            )
+        );
+    }
+
+    #[test]
+    fn dart_completion_uses_lsp_trigger_kinds_for_invocation_and_retriggering() {
+        assert_eq!(direct_completion_trigger_kind(true, false, true), 1);
+        assert_eq!(direct_completion_trigger_kind(false, false, false), 1);
+        assert_eq!(direct_completion_trigger_kind(false, true, true), 3);
+        assert_eq!(direct_completion_trigger_kind(false, true, false), 2);
+        assert_eq!(direct_completion_trigger_kind(false, false, true), 3);
     }
 }

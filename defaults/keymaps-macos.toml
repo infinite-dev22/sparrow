@@ -106,6 +106,16 @@ command = "next_method"
 when = "editor_focus"
 
 [[keymaps]]
+key = "ctrl+alt+shift+up"
+command = "previous_todo"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+alt+shift+down"
+command = "next_todo"
+when = "editor_focus"
+
+[[keymaps]]
 key = "meta+alt+f7"
 command = "show_usages"
 when = "editor_focus"

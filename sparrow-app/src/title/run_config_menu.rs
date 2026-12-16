@@ -30,6 +30,7 @@ use crate::{
     debug::RunDebugMode,
     widgets::{
         divider::Divider,
+        interactive_row_style,
         popup_menu::{Menu, MenuItem, show_context_menu},
         sparrow_scroll,
     },
@@ -271,21 +272,20 @@ pub(super) fn run_config_chip(window_tab_data: Rc<WindowTabData>) -> impl View {
     .style(move |s| {
         let c = config.get();
         let is_open = open.get();
-        s.height(28.0)
-            .padding_horiz(10.0)
-            .margin_horiz(6.0)
-            .items_center()
-            .border(1.0)
-            .border_color(Color::TRANSPARENT)
-            .border_radius(6.0)
-            .apply_if(is_open, |s| {
-                s.background(c.color(SparrowColor::PANEL_HOVERED_BACKGROUND))
-                    .border_color(c.color(SparrowColor::SPARROW_BORDER))
-            })
-            .hover(|s| {
-                s.cursor(CursorStyle::Pointer)
-                    .background(c.color(SparrowColor::PANEL_HOVERED_BACKGROUND))
-            })
+        interactive_row_style(
+            s.height(28.0)
+                .padding_horiz(10.0)
+                .margin_horiz(6.0)
+                .items_center()
+                .border(1.0)
+                .border_color(Color::TRANSPARENT)
+                .border_radius(6.0)
+                .apply_if(is_open, |s| {
+                    s.background(c.color(SparrowColor::PANEL_HOVERED_BACKGROUND))
+                        .border_color(c.color(SparrowColor::SPARROW_BORDER))
+                }),
+            &c,
+        )
     })
 }
 
@@ -488,28 +488,25 @@ fn item_view(dd: Rc<Dd>, item: Item) -> AnyView {
             let debug_dd = dd.clone();
             let more_dd = dd.clone();
 
-            let run_config_action = move |inner: AnyView,
-                                          on_click: Box<dyn Fn()>|
-                  -> AnyView {
-                crate::widgets::M3Button::with_content(inner)
-                    .text()
-                    .colors(move || crate::widgets::m3_from_config(config))
-                    .on_click(on_click)
-                    .into_view()
-                    .style(move |s| {
-                        let c = config.get();
-                        s.size(26.0, 20.0)
-                            .items_center()
-                            .justify_center()
-                            .border_radius(4.0)
-                            .hover(|s| {
-                                s.cursor(CursorStyle::Pointer).background(
-                                    c.color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                                )
-                            })
-                    })
-                    .into_any()
-            };
+            let run_config_action =
+                move |inner: AnyView, on_click: Box<dyn Fn()>| -> AnyView {
+                    crate::widgets::M3Button::with_content(inner)
+                        .text()
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .on_click(on_click)
+                        .into_view()
+                        .style(move |s| {
+                            let c = config.get();
+                            interactive_row_style(
+                                s.size(26.0, 20.0)
+                                    .items_center()
+                                    .justify_center()
+                                    .border_radius(4.0),
+                                &c,
+                            )
+                        })
+                        .into_any()
+                };
 
             let run_btn = run_config_action(
                 svg(move || config.get().ui_svg(SparrowIcons::START))
