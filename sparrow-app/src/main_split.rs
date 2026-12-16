@@ -44,7 +44,10 @@ use tracing::{Level, event};
 use crate::{
     code_lens::CodeLensData,
     command::InternalCommand,
-    doc::{DiagnosticData, Doc, DocContent, DocHistory, EditorDiagnostic},
+    doc::{
+        DiagnosticData, Doc, DocContent, DocHistory, EditorDiagnostic,
+        ExternalFileDeleteAction, external_file_delete_action,
+    },
     editor::{
         EditorData,
         diff::DiffEditorData,
@@ -3019,7 +3022,11 @@ impl MainSplitData {
             FileChanged::Delete => {
                 let doc = self.docs.with_untracked(|docs| docs.get(path).cloned());
                 // An external deletion must not discard unsaved edits.
-                if doc.as_ref().is_some_and(|doc| !doc.is_pristine()) {
+                if let Some(doc) = doc.as_ref()
+                    && external_file_delete_action(doc.is_pristine())
+                        == ExternalFileDeleteAction::PreserveLocalAndNotify
+                {
+                    doc.handle_file_deleted();
                     return;
                 }
                 self.common.recent_files.update(|files| files.remove(path));

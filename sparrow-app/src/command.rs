@@ -1090,6 +1090,7 @@ pub enum InternalCommand {
     },
     ExternalFileChangeConflict {
         path: PathBuf,
+        deleted: bool,
     },
     ReloadFileExplorer,
     FinishRenamePath {

@@ -3019,17 +3019,24 @@ impl WindowTabData {
             InternalCommand::OpenFileChanges { path } => {
                 self.main_split.open_file_changes(path);
             }
-            InternalCommand::ExternalFileChangeConflict { path } => {
+            InternalCommand::ExternalFileChangeConflict { path, deleted } => {
                 crate::panel::workflow_tools::announce(
                     self.notifications,
                     self.messages,
                     "File Sync",
                     &ShowMessageParams {
                         typ: lsp_types::MessageType::WARNING,
-                        message: format!(
-                            "{} changed on disk while this document has unsaved edits. Sparrow kept the editor contents; saving may overwrite the external changes.",
-                            path.display()
-                        ),
+                        message: if deleted {
+                            format!(
+                                "{} was deleted on disk while this document has unsaved edits. Sparrow kept the editor contents; saving may recreate the file.",
+                                path.display()
+                            )
+                        } else {
+                            format!(
+                                "{} changed on disk while this document has unsaved edits. Sparrow kept the editor contents; saving may overwrite the external changes.",
+                                path.display()
+                            )
+                        },
                     },
                 );
             }

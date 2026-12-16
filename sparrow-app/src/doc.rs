@@ -330,7 +330,7 @@ pub struct Doc {
 
     autosave_timer: RwSignal<Option<TimerToken>>,
     disk_revision_stale: RwSignal<bool>,
-    external_change_pending: RwSignal<bool>,
+    external_change_pending: RwSignal<Option<ExternalFileChangeNotification>>,
 
     get_highlights_status: RwSignal<DocumentHighlightsStatus>,
     pub highlights: RwSignal<Option<(u64, Vec<DocumentHighlight>)>>,
@@ -340,6 +340,18 @@ pub struct Doc {
 enum ExternalFileChangeAction {
     Unchanged,
     Reload,
+    PreserveLocalAndNotify,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExternalFileChangeNotification {
+    Changed,
+    Deleted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExternalFileDeleteAction {
+    RemoveDocument,
     PreserveLocalAndNotify,
 }
 
@@ -353,6 +365,23 @@ fn external_file_change_action(
         ExternalFileChangeAction::Reload
     } else {
         ExternalFileChangeAction::PreserveLocalAndNotify
+    }
+}
+
+fn should_notify_external_file_change(
+    pending: Option<ExternalFileChangeNotification>,
+    next: ExternalFileChangeNotification,
+) -> bool {
+    pending != Some(next)
+}
+
+pub(crate) fn external_file_delete_action(
+    is_pristine: bool,
+) -> ExternalFileDeleteAction {
+    if is_pristine {
+        ExternalFileDeleteAction::RemoveDocument
+    } else {
+        ExternalFileDeleteAction::PreserveLocalAndNotify
     }
 }
 
@@ -409,7 +438,7 @@ impl Doc {
             folding_ranges: cx.create_rw_signal(FoldingRanges::default()),
             autosave_timer: cx.create_rw_signal(None),
             disk_revision_stale: cx.create_rw_signal(false),
-            external_change_pending: cx.create_rw_signal(false),
+            external_change_pending: cx.create_rw_signal(None),
             get_highlights_status: cx
                 .create_rw_signal(DocumentHighlightsStatus::Ready),
             highlights: cx.create_rw_signal(None),
@@ -468,7 +497,7 @@ impl Doc {
             folding_ranges: cx.create_rw_signal(FoldingRanges::default()),
             autosave_timer: cx.create_rw_signal(None),
             disk_revision_stale: cx.create_rw_signal(false),
-            external_change_pending: cx.create_rw_signal(false),
+            external_change_pending: cx.create_rw_signal(None),
             get_highlights_status: cx
                 .create_rw_signal(DocumentHighlightsStatus::Ready),
             highlights: cx.create_rw_signal(None),
@@ -527,7 +556,7 @@ impl Doc {
             folding_ranges: cx.create_rw_signal(FoldingRanges::default()),
             autosave_timer: cx.create_rw_signal(None),
             disk_revision_stale: cx.create_rw_signal(false),
-            external_change_pending: cx.create_rw_signal(false),
+            external_change_pending: cx.create_rw_signal(None),
             get_highlights_status: cx
                 .create_rw_signal(DocumentHighlightsStatus::Ready),
             highlights: cx.create_rw_signal(None),
@@ -653,7 +682,7 @@ impl Doc {
         // self.code_actions.clear();
         // self.inlay_hints = None;
         if set_pristine {
-            self.external_change_pending.set(false);
+            self.external_change_pending.set(None);
         }
         let delta = self
             .buffer
@@ -674,25 +703,44 @@ impl Doc {
 
         match external_file_change_action(self.is_pristine(), content_matches) {
             ExternalFileChangeAction::Unchanged => {
-                self.external_change_pending.set(false);
+                self.external_change_pending.set(None);
             }
             ExternalFileChangeAction::Reload => {
-                self.external_change_pending.set(false);
+                self.external_change_pending.set(None);
                 self.reload(content, true);
             }
             ExternalFileChangeAction::PreserveLocalAndNotify => {
-                if !self.external_change_pending.get_untracked() {
-                    self.external_change_pending.set(true);
-                    if let Some(path) = self
-                        .content
-                        .with_untracked(|content| content.path().cloned())
-                    {
-                        self.common.internal_command.send(
-                            InternalCommand::ExternalFileChangeConflict { path },
-                        );
-                    }
-                }
+                self.notify_external_file_change(false);
             }
+        }
+    }
+
+    pub fn handle_file_deleted(&self) {
+        if !self.is_pristine() {
+            self.notify_external_file_change(true);
+        }
+    }
+
+    fn notify_external_file_change(&self, deleted: bool) {
+        let notification = if deleted {
+            ExternalFileChangeNotification::Deleted
+        } else {
+            ExternalFileChangeNotification::Changed
+        };
+        if !should_notify_external_file_change(
+            self.external_change_pending.get_untracked(),
+            notification,
+        ) {
+            return;
+        }
+        self.external_change_pending.set(Some(notification));
+        if let Some(path) = self
+            .content
+            .with_untracked(|content| content.path().cloned())
+        {
+            self.common
+                .internal_command
+                .send(InternalCommand::ExternalFileChangeConflict { path, deleted });
         }
     }
 
@@ -2002,7 +2050,7 @@ impl Doc {
                 batch(|| {
                     buffer.update(|buffer| buffer.set_pristine());
                     doc.disk_revision_stale.set(false);
-                    doc.external_change_pending.set(false);
+                    doc.external_change_pending.set(None);
                 });
             }
             after_action(result.map_err(|error| format!("{display_path}: {error}")));
@@ -3191,6 +3239,30 @@ mod save_result_tests {
             external_file_change_action(false, true),
             ExternalFileChangeAction::Unchanged
         );
+    }
+
+    #[test]
+    fn external_delete_preserves_dirty_documents_and_removes_pristine_ones() {
+        assert_eq!(
+            external_file_delete_action(false),
+            ExternalFileDeleteAction::PreserveLocalAndNotify
+        );
+        assert_eq!(
+            external_file_delete_action(true),
+            ExternalFileDeleteAction::RemoveDocument
+        );
+    }
+
+    #[test]
+    fn distinct_external_change_kinds_each_get_a_notification() {
+        assert!(!should_notify_external_file_change(
+            Some(ExternalFileChangeNotification::Changed),
+            ExternalFileChangeNotification::Changed,
+        ));
+        assert!(should_notify_external_file_change(
+            Some(ExternalFileChangeNotification::Changed),
+            ExternalFileChangeNotification::Deleted,
+        ));
     }
 
     #[test]
