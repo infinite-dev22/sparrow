@@ -57,9 +57,6 @@ pub mod window_tab;
 pub mod workspace;
 pub mod workspace_undo;
 
-#[cfg(windows)]
-extern crate windows_sys as windows;
-
 mod persistence;
 
 pub mod code_action_preview;

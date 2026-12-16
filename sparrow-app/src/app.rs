@@ -1628,7 +1628,7 @@ fn read_shell_env() -> String {
     ]);
 
     #[cfg(windows)]
-    command.creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW);
+    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
 
     match command.output() {
         Ok(output) => String::from_utf8(output.stdout).unwrap_or_default(),
