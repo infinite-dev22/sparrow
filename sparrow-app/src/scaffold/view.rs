@@ -1,6 +1,7 @@
 //! Scaffold generator dialog and transaction preview.
 
 use super::{catalog, engine, manager};
+use crate::widgets::sparrow_scroll;
 use crate::{
     config::color::SparrowColor,
     widgets::popup_menu::{Menu, MenuItem, PopupMenuExt},
@@ -14,20 +15,29 @@ use floem::{
     views::{Decorators, container, dyn_stack, label, stack},
 };
 use std::{path::Path, rc::Rc};
-use crate::widgets::sparrow_scroll;
 
 pub fn view(window: Rc<WindowTabData>) -> impl View {
     let mode = window.scaffold.manager_mode;
-    floem::views::dyn_container(move || mode.get(), move |manager| -> Box<dyn View> {
-        if manager { Box::new(manager::view(window.clone())) }
-        else { Box::new(scaffold_view(window.clone())) }
-    }).style(|s| s.absolute().size_full())
+    floem::views::dyn_container(
+        move || mode.get(),
+        move |manager| -> Box<dyn View> {
+            if manager {
+                Box::new(manager::view(window.clone()))
+            } else {
+                Box::new(scaffold_view(window.clone()))
+            }
+        },
+    )
+    .style(|s| s.absolute().size_full())
 }
 fn scaffold_view(window: Rc<WindowTabData>) -> impl View {
     let state = window.scaffold.clone();
     let config = window.common.config;
     let active = state.active;
-    crate::widgets::modal_focus::restore_workbench_on_close(active, window.common.clone());
+    crate::widgets::modal_focus::restore_workbench_on_close(
+        active,
+        window.common.clone(),
+    );
     let name = state.name;
     let template = state.template;
     let error = state.error;
@@ -197,11 +207,16 @@ fn scaffold_view(window: Rc<WindowTabData>) -> impl View {
                 menu
             })
             .disabled(move || busy.get() || undoing.get())
-                .style(move |s| s.apply_if(export_mode.get() || undoing.get(), |s| s.hide())),
+            .style(move |s| {
+                s.apply_if(export_mode.get() || undoing.get(), |s| s.hide())
+            }),
         ),
         focus.control(crate::widgets::action_link(
             || "Manage templates…",
-            { let window = window.clone(); move || window.scaffold.open_manager(&window) },
+            {
+                let window = window.clone();
+                move || window.scaffold.open_manager(&window)
+            },
             config,
         )),
         input.style(move |s| s.apply_if(export_mode.get(), |s| s.hide())),
@@ -244,7 +259,10 @@ fn scaffold_view(window: Rc<WindowTabData>) -> impl View {
                     } else {
                         "Preview Changes"
                     }
-                }).kind(crate::widgets::ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
+                })
+                .kind(crate::widgets::ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| preview.preview(&w))
                 .disabled(move || busy.get()),
             ),
@@ -255,7 +273,10 @@ fn scaffold_view(window: Rc<WindowTabData>) -> impl View {
                     } else {
                         "Apply Changes"
                     }
-                }).kind(crate::widgets::ButtonKind::Primary).colors(move || crate::widgets::m3_from_config(config)).into_view()
+                })
+                .kind(crate::widgets::ButtonKind::Primary)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| apply.apply(&aw))
                 .disabled(move || plan.get().is_none() || busy.get()),
             ),
@@ -267,19 +288,28 @@ fn scaffold_view(window: Rc<WindowTabData>) -> impl View {
                     .on_click_stop(move |_| undo.open_undo())
                     .disabled(move || history.get().is_empty()),
             ),
-            focus.control(crate::widgets::M3Button::new(|| "Pub Get")
-                .kind(crate::widgets::ButtonKind::Outlined)
-                .colors(move || crate::widgets::m3_from_config(config))
-                .into_view().on_click_stop(move |_| {
-                let Some(root) = pub_window.workspace.path.as_deref() else {
-                    return;
-                };
-                match engine::context(root, &pub_state.base.get_untracked()) {
-                    Ok(ctx) => {
-                        if let Some(dart) =
-                            crate::dart::sdk::find_dart_binary(Some(&ctx.root))
-                        {
-                            pub_window.common.internal_command.send(
+            focus
+                .control(
+                    crate::widgets::M3Button::new(|| "Pub Get")
+                        .kind(crate::widgets::ButtonKind::Outlined)
+                        .colors(move || crate::widgets::m3_from_config(config))
+                        .into_view()
+                        .on_click_stop(move |_| {
+                            let Some(root) = pub_window.workspace.path.as_deref()
+                            else {
+                                return;
+                            };
+                            match engine::context(
+                                root,
+                                &pub_state.base.get_untracked(),
+                            ) {
+                                Ok(ctx) => {
+                                    if let Some(dart) =
+                                        crate::dart::sdk::find_dart_binary(Some(
+                                            &ctx.root,
+                                        ))
+                                    {
+                                        pub_window.common.internal_command.send(
                                 crate::command::InternalCommand::RunProjectTask {
                                     name: format!("Pub Get · {}", ctx.package),
                                     program: dart.display().to_string(),
@@ -287,27 +317,33 @@ fn scaffold_view(window: Rc<WindowTabData>) -> impl View {
                                     cwd: Some(ctx.root.clone()),
                                 },
                             );
-                        } else {
-                            pub_state.error.set(
-                                "Configure a Dart or Flutter SDK first.".into(),
-                            );
-                        }
-                    }
-                    Err(e) => pub_state.error.set(e),
-                }
-            })).style(move |s| s.apply_if(export_mode.get(), |s| s.hide())),
+                                    } else {
+                                        pub_state.error.set(
+                                            "Configure a Dart or Flutter SDK first."
+                                                .into(),
+                                        );
+                                    }
+                                }
+                                Err(e) => pub_state.error.set(e),
+                            }
+                        }),
+                )
+                .style(move |s| s.apply_if(export_mode.get(), |s| s.hide())),
             focus.control(
                 crate::widgets::M3Button::new(|| "Close")
                     .kind(crate::widgets::ButtonKind::Outlined)
                     .colors(move || crate::widgets::m3_from_config(config))
-                    .into_view().on_click_stop(move |_| active.set(false)),
+                    .into_view()
+                    .on_click_stop(move |_| active.set(false)),
             ),
         )),
         focus.control(
             label(|| "Export bundled default to project…")
                 .on_click_stop(move |_| export.export(&export_window))
                 .disabled(move || busy.get() || undoing.get())
-                .style(move |s| s.apply_if(export_mode.get() || undoing.get(), |s| s.hide())),
+                .style(move |s| {
+                    s.apply_if(export_mode.get() || undoing.get(), |s| s.hide())
+                }),
         ),
     ))
     .style(move |s| {

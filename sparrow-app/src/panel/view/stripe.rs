@@ -9,13 +9,13 @@ use floem::{
     View,
     event::EventListener,
     reactive::{SignalGet, SignalUpdate, SignalWith},
-    style::CursorStyle,
     views::{Decorators, container, dyn_stack, empty, label, stack},
 };
 
 use crate::panel::{kind::PanelKind, position::PanelPosition};
 use crate::{
     config::color::SparrowColor,
+    widgets::interactive_row_style,
     window_tab::{DragContent, WindowTabData},
 };
 
@@ -46,21 +46,17 @@ pub fn tool_window_stripe(
         stripe_picker(window_tab_data.clone(), top),
         label(|| "···")
             .style(move |s| {
-                s.size(28.0, 28.0)
-                    .margin_vert(2.0)
-                    .items_center()
-                    .justify_center()
-                    .font_size(16.0)
-                    .cursor(CursorStyle::Pointer)
-                    .apply_if(!is_left, |s| s.hide())
-                    .hover(|s| {
-                        s.background(
-                            config
-                                .get()
-                                .color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                        )
-                        .border_radius(6.0)
-                    })
+                let config = config.get();
+                interactive_row_style(
+                    s.size(28.0, 28.0)
+                        .margin_vert(2.0)
+                        .items_center()
+                        .justify_center()
+                        .font_size(16.0)
+                        .apply_if(!is_left, |s| s.hide())
+                        .border_radius(6.0),
+                    &config,
+                )
             })
             .ide_popout_menu(move || {
                 use strum::IntoEnumIterator;

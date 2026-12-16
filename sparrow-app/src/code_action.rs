@@ -15,6 +15,64 @@ use crate::{
     window_tab::{CommonData, Focus},
 };
 
+pub(crate) const DART_SURROUND_KIND: &str = "refactor.surround";
+pub(crate) const DART_UNWRAP_KIND: &str = "refactor.unwrap";
+
+pub(crate) fn dart_unwrap_actions(
+    path: &std::path::Path,
+    buffer: &sparrow_core::buffer::Buffer,
+    syntax: &sparrow_core::syntax::Syntax,
+    offset: usize,
+) -> Vec<CodeActionOrCommand> {
+    use lsp_types::{
+        CodeAction, CodeActionKind, Range, TextEdit, Url, WorkspaceEdit,
+    };
+    use sparrow_core::{
+        buffer::rope_text::RopeText, rope_text_pos::RopeTextPosition,
+    };
+    use std::collections::HashMap;
+
+    let Ok(uri) = Url::from_file_path(path) else {
+        return Vec::new();
+    };
+    if syntax.rev != buffer.rev() {
+        return Vec::new();
+    }
+    syntax
+        .dart_unwrap_edits(offset)
+        .into_iter()
+        .map(|edit| {
+            let range = Range::new(
+                buffer.offset_to_position(edit.target.start),
+                buffer.offset_to_position(edit.target.end),
+            );
+            let new_text = edit.keep.map_or_else(String::new, |body| {
+                buffer.slice_to_cow(body).into_owned()
+            });
+            CodeActionOrCommand::CodeAction(CodeAction {
+                title: edit.title.into(),
+                kind: Some(CodeActionKind::new(DART_UNWRAP_KIND)),
+                edit: Some(WorkspaceEdit {
+                    changes: Some(HashMap::from([(
+                        uri.clone(),
+                        vec![TextEdit { range, new_text }],
+                    )])),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn is_dart_surround(action: &CodeActionOrCommand) -> bool {
+    matches!(action, CodeActionOrCommand::CodeAction(action)
+    if action.kind.as_ref().is_some_and(|kind| {
+        kind.as_str().strip_prefix(DART_SURROUND_KIND)
+            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('.'))
+    }))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum CodeActionStatus {
     Inactive,
@@ -53,6 +111,7 @@ pub struct CodeActionData {
     pub request_id: usize,
     pub items_version: usize,
     pub request_state: ActionRequestState,
+    pub request_kind: Option<String>,
     pub input_id: usize,
     pub offset: usize,
     pub items: im::Vector<ScoredCodeActionItem>,
@@ -128,6 +187,7 @@ impl CodeActionData {
             request_id: 0,
             items_version: 0,
             request_state: ActionRequestState::Ready,
+            request_kind: None,
             input_id: 0,
             offset: 0,
             items: im::Vector::new(),
@@ -213,9 +273,26 @@ impl CodeActionData {
         self.status.set(CodeActionStatus::Active);
         self.offset = offset;
         self.mouse_click = mouse_click;
+        self.request_kind = None;
         self.request_id += 1;
         self.replace_items(plugin_id, code_actions);
         self.common.focus.set(Focus::CodeAction);
+    }
+
+    pub fn status_message(&self) -> String {
+        let surround = self.request_kind.as_deref() == Some(DART_SURROUND_KIND);
+        let unwrap = self.request_kind.as_deref() == Some(DART_UNWRAP_KIND);
+        match &self.request_state {
+            ActionRequestState::Loading if unwrap => "Finding Unwrap/Remove actions…".into(),
+            ActionRequestState::Ready if unwrap => "Place the caret inside a Dart if or try statement.".into(),
+            ActionRequestState::Loading if surround => "Finding Surround With actions…".into(),
+            ActionRequestState::Ready if surround => {
+                "No Surround With actions here. Try selecting complete Dart statements.".into()
+            }
+            ActionRequestState::Loading => "Finding quick fixes…".into(),
+            ActionRequestState::Ready => "No quick fixes available".into(),
+            ActionRequestState::Failed(error) => error.clone(),
+        }
     }
 
     pub fn replace_items(
@@ -257,9 +334,11 @@ impl CodeActionData {
         if let crate::code_action_preview::Preview::Ready(prepared) =
             self.preview.get_untracked()
         {
-            self.common
-                .internal_command
-                .send(InternalCommand::ApplyCodeActionPreview { prepared });
+            self.common.internal_command.send(
+                InternalCommand::ApplyCodeActionPreview {
+                    prepared: *prepared,
+                },
+            );
             self.cancel();
         }
     }
@@ -293,6 +372,161 @@ impl CodeActionData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires Sparrow's installed Dart tree-sitter grammar"]
+    fn unwrap_actions_preview_and_apply_the_same_scoped_dart_edit() {
+        use lapce_xi_rope::Rope;
+        use sparrow_core::{
+            buffer::{Buffer, rope_text::RopeText},
+            editor::EditType,
+            language::SparrowLanguage,
+            rope_text_pos::RopeTextPosition,
+            selection::Selection,
+            syntax::Syntax,
+        };
+
+        let source = "void f() { if (ready) { final value = 'café'; print(value); } else { wait(); } }";
+        let expected = "void f() { { final value = 'café'; print(value); } }";
+        let mut buffer = Buffer::new(source);
+        let mut syntax = Syntax::from_language(SparrowLanguage::Dart);
+        syntax.parse(buffer.rev(), Rope::from(source), None);
+        let path = std::env::temp_dir().join("unwrap-example.dart");
+        let actions = dart_unwrap_actions(
+            &path,
+            &buffer,
+            &syntax,
+            source.find("print").unwrap(),
+        );
+        let CodeActionOrCommand::CodeAction(action) = &actions[0] else {
+            panic!("expected an edit")
+        };
+        let files =
+            crate::code_action_preview::edit_files(action.edit.as_ref().unwrap())
+                .unwrap();
+        let edits = &files[0].edits;
+        assert_eq!(
+            crate::code_action_preview::edited(source, edits).unwrap(),
+            expected
+        );
+        let edit = &edits[0];
+        let selection = Selection::region(
+            buffer.offset_of_position(&edit.range.start),
+            buffer.offset_of_position(&edit.range.end),
+        );
+        buffer.edit([(selection, edit.new_text.as_str())], EditType::Other);
+        assert_eq!(buffer.text().to_string(), expected);
+        buffer.do_undo().unwrap();
+        assert_eq!(buffer.text().to_string(), source);
+    }
+
+    #[test]
+    fn surround_matches_only_the_dart_action_family() {
+        for (kind, expected) in [
+            ("refactor.surround", true),
+            ("refactor.surround.tryCatch", true),
+            ("refactor.surrounding", false),
+            ("refactor.extract", false),
+        ] {
+            let action = CodeActionOrCommand::CodeAction(lsp_types::CodeAction {
+                title: "Surround with something".into(),
+                kind: Some(lsp_types::CodeActionKind::new(kind)),
+                ..Default::default()
+            });
+            assert_eq!(is_dart_surround(&action), expected, "{kind}");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires an installed Dart SDK"]
+    fn surround_uses_analyzer_edits_for_the_selected_statements() {
+        use lsp_types::{Position, Range};
+        use sparrow_core::{
+            buffer::{Buffer, rope_text::RopeText},
+            editor::EditType,
+            rope_text_pos::RopeTextPosition,
+            selection::Selection,
+        };
+        use std::{fs, sync::mpsc, time::Duration};
+
+        let workspace = tempfile::tempdir().unwrap();
+        let path = workspace.path().join("main.dart");
+        let source = "void f() {\n  print('🙂');\n  print(2);\n}\n";
+        fs::write(&path, source).unwrap();
+        fs::write(
+            workspace.path().join("pubspec.yaml"),
+            "name: surround_test\nenvironment:\n  sdk: '>=3.0.0 <4.0.0'\n",
+        )
+        .unwrap();
+        let (service, _notifications) =
+            crate::dart::DartLspService::spawn_for_templates(
+                workspace.path().into(),
+            );
+        service.sync_document(path.clone(), Some((source.into(), 1)));
+        let (ready, analysis) = mpsc::channel();
+        service.request_async(
+            "dart/workspace/analysis/complete",
+            serde_json::Value::Null,
+            move |response| {
+                let _ = ready.send(response);
+            },
+        );
+        let analysis = analysis.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert!(analysis.get("error").is_none(), "{analysis}");
+        let (send, result) = mpsc::channel();
+        service.code_actions_range_result(
+            &path,
+            Range::new(Position::new(1, 2), Position::new(2, 11)),
+            &[],
+            Some(DART_SURROUND_KIND),
+            move |actions| {
+                let _ = send.send(actions);
+            },
+        );
+        let actions = result
+            .recv_timeout(Duration::from_secs(20))
+            .unwrap()
+            .unwrap();
+        service.shutdown_template_session();
+
+        assert!(actions.iter().all(is_dart_surround));
+        for kind in ["refactor.surround.block", "refactor.surround.tryCatch"] {
+            let edit = actions
+                .iter()
+                .find_map(|action| match action {
+                    CodeActionOrCommand::CodeAction(action)
+                        if action
+                            .kind
+                            .as_ref()
+                            .is_some_and(|actual| actual.as_str() == kind) =>
+                    {
+                        action.edit.as_ref()
+                    }
+                    _ => None,
+                })
+                .expect(kind);
+            let files = crate::code_action_preview::edit_files(edit).unwrap();
+            assert_eq!(files.len(), 1);
+            assert_eq!(files[0].path, path);
+            let edits = &files[0].edits;
+            let preview = crate::code_action_preview::edited(source, edits).unwrap();
+            let mut buffer = Buffer::new(source);
+            let replacements = edits
+                .iter()
+                .map(|edit| {
+                    let start = buffer.offset_of_position(&edit.range.start);
+                    let end = buffer.offset_of_position(&edit.range.end);
+                    (Selection::region(start, end), edit.new_text.as_str())
+                })
+                .collect::<Vec<_>>();
+            buffer.edit(replacements, EditType::Completion);
+            assert_eq!(buffer.text().to_string(), preview);
+            assert!(preview.contains("    print('🙂');\n    print(2);"));
+            buffer.do_undo().unwrap();
+            assert_eq!(buffer.text().to_string(), source);
+        }
+    }
+
     #[test]
     fn fixes_precede_source_tools_and_disabled_actions() {
         let action = |kind, preferred: bool, disabled: bool| {

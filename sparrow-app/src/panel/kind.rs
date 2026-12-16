@@ -14,6 +14,7 @@ pub enum PanelKind {
     RunningDevices,
     MobilePreview,
     Problems,
+    Todos,
     Logcat,
     GitHistory,
     FileExplorer,
@@ -24,6 +25,7 @@ pub enum PanelKind {
     Problem,
     Debug,
     CallHierarchy,
+    TypeHierarchy,
     DocumentSymbol,
     References,
     Implementation,
@@ -54,6 +56,7 @@ impl PanelKind {
             Self::Search => "Find",
             Self::Problem => "Dart Analysis",
             Self::Problems => "Problems",
+            Self::Todos => "TODO",
             Self::Logcat => "Logcat",
             Self::GitHistory => "Git",
             Self::Terminal => "Terminal",
@@ -63,13 +66,14 @@ impl PanelKind {
             Self::RunningDevices => "Running Devices",
             Self::MobilePreview => "Flutter Preview",
             Self::CallHierarchy => "Call Hierarchy",
+            Self::TypeHierarchy => "Type Hierarchy",
             Self::References => "Find Usages",
             Self::Implementation => "Implementations",
             Self::DartOutline | Self::DocumentSymbol => "Structure",
             Self::WidgetTree => "Flutter Outline",
             Self::FlutterInspector => "Flutter Inspector",
             Self::FlutterRun => "Run",
-            Self::FlutterTest => "Flutter Tests",
+            Self::FlutterTest => "Tests",
             Self::DeviceManager => "Device Manager",
             Self::FlutterPerformance => "Flutter Performance",
         }
@@ -82,6 +86,7 @@ impl PanelKind {
             Self::Plugin
                 | Self::Search
                 | Self::CallHierarchy
+                | Self::TypeHierarchy
                 | Self::References
                 | Self::Implementation
                 | Self::FlutterTest
@@ -95,6 +100,7 @@ impl PanelKind {
             PanelKind::RunningDevices => "running_devices",
             PanelKind::MobilePreview => SparrowIcons::WIDGET_LAYOUT,
             PanelKind::Problems => SparrowIcons::ERROR,
+            PanelKind::Todos => SparrowIcons::CHECK,
             PanelKind::Logcat => "logcat",
             PanelKind::GitHistory => SparrowIcons::SCM,
             PanelKind::Terminal => SparrowIcons::TERMINAL,
@@ -105,7 +111,9 @@ impl PanelKind {
             PanelKind::Search => SparrowIcons::SEARCH,
             PanelKind::Problem => "dart_analysis",
             PanelKind::Debug => SparrowIcons::DEBUG,
-            PanelKind::CallHierarchy => SparrowIcons::TYPE_HIERARCHY,
+            PanelKind::CallHierarchy | PanelKind::TypeHierarchy => {
+                SparrowIcons::TYPE_HIERARCHY
+            }
             PanelKind::References => SparrowIcons::REFERENCES,
             PanelKind::Implementation => SparrowIcons::IMPLEMENTATION,
             PanelKind::DartOutline | PanelKind::DocumentSymbol => "structure",
@@ -130,9 +138,10 @@ impl PanelKind {
 
     pub fn default_position(&self) -> PanelPosition {
         match self.canonical() {
-            PanelKind::Problems | PanelKind::Logcat | PanelKind::GitHistory => {
-                PanelPosition::BottomLeft
-            }
+            PanelKind::Problems
+            | PanelKind::Todos
+            | PanelKind::Logcat
+            | PanelKind::GitHistory => PanelPosition::BottomLeft,
             PanelKind::Notifications
             | PanelKind::RunningDevices
             | PanelKind::MobilePreview => PanelPosition::RightTop,
@@ -146,7 +155,9 @@ impl PanelKind {
             PanelKind::Search => PanelPosition::BottomLeft,
             PanelKind::Problem => PanelPosition::BottomLeft,
             PanelKind::Debug => PanelPosition::BottomLeft,
-            PanelKind::CallHierarchy => PanelPosition::BottomLeft,
+            PanelKind::CallHierarchy | PanelKind::TypeHierarchy => {
+                PanelPosition::BottomLeft
+            }
             PanelKind::References => PanelPosition::BottomLeft,
             PanelKind::Implementation => PanelPosition::BottomLeft,
             PanelKind::WidgetTree => PanelPosition::RightTop,

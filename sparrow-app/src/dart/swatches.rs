@@ -188,7 +188,12 @@ pub fn extract_swatches(source: &str) -> (Vec<ColorSwatch>, Vec<IconSwatch>) {
     // 1. Color(0xAARRGGBB) or Color(0xRRGGBB)
     for cap in HEX_COLOR_RE.captures_iter(source) {
         let m = cap.get(0).unwrap();
-        if skipped.iter().any(|(start, end)| *start <= m.start() && m.start() < *end) { continue; }
+        if skipped
+            .iter()
+            .any(|(start, end)| *start <= m.start() && m.start() < *end)
+        {
+            continue;
+        }
         let (line, col) = offset_to_line_col(m.start());
 
         let rgba = if let Some(hex8) = cap.get(1) {
@@ -227,7 +232,12 @@ pub fn extract_swatches(source: &str) -> (Vec<ColorSwatch>, Vec<IconSwatch>) {
     // 2. Color.fromARGB(a, r, g, b)
     for cap in FROM_ARGB_RE.captures_iter(source) {
         let m = cap.get(0).unwrap();
-        if skipped.iter().any(|(start, end)| *start <= m.start() && m.start() < *end) { continue; }
+        if skipped
+            .iter()
+            .any(|(start, end)| *start <= m.start() && m.start() < *end)
+        {
+            continue;
+        }
         let (line, col) = offset_to_line_col(m.start());
         let a = cap[1].parse::<u8>().unwrap_or(255);
         let r = cap[2].parse::<u8>().unwrap_or(0);
@@ -248,7 +258,12 @@ pub fn extract_swatches(source: &str) -> (Vec<ColorSwatch>, Vec<IconSwatch>) {
     // 3. Color.fromRGBO(r, g, b, opacity)
     for cap in FROM_RGBO_RE.captures_iter(source) {
         let m = cap.get(0).unwrap();
-        if skipped.iter().any(|(start, end)| *start <= m.start() && m.start() < *end) { continue; }
+        if skipped
+            .iter()
+            .any(|(start, end)| *start <= m.start() && m.start() < *end)
+        {
+            continue;
+        }
         let (line, col) = offset_to_line_col(m.start());
         let r = cap[1].parse::<u8>().unwrap_or(0);
         let g = cap[2].parse::<u8>().unwrap_or(0);
@@ -270,7 +285,12 @@ pub fn extract_swatches(source: &str) -> (Vec<ColorSwatch>, Vec<IconSwatch>) {
     // 4. Colors.blue / Colors.red.shade500
     for cap in MATERIAL_COLORS_RE.captures_iter(source) {
         let m = cap.get(0).unwrap();
-        if skipped.iter().any(|(start, end)| *start <= m.start() && m.start() < *end) { continue; }
+        if skipped
+            .iter()
+            .any(|(start, end)| *start <= m.start() && m.start() < *end)
+        {
+            continue;
+        }
         let name = &cap[1];
         let shade = cap
             .get(2)
@@ -293,7 +313,12 @@ pub fn extract_swatches(source: &str) -> (Vec<ColorSwatch>, Vec<IconSwatch>) {
     // 5. Icons.home
     for cap in ICONS_RE.captures_iter(source) {
         let m = cap.get(0).unwrap();
-        if skipped.iter().any(|(start, end)| *start <= m.start() && m.start() < *end) { continue; }
+        if skipped
+            .iter()
+            .any(|(start, end)| *start <= m.start() && m.start() < *end)
+        {
+            continue;
+        }
         let icon_name = cap[1].to_string();
         let (line, col) = offset_to_line_col(m.start());
         let codepoint = resolve_material_icon_codepoint(&icon_name);
@@ -310,7 +335,12 @@ pub fn extract_swatches(source: &str) -> (Vec<ColorSwatch>, Vec<IconSwatch>) {
     // 6. CupertinoIcons.heart
     for cap in CUPERTINO_ICONS_RE.captures_iter(source) {
         let m = cap.get(0).unwrap();
-        if skipped.iter().any(|(start, end)| *start <= m.start() && m.start() < *end) { continue; }
+        if skipped
+            .iter()
+            .any(|(start, end)| *start <= m.start() && m.start() < *end)
+        {
+            continue;
+        }
         let icon_name = cap[1].to_string();
         let (line, col) = offset_to_line_col(m.start());
 

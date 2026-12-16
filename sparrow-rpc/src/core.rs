@@ -135,7 +135,10 @@ pub enum CoreNotification {
         message: String,
         target: Option<String>,
     },
-    DapSessionEvent { dap_id: DapId, event: serde_json::Value },
+    DapSessionEvent {
+        dap_id: DapId,
+        event: serde_json::Value,
+    },
     FlutterTestEvent {
         dap_id: DapId,
         event: serde_json::Value,

@@ -4,7 +4,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     ffi::OsString,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::{
         Arc,
@@ -29,8 +29,8 @@ use crate::{
         location::{EditorLocation, EditorPosition},
     },
     keypress::{KeyPressData, KeyPressFocus, condition::Condition},
-    lsp::path_from_url,
     main_split::MainSplitData,
+    outline::OutlineData,
     source_control::SourceControlData,
     window_tab::{CommonData, Focus},
     workspace::{SparrowWorkspace, SparrowWorkspaceType, SshHost},
@@ -40,9 +40,10 @@ use floem::{
     ext_event::{create_ext_action, create_signal_from_channel},
     keyboard::Modifiers,
     reactive::{
-        ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith,
+        ReadSignal, RwSignal, Scope, SignalGet, SignalUpdate, SignalWith, batch,
         use_context,
     },
+    views::editor::id::EditorId,
 };
 use im::Vector;
 use itertools::Itertools;
@@ -54,12 +55,19 @@ use sparrow_core::{
     line_ending::LineEnding, mode::Mode, movement::Movement, selection::Selection,
     syntax::Syntax,
 };
-use sparrow_rpc::proxy::{PathRequest, ProxyResponse};
+use sparrow_rpc::{
+    buffer::BufferId,
+    proxy::{PathRequest, ProxyResponse},
+};
 use strum::{EnumMessage, IntoEnumIterator};
 use tracing::error;
 
+mod clipboard;
+mod context_info;
 pub mod item;
 pub mod kind;
+mod usages;
+mod workspace_symbols;
 
 pub const DEFAULT_RUN_TOML: &str = include_str!("../../defaults/run.toml");
 
@@ -93,9 +101,9 @@ pub struct PaletteData {
     pub index: RwSignal<usize>,
     pub preselect_index: RwSignal<Option<usize>>,
     pub items: RwSignal<im::Vector<PaletteItem>>,
-    pub filtered_items: ReadSignal<im::Vector<PaletteItem>>,
+    filtered_items: RwSignal<Vector<PaletteItem>>,
     pub input: RwSignal<PaletteInput>,
-    kind: RwSignal<PaletteKind>,
+    pub(crate) kind: RwSignal<PaletteKind>,
     pub input_editor: EditorData,
     pub preview_editor: EditorData,
     pub has_preview: RwSignal<bool>,
@@ -105,7 +113,10 @@ pub struct PaletteData {
     pub executed_commands: Rc<RefCell<HashMap<String, Instant>>>,
     pub executed_run_configs: Rc<RefCell<HashMap<(RunDebugMode, String), Instant>>>,
     pub main_split: MainSplitData,
+    outline: OutlineData,
     pub references: RwSignal<Vec<EditorLocation>>,
+    source_message: RwSignal<String>,
+    paste_target: RwSignal<Option<(EditorId, BufferId)>>,
     pub source_control: SourceControlData,
     pub common: Rc<CommonData>,
     left_diff_path: RwSignal<Option<PathBuf>>,
@@ -123,6 +134,7 @@ impl PaletteData {
         cx: Scope,
         workspace: Arc<SparrowWorkspace>,
         main_split: MainSplitData,
+        outline: OutlineData,
         keypress: ReadSignal<KeyPressData>,
         source_control: SourceControlData,
         common: Rc<CommonData>,
@@ -190,8 +202,7 @@ impl PaletteData {
                 })
                 .unwrap();
         }
-        let (filtered_items, set_filtered_items) =
-            cx.create_signal(im::Vector::new());
+        let filtered_items = cx.create_rw_signal(Vector::new());
         {
             let resp = create_signal_from_channel(resp_rx);
             let run_id = run_id.read_only();
@@ -203,14 +214,12 @@ impl PaletteData {
                     new_items,
                     preselect_index,
                 )) = resp.get()
+                    && run_id.get_untracked() == filter_run_id
+                    && input.get_untracked().input == filter_input
                 {
-                    if run_id.get_untracked() == filter_run_id
-                        && input.get_untracked().input == filter_input
-                    {
-                        set_filtered_items.set(new_items);
-                        let i = preselect_index.unwrap_or(0);
-                        index.set(i);
-                    }
+                    filtered_items.set(new_items);
+                    let i = preselect_index.unwrap_or(0);
+                    index.set(i);
                 }
             });
         }
@@ -222,6 +231,7 @@ impl PaletteData {
         let palette = Self {
             run_id_counter,
             main_split,
+            outline,
             run_id,
             workspace,
             status,
@@ -239,6 +249,8 @@ impl PaletteData {
             executed_commands: Rc::new(RefCell::new(HashMap::new())),
             executed_run_configs: Rc::new(RefCell::new(HashMap::new())),
             references,
+            source_message: cx.create_rw_signal(String::new()),
+            paste_target: cx.create_rw_signal(None),
             source_control,
             common,
             left_diff_path,
@@ -269,29 +281,26 @@ impl PaletteData {
                 // TODO(minor, perf): this could have perf issues if the user accidentally pasted a huge amount of text into the palette.
                 let new_input = doc.buffer.with(|buffer| buffer.to_string());
 
-                let status = status.get_untracked();
-                if status == PaletteStatus::Inactive {
+                if status.get() == PaletteStatus::Inactive {
                     // If the status is inactive, we set the input to None,
                     // so that when we actually run the palette, the input
                     // can be compared with this None.
                     return None;
                 }
 
-                let last_input = last_input.flatten();
+                let last_input: Option<(String, PaletteKind)> = last_input.flatten();
+                let preset_kind = preset_kind.get_untracked();
+                let state = (new_input, preset_kind);
+                let preset_changed = last_input
+                    .as_ref()
+                    .is_none_or(|(_, previous)| *previous != preset_kind);
 
-                // If the input is not equivalent to the current input, or not initialized, then we
-                // need to update the information about the palette.
-                let changed = last_input.as_deref() != Some(new_input.as_str());
-
-                if changed {
+                if last_input.as_ref() != Some(&state) {
                     let new_kind = input
                         .try_update(|input| {
                             let kind = input.kind;
-                            input.update_input(
-                                new_input.clone(),
-                                preset_kind.get_untracked(),
-                            );
-                            if last_input.is_none() || kind != input.kind {
+                            input.update_input(state.0.clone(), preset_kind);
+                            if preset_changed || kind != input.kind {
                                 Some(input.kind)
                             } else {
                                 None
@@ -302,15 +311,21 @@ impl PaletteData {
                         palette.run_inner(new_kind);
                     } else {
                         let kind = input.with_untracked(|i| i.kind);
+                        if kind == PaletteKind::ClipboardHistory {
+                            // A previous query's selection must never paste while filtering.
+                            palette.filtered_items.set(Vector::new());
+                        }
                         if matches!(
                             kind,
-                            PaletteKind::WorkspaceSymbol | PaletteKind::PubPackage
+                            PaletteKind::WorkspaceSymbol
+                                | PaletteKind::WorkspaceClass
+                                | PaletteKind::PubPackage
                         ) {
                             palette.run_inner(kind);
                         }
                     }
                 }
-                Some(new_input)
+                Some(state)
             });
         }
 
@@ -339,20 +354,30 @@ impl PaletteData {
 
     /// Start and focus the palette for the given kind.
     pub fn run(&self, kind: PaletteKind) {
-        self.common.focus.set(Focus::Palette);
-        self.status.set(PaletteStatus::Started);
-        let symbol = kind.symbol();
-        self.kind.set(kind);
-        // Refresh the palette input with only the symbol prefix, losing old content.
-        self.input_editor.doc().reload(Rope::from(symbol), true);
-        self.input_editor
-            .cursor()
-            .update(|cursor| cursor.set_insert(Selection::caret(symbol.len())));
+        batch(|| {
+            self.common.focus.set(Focus::Palette);
+            self.status.set(PaletteStatus::Started);
+            let symbol = kind.symbol();
+            self.kind.set(kind);
+            // Refresh the palette input with only the symbol prefix, losing old content.
+            self.input_editor.doc().reload(Rope::from(symbol), true);
+            self.input_editor
+                .cursor()
+                .update(|cursor| cursor.set_insert(Selection::caret(symbol.len())));
+        });
     }
 
     /// Get the placeholder text to use in the palette input field.
     pub fn placeholder_text(&self) -> &'static str {
         match self.kind.get() {
+            PaletteKind::ClipboardHistory => "Search clipboard history",
+            PaletteKind::Bookmarks => "Search line bookmarks",
+            PaletteKind::QuickDefinition => "Filter definitions",
+            PaletteKind::ContextInfo => "Filter enclosing declarations",
+            PaletteKind::ShowUsages => "Filter usages by path or line",
+            PaletteKind::RecentFiles => "Search recent files",
+            PaletteKind::RecentLocations => "Search recent locations",
+            PaletteKind::RecentEdits => "Search recent edit locations",
             PaletteKind::SshHost => {
                 "Type [user@]host or select a previously connected workspace below"
             }
@@ -393,14 +418,54 @@ impl PaletteData {
             PaletteKind::Workspace => {
                 self.get_workspaces();
             }
-            PaletteKind::Reference => {
+            PaletteKind::ClipboardHistory => {
+                let target = self
+                    .main_split
+                    .active_editor
+                    .get_untracked()
+                    .map(|editor| (editor.id(), editor.doc().buffer_id));
+                self.paste_target.set(target);
+                let items: Vector<_> = self
+                    .common
+                    .clipboard_history
+                    .entries()
+                    .into_iter()
+                    .map(clipboard::item)
+                    .collect();
+                self.source_message.set(if items.is_empty() {
+                    "Copy or cut text in the editor to add it here.".into()
+                } else {
+                    "No matching clipboard entries".into()
+                });
+                self.filtered_items.set(items.clone());
+                self.index.set(0);
+                self.items.set(items);
+            }
+            PaletteKind::RecentFiles => {
+                self.filtered_items.set(Vector::new());
+                self.get_recent_files();
+            }
+            PaletteKind::RecentLocations | PaletteKind::RecentEdits => {
+                self.filtered_items.set(Vector::new());
+                self.get_recent_locations(kind == PaletteKind::RecentEdits);
+            }
+            PaletteKind::Bookmarks => {
+                self.filtered_items.set(Vector::new());
+                self.get_bookmarks();
+            }
+            PaletteKind::Reference | PaletteKind::QuickDefinition => {
+                if kind == PaletteKind::QuickDefinition {
+                    self.filtered_items.set(Vector::new());
+                }
                 self.get_references();
             }
+            PaletteKind::ShowUsages => self.get_usages(),
+            PaletteKind::ContextInfo => self.get_context_info(),
             PaletteKind::DocumentSymbol => {
                 self.get_document_symbols();
             }
-            PaletteKind::WorkspaceSymbol => {
-                self.get_workspace_symbols();
+            PaletteKind::WorkspaceSymbol | PaletteKind::WorkspaceClass => {
+                self.get_workspace_symbols(kind);
             }
             PaletteKind::SshHost => {
                 self.get_ssh_hosts();
@@ -441,7 +506,7 @@ impl PaletteData {
     fn get_files_in_file_chooser_dir(&self) {
         let input = self.file_chooser_directory.get_untracked();
         let items_set = self.items.write_only();
-        let internal_command_sender = self.common.internal_command.clone();
+        let internal_command_sender = self.common.internal_command;
         let file_chooser_directory_writer = self.file_chooser_directory.write_only();
         let send =
             create_ext_action(self.common.scope, move |result| match result {
@@ -496,8 +561,8 @@ impl PaletteData {
                 }
                 _ => {
                     internal_command_sender.send(InternalCommand::ShowAlert {
-                        title: format!("Error loading files."),
-                        msg: format!("Could not load file picker."),
+                        title: "Error loading files.".to_string(),
+                        msg: "Could not load file picker.".to_string(),
                         buttons: Vec::new(),
                     });
                     file_chooser_directory_writer.set(None);
@@ -552,29 +617,19 @@ impl PaletteData {
     fn get_files_and_prepend(&self, prepend: Option<im::Vector<PaletteItem>>) {
         let workspace = self.workspace.clone();
         let set_items = self.items.write_only();
+        let run_id = self.run_id;
+        let run = run_id.get_untracked();
+        let status = self.status;
         let send =
             create_ext_action(self.common.scope, move |items: Vec<PathBuf>| {
+                if run_id.get_untracked() != run
+                    || status.get_untracked() == PaletteStatus::Inactive
+                {
+                    return;
+                }
                 let items = items
                     .into_iter()
-                    .map(|full_path| {
-                        // Strip the workspace prefix off the path, to avoid clutter
-                        let path =
-                            if let Some(workspace_path) = workspace.path.as_ref() {
-                                full_path
-                                    .strip_prefix(workspace_path)
-                                    .unwrap_or(&full_path)
-                                    .to_path_buf()
-                            } else {
-                                full_path.clone()
-                            };
-                        let filter_text = path.to_string_lossy().into_owned();
-                        PaletteItem {
-                            content: PaletteItemContent::File { path, full_path },
-                            filter_text,
-                            score: 0,
-                            indices: Vec::new(),
-                        }
-                    })
+                    .map(|full_path| file_item(workspace.path.as_deref(), full_path))
                     .collect::<im::Vector<_>>();
                 let mut new_items = im::Vector::new();
                 if let Some(prepend) = prepend {
@@ -593,6 +648,113 @@ impl PaletteData {
     /// Initialize the palette with the files in the current workspace.
     fn get_files(&self) {
         self.get_files_and_prepend(None);
+    }
+
+    fn get_recent_files(&self) {
+        let paths = self
+            .common
+            .recent_files
+            .with_untracked(|files| files.paths().to_vec());
+        let current =
+            self.main_split
+                .active_editor
+                .get_untracked()
+                .and_then(|editor| {
+                    editor
+                        .doc()
+                        .content
+                        .with_untracked(|content| content.path().cloned())
+                });
+        let root = self.workspace.path.clone();
+        let local = self.workspace.kind.is_local();
+        let unsaved: std::collections::HashSet<_> =
+            self.main_split.docs.with_untracked(|docs| {
+                paths
+                    .iter()
+                    .filter(|path| {
+                        docs.get(*path)
+                            .is_some_and(|doc| doc.loaded() && !doc.is_pristine())
+                    })
+                    .cloned()
+                    .collect()
+            });
+        let palette = self.clone();
+        let run = self.run_id.get_untracked();
+        let send =
+            create_ext_action(self.common.scope, move |paths: Vec<PathBuf>| {
+                if palette.run_id.get_untracked() != run
+                    || palette.status.get_untracked() == PaletteStatus::Inactive
+                {
+                    return;
+                }
+                if paths.len() > 1
+                    && paths.first() == current.as_ref()
+                    && palette.input.with_untracked(|input| input.input.is_empty())
+                {
+                    palette.preselect_index.set(Some(1));
+                }
+                palette.items.set(
+                    paths
+                        .into_iter()
+                        .map(|path| file_item(root.as_deref(), path))
+                        .collect(),
+                );
+            });
+        rayon::spawn(move || {
+            let available = paths
+                .into_iter()
+                .filter(|path| !local || path.is_file() || unsaved.contains(path))
+                .collect();
+            send(available);
+        });
+    }
+
+    fn get_recent_locations(&self, edited_only: bool) {
+        let locations = self
+            .common
+            .recent_locations
+            .with_untracked(|history| history.entries(edited_only).to_vec());
+        let root = self.workspace.path.as_deref();
+        let items = self.main_split.docs.with_untracked(|docs| {
+            locations
+                .into_iter()
+                .map(|entry| {
+                    let path = root
+                        .and_then(|root| entry.path.strip_prefix(root).ok())
+                        .unwrap_or(&entry.path);
+                    let line = entry.position.line as usize;
+                    let mut label = format!("{}:{}", path.display(), line + 1);
+                    if let Some(doc) = docs.get(&entry.path)
+                        && doc.loaded()
+                    {
+                        let snippet = doc.buffer.with_untracked(|buffer| {
+                            recent_location_excerpt(buffer.text(), line)
+                        });
+                        if !snippet.is_empty() {
+                            label.push_str("   ");
+                            label.push_str(&snippet);
+                        }
+                    }
+                    PaletteItem {
+                        content: PaletteItemContent::SourceLocation {
+                            location: EditorLocation {
+                                path: entry.path,
+                                position: Some(EditorPosition::Position(
+                                    entry.position,
+                                )),
+                                scroll_offset: None,
+                                ignore_unconfirmed: false,
+                                same_editor_tab: false,
+                            },
+                        },
+                        filter_text: label,
+                        score: 0,
+                        indices: Vec::new(),
+                    }
+                })
+                .collect()
+        });
+        self.items.set(items);
     }
 
     /// Initialize the palette with the lines in the current document.
@@ -714,6 +876,63 @@ impl PaletteData {
         self.items.set(items);
     }
 
+    fn get_bookmarks(&self) {
+        let root = self.workspace.path.as_deref();
+        let mut items: Vec<PaletteItem> =
+            self.common.bookmarks.with_untracked(|bookmarks| {
+                bookmarks
+                    .iter()
+                    .flat_map(|(full_path, lines)| {
+                        let path = root
+                            .and_then(|root| full_path.strip_prefix(root).ok())
+                            .unwrap_or(full_path);
+                        lines.iter().map(move |&line| {
+                            let display_line = line.saturating_add(1);
+                            PaletteItem {
+                                content: PaletteItemContent::Bookmark {
+                                    path: path.to_path_buf(),
+                                    line: display_line,
+                                    number: None,
+                                    location: crate::bookmarks::location(
+                                        full_path, line,
+                                    ),
+                                },
+                                filter_text: format!(
+                                    "{}:{display_line}",
+                                    path.display()
+                                ),
+                                score: 0,
+                                indices: vec![],
+                            }
+                        })
+                    })
+                    .collect()
+            });
+        self.common.numbered_bookmarks.with_untracked(|bookmarks| {
+            for (&number, target) in bookmarks {
+                let path = root
+                    .and_then(|root| target.path.strip_prefix(root).ok())
+                    .unwrap_or(&target.path);
+                let line = target.line.saturating_add(1);
+                items.push(PaletteItem {
+                    content: PaletteItemContent::Bookmark {
+                        path: path.to_path_buf(),
+                        line,
+                        number: Some(number),
+                        location: crate::bookmarks::location(
+                            &target.path,
+                            target.line,
+                        ),
+                    },
+                    filter_text: format!("{} [{number}]:{line}", path.display()),
+                    score: 0,
+                    indices: vec![],
+                });
+            }
+        });
+        self.items.set(items.into());
+    }
+
     /// Initialize the list of references in the file, from the current editor location.
     fn get_references(&self) {
         let items = self
@@ -773,13 +992,14 @@ impl PaletteData {
         let requested_run = current_run.get_untracked();
         let send = create_ext_action(self.common.scope, move |symbols| {
             if status.get_untracked() == PaletteStatus::Started
-                && current_run.get_untracked() == requested_run {
+                && current_run.get_untracked() == requested_run
+            {
                 set_items.set(Self::format_document_symbol_resp(
                     DocumentSymbolResponse::Nested(symbols),
                 ));
             }
         });
-        lsp.document_symbols(&path, move |symbols| send(symbols));
+        lsp.document_symbols(&path, send);
     }
 
     fn format_document_symbol_resp(
@@ -838,54 +1058,6 @@ impl PaletteData {
                 Self::format_document_symbol(items, parent.clone(), child);
             }
         }
-    }
-
-    fn get_workspace_symbols(&self) {
-        let input = self.input.get_untracked().input;
-
-        let set_items = self.items.write_only();
-        let send = create_ext_action(self.common.scope, move |result| {
-            if let Ok(ProxyResponse::GetWorkspaceSymbols { symbols }) = result {
-                let items: im::Vector<PaletteItem> = symbols
-                    .iter()
-                    .map(|s| {
-                        // TODO: Should we be using filter text?
-                        let mut filter_text = s.name.clone();
-                        if let Some(container_name) = s.container_name.as_ref() {
-                            filter_text += container_name;
-                        }
-                        PaletteItem {
-                            content: PaletteItemContent::WorkspaceSymbol {
-                                kind: s.kind,
-                                name: s.name.clone(),
-                                location: EditorLocation {
-                                    path: path_from_url(&s.location.uri),
-                                    position: Some(EditorPosition::Position(
-                                        s.location.range.start,
-                                    )),
-                                    scroll_offset: None,
-                                    ignore_unconfirmed: false,
-                                    same_editor_tab: false,
-                                },
-                                container_name: s.container_name.clone(),
-                            },
-                            filter_text,
-                            score: 0,
-                            indices: Vec::new(),
-                        }
-                    })
-                    .collect();
-                set_items.set(items);
-            } else {
-                set_items.update(|items| items.clear());
-            }
-        });
-
-        self.common
-            .proxy
-            .get_workspace_symbols(input, move |result| {
-                send(result);
-            });
     }
 
     fn get_ssh_hosts(&self) {
@@ -971,13 +1143,13 @@ impl PaletteData {
 
     fn set_run_configs(&self, content: String) {
         let configs: Option<RunDebugConfigs> = toml::from_str(&content).ok();
-        if configs.is_none() {
-            if let Some(path) = self.workspace.path.as_ref() {
-                let path = path.join(".sparrow").join("run.toml");
-                self.common
-                    .internal_command
-                    .send(InternalCommand::OpenFile { path });
-            }
+        if configs.is_none()
+            && let Some(path) = self.workspace.path.as_ref()
+        {
+            let path = path.join(".sparrow").join("run.toml");
+            self.common
+                .internal_command
+                .send(InternalCommand::OpenFile { path });
         }
 
         let executed_run_configs = self.executed_run_configs.borrow();
@@ -1200,7 +1372,14 @@ impl PaletteData {
         self.items.set(items);
     }
 
+    fn query_active(&self, run: u64) -> bool {
+        self.status.try_get_untracked() == Some(PaletteStatus::Started)
+            && self.run_id.try_get_untracked() == Some(run)
+    }
+
     fn get_pub_packages(&self) {
+        let run = self.run_id.get_untracked();
+        let palette = self.clone();
         let query = self.input.get_untracked().input;
         let set_items = self.items.write_only();
         let scope = self.common.scope;
@@ -1208,6 +1387,9 @@ impl PaletteData {
         let send = floem::ext_event::create_ext_action(
             scope,
             move |packages: Vec<PubPackageInfo>| {
+                if !palette.query_active(run) {
+                    return;
+                }
                 let items: im::Vector<PaletteItem> = packages
                     .into_iter()
                     .map(|p| PaletteItem {
@@ -1248,6 +1430,16 @@ impl PaletteData {
         self.close();
         if let Some(item) = items.get(index) {
             match &item.content {
+                PaletteItemContent::Clipboard { text } => {
+                    if self.kind.get_untracked() == PaletteKind::ClipboardHistory
+                        && let Some(editor) =
+                            self.main_split.active_editor.get_untracked()
+                        && self.paste_target.get_untracked()
+                            == Some((editor.id(), editor.doc().buffer_id))
+                    {
+                        editor.paste_from_history(text);
+                    }
+                }
                 PaletteItemContent::PubPackage { name, .. } => {
                     self.common.internal_command.send(
                         InternalCommand::RunProjectTask {
@@ -1361,7 +1553,9 @@ impl PaletteData {
                         },
                     );
                 }
-                PaletteItemContent::Reference { location, .. } => {
+                PaletteItemContent::Bookmark { location, .. }
+                | PaletteItemContent::Reference { location, .. }
+                | PaletteItemContent::SourceLocation { location } => {
                     self.common.internal_command.send(
                         InternalCommand::JumpToLocation {
                             location: location.clone(),
@@ -1519,8 +1713,12 @@ impl PaletteData {
 
         let index = self.index.get_untracked();
         let items = self.filtered_items.get_untracked();
+        if self.kind.get_untracked().uses_read_only_preview() && items.is_empty() {
+            self.has_preview.set(false);
+        }
         if let Some(item) = items.get(index) {
             match &item.content {
+                PaletteItemContent::Clipboard { .. } => {}
                 PaletteItemContent::PaletteHelp { .. } => {}
                 PaletteItemContent::File { .. } => {}
                 PaletteItemContent::FileChooserEntry { .. } => {}
@@ -1562,16 +1760,11 @@ impl PaletteData {
                 PaletteItemContent::WslHost { .. } => {}
                 PaletteItemContent::Language { .. } => {}
                 PaletteItemContent::LineEnding { .. } => {}
-                PaletteItemContent::Reference { location, .. } => {
-                    self.has_preview.set(true);
-                    let (doc, new_doc) =
-                        self.main_split.get_doc(location.path.clone(), None);
-                    self.preview_editor.update_doc(doc);
-                    self.preview_editor.go_to_location(
-                        location.clone(),
-                        new_doc,
-                        None,
-                    );
+                PaletteItemContent::Bookmark { location, .. }
+                | PaletteItemContent::Reference { location, .. }
+                | PaletteItemContent::WorkspaceSymbol { location, .. }
+                | PaletteItemContent::SourceLocation { location } => {
+                    self.preview_file_location(location);
                 }
                 PaletteItemContent::DocumentSymbol { range, .. } => {
                     self.has_preview.set(true);
@@ -1599,17 +1792,6 @@ impl PaletteData {
                             same_editor_tab: false,
                         },
                         false,
-                        None,
-                    );
-                }
-                PaletteItemContent::WorkspaceSymbol { location, .. } => {
-                    self.has_preview.set(true);
-                    let (doc, new_doc) =
-                        self.main_split.get_doc(location.path.clone(), None);
-                    self.preview_editor.update_doc(doc);
-                    self.preview_editor.go_to_location(
-                        location.clone(),
-                        new_doc,
                         None,
                     );
                 }
@@ -1662,6 +1844,56 @@ impl PaletteData {
         self.close();
     }
 
+    fn preview_file_location(&self, location: &EditorLocation) {
+        let (doc, _) = self.main_split.get_doc(location.path.clone(), None);
+        let loaded = doc.loaded();
+        self.preview_editor.update_doc(doc.clone());
+        self.has_preview.set(true);
+        if loaded {
+            self.preview_editor
+                .go_to_location(location.clone(), false, None);
+            return;
+        }
+
+        let location = location.clone();
+        let palette = self.clone();
+        let run = self.run_id.get_untracked();
+        let scope = self.preview_editor.scope.create_child();
+        scope.create_effect(move |_| {
+            if palette.status.get() == PaletteStatus::Inactive
+                || palette.run_id.get() != run
+            {
+                scope.dispose();
+                return;
+            }
+            let index = palette.index.get();
+            let matches_selection =
+                palette.filtered_items.with(|items| {
+                    items.get(index).is_some_and(|item| match &item.content {
+                    PaletteItemContent::Bookmark {
+                        location: target, ..
+                    }
+                    | PaletteItemContent::Reference {
+                        location: target, ..
+                    }
+                    | PaletteItemContent::WorkspaceSymbol { location: target, .. }
+                    | PaletteItemContent::SourceLocation {
+                        location: target,
+                    } => target == &location,
+                    _ => false,
+                })
+                });
+            if !matches_selection {
+                scope.dispose();
+            } else if doc.loaded.get() {
+                palette
+                    .preview_editor
+                    .go_to_location(location.clone(), false, None);
+                scope.dispose();
+            }
+        });
+    }
+
     /// Close the palette, reverting focus back to the workbench.
     fn close(&self) {
         self.status.set(PaletteStatus::Inactive);
@@ -1698,11 +1930,19 @@ impl PaletteData {
     }
 
     fn next_page(&self) {
-        // TODO: implement
+        const PAGE_SIZE: usize = 10;
+        let index = self.index.get_untracked();
+        let len = self.filtered_items.with_untracked(|items| items.len());
+        let new_index = Movement::Down.update_index(index, len, PAGE_SIZE, false);
+        self.index.set(new_index);
     }
 
     fn previous_page(&self) {
-        // TODO: implement
+        const PAGE_SIZE: usize = 10;
+        let index = self.index.get_untracked();
+        let len = self.filtered_items.with_untracked(|items| items.len());
+        let new_index = Movement::Up.update_index(index, len, PAGE_SIZE, false);
+        self.index.set(new_index);
     }
 
     fn run_focus_command(&self, cmd: &FocusCommand) -> CommandExecuted {
@@ -1737,7 +1977,13 @@ impl PaletteData {
         items: im::Vector<PaletteItem>,
         matcher: &mut nucleo::Matcher,
     ) -> Option<im::Vector<PaletteItem>> {
-        if input.is_empty() {
+        // The analyzer already matched and ranked workspace symbols.
+        if input.is_empty()
+            || matches!(
+                items.front().map(|item| &item.content),
+                Some(PaletteItemContent::WorkspaceSymbol { .. })
+            )
+        {
             return Some(items);
         }
 
@@ -1761,7 +2007,11 @@ impl PaletteData {
 
             indices.clear();
             filter_text_buf.clear();
-            let filter_text = Utf32Str::new(&i.filter_text, &mut filter_text_buf);
+            let searchable = match &i.content {
+                PaletteItemContent::Clipboard { text } => text.as_ref(),
+                _ => i.filter_text.as_str(),
+            };
+            let filter_text = Utf32Str::new(searchable, &mut filter_text_buf);
             if let Some(score) = pattern.indices(filter_text, matcher, &mut indices)
             {
                 let mut item = i.clone();
@@ -1827,15 +2077,13 @@ impl PaletteData {
                     &input,
                     items,
                     &mut matcher,
-                ) {
-                    if let Err(err) = resp_tx.send((
-                        current_run_id,
-                        input,
-                        filtered_items,
-                        preselect_index,
-                    )) {
-                        tracing::error!("{:?}", err);
-                    }
+                ) && let Err(err) = resp_tx.send((
+                    current_run_id,
+                    input,
+                    filtered_items,
+                    preselect_index,
+                )) {
+                    tracing::error!("{:?}", err);
                 }
             } else {
                 return;
@@ -1883,6 +2131,28 @@ impl KeyPressFocus for PaletteData {
 
     fn receive_char(&self, c: &str) {
         self.input_editor.receive_char(c);
+    }
+}
+
+fn recent_location_excerpt(text: &Rope, line: usize) -> String {
+    let start = RopeText::offset_of_line(text, line);
+    let end = RopeText::offset_of_line(text, line.saturating_add(1));
+    let bounded_end = text
+        .at_or_prev_codepoint_boundary(end.min(start + 256))
+        .unwrap_or(start);
+    text.slice_to_cow(start..bounded_end).trim().to_owned()
+}
+
+fn file_item(root: Option<&Path>, full_path: PathBuf) -> PaletteItem {
+    let path = root
+        .and_then(|root| full_path.strip_prefix(root).ok())
+        .unwrap_or(&full_path)
+        .to_path_buf();
+    PaletteItem {
+        filter_text: path.to_string_lossy().into_owned(),
+        content: PaletteItemContent::File { path, full_path },
+        score: 0,
+        indices: Vec::new(),
     }
 }
 
@@ -1954,6 +2224,61 @@ fn fetch_pub_packages(query: &str) -> anyhow::Result<Vec<PubPackageInfo>> {
 }
 
 #[cfg(test)]
+mod recent_location_tests {
+    use super::*;
+
+    #[test]
+    fn excerpts_use_current_line_text_and_bound_unicode_safely() {
+        let source =
+            Rope::from(format!("  Widget build() {{\n{}é end\n", "x".repeat(255)));
+        assert_eq!(recent_location_excerpt(&source, 0), "Widget build() {");
+        assert_eq!(recent_location_excerpt(&source, 1), "x".repeat(255));
+        assert!(recent_location_excerpt(&source, 30).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod recent_file_tests {
+    use super::*;
+
+    #[test]
+    fn recent_files_preserve_recency_and_filter_by_relative_path() {
+        let root = Path::new("/project");
+        let paths = [
+            "test/counter_test.dart",
+            "lib/counter.dart",
+            "lib/widgets/button.dart",
+        ];
+        let items = paths
+            .into_iter()
+            .map(|path| file_item(Some(root), root.join(path)))
+            .collect();
+        let run_id = Arc::new(AtomicU64::new(1));
+        let mut matcher = nucleo::Matcher::new(nucleo::Config::DEFAULT);
+        let unfiltered =
+            PaletteData::filter_items(run_id.clone(), 1, "", items, &mut matcher)
+                .unwrap();
+        assert_eq!(
+            unfiltered
+                .iter()
+                .map(|item| item.filter_text.as_str())
+                .collect::<Vec<_>>(),
+            paths,
+        );
+        let filtered = PaletteData::filter_items(
+            run_id,
+            1,
+            "widgets/button",
+            unfiltered,
+            &mut matcher,
+        )
+        .unwrap();
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].filter_text, "lib/widgets/button.dart");
+    }
+}
+
+#[cfg(test)]
 mod dart_symbol_tests {
     use super::*;
     #[test]
@@ -1966,10 +2291,17 @@ mod dart_symbol_tests {
                 "range": {"start": {"line": 2, "character": 2}, "end": {"line": 4, "character": 3}},
                 "selectionRange": {"start": {"line": 2, "character": 7}, "end": {"line": 2, "character": 16}}}]
         })).unwrap();
-        let items = PaletteData::format_document_symbol_resp(DocumentSymbolResponse::Nested(vec![symbol]));
+        let items = PaletteData::format_document_symbol_resp(
+            DocumentSymbolResponse::Nested(vec![symbol]),
+        );
         assert_eq!(items.len(), 2);
         match &items[1].content {
-            PaletteItemContent::DocumentSymbol { name, range, container_name, .. } => {
+            PaletteItemContent::DocumentSymbol {
+                name,
+                range,
+                container_name,
+                ..
+            } => {
                 assert_eq!(name, "increment");
                 assert_eq!(container_name.as_deref(), Some("Counter"));
                 assert_eq!(range.start, lsp_types::Position::new(2, 7));

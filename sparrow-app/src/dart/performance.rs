@@ -223,8 +223,9 @@ impl PerformanceData {
                                         history.push(request);
                                     }
                                 }
-                                history
-                                    .sort_unstable_by(|a, b| b.start.cmp(&a.start));
+                                history.sort_unstable_by_key(|row| {
+                                    std::cmp::Reverse(row.start)
+                                });
                                 history.truncate(REQUEST_LIMIT);
                             });
                         }

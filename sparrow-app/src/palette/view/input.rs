@@ -36,4 +36,3 @@ pub(super) fn palette_input(window_tab_data: Rc<WindowTabData>) -> impl View {
     }))
     .style(|s| s.padding_bottom(5.0))
 }
-

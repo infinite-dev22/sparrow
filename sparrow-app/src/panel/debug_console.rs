@@ -1,12 +1,11 @@
 //! Linkification shared by adapter consoles. Plain text remains selectable.
 use crate::{
     config::color::SparrowColor, editor::location::EditorLocation,
-    window_tab::WindowTabData,
+    widgets::selectable_row_style, window_tab::WindowTabData,
 };
 use floem::{
     IntoView, View,
     reactive::{SignalGet, SignalUpdate},
-    style::CursorStyle,
     views::{Decorators, label, stack_from_iter},
 };
 use std::{path::Path, rc::Rc, sync::LazyLock};
@@ -48,7 +47,14 @@ fn severity(line: &str) -> Severity {
     {
         Severity::Error
     } else if line.starts_with('⚠')
-        || ["warning:", "warning ", "warn:", "warn ", "[warning]", "[warn]"]
+        || [
+            "warning:",
+            "warning ",
+            "warn:",
+            "warn ",
+            "[warning]",
+            "[warn]",
+        ]
         .iter()
         .any(|marker| lower.starts_with(marker))
     {
@@ -87,9 +93,9 @@ pub(super) fn parts(line: &str, root: Option<&Path>) -> Vec<Part> {
                 .map(|_| Target::Web(token.into()))
         } else if let Some(query) = token.strip_prefix("settings://") {
             let query = query.trim_matches('/');
-            Some(Target::Settings((!query.is_empty()).then(|| {
-                query.replace('-', " ").replace('_', " ").replace('/', " ")
-            })))
+            Some(Target::Settings(
+                (!query.is_empty()).then(|| query.replace(['-', '_', '/'], " ")),
+            ))
         } else {
             super::flutter_run_view::parse_stack_trace_link(token, root)
                 .map(Target::File)
@@ -126,12 +132,10 @@ pub(super) fn row(line: String, window: Rc<WindowTabData>) -> impl View {
                             .debugger_settings
                             .get_untracked()
                             .preview_files
-                        {
-                            if let Some(editor) =
+                            && let Some(editor) =
                                 window.main_split.active_editor.get_untracked()
-                            {
-                                editor.confirmed.set(true);
-                            }
+                        {
+                            editor.confirmed.set(true);
                         }
                     }
                     Some(Target::Web(uri)) => {
@@ -159,20 +163,15 @@ pub(super) fn row(line: String, window: Rc<WindowTabData>) -> impl View {
                         match severity {
                             Severity::Error => c.color(SparrowColor::SPARROW_ERROR),
                             Severity::Warning => c.color(SparrowColor::SPARROW_WARN),
-                            Severity::Normal => c.color(SparrowColor::PANEL_FOREGROUND),
+                            Severity::Normal => {
+                                c.color(SparrowColor::PANEL_FOREGROUND)
+                            }
                         }
                     };
                     s.selectable(true)
                         .flex_shrink(0.0_f32)
                         .color(foreground)
-                        .apply_if(linked, |s| {
-                            s.cursor(CursorStyle::Pointer)
-                                .hover(|s| {
-                                    s.background(config.get().color(
-                                        SparrowColor::PANEL_HOVERED_BACKGROUND,
-                                    ))
-                                })
-                        })
+                        .apply_if(linked, |s| selectable_row_style(s, &c, false))
                 })
                 .into_any()
         });
@@ -187,7 +186,10 @@ mod tests {
     fn classifies_error_and_warning_output_separately() {
         assert_eq!(severity("Error: build failed"), Severity::Error);
         assert_eq!(severity("❌ Application stopped"), Severity::Error);
-        assert_eq!(severity("Unhandled exception: missing plugin"), Severity::Error);
+        assert_eq!(
+            severity("Unhandled exception: missing plugin"),
+            Severity::Error
+        );
         assert_eq!(severity("WARNING: deprecated option"), Severity::Warning);
         assert_eq!(severity("warning • deprecated option"), Severity::Warning);
         assert_eq!(severity("⚠ device is slow"), Severity::Warning);

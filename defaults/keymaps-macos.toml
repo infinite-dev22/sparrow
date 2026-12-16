@@ -5,7 +5,160 @@
 # delete any line you want to keep the old behaviour for.
 # =====================================================================
 
-# Reformat Code
+[[keymaps]]
+key = "meta+alt+shift+t"
+command = "reopen_closed_tab"
+
+[[keymaps]]
+key = "meta+shift+t"
+command = "go_to_test"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+u"
+command = "go_to_super"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+b"
+command = "goto_type_definition"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+i"
+command = "quick_definition"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+alt+shift+c"
+command = "copy_reference"
+when = "editor_focus && !search_focus && !replace_focus"
+
+[[keymaps]]
+key = "meta+shift+v"
+command = "paste_from_history"
+when = "editor_focus && !search_focus && !replace_focus"
+mode = "i"
+
+[[keymaps]]
+key = "meta+alt+shift+d"
+command = "compare_with_clipboard"
+when = "editor_focus && !search_focus && !replace_focus"
+
+[[keymaps]]
+key = "meta+e"
+command = "recent_files"
+
+[[keymaps]]
+key = "meta+shift+e"
+command = "recent_locations"
+
+[[keymaps]]
+key = "meta+shift+up"
+command = "move_statement_up"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+down"
+command = "move_statement_down"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+alt+shift+left"
+command = "move_element_left"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+alt+shift+right"
+command = "move_element_right"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+alt+t"
+command = "surround_with"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+alt+backspace"
+command = "unwrap_remove"
+when = "editor_focus && !search_focus && !replace_focus"
+
+[[keymaps]]
+key = "meta+shift+enter"
+command = "complete_current_statement"
+when = "editor_focus && !search_focus && !replace_focus"
+mode = "i"
+
+[[keymaps]]
+key = "meta+alt+enter"
+command = "expand_postfix_template"
+when = "editor_focus && !search_focus && !replace_focus"
+mode = "i"
+
+[[keymaps]]
+key = "ctrl+alt+up"
+command = "previous_method"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+alt+down"
+command = "next_method"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+alt+shift+up"
+command = "previous_todo"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+alt+shift+down"
+command = "next_todo"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+alt+f7"
+command = "show_usages"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+q"
+command = "context_info"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+p"
+command = "parameter_info"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+f7"
+command = "jump_highlight_next"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+f7"
+command = "jump_highlight_prev"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+alt+/"
+command = "toggle_block_comment"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+alt+i"
+command = "implement_methods"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+alt+o"
+command = "override_methods"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+backspace"
+command = "last_edit_location"
+
 [[keymaps]]
 key = "meta+alt+l"
 command = "format_document"
@@ -28,6 +181,12 @@ key = "ctrl+g"
 command = "select_next_current"
 mode = "i"
 
+# Skip Occurrence
+[[keymaps]]
+key = "meta+k meta+d"
+command = "select_skip_current"
+mode = "i"
+
 # Unselect Occurrence
 [[keymaps]]
 key = "ctrl+shift+g"
@@ -43,8 +202,15 @@ mode = "i"
 # Duplicate Line or Selection
 [[keymaps]]
 key = "meta+d"
-command = "duplicate_line_down"
-when = "editor_focus"
+command = "duplicate_line_or_selection"
+when = "editor_focus && !search_focus && !replace_focus"
+mode = "i"
+
+# Toggle Case
+[[keymaps]]
+key = "meta+shift+u"
+command = "toggle_case"
+when = "editor_focus && !search_focus && !replace_focus"
 mode = "i"
 
 # Delete Line
@@ -123,7 +289,12 @@ command = "palette.command"
 key = "meta+shift+o"
 command = "palette"
 
-# Go to Class / Symbol
+# Go to Class
+[[keymaps]]
+key = "ctrl+meta+o"
+command = "palette.workspace_class"
+
+# Go to Symbol
 [[keymaps]]
 key = "meta+o"
 command = "palette.workspace_symbol"
@@ -179,3 +350,94 @@ command = "run_current_file"
 [[keymaps]]
 key = "ctrl+shift+d"
 command = "debug_current_file"
+
+# Numbered bookmarks
+[[keymaps]]
+key = "meta+shift+1"
+command = "set_bookmark_1"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+1"
+command = "goto_bookmark_1"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+2"
+command = "set_bookmark_2"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+2"
+command = "goto_bookmark_2"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+3"
+command = "set_bookmark_3"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+3"
+command = "goto_bookmark_3"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+4"
+command = "set_bookmark_4"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+4"
+command = "goto_bookmark_4"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+5"
+command = "set_bookmark_5"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+5"
+command = "goto_bookmark_5"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+6"
+command = "set_bookmark_6"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+6"
+command = "goto_bookmark_6"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+7"
+command = "set_bookmark_7"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+7"
+command = "goto_bookmark_7"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+8"
+command = "set_bookmark_8"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+8"
+command = "goto_bookmark_8"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+shift+9"
+command = "set_bookmark_9"
+when = "editor_focus"
+
+[[keymaps]]
+key = "meta+9"
+command = "goto_bookmark_9"
+when = "editor_focus"

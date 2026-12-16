@@ -94,6 +94,12 @@ impl DartAnalyzerService {
     }
 }
 
+impl Default for DartAnalyzerService {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 // ── Worker ──────────────────────────────────────────────────────────
 
 #[derive(Debug)]

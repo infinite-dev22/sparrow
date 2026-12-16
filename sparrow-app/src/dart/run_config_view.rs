@@ -1,12 +1,12 @@
-use crate::widgets::file_picker::FileDialogOptions;
 use super::run_config::{self, Draft, TaskDraft};
-use crate::widgets::modal_focus::{ModalChoice, ModalFocus};
 use crate::widgets::dialog_surface;
+use crate::widgets::file_picker::FileDialogOptions;
+use crate::widgets::modal_focus::{ModalChoice, ModalFocus};
 use crate::{
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
     debug::RunDebugMode,
-    widgets::clickable_icon,
+    widgets::{clickable_icon, interactive_row_style},
     window_tab::WindowTabData,
 };
 use floem::{
@@ -18,8 +18,8 @@ use floem::{
     views::{Decorators, container, empty, label, stack},
 };
 use std::rc::Rc;
-mod sidebar;
 mod popups;
+mod sidebar;
 mod task_list;
 
 use crate::widgets::sparrow_scroll;
@@ -284,10 +284,10 @@ impl Dialog {
         let name = self.name_input;
         let visible = self.window.run_config_modal_visible;
         floem::action::exec_after(std::time::Duration::from_millis(30), move |_| {
-            if visible.get_untracked() {
-                if let Some(id) = name.get_untracked() {
-                    id.request_focus();
-                }
+            if visible.get_untracked()
+                && let Some(id) = name.get_untracked()
+            {
+                id.request_focus();
             }
         });
     }
@@ -422,9 +422,9 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                         .as_deref()
                         .unwrap_or(std::path::Path::new(".")),
                 )
-                    .into_iter()
-                    .map(Draft::from_config)
-                    .collect::<Vec<_>>();
+                .into_iter()
+                .map(Draft::from_config)
+                .collect::<Vec<_>>();
                 d.templates.set(templates.clone());
                 d.baseline_templates.set(templates);
                 d.error.set(String::new());
@@ -564,11 +564,14 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     let run_action = move |text: &'static str| {
         let draft = button_draft.clone();
         button_keyboard.control_if(
-            crate::widgets::M3Button::new(move || text).kind(if text == "OK" {
+            crate::widgets::M3Button::new(move || text)
+                .kind(if text == "OK" {
                     crate::widgets::ButtonKind::Primary
                 } else {
                     crate::widgets::ButtonKind::Outlined
-                }).colors(move || crate::widgets::m3_from_config(config)).into_view()
+                })
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .style(|s| s.min_width(72.0).height(24.0).padding_horiz(14.0)),
             move || match text {
                 "Apply" => draft.dirty(),
@@ -597,7 +600,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                 ModalChoice::new("Attach to Flutter App", move || {
                     attach.launch(RunDebugMode::Run, true)
                 })
-                    .enabled(is_flutter.get_untracked()),
+                .enabled(is_flutter.get_untracked()),
             ]
         },
     );
@@ -683,8 +686,31 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         || "Browse working directory",
         config,
     );
-    let env_edit = keyboard.control(label(||"…").on_click_stop(move |_|popups.env.set(true)).style(move |s|{let c=config.get();s.size(26.0,26.0).margin_left(6.0).items_center().justify_center().border(1.0).border_radius(4.0).border_color(c.color(SparrowColor::SPARROW_BORDER)).hover(|s|s.background(c.color(SparrowColor::PANEL_HOVERED_BACKGROUND)))}));
-    let add_new_task = keyboard.icon(||SparrowIcons::ADD,move ||popups.open_add(),||false,||false,||"Add new task",config);
+    let env_edit = keyboard.control(
+        label(|| "…")
+            .on_click_stop(move |_| popups.env.set(true))
+            .style(move |s| {
+                let c = config.get();
+                interactive_row_style(
+                    s.size(26.0, 26.0)
+                        .margin_left(6.0)
+                        .items_center()
+                        .justify_center()
+                        .border(1.0)
+                        .border_radius(4.0)
+                        .border_color(c.color(SparrowColor::SPARROW_BORDER)),
+                    &c,
+                )
+            }),
+    );
+    let add_new_task = keyboard.icon(
+        || SparrowIcons::ADD,
+        move || popups.open_add(),
+        || false,
+        || false,
+        || "Add new task",
+        config,
+    );
     let env_overlay = env_dialog(d.clone(), popups, cx);
     let add_overlay = add_task_popup(d.clone(), popups, cx);
     let dialog = stack((container(stack((
@@ -718,7 +744,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             .style(move |s|s.height(46.0).width_full().padding_horiz(16.0).gap(12.0).items_center().flex_shrink(0.0_f32).border_top(1.0).border_color(config.get().color(SparrowColor::SPARROW_BORDER))),
     )).style(|s|s.flex_col().size_full())).style(move |s|dialog_surface(s.font_family(config.get().ui.font_family.clone()).font_size(13.0).width(916.0).height(732.0).max_width_pct(96.0).max_height_pct(92.0).flex_col(),&config.get()).border_radius(8.0)), env_overlay, add_overlay))
         .on_event_stop(EventListener::PointerDown,|_|{})
-        .on_event(EventListener::KeyDown,move |event|{if let Event::KeyDown(key)=event{if key.key.logical_key==Key::Named(NamedKey::Escape){if popups.is_open(){popups.close_all();return floem::event::EventPropagation::Stop;}visible.set(false);return floem::event::EventPropagation::Stop;}}floem::event::EventPropagation::Continue})
+        .on_event(EventListener::KeyDown,move |event|{if let Event::KeyDown(key)=event&& key.key.logical_key==Key::Named(NamedKey::Escape){if popups.is_open(){popups.close_all();return floem::event::EventPropagation::Stop;}visible.set(false);return floem::event::EventPropagation::Stop;}floem::event::EventPropagation::Continue})
         .style(move |s|s.absolute().size_full().padding_bottom(100.0).items_center().justify_center().z_index(200).background(floem::peniko::Color::from_rgba8(0,0,0,70)).apply_if(!visible.get(),|s|s.hide()));
     let dialog = keyboard.bind_root(dialog, visible, config);
     let id = dialog.id();

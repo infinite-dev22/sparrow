@@ -43,7 +43,7 @@ use sparrow_rpc::{
 };
 
 use crate::{
-    buffer::{Buffer, get_mod_time, load_file},
+    buffer::{Buffer, load_file},
     plugin::{PluginCatalogRpcHandler, catalog::PluginCatalog},
     terminal::{Terminal, TerminalSender},
     watcher::{FileWatcher, Notify, WatchToken},
@@ -119,15 +119,14 @@ impl ProxyHandler for Dispatcher {
             OpenFileChanged { path } => {
                 if path.exists() {
                     if let Some(buffer) = self.buffers.get(&path) {
-                        if get_mod_time(&buffer.path) == buffer.mod_time {
-                            return;
-                        }
                         match load_file(&buffer.path) {
                             Ok(content) => {
-                                self.core_rpc.open_file_changed(
-                                    path,
-                                    FileChanged::Change(content),
-                                );
+                                if !buffer.content_matches(&content) {
+                                    self.core_rpc.open_file_changed(
+                                        path,
+                                        FileChanged::Change(content),
+                                    );
+                                }
                             }
                             Err(err) => {
                                 tracing::event!(
@@ -313,7 +312,9 @@ impl ProxyHandler for Dispatcher {
                 }
             }
             DapAdvanced { dap_id, action } => {
-                if let Err(error) = self.catalog_rpc.dap_advanced(dap_id, action) { tracing::error!("{error}"); }
+                if let Err(error) = self.catalog_rpc.dap_advanced(dap_id, action) {
+                    tracing::error!("{error}");
+                }
             }
             DapHotReload { dap_id, restart } => {
                 if let Err(err) = self.catalog_rpc.dap_hot_reload(dap_id, restart) {
@@ -373,9 +374,13 @@ impl ProxyHandler for Dispatcher {
                 }
             }
             GitRefresh {} => {
-                if let Some(root)=self.workspace.clone() {
-                    let core=self.core_rpc.clone();
-                    std::thread::spawn(move ||{if let Some(info)=git_diff_new(&root){core.diff_info(info);}});
+                if let Some(root) = self.workspace.clone() {
+                    let core = self.core_rpc.clone();
+                    std::thread::spawn(move || {
+                        if let Some(info) = git_diff_new(&root) {
+                            core.diff_info(info);
+                        }
+                    });
                 }
             }
             GitCommit { message, diffs } => {
@@ -922,10 +927,16 @@ impl ProxyHandler for Dispatcher {
                 create_parents,
             } => {
                 let Some(buffer) = self.buffers.get_mut(&path) else {
-                    self.respond_rpc(id, Err(RpcError {
-                        code: 0,
-                        message: format!("Cannot save {}: buffer is no longer open", path.display()),
-                    }));
+                    self.respond_rpc(
+                        id,
+                        Err(RpcError {
+                            code: 0,
+                            message: format!(
+                                "Cannot save {}: buffer is no longer open",
+                                path.display()
+                            ),
+                        }),
+                    );
                     return;
                 };
                 let result = buffer
@@ -979,7 +990,9 @@ impl ProxyHandler for Dispatcher {
                 self.respond_rpc(id, result);
             }
             CreateDirectory { path } => {
-                let result = path.parent().map_or(Ok(()), std::fs::create_dir_all)
+                let result = path
+                    .parent()
+                    .map_or(Ok(()), std::fs::create_dir_all)
                     .and_then(|()| std::fs::create_dir(path))
                     .map(|_| ProxyResponse::Success {})
                     .map_err(|e| RpcError {
@@ -1582,8 +1595,8 @@ fn git_delta_format(
 
 fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
     let repo = Repository::discover(workspace_path).ok()?;
-    let repo_root=repo.workdir()?;
-    let mut untracked=Vec::new();
+    let repo_root = repo.workdir()?;
+    let mut untracked = Vec::new();
     let name = match repo.head() {
         Ok(head) => head.shorthand().ok()?.to_string(),
         _ => "(No branch)".to_owned(),
@@ -1617,7 +1630,11 @@ fn git_diff_new(workspace_path: &Path) -> Option<DiffInfo> {
         )
         .ok()?;
     for delta in diff.deltas() {
-        if delta.status()==git2::Delta::Untracked {if let Some(path)=delta.new_file().path(){untracked.push(repo_root.join(path));}}
+        if delta.status() == git2::Delta::Untracked {
+            if let Some(path) = delta.new_file().path() {
+                untracked.push(repo_root.join(path));
+            }
+        }
         if let Some(delta) = git_delta_format(repo_root, &delta) {
             deltas.push(delta);
         }

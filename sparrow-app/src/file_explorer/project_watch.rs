@@ -113,7 +113,8 @@ impl ProjectWatch {
                                 let metadata = old == &root
                                     || old == &root.join(".dart_tool")
                                     || old == &root.join("android")
-                                    || old == &root.join(".sparrow") || old == &root.join(".sparrow")
+                                    || old == &root.join(".sparrow")
+                                    || old == &root.join(".sparrow")
                                     || settings.as_ref().and_then(|p| p.parent())
                                         == Some(old.as_path());
                                 if !dirs.contains(old) && !metadata {
@@ -202,7 +203,10 @@ fn relevant(root: &Path, settings: Option<&Path>, event: &notify::Event) -> bool
         matches!(
             relative.to_str(),
             Some(
-                ".sparrow" | ".sparrow/workspace.json" | ".sparrow/settings.toml" | ".dart_tool"
+                ".sparrow"
+                    | ".sparrow/workspace.json"
+                    | ".sparrow/settings.toml"
+                    | ".dart_tool"
                     | ".dart_tool/package_config.json"
                     | "pubspec.yaml"
                     | "pubspec.lock"
@@ -246,19 +250,17 @@ fn read_project(root: &Path, previous: ProjectInfo) -> ProjectInfo {
         ..Default::default()
     };
     let android = root.join("android");
-    if let Ok(files) = std::fs::read_dir(&android) {
-        if let Some(module) = files
+    if let Ok(files) = std::fs::read_dir(&android)
+        && let Some(module) = files
             .flatten()
             .map(|f| f.path())
             .filter(|p| p.extension().is_some_and(|e| e == "iml"))
             .min()
-        {
-            if let Some(name) = module.file_stem() {
-                value
-                    .modules
-                    .insert(android, name.to_string_lossy().into_owned());
-            }
-        }
+        && let Some(name) = module.file_stem()
+    {
+        value
+            .modules
+            .insert(android, name.to_string_lossy().into_owned());
     }
     if !project.is_dart() {
         return value;
@@ -292,19 +294,18 @@ fn read_project(root: &Path, previous: ProjectInfo) -> ProjectInfo {
         }
     }
     if let Some(sdk) = crate::dart::find_dart_sdk(Some(root)).and_then(|s| s.root) {
-        if sdk.ends_with("bin/cache/dart-sdk") {
-            if let Some(flutter) =
+        if sdk.ends_with("bin/cache/dart-sdk")
+            && let Some(flutter) =
                 sdk.ancestors().nth(3).and_then(|p| p.canonicalize().ok())
-            {
-                for library in &mut value.libraries {
-                    if library
-                        .path
-                        .canonicalize()
-                        .ok()
-                        .is_some_and(|p| p.starts_with(&flutter))
-                    {
-                        library.read_only = true;
-                    }
+        {
+            for library in &mut value.libraries {
+                if library
+                    .path
+                    .canonicalize()
+                    .ok()
+                    .is_some_and(|p| p.starts_with(&flutter))
+                {
+                    library.read_only = true;
                 }
             }
         }

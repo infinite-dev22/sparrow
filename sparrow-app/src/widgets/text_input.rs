@@ -37,6 +37,8 @@ use std::sync::Arc;
 use super::motion::{MotionToken, motion_progress};
 
 pub use super::editor_input::{TextInput, TextInputBuilder};
+type InputEventHandler = Box<dyn FnMut(&Event) -> EventPropagation>;
+type InputEvent = (EventListener, InputEventHandler);
 // ---------------------------------------------------------------------------
 // Theme
 // ---------------------------------------------------------------------------
@@ -155,7 +157,7 @@ pub struct TextField {
     on_submit: Option<Rc<dyn Fn(String)>>,
     on_change: Option<Rc<dyn Fn(String)>>,
     focus_when: Option<Rc<dyn Fn()>>,
-    input_events: Vec<(EventListener, Box<dyn FnMut(&Event) -> EventPropagation>)>,
+    input_events: Vec<InputEvent>,
 }
 
 impl TextField {

@@ -11,15 +11,15 @@ use floem::{
     views::{Decorators, container, dyn_stack, label, stack, svg},
 };
 
+use crate::widgets::sparrow_scroll;
 use crate::{
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
     editor_tab::{EditorTabChild, EditorTabData},
     plugin::PluginData,
-    widgets::clickable_icon,
+    widgets::{clickable_icon, selectable_row_style},
     window_tab::WindowTabData,
 };
-use crate::widgets::sparrow_scroll;
 
 pub(super) fn open_editors_view(window_tab_data: Rc<WindowTabData>) -> impl View {
     let diff_editors = window_tab_data.main_split.diff_editors;
@@ -77,24 +77,19 @@ pub(super) fn open_editors_view(window_tab_data: Rc<WindowTabData>) -> impl View
         ))
         .style(move |s| {
             let config = config.get();
-            s.items_center()
+            let active = active_editor_tab.get() == Some(editor_tab_id)
+                && editor_tab.with(|editor_tab| editor_tab.active)
+                    == child_index.get();
+            let style = s
+                .items_center()
                 .width_pct(100.0)
                 .cursor(CursorStyle::Pointer)
-                .apply_if(
-                    active_editor_tab.get() == Some(editor_tab_id)
-                        && editor_tab.with(|editor_tab| editor_tab.active)
-                            == child_index.get(),
-                    |s| {
-                        s.background(
-                            config.color(SparrowColor::PANEL_CURRENT_BACKGROUND),
-                        )
-                    },
-                )
-                .hover(|s| {
+                .apply_if(active, |s| {
                     s.background(
-                        config.color(SparrowColor::PANEL_HOVERED_BACKGROUND),
+                        config.color(SparrowColor::PANEL_CURRENT_BACKGROUND),
                     )
-                })
+                });
+            selectable_row_style(style, &config, false)
         })
         .on_event_cont(EventListener::PointerDown, move |_| {
             editor_tab.update(|editor_tab| {

@@ -26,10 +26,17 @@ pub struct Entry {
 }
 impl Entry {
     pub fn manifest(&self) -> Option<&Path> {
-        match &self.origin { Origin::File(p) | Origin::Legacy(p) => Some(p), _ => None }
+        match &self.origin {
+            Origin::File(p) | Origin::Legacy(p) => Some(p),
+            _ => None,
+        }
     }
-    pub fn is_disabled(&self) -> bool { self.disabled }
-    pub fn problem(&self) -> Option<&str> { self.error.as_deref() }
+    pub fn is_disabled(&self) -> bool {
+        self.disabled
+    }
+    pub fn problem(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
 
     pub fn load(&self) -> Result<Pack, String> {
         if let Some(error) = &self.error {
@@ -135,33 +142,33 @@ pub(crate) fn discover_at(global: Option<&Path>, root: &Path) -> Vec<Entry> {
     }
     scan(&root.join(".sparrow/scaffolds"), "Project", &mut packs);
     let legacy = root.join(".sparrow/templates");
-    if !legacy.is_symlink() {
-        if let Ok(entries) = fs::read_dir(&legacy) {
-            let mut paths = entries.flatten().map(|e| e.path()).collect::<Vec<_>>();
-            paths.sort();
-            for path in paths {
-                if path.is_file()
-                    && !path.is_symlink()
-                    && path
-                        .file_name()
-                        .and_then(|s| s.to_str())
-                        .is_some_and(|s| s.ends_with(".dart.tmpl"))
-                {
-                    let stem = path
-                        .file_name()
-                        .unwrap()
-                        .to_string_lossy()
-                        .trim_end_matches(".dart.tmpl")
-                        .to_string();
-                    let id = format!("local.template.{stem}");
-                    let mut e = entry(
-                        id.clone(),
-                        Origin::Legacy(path.clone()),
-                        format!("Legacy: {}", path.display()),
-                    );
-                    e.title = format!("Custom: {stem}");
-                    packs.insert(id, e);
-                }
+    if !legacy.is_symlink()
+        && let Ok(entries) = fs::read_dir(&legacy)
+    {
+        let mut paths = entries.flatten().map(|e| e.path()).collect::<Vec<_>>();
+        paths.sort();
+        for path in paths {
+            if path.is_file()
+                && !path.is_symlink()
+                && path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.ends_with(".dart.tmpl"))
+            {
+                let stem = path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .trim_end_matches(".dart.tmpl")
+                    .to_string();
+                let id = format!("local.template.{stem}");
+                let mut e = entry(
+                    id.clone(),
+                    Origin::Legacy(path.clone()),
+                    format!("Legacy: {}", path.display()),
+                );
+                e.title = format!("Custom: {stem}");
+                packs.insert(id, e);
             }
         }
     }
@@ -256,14 +263,23 @@ pub fn export_files(id: &str) -> Result<Vec<(PathBuf, String)>, String> {
 /// Include every discovery layer so disabled and shadowed packs remain manageable.
 pub fn manager_entries(root: &Path) -> Vec<Entry> {
     let mut entries = bundled_entries();
-    for (dir, label) in user_root().map(|p| (p, "User")).into_iter()
-        .chain(std::iter::once((root.join(".sparrow/scaffolds"), "Project"))) {
+    for (dir, label) in
+        user_root()
+            .map(|p| (p, "User"))
+            .into_iter()
+            .chain(std::iter::once((
+                root.join(".sparrow/scaffolds"),
+                "Project",
+            )))
+    {
         let mut layer = BTreeMap::new();
         scan(&dir, label, &mut layer);
         entries.extend(layer.into_values());
     }
     for entry in discover(root) {
-        if matches!(entry.origin, Origin::Legacy(_)) { entries.push(entry); }
+        if matches!(entry.origin, Origin::Legacy(_)) {
+            entries.push(entry);
+        }
     }
     entries
 }

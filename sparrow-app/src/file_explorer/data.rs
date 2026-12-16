@@ -38,10 +38,14 @@ use crate::{
 };
 
 fn set_loaded_node_open(node: &mut FileNodeItem, open: bool) {
-            if node.is_dir { node.open = open; }
-            for child in node.children.values_mut() { set_loaded_node_open(child, open); }
-            node.update_node_count(&node.path.clone());
-        }
+    if node.is_dir {
+        node.open = open;
+    }
+    for child in node.children.values_mut() {
+        set_loaded_node_open(child, open);
+    }
+    node.update_node_count(&node.path.clone());
+}
 
 fn relative_name(name: &str) -> Option<&Path> {
     if name.trim().is_empty() || name.contains(['\0', '\r', '\n']) {
@@ -49,8 +53,52 @@ fn relative_name(name: &str) -> Option<&Path> {
     }
     let path = Path::new(name);
     (path.file_name().is_some()
-        && path.components().all(|part| matches!(part, Component::Normal(_))))
+        && path
+            .components()
+            .all(|part| matches!(part, Component::Normal(_))))
     .then_some(path)
+}
+
+#[derive(Debug, PartialEq)]
+enum RevealStep {
+    Select(f64),
+    Read(PathBuf),
+    Missing,
+}
+
+fn prepare_reveal(root: &mut FileNodeItem, path: &Path) -> RevealStep {
+    if root.path.as_os_str().is_empty() || !path.starts_with(&root.path) {
+        return RevealStep::Missing;
+    }
+
+    if root.get_file_node(path).is_none() {
+        return path
+            .ancestors()
+            .find_map(|ancestor| {
+                let node = root.get_file_node(ancestor)?;
+                Some(if node.is_dir && !node.read {
+                    RevealStep::Read(ancestor.to_path_buf())
+                } else {
+                    RevealStep::Missing
+                })
+            })
+            .unwrap_or(RevealStep::Missing);
+    }
+
+    for ancestor in path.ancestors() {
+        if let Some(node) = root.get_file_node_mut(ancestor)
+            && node.is_dir
+        {
+            node.open = true;
+        }
+    }
+    root.update_node_count_recursive(path);
+    let (found, line) = root.find_file_at_line(path);
+    if found {
+        RevealStep::Select(line)
+    } else {
+        RevealStep::Missing
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -62,6 +110,7 @@ pub struct FileExplorerData {
     pub scroll_to_line: RwSignal<Option<f64>>,
     left_diff_path: RwSignal<Option<PathBuf>>,
     pub select: RwSignal<Option<FileNodeViewKind>>,
+    reveal_id: RwSignal<u64>,
     file_clipboard: RwSignal<Option<(PathBuf, bool)>>,
 }
 
@@ -149,6 +198,7 @@ impl FileExplorerData {
             scroll_to_line: cx.create_rw_signal(None),
             left_diff_path: cx.create_rw_signal(None),
             select: cx.create_rw_signal(None),
+            reveal_id: cx.create_rw_signal(0),
             file_clipboard: cx.create_rw_signal(None),
         };
         if data.common.workspace.path.is_some() {
@@ -234,9 +284,13 @@ impl FileExplorerData {
     }
 
     fn request_rename(&self, path: PathBuf) {
-        if !self.common.workspace.kind.is_remote() && crate::dart::is_dart_path(&path) {
+        if !self.common.workspace.kind.is_remote()
+            && crate::dart::is_dart_path(&path)
+        {
             self.common.sparrow_command.send(SparrowCommand {
-                kind: CommandKind::Workbench(crate::command::SparrowWorkbenchCommand::RenameActiveFile),
+                kind: CommandKind::Workbench(
+                    crate::command::SparrowWorkbenchCommand::RenameActiveFile,
+                ),
                 data: Some(serde_json::json!(path)),
             });
         } else {
@@ -246,24 +300,42 @@ impl FileExplorerData {
 
     /// Rename the currently selected file, if it exists.
     pub fn rename_selected(&self) {
-        if let Some(path) = self.select.get_untracked().and_then(|file| {
-            file.path().map(Path::to_path_buf)
-        }) {
+        if let Some(path) = self
+            .select
+            .get_untracked()
+            .and_then(|file| file.path().map(Path::to_path_buf))
+        {
             self.request_rename(path);
         }
     }
 
     /// Trash the currently selected file, if it exists.
     pub fn trash_selected(&self) {
-        if let Some(file) = self.select.get_untracked() {
-            if let Some(path) = file.path() {
-                self.common.proxy.trash_path(path.to_path_buf(), |res| {
-                    if let Err(err) = res {
-                        tracing::warn!("Failed to trash path: {:?}", err);
-                    }
-                })
-            }
+        if let Some(file) = self.select.get_untracked()
+            && let Some(path) = file.path()
+        {
+            self.trash_path(path.to_path_buf());
         }
+    }
+
+    fn trash_path(&self, path: PathBuf) {
+        let removed = path.clone();
+        let recent_files = self.common.recent_files;
+        let recent_locations = self.common.recent_locations;
+        let receive = create_ext_action(
+            self.common.scope,
+            move |response: Result<ProxyResponse, sparrow_rpc::RpcError>| {
+                match response {
+                    Ok(_) => {
+                        recent_files.update(|files| files.remove(&removed));
+                        recent_locations
+                            .update(|locations| locations.remove(&removed));
+                    }
+                    Err(error) => tracing::warn!("Failed to trash path: {error:?}"),
+                }
+            },
+        );
+        self.common.proxy.trash_path(path, receive);
     }
 
     /// Reload the file explorer data via reading the root directory.  
@@ -275,9 +347,12 @@ impl FileExplorerData {
 
     pub fn refresh_created_path(&self, path: &Path) {
         let base = self.root.with_untracked(|root| {
-            path.ancestors().skip(1).find(|parent| {
-                root.get_file_node(parent).is_some_and(|node| node.is_dir)
-            }).map(Path::to_path_buf)
+            path.ancestors()
+                .skip(1)
+                .find(|parent| {
+                    root.get_file_node(parent).is_some_and(|node| node.is_dir)
+                })
+                .map(Path::to_path_buf)
         });
         if let Some(base) = base {
             let data = self.clone();
@@ -409,7 +484,9 @@ impl FileExplorerData {
         }
         let (path, is_dir) = match &naming {
             Naming::None => return,
-            Naming::Renaming(rename) => (Some(&rename.path), self.is_dir(&rename.path)),
+            Naming::Renaming(rename) => {
+                (Some(&rename.path), self.is_dir(&rename.path))
+            }
             Naming::NewNode(node) => (None, node.is_dir),
             Naming::Duplicating(copy) => (Some(&copy.path), copy.is_dir),
         };
@@ -423,7 +500,9 @@ impl FileExplorerData {
             let base = name.strip_prefix('.').unwrap_or(&name);
             name.len() - base.len() + base.find('.').unwrap_or(base.len())
         };
-        self.naming_editor_data.doc().reload(Rope::from(name.as_ref()), true);
+        self.naming_editor_data
+            .doc()
+            .reload(Rope::from(name.as_ref()), true);
         self.naming_editor_data.cursor().update(|cursor| {
             cursor.set_insert(Selection::region(0, selection_end));
         });
@@ -443,9 +522,10 @@ impl FileExplorerData {
     pub fn creation_base(&self, editor_path: Option<&Path>) -> Option<PathBuf> {
         let root = self.common.workspace.path.as_deref()?;
         let selected = self.select.get_untracked();
-        let base = if self.common.focus.get_untracked() == crate::window_tab::Focus::Panel(
-            crate::panel::kind::PanelKind::FileExplorer,
-        ) {
+        let base = if self.common.focus.get_untracked()
+            == crate::window_tab::Focus::Panel(
+                crate::panel::kind::PanelKind::FileExplorer,
+            ) {
             selected.as_ref().and_then(FileNodeViewKind::path)
         } else {
             editor_path
@@ -467,7 +547,9 @@ impl FileExplorerData {
         let name = content.slice_to_cow(..);
         let Some(relative) = relative_name(&name) else {
             self.naming.update(|naming| {
-                naming.set_err("Enter a relative name without '..' or line breaks.".into())
+                naming.set_err(
+                    "Enter a relative name without '..' or line breaks.".into(),
+                )
             });
             return;
         };
@@ -475,26 +557,40 @@ impl FileExplorerData {
         let command = match naming {
             Naming::None => return,
             Naming::Renaming(rename) => {
-                let Some(parent) = rename.path.parent() else { return };
+                let Some(parent) = rename.path.parent() else {
+                    return;
+                };
                 let new_path = parent.join(relative);
                 if new_path == rename.path {
                     self.cancel_naming();
                     return;
                 }
-                InternalCommand::FinishRenamePath { current_path: rename.path, new_path }
+                InternalCommand::FinishRenamePath {
+                    current_path: rename.path,
+                    new_path,
+                }
             }
             Naming::NewNode(node) => InternalCommand::FinishNewNode {
                 is_dir: node.is_dir,
                 path: node.base_path.join(relative),
             },
             Naming::Duplicating(copy) => {
-                let Some(parent) = copy.destination.as_deref().or_else(|| copy.path.parent())
-                    else { return };
+                let Some(parent) =
+                    copy.destination.as_deref().or_else(|| copy.path.parent())
+                else {
+                    return;
+                };
                 let path = parent.join(relative);
                 if copy.move_on_finish {
-                    InternalCommand::FinishRenamePath { current_path: copy.path, new_path: path }
+                    InternalCommand::FinishRenamePath {
+                        current_path: copy.path,
+                        new_path: path,
+                    }
                 } else {
-                    InternalCommand::FinishDuplicate { source: copy.path, path }
+                    InternalCommand::FinishDuplicate {
+                        source: copy.path,
+                        path,
+                    }
                 }
             }
         };
@@ -539,12 +635,12 @@ impl FileExplorerData {
             Key::Named(NamedKey::ArrowRight) => {
                 if *is_dir && !*open {
                     self.toggle_expand(path);
-                } else if *is_dir {
-                    if nodes.get(index + 1)
-                        .is_some_and(|child| child.0.parent() == Some(path.as_path()))
-                    {
-                        next = Some(index + 1);
-                    }
+                } else if *is_dir
+                    && nodes.get(index + 1).is_some_and(|child| {
+                        child.0.parent() == Some(path.as_path())
+                    })
+                {
+                    next = Some(index + 1);
                 }
             }
             Key::Named(NamedKey::ArrowLeft) => {
@@ -589,55 +685,41 @@ impl FileExplorerData {
     }
 
     pub fn reveal_in_file_tree(&self, path: PathBuf) {
-        let done = self
-            .root
-            .try_update(|root| {
-                // the directories in which the file are located are all read and opened
-                if root.get_file_node(&path).is_some() {
-                    for current_path in path.ancestors() {
-                        if let Some(file) = root.get_file_node_mut(current_path) {
-                            if file.is_dir {
-                                file.open = true;
-                            }
-                        }
-                    }
-                    root.update_node_count_recursive(&path);
-                    true
-                } else {
-                    // read and open the directories in which the file are located
-                    let mut read_dir = None;
-                    // Whether the file is in the workspace
-                    let mut exist = false;
-                    for current_path in path.ancestors() {
-                        if let Some(file) = root.get_file_node_mut(current_path) {
-                            exist = true;
-                            if file.is_dir {
-                                file.open = true;
-                                if !file.read {
-                                    read_dir = Some(current_path.to_path_buf())
-                                }
-                            }
-                            break;
-                        }
-                    }
-                    if let (true, Some(dir)) = (exist, read_dir) {
-                        let explorer = self.clone();
-                        let select_path = path.clone();
-                        self.read_dir_cb(&dir, move |_| {
-                            explorer.reveal_in_file_tree(select_path);
-                        })
-                    }
-                    false
-                }
-            })
-            .unwrap_or(false);
-        if done {
-            let (found, line) =
-                self.root.with_untracked(|x| x.find_file_at_line(&path));
-            if found {
+        self.reveal_while_current(path, || true);
+    }
+
+    pub(crate) fn reveal_while_current(
+        &self,
+        path: PathBuf,
+        is_current: impl Fn() -> bool + 'static,
+    ) {
+        let reveal_id = self.reveal_id;
+        let request = reveal_id.get_untracked().wrapping_add(1);
+        reveal_id.set(request);
+        self.reveal_step(
+            path,
+            Rc::new(move || reveal_id.get_untracked() == request && is_current()),
+        );
+    }
+
+    fn reveal_step(&self, path: PathBuf, is_current: Rc<dyn Fn() -> bool>) {
+        if !is_current() {
+            return;
+        }
+        match self.root.try_update(|root| prepare_reveal(root, &path)) {
+            Some(RevealStep::Select(line)) => {
                 self.scroll_to_line.set(Some(line));
                 self.select.set(Some(FileNodeViewKind::Path(path)));
             }
+            Some(RevealStep::Read(directory)) => {
+                let explorer = self.clone();
+                self.read_dir_cb(&directory, move |read| {
+                    if read {
+                        explorer.reveal_step(path, is_current);
+                    }
+                });
+            }
+            _ => {}
         }
     }
 
@@ -668,7 +750,12 @@ impl FileExplorerData {
 
     pub fn creation_menu(&self, base_path_a: PathBuf) -> Menu {
         let common = self.common.clone();
-        let workspace_path = self.common.workspace.path.as_deref().unwrap_or(&base_path_a);
+        let workspace_path = self
+            .common
+            .workspace
+            .path
+            .as_deref()
+            .unwrap_or(&base_path_a);
         let mut new_menu = Menu::new("New");
 
         for (title, is_dir) in [("File…", false), ("Directory…", true)] {
@@ -680,13 +767,27 @@ impl FileExplorerData {
         }
 
         new_menu = new_menu.separator();
-        let mut state_menu=Menu::new("State Management");
-        let scaffold_root = crate::scaffold::engine::context(workspace_path,&base_path_a).map(|ctx|ctx.root).unwrap_or_else(|_|workspace_path.to_path_buf());
+        let mut state_menu = Menu::new("State Management");
+        let scaffold_root =
+            crate::scaffold::engine::context(workspace_path, &base_path_a)
+                .map(|ctx| ctx.root)
+                .unwrap_or_else(|_| workspace_path.to_path_buf());
         for template in crate::scaffold::catalog(&scaffold_root) {
-            let base=base_path_a.clone(); let commands=common.internal_command;
-            let is_state = template.category==crate::scaffold::engine::Category::State;
-            let item=MenuItem::new(template.title.clone()).action(move ||commands.send(InternalCommand::NewScaffold{base:base.clone(),template:template.clone()}));
-            if is_state {state_menu=state_menu.entry(item);} else {new_menu=new_menu.entry(item);}
+            let base = base_path_a.clone();
+            let commands = common.internal_command;
+            let is_state =
+                template.category == crate::scaffold::engine::Category::State;
+            let item = MenuItem::new(template.title.clone()).action(move || {
+                commands.send(InternalCommand::NewScaffold {
+                    base: base.clone(),
+                    template: template.clone(),
+                })
+            });
+            if is_state {
+                state_menu = state_menu.entry(item);
+            } else {
+                new_menu = new_menu.entry(item);
+            }
         }
         new_menu.entry(state_menu)
     }
@@ -726,16 +827,48 @@ impl FileExplorerData {
         let base_path_a = base_path_a.as_ref().unwrap_or(workspace_path);
 
         let mut menu = Menu::new("");
-        menu=menu.entry(self.creation_menu(base_path_a.clone()));
+        menu = menu.entry(self.creation_menu(base_path_a.clone()));
 
-        if is_workspace {menu=menu.entry(crate::git_actions::menu(common.internal_command,None));}
-        if is_workspace && crate::dart::is_flutter_project(workspace_path) {for(title,args)in[("Build Project",vec!["build"]),("Clean Project",vec!["clean"]),("Run All Tests",vec!["test"]),("Run All Tests with Coverage",vec!["test","--coverage"])]{let commands=common.sparrow_command;menu=menu.entry(MenuItem::new(title).action(move ||commands.send(SparrowCommand{kind:CommandKind::Workbench(crate::command::SparrowWorkbenchCommand::FlutterProjectTask),data:Some(serde_json::json!(args))})));}}
+        if is_workspace {
+            menu =
+                menu.entry(crate::git_actions::menu(common.internal_command, None));
+        }
+        if is_workspace && crate::dart::is_flutter_project(workspace_path) {
+            for (title, args) in [
+                ("Build Project", vec!["build"]),
+                ("Clean Project", vec!["clean"]),
+                ("Run All Tests", vec!["test"]),
+                ("Run All Tests with Coverage", vec!["test", "--coverage"]),
+            ] {
+                let commands = common.sparrow_command;
+                menu=menu.entry(MenuItem::new(title).action(move ||commands.send(SparrowCommand{kind:CommandKind::Workbench(crate::command::SparrowWorkbenchCommand::FlutterProjectTask),data:Some(serde_json::json!(args))})));
+            }
+        }
 
-
-        let source=if crate::dart::is_dart_path(&path_a){self.naming_editor_data.doc().editors.with_editors_untracked(|editors|editors.values().find_map(|editor|{
-            let doc=editor.doc();doc.content.with_untracked(|c|c.path().filter(|p|*p==&path_a).map(|_|doc.buffer.with_untracked(|b|b.to_string())))
-        })).or_else(|| std::fs::read_to_string(&path_a).ok())}else{None};
-        if !is_dir && crate::dart::is_dart_path(&path_a) && source.as_deref().is_some_and(crate::dart::regex::has_entry_point) {
+        let source = if crate::dart::is_dart_path(&path_a) {
+            self.naming_editor_data
+                .doc()
+                .editors
+                .with_editors_untracked(|editors| {
+                    editors.values().find_map(|editor| {
+                        let doc = editor.doc();
+                        doc.content.with_untracked(|c| {
+                            c.path().filter(|p| *p == &path_a).map(|_| {
+                                doc.buffer.with_untracked(|b| b.to_string())
+                            })
+                        })
+                    })
+                })
+                .or_else(|| std::fs::read_to_string(&path_a).ok())
+        } else {
+            None
+        };
+        if !is_dir
+            && crate::dart::is_dart_path(&path_a)
+            && source
+                .as_deref()
+                .is_some_and(crate::dart::regex::has_entry_point)
+        {
             for (label, command) in [
                 (
                     "Run",
@@ -745,9 +878,21 @@ impl FileExplorerData {
                     "Debug",
                     crate::command::SparrowWorkbenchCommand::DebugCurrentFile,
                 ),
-                ("Profile",crate::command::SparrowWorkbenchCommand::ProfileCurrentFile),
+                (
+                    "Profile",
+                    crate::command::SparrowWorkbenchCommand::ProfileCurrentFile,
+                ),
             ] {
-                if label=="Profile" && (crate::dart::test_runner::is_test_file(&path_a)||!common.workspace.path.as_deref().is_some_and(crate::dart::is_flutter_project)){continue;}
+                if label == "Profile"
+                    && (crate::dart::test_runner::is_test_file(&path_a)
+                        || !common
+                            .workspace
+                            .path
+                            .as_deref()
+                            .is_some_and(crate::dart::is_flutter_project))
+                {
+                    continue;
+                }
                 let path = path_a.clone();
                 let commands = common.sparrow_command;
                 let name = path
@@ -771,9 +916,37 @@ impl FileExplorerData {
             }
         }
 
-        if is_dir {for (title,command) in [("Find in Files…",crate::command::SparrowWorkbenchCommand::FindInFiles),("Replace in Files…",crate::command::SparrowWorkbenchCommand::ReplaceInFiles)] {let path=path_a.clone();let commands=common.sparrow_command;menu=menu.entry(MenuItem::new(title).action(move ||commands.send(SparrowCommand{kind:CommandKind::Workbench(command.clone()),data:Some(serde_json::json!(path))})));}}
-        let target=path_a.clone();let commands=common.sparrow_command;
-        menu=menu.entry(MenuItem::new("Reformat Code…").action(move ||commands.send(SparrowCommand{kind:CommandKind::Workbench(crate::command::SparrowWorkbenchCommand::ReformatCodeOptions),data:Some(serde_json::json!(target))})));
+        if is_dir {
+            for (title, command) in [
+                (
+                    "Find in Files…",
+                    crate::command::SparrowWorkbenchCommand::FindInFiles,
+                ),
+                (
+                    "Replace in Files…",
+                    crate::command::SparrowWorkbenchCommand::ReplaceInFiles,
+                ),
+            ] {
+                let path = path_a.clone();
+                let commands = common.sparrow_command;
+                menu = menu.entry(MenuItem::new(title).action(move || {
+                    commands.send(SparrowCommand {
+                        kind: CommandKind::Workbench(command.clone()),
+                        data: Some(serde_json::json!(path)),
+                    })
+                }));
+            }
+        }
+        let target = path_a.clone();
+        let commands = common.sparrow_command;
+        menu = menu.entry(MenuItem::new("Reformat Code…").action(move || {
+            commands.send(SparrowCommand {
+                kind: CommandKind::Workbench(
+                    crate::command::SparrowWorkbenchCommand::ReformatCodeOptions,
+                ),
+                data: Some(serde_json::json!(target)),
+            })
+        }));
         menu = menu.separator();
 
         for (label, cut) in [("Cut", true), ("Copy", false)] {
@@ -796,25 +969,120 @@ impl FileExplorerData {
             .separator();
 
         if !common.workspace.kind.is_remote() {
-            let file=path_a.clone();let folder=if is_dir{file.clone()}else{file.parent().unwrap_or(&file).to_path_buf()};let files=folder.clone();let terminal=folder.clone();let commands=common.sparrow_command;let internal=common.internal_command;
-            let mut ancestry=Menu::new("Path Popup");for ancestor in file.ancestors(){let path=ancestor.to_path_buf();let data=self.clone();let title=path.display().to_string();ancestry=ancestry.entry(MenuItem::new(title).action(move ||data.reveal_in_file_tree(path.clone())));}
-            menu=menu.entry(Menu::new("Open In")
-                .entry(MenuItem::new("Files").action(move ||{let _=open::that(&files);}))
-                .entry(MenuItem::new("Open in Associated Application").action(move ||{let _=open::that(&file);}))
-                .entry(ancestry)
-                .entry(MenuItem::new("Terminal").action(move ||{
-                    internal.send(crate::command::InternalCommand::NewTerminal{profile:Some(sparrow_rpc::terminal::TerminalProfile{name:"Terminal".into(),workdir:lsp_types::Url::from_directory_path(&terminal).ok(),..Default::default()})});
-                    commands.send(crate::command::SparrowCommand{kind:crate::command::CommandKind::Workbench(crate::command::SparrowWorkbenchCommand::ShowPanel),data:Some(serde_json::json!(crate::panel::kind::PanelKind::Terminal))});
-                })));
+            let file = path_a.clone();
+            let folder = if is_dir {
+                file.clone()
+            } else {
+                file.parent().unwrap_or(&file).to_path_buf()
+            };
+            let files = folder.clone();
+            let terminal = folder.clone();
+            let commands = common.sparrow_command;
+            let internal = common.internal_command;
+            let mut ancestry = Menu::new("Path Popup");
+            for ancestor in file.ancestors() {
+                let path = ancestor.to_path_buf();
+                let data = self.clone();
+                let title = path.display().to_string();
+                ancestry = ancestry.entry(
+                    MenuItem::new(title)
+                        .action(move || data.reveal_in_file_tree(path.clone())),
+                );
+            }
+            menu = menu.entry(
+                Menu::new("Open In")
+                    .entry(MenuItem::new("Files").action(move || {
+                        let _ = open::that(&files);
+                    }))
+                    .entry(MenuItem::new("Open in Associated Application").action(
+                        move || {
+                            let _ = open::that(&file);
+                        },
+                    ))
+                    .entry(ancestry)
+                    .entry(MenuItem::new("Terminal").action(move || {
+                        internal.send(
+                            crate::command::InternalCommand::NewTerminal {
+                                profile: Some(
+                                    sparrow_rpc::terminal::TerminalProfile {
+                                        name: "Terminal".into(),
+                                        workdir:
+                                            lsp_types::Url::from_directory_path(
+                                                &terminal,
+                                            )
+                                            .ok(),
+                                        ..Default::default()
+                                    },
+                                ),
+                            },
+                        );
+                        commands.send(crate::command::SparrowCommand {
+                            kind: crate::command::CommandKind::Workbench(
+                                crate::command::SparrowWorkbenchCommand::ShowPanel,
+                            ),
+                            data: Some(serde_json::json!(
+                                crate::panel::kind::PanelKind::Terminal
+                            )),
+                        });
+                    })),
+            );
         }
 
         if !is_dir && crate::dart::is_dart_path(&path_a) {
-            let mut refactor=Menu::new("Refactor");
-            let path=path_a.clone();let commands=common.internal_command;
-            refactor=refactor.entry(MenuItem::new("Available Refactorings…").action(move ||commands.send(InternalCommand::QuickFixAt{location:crate::editor::location::EditorLocation{path:path.clone(),position:None,scroll_offset:None,ignore_unconfirmed:false,same_editor_tab:false}})));
+            let mut refactor = Menu::new("Refactor");
+            let path = path_a.clone();
+            let commands = common.internal_command;
+            refactor = refactor.entry(
+                MenuItem::new("Available Refactorings…").action(move || {
+                    commands.send(InternalCommand::QuickFixAt {
+                        location: crate::editor::location::EditorLocation {
+                            path: path.clone(),
+                            position: None,
+                            scroll_offset: None,
+                            ignore_unconfirmed: false,
+                            same_editor_tab: false,
+                        },
+                    })
+                }),
+            );
 
-            for(title,command)in[("Rename…",crate::command::SparrowWorkbenchCommand::RenameActiveFile),("Move File…",crate::command::SparrowWorkbenchCommand::MoveActiveFile),("Safe Delete…",crate::command::SparrowWorkbenchCommand::SafeDeleteFile)] {let path=path_a.clone();let commands=common.sparrow_command;refactor=refactor.entry(MenuItem::new(title).action(move ||commands.send(SparrowCommand{kind:CommandKind::Workbench(command.clone()),data:Some(serde_json::json!(path))})));}
-            let path=path_a.clone();let data=self.clone();refactor=refactor.entry(MenuItem::new("Copy File…").action(move ||data.begin_naming(Naming::Duplicating(Duplicating{state:NamingState::Naming,path:path.clone(),destination:None,is_dir:false,move_on_finish:false,editor_needs_reset:false}))));menu=menu.entry(refactor);
+            for (title, command) in [
+                (
+                    "Rename…",
+                    crate::command::SparrowWorkbenchCommand::RenameActiveFile,
+                ),
+                (
+                    "Move File…",
+                    crate::command::SparrowWorkbenchCommand::MoveActiveFile,
+                ),
+                (
+                    "Safe Delete…",
+                    crate::command::SparrowWorkbenchCommand::SafeDeleteFile,
+                ),
+            ] {
+                let path = path_a.clone();
+                let commands = common.sparrow_command;
+                refactor = refactor.entry(MenuItem::new(title).action(move || {
+                    commands.send(SparrowCommand {
+                        kind: CommandKind::Workbench(command.clone()),
+                        data: Some(serde_json::json!(path)),
+                    })
+                }));
+            }
+            let path = path_a.clone();
+            let data = self.clone();
+            refactor =
+                refactor.entry(MenuItem::new("Copy File…").action(move || {
+                    data.begin_naming(Naming::Duplicating(Duplicating {
+                        state: NamingState::Naming,
+                        path: path.clone(),
+                        destination: None,
+                        is_dir: false,
+                        move_on_finish: false,
+                        editor_needs_reset: false,
+                    }))
+                }));
+            menu = menu.entry(refactor);
         }
         if !is_workspace {
             let path = path_a.clone();
@@ -839,14 +1107,10 @@ impl FileExplorerData {
             // TODO: it is common for shift+right click to make 'Move file to trash' an actual
             // Delete, which can be useful for large files.
             let path = path_a.clone();
-            let proxy = common.proxy.clone();
+            let data = self.clone();
 
             menu = menu.entry(MenuItem::new("Delete").action(move || {
-                proxy.trash_path(path.clone(), |res| {
-                    if let Err(err) = res {
-                        tracing::warn!("Failed to trash path: {:?}", err);
-                    }
-                })
+                data.trash_path(path.clone());
             }));
         }
 
@@ -934,20 +1198,86 @@ fn visible_project_nodes(root: &FileNodeItem) -> Vec<(PathBuf, bool, bool)> {
 #[cfg(test)]
 mod project_navigation_tests {
     use super::*;
+
+    #[test]
+    fn revealing_a_file_reads_only_the_unloaded_ancestor_then_expands_its_path() {
+        let root_path = PathBuf::from("/project");
+        let lib = root_path.join("lib");
+        let sibling = root_path.join("test");
+        let file = lib.join("widgets.dart");
+        let node = |path: PathBuf, is_dir, read| FileNodeItem {
+            path,
+            is_dir,
+            read,
+            open: false,
+            children: HashMap::new(),
+            children_open_count: 0,
+        };
+
+        let mut root = node(root_path, true, true);
+        root.children
+            .insert(lib.clone(), node(lib.clone(), true, false));
+        root.children
+            .insert(sibling.clone(), node(sibling.clone(), true, false));
+        assert_eq!(
+            prepare_reveal(&mut root, &file),
+            RevealStep::Read(lib.clone())
+        );
+        assert!(!root.open);
+        assert_eq!(
+            prepare_reveal(&mut root, Path::new("/another/project.dart")),
+            RevealStep::Missing
+        );
+
+        let directory = root.children.get_mut(&lib).unwrap();
+        directory.read = true;
+        assert_eq!(prepare_reveal(&mut root, &file), RevealStep::Missing);
+
+        root.children
+            .get_mut(&lib)
+            .unwrap()
+            .children
+            .insert(file.clone(), node(file.clone(), false, true));
+        assert_eq!(prepare_reveal(&mut root, &file), RevealStep::Select(2.0));
+        assert!(root.open && root.children[&lib].open);
+        assert!(!root.children[&sibling].open);
+        assert_eq!(root.children_open_count, 3);
+    }
+
     #[test]
     fn project_popup_accepts_nested_names_and_rejects_parent_paths() {
-        assert_eq!(relative_name("models/café.dart"), Some(Path::new("models/café.dart")));
-        for invalid in ["", "   ", ".", "lib/..", "../outside", "/absolute", "two\nlines"] {
+        assert_eq!(
+            relative_name("models/café.dart"),
+            Some(Path::new("models/café.dart"))
+        );
+        for invalid in [
+            "",
+            "   ",
+            ".",
+            "lib/..",
+            "../outside",
+            "/absolute",
+            "two\nlines",
+        ] {
             assert_eq!(relative_name(invalid), None, "{invalid:?}");
         }
     }
 
     #[test]
     fn expansion_and_collapse_recount_loaded_descendants() {
-        let mut root = FileNodeItem { path: PathBuf::from("/p"), is_dir: true,
-            read: true, open: true, children: HashMap::new(), children_open_count: 0 };
-        let mut folder = root.clone(); folder.path = PathBuf::from("/p/lib");
-        let mut file = folder.clone(); file.path = PathBuf::from("/p/lib/a.dart"); file.is_dir = false;
+        let mut root = FileNodeItem {
+            path: PathBuf::from("/p"),
+            is_dir: true,
+            read: true,
+            open: true,
+            children: HashMap::new(),
+            children_open_count: 0,
+        };
+        let mut folder = root.clone();
+        folder.path = PathBuf::from("/p/lib");
+        let mut file = folder.clone();
+        file.path = PathBuf::from("/p/lib/a.dart");
+        file.is_dir = false;
         folder.children.insert(file.path.clone(), file);
         root.children.insert(folder.path.clone(), folder);
         set_loaded_node_open(&mut root, true);

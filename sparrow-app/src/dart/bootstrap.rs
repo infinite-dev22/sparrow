@@ -1,7 +1,7 @@
-//! Flutter & Dart workspace project bootstrapping and package management.
+//! Dart, Flutter, and Jaspr workspace bootstrapping and package management.
 //!
 //! Handles:
-//! 1. Project Type Classification (`pubspec.yaml` parsing for Flutter vs pure Dart)
+//! 1. Project Type Classification (`pubspec.yaml` parsing for Flutter, Jaspr, and pure Dart)
 //! 2. Automated Package Resolution Check (`.dart_tool/package_config.json` timestamp comparison)
 //! 3. Non-blocking automated `pub get` execution with callback and logging.
 
@@ -15,11 +15,17 @@ use std::{
 
 use crate::dart::sdk::{find_dart_binary, find_flutter_binary, find_flutter_sdk};
 
-/// Type of Dart / Flutter project detected in a workspace.
+/// Type of Dart ecosystem project detected in a workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectType {
     /// Flutter application or package.
     Flutter {
+        name: String,
+        pubspec_path: PathBuf,
+        dependencies: Vec<String>,
+    },
+    /// Jaspr application or package.
+    Jaspr {
         name: String,
         pubspec_path: PathBuf,
         dependencies: Vec<String>,
@@ -39,16 +45,23 @@ impl ProjectType {
         matches!(self, ProjectType::Flutter { .. })
     }
 
+    pub fn is_jaspr(&self) -> bool {
+        matches!(self, ProjectType::Jaspr { .. })
+    }
+
     pub fn is_dart(&self) -> bool {
         matches!(
             self,
-            ProjectType::Flutter { .. } | ProjectType::PureDart { .. }
+            ProjectType::Flutter { .. }
+                | ProjectType::Jaspr { .. }
+                | ProjectType::PureDart { .. }
         )
     }
 
     pub fn name(&self) -> Option<&str> {
         match self {
             ProjectType::Flutter { name, .. } => Some(name),
+            ProjectType::Jaspr { name, .. } => Some(name),
             ProjectType::PureDart { name, .. } => Some(name),
             ProjectType::None => None,
         }
@@ -57,6 +70,7 @@ impl ProjectType {
     pub fn pubspec_path(&self) -> Option<&Path> {
         match self {
             ProjectType::Flutter { pubspec_path, .. } => Some(pubspec_path),
+            ProjectType::Jaspr { pubspec_path, .. } => Some(pubspec_path),
             ProjectType::PureDart { pubspec_path, .. } => Some(pubspec_path),
             ProjectType::None => None,
         }
@@ -82,7 +96,7 @@ pub fn is_flutter_project(workspace_root: &Path) -> bool {
     classify_project(workspace_root).is_flutter()
 }
 
-/// Checks if the workspace root contains either a Dart or Flutter project.
+/// Checks if the workspace root contains a Dart, Flutter, or Jaspr project.
 pub fn is_dart_or_flutter_project(workspace_root: &Path) -> bool {
     classify_project(workspace_root).is_dart()
 }
@@ -116,6 +130,7 @@ pub fn is_package_resolution_needed(workspace_root: &Path) -> bool {
 }
 
 type ResolutionCallback = Box<dyn FnOnce(u64, Result<(), String>) + Send + 'static>;
+type PubGetCallback = Box<dyn FnOnce(Result<(), String>) + Send + 'static>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ResolutionRequest {
     pub id: u64,
@@ -180,10 +195,7 @@ fn complete_resolution(path: &Path, id: u64, result: Result<(), String>) {
     }
 }
 /// Run pub get asynchronously; concurrent requests for the same workspace share a process.
-pub fn run_pub_get(
-    workspace_root: &Path,
-    on_complete: Option<Box<dyn FnOnce(Result<(), String>) + Send + 'static>>,
-) {
+pub fn run_pub_get(workspace_root: &Path, on_complete: Option<PubGetCallback>) {
     run_pub_get_observed(
         workspace_root,
         on_complete.map(|callback| {
@@ -278,7 +290,9 @@ pub(crate) fn bootstrap_workspace_with_progress(
     }
 
     if is_package_resolution_needed(workspace_root) {
-        if let Some(start) = on_start { start(); }
+        if let Some(start) = on_start {
+            start();
+        }
         tracing::info!(
             "Dependencies outdated or missing for {}; running background pub get...",
             workspace_root.display()
@@ -374,6 +388,11 @@ fn parse_pubspec(content: &str, pubspec_path: PathBuf) -> ProjectType {
     let mut project_name = String::new();
     let mut is_flutter = false;
     let mut dependencies = Vec::new();
+    let mut add_dependency = |name: &str| {
+        if !dependencies.iter().any(|dep| dep == name) {
+            dependencies.push(name.to_owned());
+        }
+    };
 
     let mut in_dependencies = false;
     let mut in_dev_dependencies = false;
@@ -389,6 +408,19 @@ fn parse_pubspec(content: &str, pubspec_path: PathBuf) -> ProjectType {
             in_dependencies = trimmed.starts_with("dependencies:");
             in_dev_dependencies = trimmed.starts_with("dev_dependencies:");
 
+            // Flow mappings such as dev_dependencies: {flutter_test: {sdk: flutter}}
+            // have no indented dependency lines for the scanner below.
+            if (in_dependencies || in_dev_dependencies)
+                && let Some((_, value)) = trimmed.split_once(':')
+                && value.trim_start().starts_with('{')
+                && let Ok(mapping) =
+                    serde_yaml::from_str::<serde_yaml::Mapping>(value)
+            {
+                for name in mapping.keys().filter_map(serde_yaml::Value::as_str) {
+                    add_dependency(name);
+                }
+            }
+
             if trimmed.starts_with("flutter:") {
                 is_flutter = true;
             }
@@ -400,19 +432,10 @@ fn parse_pubspec(content: &str, pubspec_path: PathBuf) -> ProjectType {
         }
 
         // Nested lines
-        if in_dependencies || in_dev_dependencies {
-            if let Some((dep_name, _)) = trimmed.split_once(':') {
-                let dep = dep_name.trim().trim_matches(['\'', '"']).to_string();
-                if dep == "flutter"
-                    || dep == "flutter_test"
-                    || dep == "flutter_localizations"
-                {
-                    is_flutter = true;
-                }
-                if !dependencies.contains(&dep) {
-                    dependencies.push(dep);
-                }
-            }
+        if (in_dependencies || in_dev_dependencies)
+            && let Some((dep_name, _)) = trimmed.split_once(':')
+        {
+            add_dependency(dep_name.trim().trim_matches(['\'', '"']));
         }
     }
 
@@ -425,8 +448,22 @@ fn parse_pubspec(content: &str, pubspec_path: PathBuf) -> ProjectType {
             .to_string();
     }
 
+    is_flutter |= dependencies.iter().any(|dep| {
+        matches!(
+            dep.as_str(),
+            "flutter" | "flutter_test" | "flutter_localizations"
+        )
+    });
+    let is_jaspr = dependencies.iter().any(|dep| dep == "jaspr");
+
     if is_flutter {
         ProjectType::Flutter {
+            name: project_name,
+            pubspec_path,
+            dependencies,
+        }
+    } else if is_jaspr {
+        ProjectType::Jaspr {
             name: project_name,
             pubspec_path,
             dependencies,
@@ -484,6 +521,23 @@ dependencies:
         assert!(!pt.is_flutter());
         assert!(pt.is_dart());
         assert_eq!(pt.name(), Some("my_dart_cli"));
+    }
+
+    #[test]
+    fn test_classify_jaspr_project_from_dependency() {
+        let dir = tempdir().unwrap();
+        let pubspec = dir.path().join("pubspec.yaml");
+        let content = "name: jaspr_site\ndependencies:\n  jaspr: ^0.23.0\n";
+        fs::write(&pubspec, content).unwrap();
+
+        let project = classify_project(dir.path());
+
+        assert!(project.is_jaspr());
+        assert!(project.is_dart());
+        assert!(!project.is_flutter());
+        assert!(is_dart_or_flutter_project(dir.path()));
+        assert_eq!(project.name(), Some("jaspr_site"));
+        assert_eq!(project.pubspec_path(), Some(pubspec.as_path()));
     }
 
     #[test]

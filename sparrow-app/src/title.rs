@@ -14,16 +14,16 @@ mod branch_switcher;
 mod device_selector;
 mod leading;
 mod project_switcher;
+pub mod run_config_menu;
 mod window_controls;
 mod workspace;
-pub mod run_config_menu;
 
 pub use branch_switcher::branch_switcher;
 pub use device_selector::device_selector_overlay;
 pub use project_switcher::project_switcher;
 pub use window_controls::window_controls_view;
 
-use actions::run_actions;
+use actions::{RunActionsInputs, run_actions};
 use leading::application_controls;
 use workspace::workspace_controls;
 
@@ -64,7 +64,7 @@ pub fn title(
             project_chip_origin,
             branch_chip_origin,
         ),
-        run_actions(
+        run_actions(RunActionsInputs {
             window_command,
             workbench_command,
             latest_release,
@@ -72,11 +72,11 @@ pub fn title(
             num_window_tabs,
             window_maximized,
             config,
-            window_tab_data.flutter_hot_reload.clone(),
-            window_tab_data.device_menu_visible,
+            hot_reload: window_tab_data.flutter_hot_reload.clone(),
+            device_menu_visible: window_tab_data.device_menu_visible,
             device_chip_origin,
-            window_tab_data.clone(),
-        ),
+            window_tab_data: window_tab_data.clone(),
+        }),
     ))
     .on_resize(move |rect| {
         let height = rect.height();

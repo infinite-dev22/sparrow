@@ -5,7 +5,9 @@ use std::rc::Rc;
 use floem::{
     IntoView, View,
     event::{EventListener, EventPropagation},
-    reactive::{Memo, SignalGet, SignalUpdate, SignalWith, create_memo, create_rw_signal},
+    reactive::{
+        Memo, SignalGet, SignalUpdate, SignalWith, create_memo, create_rw_signal,
+    },
     views::{Decorators, container, empty, stack, tab},
 };
 
@@ -103,9 +105,15 @@ pub fn panel_container_view(
     );
     let extent = create_memo(move |_| {
         panel_size.with(|size| match position {
-            PanelContainerPosition::Left => size.left.max(0.0) * dock_width_scale.get(),
-            PanelContainerPosition::Right => size.right.max(0.0) * dock_width_scale.get(),
-            PanelContainerPosition::Bottom => size.bottom.clamp(0.0, (available.get().height - 103.0).max(0.0)),
+            PanelContainerPosition::Left => {
+                size.left.max(0.0) * dock_width_scale.get()
+            }
+            PanelContainerPosition::Right => {
+                size.right.max(0.0) * dock_width_scale.get()
+            }
+            PanelContainerPosition::Bottom => size
+                .bottom
+                .clamp(0.0, (available.get().height - 103.0).max(0.0)),
         })
     });
 
@@ -194,6 +202,7 @@ fn panel_view(
                 PanelKind::MobilePreview => crate::panel::mobile_preview::panel(window_tab_data.clone()).into_any(),
                 PanelKind::RunningDevices => crate::panel::workflow_tools::running_devices(window_tab_data.clone()).into_any(),
                 PanelKind::Problems => crate::panel::reference_tools::problems(window_tab_data.clone()).into_any(),
+                PanelKind::Todos => crate::panel::todo_view::todo_panel(window_tab_data.clone()).into_any(),
                 PanelKind::Logcat => crate::panel::reference_tools::logcat(window_tab_data.clone()).into_any(),
                 PanelKind::ResourceManager => crate::panel::resource_manager::panel(window_tab_data.clone()).into_any(),
                 PanelKind::GitHistory => crate::panel::reference_tools::history(window_tab_data.clone()).into_any(),
@@ -222,6 +231,9 @@ fn panel_view(
                 PanelKind::CallHierarchy => {
                     show_hierarchy_panel(window_tab_data.clone(), position)
                         .into_any()
+                }
+                PanelKind::TypeHierarchy => {
+                    crate::panel::type_hierarchy_view::panel(window_tab_data.clone()).into_any()
                 }
                 PanelKind::DocumentSymbol => {
                     crate::panel::dart_outline::dart_outline_panel(window_tab_data.clone(), position).into_any()
@@ -282,6 +294,7 @@ fn panel_view(
             let needs_header = match kind {
                 PanelKind::Search
                 | PanelKind::CallHierarchy
+                | PanelKind::TypeHierarchy
                 | PanelKind::References
                 | PanelKind::Implementation
                 | PanelKind::FlutterTest => true,

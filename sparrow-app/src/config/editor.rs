@@ -88,14 +88,18 @@ pub struct EditorConfig {
     pub cursor_surrounding_lines: usize,
     #[field_names(desc = "The kind of wrapping to perform")]
     pub wrap_style: WrapStyle,
-    // #[field_names(desc = "The number of columns to wrap at")]
-    // pub wrap_column: usize,
+    #[field_names(
+        desc = "Maximum line length used by Dart formatting, unless overridden in analysis_options.yaml."
+    )]
+    pub wrap_column: usize,
     #[field_names(desc = "The number of pixels to wrap at")]
     pub wrap_width: usize,
     #[field_names(
         desc = "Show code context like functions and classes at the top of editor when scroll"
     )]
     pub sticky_header: bool,
+    #[field_names(desc = "Show thin lines between Dart methods and functions.")]
+    pub show_method_separators: bool,
     #[field_names(desc = "The number of pixels to show completion")]
     pub completion_width: usize,
     #[field_names(

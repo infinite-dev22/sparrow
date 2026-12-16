@@ -7,15 +7,10 @@ use std::rc::Rc;
 
 use floem::reactive::{RwSignal, Scope, SignalGet, SignalUpdate, SignalWith};
 use serde::Deserialize;
-use sparrow_rpc::{
-    terminal::TermId,
-};
+use sparrow_rpc::terminal::TermId;
 
 use super::daemon::{DaemonNotification, FlutterDaemonService};
-use crate::{
-    terminal::panel::TerminalPanelData,
-    window_tab::CommonData,
-};
+use crate::{terminal::panel::TerminalPanelData, window_tab::CommonData};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlutterRunState {
@@ -58,9 +53,15 @@ pub fn device_platform_icon(platform: Option<&str>) -> &'static str {
     match platform {
         Some(p) => {
             let lower = p.to_lowercase();
-            if lower.contains("android") || lower.contains("ios") || lower.contains("mobile") {
+            if lower.contains("android")
+                || lower.contains("ios")
+                || lower.contains("mobile")
+            {
                 crate::config::icon::SparrowIcons::DEVICE_MOBILE
-            } else if lower.contains("web") || lower.contains("browser") || lower.contains("chrome") {
+            } else if lower.contains("web")
+                || lower.contains("browser")
+                || lower.contains("chrome")
+            {
                 crate::config::icon::SparrowIcons::DEVICE_WEB
             } else {
                 crate::config::icon::SparrowIcons::DEVICE_DESKTOP
@@ -127,7 +128,8 @@ impl FlutterHotReloadData {
             return;
         }
 
-        let (daemon_svc, daemon_rx) = FlutterDaemonService::new(self.common.workspace.path.as_deref());
+        let (daemon_svc, daemon_rx) =
+            FlutterDaemonService::new(self.common.workspace.path.as_deref());
         self.daemon.set(Some(daemon_svc));
 
         let notif_signal = floem::ext_event::create_signal_from_channel(daemon_rx);
@@ -143,7 +145,11 @@ impl FlutterHotReloadData {
     pub fn apply_daemon_notification(&self, notif: DaemonNotification) {
         match notif {
             DaemonNotification::Connected { version, pid } => {
-                tracing::info!("Flutter daemon connected: v{}, pid={}", version, pid);
+                tracing::info!(
+                    "Flutter daemon connected: v{}, pid={}",
+                    version,
+                    pid
+                );
             }
             DaemonNotification::DeviceAdded(dev) => {
                 self.devices.update(|devs| {
@@ -161,11 +167,11 @@ impl FlutterHotReloadData {
                 self.devices.update(|devs| {
                     devs.retain(|d| d.id != id);
                 });
-                if let Some(sel) = self.selected_device.get_untracked() {
-                    if sel.id == id {
-                        let next = self.devices.with_untracked(|d| d.first().cloned());
-                        self.selected_device.set(next);
-                    }
+                if let Some(sel) = self.selected_device.get_untracked()
+                    && sel.id == id
+                {
+                    let next = self.devices.with_untracked(|d| d.first().cloned());
+                    self.selected_device.set(next);
                 }
             }
             DaemonNotification::DeviceChanged(dev) => {
@@ -174,10 +180,10 @@ impl FlutterHotReloadData {
                         devs[pos] = dev.clone();
                     }
                 });
-                if let Some(sel) = self.selected_device.get_untracked() {
-                    if sel.id == dev.id {
-                        self.selected_device.set(Some(dev));
-                    }
+                if let Some(sel) = self.selected_device.get_untracked()
+                    && sel.id == dev.id
+                {
+                    self.selected_device.set(Some(dev));
                 }
             }
             DaemonNotification::DeviceList(devs) => {
@@ -205,7 +211,8 @@ impl FlutterHotReloadData {
             DaemonNotification::AppStarting { app_id, .. } => {
                 self.active_app_id.set(Some(app_id));
                 self.state.set(FlutterRunState::Running);
-                self.progress_message.set(Some("Launching application…".into()));
+                self.progress_message
+                    .set(Some("Launching application…".into()));
                 self.add_log("⚡ Launching Flutter application...");
             }
             DaemonNotification::AppStarted { app_id } => {
@@ -240,12 +247,18 @@ impl FlutterHotReloadData {
                 self.ws_uri.set(None);
                 if let Some(err) = error {
                     self.message.set(Some(err.clone()));
-                    self.add_log(format!("❌ Application stopped with error: {err}"));
+                    self.add_log(format!(
+                        "❌ Application stopped with error: {err}"
+                    ));
                 } else {
                     self.add_log("⏹ Application stopped.");
                 }
             }
-            DaemonNotification::AppLog { app_id, log, is_error } => {
+            DaemonNotification::AppLog {
+                app_id,
+                log,
+                is_error,
+            } => {
                 if self.active_app_id.get_untracked().as_deref() != Some(&app_id) {
                     return;
                 }
@@ -275,7 +288,10 @@ impl FlutterHotReloadData {
         });
     }
 
-    pub fn start_daemon_run(&self, launch: super::run_config::FlutterDaemonLaunch) -> bool {
+    pub fn start_daemon_run(
+        &self,
+        launch: super::run_config::FlutterDaemonLaunch,
+    ) -> bool {
         if self.daemon.get_untracked().is_none() {
             self.init_daemon();
         }
@@ -286,7 +302,8 @@ impl FlutterHotReloadData {
         self.ws_uri.set(None);
         self.message.set(None);
         self.active_term.set(None);
-        self.progress_message.set(Some("Launching Flutter application…".into()));
+        self.progress_message
+            .set(Some("Launching Flutter application…".into()));
         self.add_log("⚡ Launching Flutter application...");
         daemon.start_app(
             launch.project_dir,
@@ -315,12 +332,12 @@ impl FlutterHotReloadData {
             return;
         }
 
-        if let Some(daemon) = self.daemon.get_untracked() {
-            if daemon.is_running() {
-                daemon.get_devices();
-                daemon.get_emulators();
-                return;
-            }
+        if let Some(daemon) = self.daemon.get_untracked()
+            && daemon.is_running()
+        {
+            daemon.get_devices();
+            daemon.get_emulators();
+            return;
         }
 
         if self.is_fetching_devices.get_untracked() {
@@ -362,8 +379,9 @@ impl FlutterHotReloadData {
 
         let ws_path = self.common.workspace.path.clone();
         std::thread::spawn(move || {
-            let flutter_bin = crate::dart::sdk::find_flutter_binary(ws_path.as_deref())
-                .unwrap_or_else(|| std::path::PathBuf::from("flutter"));
+            let flutter_bin =
+                crate::dart::sdk::find_flutter_binary(ws_path.as_deref())
+                    .unwrap_or_else(|| std::path::PathBuf::from("flutter"));
 
             let devices = std::process::Command::new(&flutter_bin)
                 .args(["devices", "--machine"])
@@ -401,11 +419,11 @@ impl FlutterHotReloadData {
 
     /// Launch a cold emulator by ID using `flutter emulators --launch <id>`.
     pub fn launch_emulator(&self, emulator_id: &str) {
-        if let Some(daemon) = self.daemon.get_untracked() {
-            if daemon.is_running() {
-                daemon.launch_emulator(emulator_id);
-                return;
-            }
+        if let Some(daemon) = self.daemon.get_untracked()
+            && daemon.is_running()
+        {
+            daemon.launch_emulator(emulator_id);
+            return;
         }
 
         let id = emulator_id.to_string();
@@ -413,13 +431,15 @@ impl FlutterHotReloadData {
         let scope = self.common.scope;
         let this = self.clone();
 
-        let trigger_refresh = floem::ext_event::create_ext_action(scope, move |()| {
-            this.fetch_devices();
-        });
+        let trigger_refresh =
+            floem::ext_event::create_ext_action(scope, move |()| {
+                this.fetch_devices();
+            });
 
         std::thread::spawn(move || {
-            let flutter_bin = crate::dart::sdk::find_flutter_binary(ws_path.as_deref())
-                .unwrap_or_else(|| std::path::PathBuf::from("flutter"));
+            let flutter_bin =
+                crate::dart::sdk::find_flutter_binary(ws_path.as_deref())
+                    .unwrap_or_else(|| std::path::PathBuf::from("flutter"));
             let _ = std::process::Command::new(&flutter_bin)
                 .args(["emulators", "--launch", &id])
                 .output();
@@ -433,14 +453,24 @@ impl FlutterHotReloadData {
     /// Reload/restart never launches another process and only addresses the
     /// currently owned CLI session. Device discovery remains daemon-owned.
     fn reload_debug_session(&self, restart: bool) -> bool {
-        let session = self.terminal.run_debug_process(false).into_iter().rev().find(|(_, p)| {
-            !p.stopped && p.mode == crate::debug::RunDebugMode::Debug
-                && super::run_config::is_flutter_target(&p.config)
-        });
+        let session = self
+            .terminal
+            .run_debug_process(false)
+            .into_iter()
+            .rev()
+            .find(|(_, p)| {
+                !p.stopped
+                    && p.mode == crate::debug::RunDebugMode::Debug
+                    && super::run_config::is_flutter_target(&p.config)
+            });
         if let Some((_, process)) = session {
-            self.common.proxy.dap_hot_reload(process.config.dap_id, restart);
+            self.common
+                .proxy
+                .dap_hot_reload(process.config.dap_id, restart);
             true
-        } else { false }
+        } else {
+            false
+        }
     }
 
     pub fn hot_reload(&self) {
@@ -496,7 +526,9 @@ impl FlutterHotReloadData {
     }
 
     pub fn stop(&self) {
-        if self.state.get_untracked() != FlutterRunState::Running { return; }
+        if self.state.get_untracked() != FlutterRunState::Running {
+            return;
+        }
         if let Some(id) = self.active_term.get_untracked() {
             // Closing the owned PTY also handles build failures/hung startups,
             // where Flutter is not yet accepting its interactive q command.
@@ -571,7 +603,8 @@ mod tests {
         for platform in ["linux-x64", "web-javascript"] {
             let device: FlutterDevice = serde_json::from_value(serde_json::json!({
                 "id": "target", "name": "Target", "platform": platform
-            })).unwrap();
+            }))
+            .unwrap();
             assert_eq!(device.target_platform.as_deref(), Some(platform));
         }
     }

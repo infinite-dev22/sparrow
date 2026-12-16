@@ -5,7 +5,7 @@ use std::{ops::Range, path::PathBuf, rc::Rc, sync::Arc};
 
 use lsp_types::{Position, SymbolKind};
 
-use super::position::PanelPosition;
+use super::{position::PanelPosition, tree_row::tree_row};
 use crate::widgets::sparrow_scroll;
 use crate::{
     command::InternalCommand,
@@ -19,13 +19,10 @@ use crate::{
 };
 use floem::reactive::SignalWith;
 use floem::{
-    IntoView, Renderer, View,
-    event::EventListener,
-    kurbo::{BezPath, Stroke},
+    IntoView, View,
     reactive::{ReadSignal, RwSignal, SignalGet, SignalUpdate},
-    style::CursorStyle,
     views::{
-        Decorators, VirtualVector, canvas, container, empty, label, stack, svg,
+        Decorators, VirtualVector, container, empty, label, stack, svg,
         virtual_stack,
     },
 };
@@ -200,7 +197,6 @@ fn outline_row(
                 n.open,
             )
         });
-    let indent = (depth as f32) * 19.0;
     let has_detail = detail.as_ref().map(|d| !d.is_empty()).unwrap_or(false);
     let selected_row = move || {
         source_path
@@ -218,9 +214,7 @@ fn outline_row(
         highlighted,
     );
 
-    stack((
-        chevron(open, has_children && !filtering, config)
-            .style(move |s| s.margin_left(indent).margin_right(2.0)),
+    let content = stack((
         label(move || match kind {
             SymbolKind::CLASS => "C",
             SymbolKind::ENUM => "E",
@@ -281,40 +275,36 @@ fn outline_row(
                 .apply_if(!has_detail, |s| s.hide())
         }),
     ))
-    .on_event_cont(EventListener::PointerEnter, move |_| hovered.set(true))
-    .on_event_cont(EventListener::PointerLeave, move |_| hovered.set(false))
-    .on_click_stop(move |_| {
-        if let Some(path) = source_path.get_untracked() {
-            selected.set(Some((path.clone(), jump_pos)));
-            internal_command.send(InternalCommand::JumpToLocation {
-                location: EditorLocation {
-                    path,
-                    position: Some(EditorPosition::Position(jump_pos)),
-                    scroll_offset: None,
-                    ignore_unconfirmed: false,
-                    same_editor_tab: false,
-                },
-            });
-        }
-    })
-    .style(move |s| {
-        s.padding_left(5.0)
-            .height(22.0)
-            .font_size(13.0)
-            .items_center()
-            .width_pct(100.0)
-            .cursor(CursorStyle::Pointer)
-            .apply_if(selected_row(), |s| {
-                s.background(
-                    config.get().color(SparrowColor::PANEL_CURRENT_BACKGROUND),
-                )
-            })
-            .hover(|s| {
-                s.background(
-                    config.get().color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                )
-            })
-    })
+    .style(|s| s.flex_grow(1.0_f32).min_width(0.0).items_center());
+
+    tree_row(
+        depth,
+        19.0,
+        || 22.0,
+        move || open.get(),
+        move || has_children,
+        filtering,
+        move || open.update(|expanded| *expanded = !*expanded),
+        config,
+        hovered,
+        selected_row,
+        true,
+        content,
+        move || {
+            if let Some(path) = source_path.get_untracked() {
+                selected.set(Some((path.clone(), jump_pos)));
+                internal_command.send(InternalCommand::JumpToLocation {
+                    location: EditorLocation {
+                        path,
+                        position: Some(EditorPosition::Position(jump_pos)),
+                        scroll_offset: None,
+                        ignore_unconfirmed: false,
+                        same_editor_tab: false,
+                    },
+                });
+            }
+        },
+    )
 }
 
 fn structure_label(
@@ -342,42 +332,6 @@ fn structure_label(
                 .color(config.get().color(color_key))
         })
     }
-}
-
-fn chevron(
-    open: RwSignal<bool>,
-    has_children: bool,
-    config: ReadSignal<Arc<SparrowConfig>>,
-) -> impl View {
-    canvas(move |cx, _| {
-        if !has_children {
-            return;
-        }
-        let mut path = BezPath::new();
-        if open.get() {
-            path.move_to((0.5, 6.0));
-            path.line_to((4.0, 9.5));
-            path.line_to((7.5, 6.0));
-        } else {
-            path.move_to((2.0, 4.5));
-            path.line_to((5.5, 8.0));
-            path.line_to((2.0, 11.5));
-        }
-        cx.stroke(
-            &path,
-            config.get().color(SparrowColor::PANEL_FOREGROUND),
-            &Stroke::new(1.0),
-        );
-    })
-    .on_click_stop(move |_| {
-        if has_children {
-            open.update(|value| *value = !*value);
-        }
-    })
-    .style(move |s| {
-        s.size(16.0, 16.0)
-            .apply_if(!has_children, |s| s.pointer_events_none())
-    })
 }
 
 fn set_expanded(nodes: &[RwSignal<OutlineNodeData>], expanded: bool) {

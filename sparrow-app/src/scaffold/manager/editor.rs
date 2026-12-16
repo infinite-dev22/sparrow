@@ -226,7 +226,10 @@ fn accept_completion(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use floem::{keyboard::Modifiers, views::editor::{text::Document, text_document::TextDocument}};
+    use floem::{
+        keyboard::Modifiers,
+        views::editor::{text::Document, text_document::TextDocument},
+    };
     use std::{fs, rc::Rc};
     fn project() -> tempfile::TempDir {
         let d = tempfile::tempdir().unwrap();

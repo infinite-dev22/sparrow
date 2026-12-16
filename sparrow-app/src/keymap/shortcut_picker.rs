@@ -83,31 +83,31 @@ pub(super) fn keyboard_picker_view(
                     .kind(crate::widgets::ButtonKind::Primary)
                     .colors(move || crate::widgets::m3_from_config(config))
                     .into_view()
-                .style(|s| s.width(100.0).padding_vert(8.0))
-                .on_click_stop(move |_| {
-                    let keymap = picker.keymap.get_untracked();
-                    if let Some(keymap) = keymap {
-                        let keys = picker.keys.get_untracked();
-                        picker.keymap.set(None);
-                        return_focus.request_focus();
-                        KeyPressData::update_file(
-                            &keymap,
-                            &keys
-                                .iter()
-                                .map(|(key, _)| key.clone())
-                                .collect::<Vec<KeyMapPress>>(),
-                        );
-                    }
-                }),
+                    .style(|s| s.width(100.0).padding_vert(8.0))
+                    .on_click_stop(move |_| {
+                        let keymap = picker.keymap.get_untracked();
+                        if let Some(keymap) = keymap {
+                            let keys = picker.keys.get_untracked();
+                            picker.keymap.set(None);
+                            return_focus.request_focus();
+                            KeyPressData::update_file(
+                                &keymap,
+                                &keys
+                                    .iter()
+                                    .map(|(key, _)| key.clone())
+                                    .collect::<Vec<KeyMapPress>>(),
+                            );
+                        }
+                    }),
                 crate::widgets::M3Button::new(|| "Cancel")
                     .kind(crate::widgets::ButtonKind::Outlined)
                     .colors(move || crate::widgets::m3_from_config(config))
                     .into_view()
-                .style(|s| s.width(100.0).padding_vert(8.0))
-                .on_click_stop(move |_| {
-                    picker.keymap.set(None);
-                    return_focus.request_focus();
-                }),
+                    .style(|s| s.width(100.0).padding_vert(8.0))
+                    .on_click_stop(move |_| {
+                        picker.keymap.set(None);
+                        return_focus.request_focus();
+                    }),
             ))
             .style(move |s| {
                 let config = config.get();
@@ -141,20 +141,21 @@ pub(super) fn keyboard_picker_view(
                 return_focus.request_focus();
                 return;
             }
-            if let Some(keypress) = KeyPressData::keypress(key_event) {
-                if let Some(keypress) = keypress.keymap_press() {
-                    picker.keys.update(|keys| {
-                        if let Some((last_key, last_key_confirmed)) = keys.last() {
-                            if !*last_key_confirmed && last_key.is_modifiers() {
-                                keys.pop();
-                            }
-                        }
-                        if keys.len() == 2 {
-                            keys.clear();
-                        }
-                        keys.push((keypress, false));
-                    })
-                }
+            if let Some(keypress) = KeyPressData::keypress(key_event)
+                && let Some(keypress) = keypress.keymap_press()
+            {
+                picker.keys.update(|keys| {
+                    if let Some((last_key, last_key_confirmed)) = keys.last()
+                        && !*last_key_confirmed
+                        && last_key.is_modifiers()
+                    {
+                        keys.pop();
+                    }
+                    if keys.len() == 2 {
+                        keys.clear();
+                    }
+                    keys.push((keypress, false));
+                })
             }
         }
     })

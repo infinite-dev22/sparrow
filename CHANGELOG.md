@@ -4,10 +4,16 @@
 
 ### Dart editing and dependencies
 
+- Refresh Dart completion suggestions when the analyzer marks a result list
+  incomplete.
+- Navigate between TODO and FIXME comments in Dart files from the Navigate menu
+  or platform-specific keyboard shortcuts.
+- Detect Jaspr packages and add a Dart SDK-backed `Jaspr serve` run configuration.
 - Detect Dart and Flutter SDKs from project configuration, FVM, environment
   variables, and system paths. Allow SDK paths to be set in Settings.
 - Add Flutter closing labels, widget guides, color and icon previews, and a
   gutter with separate lanes for breakpoints, test controls, and bookmarks.
+- Populate Flutter Outline from Dart analyzer widget hierarchy and source ranges.
 - Add contextual completion and live validation for `pubspec.yaml` and
   `analysis_options.yaml`. Complete package names and versions from pub.dev,
   and explain dependency conflicts using Pub's solver output. Preview proposed
@@ -60,6 +66,13 @@
 - Add a live IDE log viewer with entry details and crash-report notifications.
   Improve save and session recovery when files or editors disappear, and keep
   breakpoint highlights aligned while scrolling.
+
+### AI tools
+
+- Add OpenRouter account connection through PKCE browser authorization, with a
+  state-checked loopback callback and a manual copy-code fallback.
+- Stream local and cloud AI completions into the review preview, enabling apply
+  actions only after generation completes.
 
 ### Releases and documentation
 

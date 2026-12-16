@@ -13,51 +13,39 @@ use zeroize::Zeroizing;
 
 const KEYRING_SERVICE: &str = "dev.sparrow.vcs";
 const ACCOUNTS_FILE: &str = "vcs-accounts.toml";
+type SessionTokens = Mutex<HashMap<(String, String), Zeroizing<String>>>;
 
 static ACCOUNTS_LOCK: Mutex<()> = Mutex::new(());
 static KEYRING_LOCK: Mutex<()> = Mutex::new(());
-static SESSION_TOKENS: LazyLock<
-    Mutex<HashMap<(String, String), Zeroizing<String>>>,
-> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static SESSION_TOKENS: LazyLock<SessionTokens> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum AccountStatus {
+    #[default]
     Unknown,
     Valid,
     Invalid,
 }
 
-impl Default for AccountStatus {
-    fn default() -> Self {
-        Self::Unknown
-    }
-}
-
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum StorageKind {
+    #[default]
     Keyring,
     SessionOnly,
 }
 
-impl Default for StorageKind {
-    fn default() -> Self {
-        Self::Keyring
-    }
-}
-
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum AccountProvider {
+    #[default]
     GitHub,
     GenericHttps,
-}
-
-impl Default for AccountProvider {
-    fn default() -> Self {
-        Self::GitHub
-    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -252,9 +240,9 @@ pub fn remote_host(remote: &str) -> Result<RemoteHost, String> {
 pub(crate) fn with_keyring_lock<T>(
     operation: impl FnOnce() -> Result<T, String>,
 ) -> Result<T, String> {
-    let _guard = KEYRING_LOCK
-        .lock()
-        .map_err(|_| "Operating-system credential storage is unavailable.".to_owned())?;
+    let _guard = KEYRING_LOCK.lock().map_err(|_| {
+        "Operating-system credential storage is unavailable.".to_owned()
+    })?;
     operation()
 }
 
@@ -924,7 +912,10 @@ fn session_credential(host: &str) -> Option<(String, Zeroizing<String>)> {
 
 fn allowed_prompt_host(prompt: &str, allowed_hosts: &str) -> Option<String> {
     let host = host_from_prompt(prompt)?;
-    allowed_hosts.lines().any(|allowed| allowed == host).then_some(host)
+    allowed_hosts
+        .lines()
+        .any(|allowed| allowed == host)
+        .then_some(host)
 }
 
 /// Entry point used only when Git launches Sparrow as `GIT_ASKPASS`.
@@ -1236,10 +1227,28 @@ mod tests {
     #[test]
     fn git_askpass_refuses_other_hosts_even_if_an_account_exists() {
         let allowed = "git.example.com:8443\nmirror.example.com";
-        assert_eq!(allowed_prompt_host("Password for 'https://ada@git.example.com:8443': ", allowed), Some("git.example.com:8443".into()));
-        assert!(allowed_prompt_host("Password for 'https://git.example.com': ", allowed).is_none());
-        assert!(allowed_prompt_host("Password for 'https://git.example.com.evil.test': ", allowed).is_none());
-        assert!(allowed_prompt_host("Password for 'https://mirror.example.com': ", "").is_none());
+        assert_eq!(
+            allowed_prompt_host(
+                "Password for 'https://ada@git.example.com:8443': ",
+                allowed
+            ),
+            Some("git.example.com:8443".into())
+        );
+        assert!(
+            allowed_prompt_host("Password for 'https://git.example.com': ", allowed)
+                .is_none()
+        );
+        assert!(
+            allowed_prompt_host(
+                "Password for 'https://git.example.com.evil.test': ",
+                allowed
+            )
+            .is_none()
+        );
+        assert!(
+            allowed_prompt_host("Password for 'https://mirror.example.com': ", "")
+                .is_none()
+        );
     }
 
     #[test]

@@ -256,7 +256,7 @@ impl M3Button {
 
         let dis = is_disabled.clone();
         native_button_keyboard(button)
-            .disabled(move || dis())
+            .disabled(dis)
             .style(move |s| {
                 let c = colors();
                 let disabled = is_disabled();
@@ -320,15 +320,15 @@ pub(super) fn native_button_keyboard(view: impl View + 'static) -> impl View {
     .on_event_cont(EventListener::FocusLost, move |_| forget_button(id))
     .on_cleanup(move || forget_button(id))
     .on_event(EventListener::KeyDown, move |event| {
-        if let Event::KeyDown(key) = event {
-            if matches!(
+        if let Event::KeyDown(key) = event
+            && matches!(
                 key.key.physical_key,
                 PhysicalKey::Code(
                     KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space
                 )
-            ) {
-                return EventPropagation::Stop;
-            }
+            )
+        {
+            return EventPropagation::Stop;
         }
         EventPropagation::Continue
     })

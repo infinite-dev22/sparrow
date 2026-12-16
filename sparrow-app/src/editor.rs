@@ -1,7 +1,6 @@
 use crate::widgets::popup_menu::show_context_menu;
 use crate::widgets::popup_menu::{Menu, MenuItem};
 use floem::{
-    ViewId,
     action::{TimerToken, exec_after},
     ext_event::create_ext_action,
     keyboard::Modifiers,
@@ -29,7 +28,7 @@ use lapce_xi_rope::{Rope, RopeDelta, Transformer};
 use lsp_types::{
     CompletionItem, CompletionTextEdit, GotoDefinitionResponse, HoverContents,
     InlayHint, InlayHintLabel, InlineCompletionTriggerKind, Location, MarkedString,
-    MarkupKind, Range, TextEdit,
+    MarkupKind, TextEdit,
 };
 use nucleo::Utf32Str;
 use serde::{Deserialize, Serialize};
@@ -55,6 +54,7 @@ use sparrow_rpc::{
 use std::path::PathBuf;
 use std::{
     collections::{HashMap, HashSet},
+    ops::Range,
     rc::Rc,
     str::FromStr,
     sync::Arc,
@@ -84,7 +84,6 @@ use crate::{
         MarkdownContent, from_marked_string, from_plaintext, parse_markdown,
     },
     panel::{
-        call_hierarchy_view::CallHierarchyItemData,
         implementation_view::{init_implementation_root, map_to_location},
         kind::PanelKind,
     },
@@ -93,14 +92,27 @@ use crate::{
     window_tab::{CommonData, Focus, WindowTabData},
 };
 
+mod block_comment;
+mod complete_statement;
+mod cyclic_word;
 pub mod diff;
+mod duplicate;
+mod format_selection;
 pub mod gutter;
+mod join_lines;
+mod line_order;
 pub mod location;
+mod new_line;
+mod occurrences;
+mod postfix;
 pub(crate) mod signature_help;
+pub(crate) mod syntax_move;
+mod syntax_selection;
 pub(crate) mod tab_view;
+mod toggle_case;
 pub mod view;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub enum InlineFindDirection {
     Left,
     Right,
@@ -213,6 +225,24 @@ pub struct OnScreenFind {
     pub regions: Vec<SelRegion>,
 }
 
+fn identifier_at(text: &Rope, offset: usize) -> SelRegion {
+    use crate::dart::is_identifier_continue;
+
+    let mut start = offset;
+    let mut end = start;
+    let mut pos = lapce_xi_rope::Cursor::new(text, start);
+    while start > 0 && pos.prev_codepoint().is_some_and(is_identifier_continue) {
+        start = pos.pos();
+    }
+    pos.set(end);
+    while end < text.len()
+        && pos.next_codepoint().is_some_and(is_identifier_continue)
+    {
+        end = pos.pos();
+    }
+    SelRegion::new(start, end, None)
+}
+
 pub type SnippetIndex = Vec<(usize, (usize, usize))>;
 
 /// Shares data between cloned instances as long as the signals aren't swapped out.
@@ -223,6 +253,8 @@ pub struct EditorData {
     pub diff_editor_id: RwSignal<Option<(EditorTabId, DiffEditorId)>>,
     pub confirmed: RwSignal<bool>,
     pub snippet: RwSignal<Option<SnippetIndex>>,
+    word_cycle: RwSignal<Option<cyclic_word::Session>>,
+    syntax_selection: RwSignal<syntax_selection::SelectionHistory>,
     pub inline_find: RwSignal<Option<InlineFindDirection>>,
     pub on_screen_find: RwSignal<OnScreenFind>,
     pub last_inline_find: RwSignal<Option<(InlineFindDirection, String)>>,
@@ -258,6 +290,8 @@ impl EditorData {
             diff_editor_id: cx.create_rw_signal(diff_editor_id),
             confirmed,
             snippet: cx.create_rw_signal(None),
+            word_cycle: cx.create_rw_signal(None),
+            syntax_selection: cx.create_rw_signal(Default::default()),
             inline_find: cx.create_rw_signal(None),
             on_screen_find: cx.create_rw_signal(OnScreenFind {
                 active: false,
@@ -431,8 +465,92 @@ impl EditorData {
         self.editor.rope_text()
     }
 
+    fn apply_selection_edits(
+        &self,
+        mut cursor: Cursor,
+        edits: &[(impl AsRef<Selection>, &str)],
+        cursor_after: impl FnOnce(&CursorMode, &RopeDelta) -> CursorMode,
+    ) {
+        let doc = self.doc();
+        batch(|| {
+            let Some(delta) = doc.do_raw_edit(edits, EditType::Other) else {
+                return;
+            };
+            let before = cursor.mode.clone();
+            cursor.mode = cursor_after(&before, &delta.1);
+            cursor.horiz = None;
+            doc.buffer.update(|buffer| {
+                buffer.set_cursor_before(before);
+                buffer.set_cursor_after(cursor.mode.clone());
+            });
+            self.cursor().set(cursor);
+            self.snippet.set(None);
+            self.cancel_completion();
+            self.cancel_inline_completion();
+            self.cancel_signature_help();
+            self.apply_deltas(&[delta]);
+        })
+    }
+
+    fn run_dart_line_command(&self, cmd: &EditCommand) -> bool {
+        let doc = self.doc();
+        if !doc.content.with_untracked(|c| {
+            c.path().is_some_and(|p| crate::dart::is_dart_path(p))
+        }) {
+            return false;
+        }
+        if !doc.loaded()
+            || self.editor.read_only.get_untracked()
+            || doc.content.with_untracked(|c| c.read_only())
+        {
+            return true;
+        }
+        if *cmd == EditCommand::JoinLines {
+            self.join_dart_lines(&doc);
+            return true;
+        }
+        self.start_dart_line(&doc, *cmd == EditCommand::NewLineAbove)
+    }
+
     fn run_edit_command(&self, cmd: &EditCommand) -> CommandExecuted {
-        if matches!(cmd,EditCommand::Undo|EditCommand::Redo) && crate::workspace_undo::replay(self,*cmd==EditCommand::Redo) {return CommandExecuted::Yes;}
+        if matches!(
+            cmd,
+            EditCommand::JoinLines
+                | EditCommand::NewLineBelow
+                | EditCommand::NewLineAbove
+        ) && self.run_dart_line_command(cmd)
+        {
+            return CommandExecuted::Yes;
+        }
+        if *cmd == EditCommand::InsertTab && self.expand_dart_postfix() {
+            return CommandExecuted::Yes;
+        }
+        if matches!(cmd, EditCommand::Undo | EditCommand::Redo)
+            && crate::workspace_undo::replay(self, *cmd == EditCommand::Redo)
+        {
+            return CommandExecuted::Yes;
+        }
+        self.edit_with_paste(cmd, None)
+    }
+
+    pub(crate) fn paste_from_history(&self, text: &str) {
+        let doc = self.doc();
+        if !doc.loaded()
+            || self.editor.read_only.get_untracked()
+            || doc
+                .content
+                .with_untracked(|content| content.read_only() || content.is_local())
+        {
+            return;
+        }
+        self.edit_with_paste(&EditCommand::ClipboardPaste, Some(text));
+    }
+
+    fn edit_with_paste(
+        &self,
+        cmd: &EditCommand,
+        paste: Option<&str>,
+    ) -> CommandExecuted {
         let doc = self.doc();
         let text = self.editor.rope_text();
         let is_local = doc.content.with_untracked(|content| content.is_local());
@@ -452,13 +570,21 @@ impl EditorData {
                 None
             };
 
-        let deltas =
-            batch(|| doc.do_edit(&mut cursor, cmd, modal, &mut register, smart_tab));
+        let deltas = batch(|| {
+            doc.edit_with_paste(
+                &mut cursor,
+                cmd,
+                modal,
+                &mut register,
+                smart_tab,
+                paste,
+            )
+        });
 
-        if !deltas.is_empty() {
-            if let Some(data) = yank_data {
-                register.add_delete(data);
-            }
+        if !deltas.is_empty()
+            && let Some(data) = yank_data
+        {
+            register.add_delete(data);
         }
 
         self.editor.cursor.set(cursor);
@@ -524,136 +650,18 @@ impl EditorData {
         cmd: &MultiSelectionCommand,
     ) -> CommandExecuted {
         let mut cursor = self.editor.cursor.get_untracked();
-        let rope_text = self.rope_text();
-        let doc = self.doc();
-        let config = self.common.config.get_untracked();
-
-        // This is currently special-cased in Sparrow because floem editor does not have 'find'
         match cmd {
-            MultiSelectionCommand::SelectAllCurrent => {
-                if let CursorMode::Insert(mut selection) = cursor.mode.clone() {
-                    if !selection.is_empty() {
-                        let find = doc.find();
-
-                        let first = selection.first().unwrap();
-                        let (start, end) = if first.is_caret() {
-                            rope_text.select_word(first.start)
-                        } else {
-                            (first.min(), first.max())
-                        };
-                        let search_str = rope_text.slice_to_cow(start..end);
-                        let case_sensitive = find.case_sensitive(false);
-                        let multicursor_case_sensitive =
-                            config.editor.multicursor_case_sensitive;
-                        let case_sensitive =
-                            multicursor_case_sensitive || case_sensitive;
-                        // let search_whole_word = config.editor.multicursor_whole_words;
-                        find.set_case_sensitive(case_sensitive);
-                        find.set_find(&search_str);
-                        let mut offset = 0;
-                        while let Some((start, end)) =
-                            find.next(rope_text.text(), offset, false, false)
-                        {
-                            offset = end;
-                            selection.add_region(SelRegion::new(start, end, None));
-                        }
-                    }
-                    cursor.set_insert(selection);
-                }
-            }
-            MultiSelectionCommand::SelectNextCurrent => {
-                if let CursorMode::Insert(mut selection) = cursor.mode.clone() {
-                    if !selection.is_empty() {
-                        let mut had_caret = false;
-                        for region in selection.regions_mut() {
-                            if region.is_caret() {
-                                had_caret = true;
-                                let (start, end) =
-                                    rope_text.select_word(region.start);
-                                region.start = start;
-                                region.end = end;
-                            }
-                        }
-                        if !had_caret {
-                            let find = doc.find();
-
-                            let r = selection.last_inserted().unwrap();
-                            let search_str =
-                                rope_text.slice_to_cow(r.min()..r.max());
-                            let case_sensitive = find.case_sensitive(false);
-                            let case_sensitive =
-                                config.editor.multicursor_case_sensitive
-                                    || case_sensitive;
-                            // let search_whole_word =
-                            // config.editor.multicursor_whole_words;
-                            find.set_case_sensitive(case_sensitive);
-                            find.set_find(&search_str);
-                            let mut offset = r.max();
-                            let mut seen = HashSet::new();
-                            while let Some((start, end)) =
-                                find.next(rope_text.text(), offset, false, true)
-                            {
-                                if !selection
-                                    .regions()
-                                    .iter()
-                                    .any(|r| r.min() == start && r.max() == end)
-                                {
-                                    selection.add_region(SelRegion::new(
-                                        start, end, None,
-                                    ));
-                                    break;
-                                }
-                                if seen.contains(&end) {
-                                    break;
-                                }
-                                offset = end;
-                                seen.insert(offset);
-                            }
-                        }
-                    }
-                    cursor.set_insert(selection);
-                }
-            }
-            MultiSelectionCommand::SelectSkipCurrent => {
-                if let CursorMode::Insert(mut selection) = cursor.mode.clone() {
-                    if !selection.is_empty() {
-                        let r = selection.last_inserted().unwrap();
-                        if r.is_caret() {
-                            let (start, end) = rope_text.select_word(r.start);
-                            selection.replace_last_inserted_region(SelRegion::new(
-                                start, end, None,
-                            ));
-                        } else {
-                            let find = doc.find();
-
-                            let search_str =
-                                rope_text.slice_to_cow(r.min()..r.max());
-                            find.set_find(&search_str);
-                            let mut offset = r.max();
-                            let mut seen = HashSet::new();
-                            while let Some((start, end)) =
-                                find.next(rope_text.text(), offset, false, true)
-                            {
-                                if !selection
-                                    .regions()
-                                    .iter()
-                                    .any(|r| r.min() == start && r.max() == end)
-                                {
-                                    selection.replace_last_inserted_region(
-                                        SelRegion::new(start, end, None),
-                                    );
-                                    break;
-                                }
-                                if seen.contains(&end) {
-                                    break;
-                                }
-                                offset = end;
-                                seen.insert(offset);
-                            }
-                        }
-                    }
-                    cursor.set_insert(selection);
-                }
+            MultiSelectionCommand::SelectAllCurrent
+            | MultiSelectionCommand::SelectNextCurrent
+            | MultiSelectionCommand::SelectSkipCurrent => {
+                let config = self.common.config.get_untracked();
+                occurrences::select(
+                    &self.text(),
+                    &mut cursor,
+                    cmd,
+                    config.editor.multicursor_case_sensitive,
+                    config.editor.multicursor_whole_words,
+                );
             }
             _ => movement::do_multi_selection(&self.editor, &mut cursor, cmd),
         };
@@ -753,10 +761,15 @@ impl EditorData {
             ScrollCommand::ScrollDown => {
                 self.scroll(true, count.unwrap_or(1), mods);
             }
-            // TODO:
-            ScrollCommand::CenterOfWindow => {}
-            ScrollCommand::TopOfWindow => {}
-            ScrollCommand::BottomOfWindow => {}
+            ScrollCommand::CenterOfWindow => self.editor.center_window(),
+            ScrollCommand::TopOfWindow => {
+                let line_height = f64::from(self.editor.line_height(0)).max(1.0);
+                let sticky_lines = (self.sticky_header_height.get_untracked()
+                    / line_height)
+                    .ceil() as usize;
+                self.editor.top_of_window(sticky_lines);
+            }
+            ScrollCommand::BottomOfWindow => self.editor.bottom_of_window(0),
         }
 
         let current_completion_index = self
@@ -977,6 +990,13 @@ impl EditorData {
             FocusCommand::GotoDefinition => {
                 self.go_to_definition();
             }
+            FocusCommand::GotoTypeDefinition => {
+                self.common.internal_command.send(
+                    InternalCommand::GoToTypeDefinition {
+                        editor_id: self.id(),
+                    },
+                );
+            }
             FocusCommand::ShowCodeActions => {
                 self.show_code_actions(false);
             }
@@ -1016,6 +1036,8 @@ impl EditorData {
                     self.inline_find(direction, &c);
                 }
             }
+            FocusCommand::SelectNextSyntaxItem => self.select_syntax(true),
+            FocusCommand::SelectPreviousSyntaxItem => self.select_syntax(false),
             FocusCommand::Rename => {
                 self.rename();
             }
@@ -1251,7 +1273,7 @@ impl EditorData {
                 &path,
                 position.line,
                 position.character,
-                move |locations| trigger(locations),
+                trigger,
             );
             return;
         }
@@ -1301,8 +1323,7 @@ impl EditorData {
                 if let Ok(ProxyResponse::GetDefinitionResponse {
                     definition, ..
                 }) = result
-                {
-                    if let Some(location) = match definition {
+                    && let Some(location) = match definition {
                         GotoDefinitionResponse::Scalar(location) => Some(location),
                         GotoDefinitionResponse::Array(locations) => {
                             if !locations.is_empty() {
@@ -1318,117 +1339,57 @@ impl EditorData {
                                 range: location_link.target_selection_range,
                             })
                         }
-                    } {
-                        if location.range.start == start_position {
-                            proxy.get_references(
-                                path.clone(),
-                                position,
-                                move |result| {
-                                    if let Ok(
-                                        ProxyResponse::GetReferencesResponse {
-                                            references,
-                                        },
-                                    ) = result
-                                    {
-                                        if references.is_empty() {
-                                            return;
-                                        }
-                                        if references.len() == 1 {
-                                            let location = &references[0];
-                                            send(DefinitionOrReference::Location(
-                                                EditorLocation {
-                                                    path: path_from_url(
-                                                        &location.uri,
-                                                    ),
-                                                    position: Some(
-                                                        EditorPosition::Position(
-                                                            location.range.start,
-                                                        ),
-                                                    ),
-                                                    scroll_offset: None,
-                                                    ignore_unconfirmed: false,
-                                                    same_editor_tab: false,
-                                                },
-                                            ));
-                                        } else {
-                                            send(DefinitionOrReference::References(
-                                                references,
-                                            ));
-                                        }
+                    }
+                {
+                    if location.range.start == start_position {
+                        proxy.get_references(
+                            path.clone(),
+                            position,
+                            move |result| {
+                                if let Ok(ProxyResponse::GetReferencesResponse {
+                                    references,
+                                }) = result
+                                {
+                                    if references.is_empty() {
+                                        return;
                                     }
-                                },
-                            );
-                        } else {
-                            let path = path_from_url(&location.uri);
-                            send(DefinitionOrReference::Location(EditorLocation {
-                                path,
-                                position: Some(EditorPosition::Position(
-                                    location.range.start,
-                                )),
-                                scroll_offset: None,
-                                ignore_unconfirmed: false,
-                                same_editor_tab: false,
-                            }));
-                        }
+                                    if references.len() == 1 {
+                                        let location = &references[0];
+                                        send(DefinitionOrReference::Location(
+                                            EditorLocation {
+                                                path: path_from_url(&location.uri),
+                                                position: Some(
+                                                    EditorPosition::Position(
+                                                        location.range.start,
+                                                    ),
+                                                ),
+                                                scroll_offset: None,
+                                                ignore_unconfirmed: false,
+                                                same_editor_tab: false,
+                                            },
+                                        ));
+                                    } else {
+                                        send(DefinitionOrReference::References(
+                                            references,
+                                        ));
+                                    }
+                                }
+                            },
+                        );
+                    } else {
+                        let path = path_from_url(&location.uri);
+                        send(DefinitionOrReference::Location(EditorLocation {
+                            path,
+                            position: Some(EditorPosition::Position(
+                                location.range.start,
+                            )),
+                            scroll_offset: None,
+                            ignore_unconfirmed: false,
+                            same_editor_tab: false,
+                        }));
                     }
                 }
             },
-        );
-    }
-
-    pub fn call_hierarchy(&self, window_tab_data: WindowTabData) {
-        let doc = self.doc();
-        let path = match if doc.loaded() {
-            doc.content.with_untracked(|c| c.path().cloned())
-        } else {
-            None
-        } {
-            Some(path) => path,
-            None => return,
-        };
-
-        let offset = self.cursor().with_untracked(|c| c.offset());
-        let (_start_position, position) = doc.buffer.with_untracked(|buffer| {
-            let start_offset = buffer.prev_code_boundary(offset);
-            let start_position = buffer.offset_to_position(start_offset);
-            let position = buffer.offset_to_position(offset);
-            (start_position, position)
-        });
-        let scope = window_tab_data.scope;
-        let range = Range {
-            start: _start_position,
-            end: position,
-        };
-        self.common.proxy.show_call_hierarchy(
-            path,
-            position,
-            create_ext_action(self.scope, move |result| {
-                if let Ok(ProxyResponse::ShowCallHierarchyResponse {
-                    items, ..
-                }) = result
-                {
-                    if let Some(item) = items.and_then(|x| x.into_iter().next()) {
-                        let root = scope.create_rw_signal(CallHierarchyItemData {
-                            view_id: ViewId::new(),
-                            item: Rc::new(item),
-                            from_range: range,
-                            init: false,
-                            open: scope.create_rw_signal(true),
-                            children: scope.create_rw_signal(Vec::with_capacity(0)),
-                        });
-                        let item = root;
-                        window_tab_data.call_hierarchy_data.root.update(|x| {
-                            *x = Some(root);
-                        });
-                        window_tab_data.show_panel(PanelKind::CallHierarchy);
-                        window_tab_data.common.internal_command.send(
-                            InternalCommand::CallHierarchyIncoming {
-                                item_id: item.get_untracked().view_id,
-                            },
-                        );
-                    }
-                }
-            }),
         );
     }
 
@@ -1502,7 +1463,7 @@ impl EditorData {
                 position.line,
                 position.character,
                 true,
-                move |locations| trigger(locations),
+                trigger,
             );
             return;
         }
@@ -1775,36 +1736,82 @@ impl EditorData {
     }
 
     pub fn select_completion(&self) {
-        let item = self
-            .common
-            .completion
-            .with_untracked(|c| c.current_item().cloned());
-        self.cancel_completion();
         let doc = self.doc();
+        let item = self.common.completion.with_untracked(|completion| {
+            if completion.latest_editor_id != Some(self.id())
+                || !completion.matches_revision(doc.rev())
+                || !doc.content.with_untracked(|content| {
+                    content.path() == Some(&completion.path)
+                })
+            {
+                return None;
+            }
+            completion.current_item().cloned()
+        });
+        self.cancel_completion();
         if let Some(item) = item {
             // Dart fast path — resolve first so we get the full edit
             // (textEdit, additionalTextEdits for auto-imports, detail,
             // documentation).
-            if item.item.data.as_ref().is_some_and(|v| v["sparrowAsset"] == true || v["sparrowYaml"] == true) {
-                if let Err(err) = self.apply_completion_item(&item.item) { tracing::error!("asset completion: {err}"); }
+            if item.item.data.as_ref().is_some_and(|v| {
+                v["sparrowAsset"] == true || v["sparrowYaml"] == true
+            }) {
+                if let Err(err) = self.apply_completion_item(&item.item) {
+                    tracing::error!("asset completion: {err}");
+                }
                 return;
             }
             if item.plugin_id == PluginId(0) {
+                use crate::dart::override_completion::{
+                    has_override_text, is_override,
+                };
                 use floem::ext_event::create_ext_action;
                 let editor = self.clone();
                 let fallback = item.item.clone();
+                let override_item = is_override(&fallback);
+                let revision = doc.rev();
+                let original_path = doc
+                    .content
+                    .with_untracked(|content| content.path().cloned());
+                let offset = self.cursor().with_untracked(|cursor| cursor.offset());
                 let trigger = create_ext_action(
                     self.scope,
                     move |resolved: Option<lsp_types::CompletionItem>| {
-                        let item = resolved.unwrap_or(fallback);
+                        if !Rc::ptr_eq(&editor.doc(), &doc)
+                            || doc.rev() != revision
+                            || !doc.content.with_untracked(|content| {
+                                content.path() == original_path.as_ref()
+                                    && !content.read_only()
+                            })
+                            || editor
+                                .cursor()
+                                .with_untracked(|cursor| cursor.offset())
+                                != offset
+                        {
+                            return;
+                        }
+                        let item = match resolved {
+                            Some(item) => item,
+                            None if !override_item || fallback.data.is_none() => {
+                                fallback
+                            }
+                            None => return,
+                        };
+                        if override_item && !has_override_text(&item) {
+                            return;
+                        }
                         if let Err(err) = editor.apply_completion_item(&item) {
-                            tracing::error!("completionItem/resolve then apply: {err:?}");
+                            tracing::error!(
+                                "completionItem/resolve then apply: {err:?}"
+                            );
                         }
                     },
                 );
-                self.common
-                    .dart_lsp
-                    .resolve_completion(item.item, move |resolved| trigger(resolved));
+                if override_item && item.item.data.is_none() {
+                    trigger(Some(item.item));
+                } else {
+                    self.common.dart_lsp.resolve_completion(item.item, trigger);
+                }
 
                 // After completion, if the inserted text opened a call,
                 // signature help should show. Do it on a small delay so the
@@ -1874,92 +1881,109 @@ impl EditorData {
         self.doc().clear_completion_lens()
     }
 
-    /// Ask the Dart LSP for signature help at the cursor.
-    ///
-    /// `trigger_char` is `Some("(")` or `Some(",")` when the user just
-    /// typed one of those, `None` when re-fetching because the cursor
-    /// moved (active-param update).
     fn update_signature_help(&self, trigger_char: Option<char>) {
-        use floem::ext_event::create_ext_action;
-        use lsp_types::Position as LspPosition;
+        use lsp_types::SignatureHelpTriggerKind;
+        let kind = if trigger_char.is_some() {
+            SignatureHelpTriggerKind::TRIGGER_CHARACTER
+        } else {
+            SignatureHelpTriggerKind::CONTENT_CHANGE
+        };
+        self.request_signature_help(kind, trigger_char);
+    }
+
+    pub(crate) fn show_parameter_info(&self) {
+        self.request_signature_help(
+            lsp_types::SignatureHelpTriggerKind::INVOKED,
+            None,
+        );
+    }
+
+    fn request_signature_help(
+        &self,
+        trigger_kind: lsp_types::SignatureHelpTriggerKind,
+        trigger_char: Option<char>,
+    ) {
+        use lsp_types::{SignatureHelpContext, SignatureHelpTriggerKind};
 
         let doc = self.doc();
-        let path = match if doc.loaded() {
-            doc.content.with_untracked(|c| c.path().cloned())
-        } else {
-            None
-        } {
-            Some(p) => p,
-            None => return,
+        let Some(path) = doc
+            .content
+            .with_untracked(|content| content.path().cloned())
+            .filter(|path| doc.loaded() && crate::dart::is_dart_path(path))
+        else {
+            return;
         };
-        if !crate::dart::is_dart_path(&path) || !self.common.dart_lsp.is_available() {
+        let lsp = &self.common.dart_lsp;
+        if !lsp.is_available() {
             return;
         }
 
-        let offset = self.cursor().with_untracked(|c| c.offset());
-        let position: LspPosition = doc
-            .buffer
-            .with_untracked(|b| b.offset_to_position(offset));
+        let offset = self.cursor().with_untracked(|cursor| cursor.offset());
+        let (position, revision) = doc.buffer.with_untracked(|buffer| {
+            (buffer.offset_to_position(offset), buffer.rev())
+        });
+        let invoked = trigger_kind == SignatureHelpTriggerKind::INVOKED;
+        if invoked {
+            self.cancel_completion();
+            self.cancel_inline_completion();
+        }
 
-        let (trigger_kind, trigger_str) = match trigger_char {
-            Some(ch) => (2u32, Some(ch.to_string())),
-            None => (3u32, None),
-        };
-
-        let request_id = self
+        let (request_id, is_retrigger) = self
             .common
             .signature_help
-            .with_untracked(|s| s.request_id)
-            + 1;
-        self.common.signature_help.update(|s| {
-            s.request_id = request_id;
-            s.editor_id = Some(self.id());
-            s.offset = offset;
-            // Do not clear existing signatures until the response arrives
-            // — keeps the popup from flickering during re-fetch.
-        });
+            .try_update(|state| {
+                if state.editor_id != Some(self.id())
+                    || state.buffer_id != Some(doc.buffer_id)
+                {
+                    state.cancel();
+                }
+                state.request_id = state.request_id.wrapping_add(1);
+                state.editor_id = Some(self.id());
+                state.buffer_id = Some(doc.buffer_id);
+                (state.request_id, !invoked && state.is_active())
+            })
+            .unwrap();
 
+        lsp.sync_document_if_needed(&path, revision as i64, || {
+            doc.buffer.with_untracked(|buffer| buffer.to_string())
+        });
         let editor = self.clone();
-        let common = self.common.clone();
         let trigger = create_ext_action(
             self.scope,
             move |help: Option<lsp_types::SignatureHelp>| {
-                let current_offset = editor
-                    .cursor()
-                    .with_untracked(|c| c.offset());
-                // Reject stale responses if the cursor moved.
-                let req_offset =
-                    common.signature_help.with_untracked(|s| s.offset);
-                if current_offset < req_offset {
+                if editor.cursor().with_untracked(|cursor| cursor.offset()) != offset
+                    || !Rc::ptr_eq(&editor.doc(), &doc)
+                    || doc.rev() != revision
+                    || editor.common.focus.get_untracked() != Focus::Workbench
+                {
                     return;
                 }
-                let mut data = common.signature_help.get_untracked();
-                data.receive(request_id, help);
-                common.signature_help.set(data);
+                editor
+                    .common
+                    .signature_help
+                    .update(|state| state.receive(request_id, help));
             },
         );
 
-        self.common.dart_lsp.signature_help(
+        lsp.signature_help(
             &path,
-            position.line,
-            position.character,
-            trigger_kind,
-            trigger_str.as_deref(),
-            move |help| trigger(help),
+            position,
+            SignatureHelpContext {
+                trigger_kind,
+                trigger_character: trigger_char.map(|ch| ch.to_string()),
+                is_retrigger,
+                active_signature_help: None,
+            },
+            trigger,
         );
     }
 
     fn cancel_signature_help(&self) {
-        if !self.signature_help_active() {
-            return;
-        }
         self.common.signature_help.update(|s| s.cancel());
     }
 
     fn signature_help_active(&self) -> bool {
-        self.common
-            .signature_help
-            .with_untracked(|s| s.is_active())
+        self.common.signature_help.with_untracked(|s| s.is_active())
     }
 
     /// Update the displayed autocompletion box
@@ -1983,9 +2007,12 @@ impl EditorData {
         let offset = self.cursor().with_untracked(|c| c.offset());
         if crate::doc::yaml_schema::supports(&path) {
             let source = doc.buffer.with_untracked(|b| b.to_string());
-            if let Some(request) = crate::doc::pubdev::completion_request(&path, &source, offset) {
+            if let Some(request) =
+                crate::doc::pubdev::completion_request(&path, &source, offset)
+            {
                 let revision = doc.rev();
-                let request_id = self.common.completion.with_untracked(|c| c.request_id) + 1;
+                let request_id =
+                    self.common.completion.with_untracked(|c| c.request_id) + 1;
                 self.common.completion.update(|c| {
                     c.request_id = request_id;
                     c.status = CompletionStatus::Started;
@@ -1998,24 +2025,59 @@ impl EditorData {
                     c.latest_editor_id = Some(self.id());
                 });
                 let editor = self.clone();
-                floem::action::exec_after(std::time::Duration::from_millis(200), move |_| {
-                    if editor.doc().rev() != revision
-                        || editor.cursor().with_untracked(|c| c.offset()) != offset
-                        || editor.common.completion.with_untracked(|c| c.request_id != request_id || c.status == CompletionStatus::Inactive) { return; }
-                    let deliver = create_ext_action(editor.scope, move |items: Vec<CompletionItem>| {
+                floem::action::exec_after(
+                    std::time::Duration::from_millis(200),
+                    move |_| {
                         if editor.doc().rev() != revision
-                            || editor.cursor().with_untracked(|c| c.offset()) != offset
-                            || editor.doc().content.with_untracked(|c| c.path().cloned()) != Some(path)
-                            || editor.common.completion.with_untracked(|c| c.request_id != request_id || c.status == CompletionStatus::Inactive) { return; }
-                        if items.is_empty() { editor.cancel_completion(); return; }
-                        editor.common.completion.update(|c| c.receive_direct(request_id, items, PluginId(0)));
-                        editor.common.completion.get_untracked().update_document_completion(&editor, offset);
-                    });
-                    rayon::spawn(move || deliver(request.complete()));
-                });
+                            || editor.cursor().with_untracked(|c| c.offset())
+                                != offset
+                            || editor.common.completion.with_untracked(|c| {
+                                c.request_id != request_id
+                                    || c.status == CompletionStatus::Inactive
+                            })
+                        {
+                            return;
+                        }
+                        let deliver = create_ext_action(
+                            editor.scope,
+                            move |items: Vec<CompletionItem>| {
+                                if editor.doc().rev() != revision
+                                    || editor.cursor().with_untracked(|c| c.offset())
+                                        != offset
+                                    || editor
+                                        .doc()
+                                        .content
+                                        .with_untracked(|c| c.path().cloned())
+                                        != Some(path)
+                                    || editor.common.completion.with_untracked(|c| {
+                                        c.request_id != request_id
+                                            || c.status == CompletionStatus::Inactive
+                                    })
+                                {
+                                    return;
+                                }
+                                if items.is_empty() {
+                                    editor.cancel_completion();
+                                    return;
+                                }
+                                editor.common.completion.update(|c| {
+                                    c.receive_direct(request_id, items, PluginId(0))
+                                });
+                                editor
+                                    .common
+                                    .completion
+                                    .get_untracked()
+                                    .update_document_completion(&editor, offset);
+                            },
+                        );
+                        rayon::spawn(move || deliver(request.complete()));
+                    },
+                );
                 return;
             }
-            if let Some((start, items)) = crate::doc::yaml_schema::completions(&path, &source, offset) {
+            if let Some((start, items)) =
+                crate::doc::yaml_schema::completions(&path, &source, offset)
+            {
                 self.common.completion.update(|c| {
                     c.request_id += 1;
                     c.status = CompletionStatus::Started;
@@ -2028,7 +2090,10 @@ impl EditorData {
                     c.latest_editor_id = Some(self.id());
                     c.receive_direct(c.request_id, items, PluginId(0));
                 });
-                self.common.completion.get_untracked().update_document_completion(self, offset);
+                self.common
+                    .completion
+                    .get_untracked()
+                    .update_document_completion(self, offset);
             } else {
                 self.cancel_completion();
             }
@@ -2043,9 +2108,9 @@ impl EditorData {
             if let Some(root) = &root {
                 crate::dart::assets::start(root.clone());
             }
-            if let Some((start, paths)) = root
-                .and_then(|root| crate::dart::assets::complete(&root, &source, offset))
-            {
+            if let Some((start, paths)) = root.and_then(|root| {
+                crate::dart::assets::complete(&root, &source, offset)
+            }) {
                 let items = doc.buffer.with_untracked(|b| {
                     paths
                         .into_iter()
@@ -2126,7 +2191,9 @@ impl EditorData {
         }
 
         // ── Dart fast path ─────────────────────────────────────────
-        if crate::dart::is_dart_path(&path) && (self.common.dart_lsp.is_available() || input.starts_with("st")) {
+        if crate::dart::is_dart_path(&path)
+            && (self.common.dart_lsp.is_available() || input.starts_with("st"))
+        {
             // `display_if_empty_input` is true only for explicit Ctrl+Space.
             self.update_completion_dart(
                 path,
@@ -2250,37 +2317,44 @@ impl EditorData {
             None
         };
 
-        // LSP spec:
-        //   kind 1 (Invoked)          — typing an identifier character,
-        //                               Ctrl+Space, or programmatic
-        //   kind 2 (TriggerCharacter) — ONLY when a trigger char was typed
-        //                               (requires `triggerCharacter` field)
-        //
-        // We used to send kind=2 for every character, which violates the
-        // spec and makes Dart return empty/no-op for parameter positions.
-        let trigger_kind = if trigger_character.is_some() { 2 } else { 1 };
-
-        let request_id = self.common.completion.with_untracked(|c| c.request_id) + 1;
-        self.common.completion.update(|c| {
-            c.request_id = request_id;
-            c.status = CompletionStatus::Started;
-            c.offset = start_offset;
-            c.path = path.clone();
-            c.input = input;
-            c.filtered_items.clear();
-            c.input_items.clear();
-            c.active.set(0);
-            c.latest_editor_id = Some(self.id());
-        });
+        let (request_id, previous_response_incomplete) = self
+            .common
+            .completion
+            .try_update(|completion| {
+                completion.begin_direct(
+                    self.id(),
+                    path.clone(),
+                    start_offset,
+                    input,
+                    self.doc().rev(),
+                )
+            })
+            .unwrap();
+        // LSP kind 3 (TriggerForIncompleteCompletions) asks the server to
+        // recompute the incomplete list after the user edits the prefix.
+        let trigger_kind = crate::completion::direct_completion_trigger_kind(
+            invoked,
+            trigger_character.is_some(),
+            previous_response_incomplete,
+        );
+        let request_trigger_character = if trigger_kind == 2 {
+            trigger_character.as_deref()
+        } else {
+            None
+        };
 
         let snippets = if char_before == "." {
             Vec::new()
         } else {
             self.doc().buffer.with_untracked(|buffer| {
-                let line_start = buffer.offset_of_line(buffer.line_of_offset(start_offset));
+                let line_start =
+                    buffer.offset_of_line(buffer.line_of_offset(start_offset));
                 let prefix = buffer.slice_to_cow(line_start..start_offset);
                 if prefix.chars().all(|c| c == ' ' || c == '\t') {
-                    crate::dart::widget_snippets::items(&self.common.completion.with_untracked(|c| c.input.clone()), &prefix)
+                    crate::dart::widget_snippets::items(
+                        &self.common.completion.with_untracked(|c| c.input.clone()),
+                        &prefix,
+                    )
                 } else {
                     Vec::new()
                 }
@@ -2299,48 +2373,43 @@ impl EditorData {
         let trigger = create_ext_action(
             self.scope,
             move |result: (Option<Vec<lsp_types::CompletionItem>>, bool)| {
-                let (items, _is_incomplete) = result;
+                let (items, is_incomplete) = result;
                 if let Some(ref items) = items {
                     let labels: Vec<&str> =
                         items.iter().take(8).map(|i| i.label.as_str()).collect();
                     tracing::debug!(
-                    "dart completion: {} items, first 8: {:?}",
-                    items.len(),
-                    labels
-                );
+                        "dart completion: {} items, first 8: {:?}",
+                        items.len(),
+                        labels
+                    );
                 } else {
-                    tracing::debug!("dart completion: null result (server returned nothing)");
+                    tracing::debug!(
+                        "dart completion: null result (server returned nothing)"
+                    );
                 }
-                
+
                 let mut items = items.unwrap_or_default();
-                items.retain(|item| !snippets.iter().any(|snippet| snippet.label == item.label));
+                items.retain(|item| {
+                    !snippets.iter().any(|snippet| snippet.label == item.label)
+                });
                 items.extend(snippets);
-                let items = Some(items);
                 let mut completion_data = common.completion.get_untracked();
-                match items {
-                    Some(items) if !items.is_empty() => {
-                        // IMPORTANT: `item.data` is preserved here. It's the
-                        // only thing that lets `completionItem/resolve` work
-                        // later, which is the only way to get auto-imports
-                        // and snippet-shaped `textEdit`s.
-                        completion_data.receive_direct(
-                            request_id,
-                            items,
-                            PluginId(0),
-                        );
-                        common.completion.set(completion_data);
-                        common
-                            .completion
-                            .get_untracked()
-                            .update_document_completion(&editor, cursor_offset);
-                    }
-                    _ => {
-                        if completion_data.request_id == request_id {
-                            completion_data.status = CompletionStatus::Inactive;
-                            completion_data.filtered_items.clear();
-                            common.completion.set(completion_data);
-                        }
-                    }
+                // IMPORTANT: `item.data` is preserved here. It's the only
+                // thing that lets `completionItem/resolve` work later, which
+                // is required for auto-imports and snippet-shaped `textEdit`s.
+                completion_data.receive_direct_with_incomplete(
+                    request_id,
+                    items,
+                    PluginId(0),
+                    is_incomplete,
+                );
+                let has_items = completion_data.status == CompletionStatus::Done;
+                common.completion.set(completion_data);
+                if has_items {
+                    common
+                        .completion
+                        .get_untracked()
+                        .update_document_completion(&editor, cursor_offset);
                 }
             },
         );
@@ -2350,7 +2419,7 @@ impl EditorData {
             position.line,
             position.character,
             trigger_kind,
-            trigger_character.as_deref(),
+            request_trigger_character,
             move |items, is_incomplete| trigger((items, is_incomplete)),
         );
     }
@@ -2371,19 +2440,22 @@ impl EditorData {
         let cursor = self.cursor().get_untracked();
 
         // Additional edits (auto-imports, additional locations).
-        let additional_edit_owned: Vec<(sparrow_core::selection::Selection, String)> =
-            item.additional_text_edits
-                .as_ref()
-                .into_iter()
-                .flatten()
-                .map(|edit| {
-                    let selection = sparrow_core::selection::Selection::region(
-                        buffer.offset_of_position(&edit.range.start),
-                        buffer.offset_of_position(&edit.range.end),
-                    );
-                    (selection, edit.new_text.clone())
-                })
-                .collect();
+        let additional_edit_owned: Vec<(
+            sparrow_core::selection::Selection,
+            String,
+        )> = item
+            .additional_text_edits
+            .as_ref()
+            .into_iter()
+            .flatten()
+            .map(|edit| {
+                let selection = sparrow_core::selection::Selection::region(
+                    buffer.offset_of_position(&edit.range.start),
+                    buffer.offset_of_position(&edit.range.end),
+                );
+                (selection, edit.new_text.clone())
+            })
+            .collect();
         let additional_edit: Vec<(sparrow_core::selection::Selection, &str)> =
             additional_edit_owned
                 .iter()
@@ -2427,12 +2499,13 @@ impl EditorData {
         // work even when the server sends bare `Row` (older Dart SDKs, or
         // when the server couldn't attach a snippet for some reason).
         let is_callable = matches!(
-        item.kind,
-        Some(CompletionItemKind::CONSTRUCTOR)
-            | Some(CompletionItemKind::FUNCTION)
-            | Some(CompletionItemKind::METHOD)
-    );
+            item.kind,
+            Some(CompletionItemKind::CONSTRUCTOR)
+                | Some(CompletionItemKind::FUNCTION)
+                | Some(CompletionItemKind::METHOD)
+        );
         let needs_parens = is_callable
+            && !crate::dart::override_completion::is_override(item)
             && !raw_insert.contains('(')
             && !raw_insert.contains(';')
             && !raw_insert.contains('=')
@@ -2462,7 +2535,7 @@ impl EditorData {
                     &[(selection.clone(), final_text.as_str())][..],
                     &additional_edit[..],
                 ]
-                    .concat(),
+                .concat(),
             );
         }
 
@@ -2542,7 +2615,9 @@ impl EditorData {
     fn snippet_selection(tabs: &SnippetIndex, group: usize) -> Selection {
         let mut selection = Selection::new();
         for (_, (start, end)) in tabs.iter().filter(|(index, _)| *index == group) {
-            selection.add_region(sparrow_core::selection::SelRegion::new(*start, *end, None));
+            selection.add_region(sparrow_core::selection::SelRegion::new(
+                *start, *end, None,
+            ));
         }
         selection
     }
@@ -2551,12 +2626,29 @@ impl EditorData {
         self.snippet.update(|snippet| {
             let Some(tabs) = snippet.as_ref() else { return };
             let offset = self.cursor().with_untracked(|cursor| cursor.offset());
-            let Some((group, _)) = tabs.iter().find(|(_, (start, end))| *start <= offset && offset <= *end) else { return };
+            let Some((group, _)) = tabs
+                .iter()
+                .find(|(_, (start, end))| *start <= offset && offset <= *end)
+            else {
+                return;
+            };
             let mut seen = std::collections::HashSet::new();
-            let groups = tabs.iter().map(|(index, _)| *index).filter(|index| seen.insert(*index)).collect::<Vec<_>>();
-            let Some(index) = groups.iter().position(|index| index == group) else { return };
-            let next = if forward { Some(index + 1) } else { index.checked_sub(1) };
-            if let Some((next, group)) = next.and_then(|i| groups.get(i).map(|group| (i, *group))) {
+            let groups = tabs
+                .iter()
+                .map(|(index, _)| *index)
+                .filter(|index| seen.insert(*index))
+                .collect::<Vec<_>>();
+            let Some(index) = groups.iter().position(|index| index == group) else {
+                return;
+            };
+            let next = if forward {
+                Some(index + 1)
+            } else {
+                index.checked_sub(1)
+            };
+            if let Some((next, group)) =
+                next.and_then(|i| groups.get(i).map(|group| (i, *group)))
+            {
                 let selection = Self::snippet_selection(tabs, group);
                 self.cursor().update(|cursor| cursor.set_insert(selection));
                 if forward && next + 1 == groups.len() {
@@ -2591,17 +2683,24 @@ impl EditorData {
                 }
             }
 
-            let mut next_group = placeholders.iter().map(|(index, _)| *index).max().unwrap_or(0) + 1;
+            let mut next_group = placeholders
+                .iter()
+                .map(|(index, _)| *index)
+                .max()
+                .unwrap_or(0)
+                + 1;
             let mut remap = std::collections::HashMap::new();
             let remaining = placeholders.split_off(current);
-            placeholders.extend(new_placeholders.into_iter().map(|(index, span)| {
-                let mapped = *remap.entry(index).or_insert_with(|| {
-                    let group = next_group;
-                    next_group += 1;
-                    group
-                });
-                (mapped, span)
-            }));
+            placeholders.extend(new_placeholders.into_iter().map(
+                |(index, span)| {
+                    let mapped = *remap.entry(index).or_insert_with(|| {
+                        let group = next_group;
+                        next_group += 1;
+                        group
+                    });
+                    (mapped, span)
+                },
+            ));
             placeholders.extend_from_slice(&remaining[1..]);
         });
     }
@@ -2757,10 +2856,17 @@ impl EditorData {
     }
 
     /// Fetch once for a particular buffer location; results are delivered on the UI thread.
-    pub fn request_code_actions(&self,callback:impl FnOnce(Result<(PluginId,Vec<lsp_types::CodeActionOrCommand>),String>)+'static){self.request_code_actions_with_kind(None,callback);}
+    pub fn request_code_actions(
+        &self,
+        callback: impl FnOnce(
+            Result<(PluginId, Vec<lsp_types::CodeActionOrCommand>), String>,
+        ) + 'static,
+    ) {
+        self.request_code_actions_with_kind(None, callback);
+    }
     pub fn request_code_actions_with_kind(
         &self,
-        kind:Option<String>,
+        kind: Option<String>,
         callback: impl FnOnce(
             Result<(PluginId, Vec<lsp_types::CodeActionOrCommand>), String>,
         ) + 'static,
@@ -2773,7 +2879,9 @@ impl EditorData {
         &self,
         offset: usize,
         kind: Option<String>,
-        callback: impl FnOnce(Result<(PluginId, Vec<lsp_types::CodeActionOrCommand>), String>) + 'static,
+        callback: impl FnOnce(
+            Result<(PluginId, Vec<lsp_types::CodeActionOrCommand>), String>,
+        ) + 'static,
     ) {
         let doc = self.doc();
         let Some(path) = doc
@@ -2795,42 +2903,87 @@ impl EditorData {
             .collect();
         if crate::doc::yaml_schema::supports(&path) {
             let source = doc.buffer.with_untracked(|b| b.to_string());
-            let actions = if kind.as_deref().is_none_or(|k| "quickfix".starts_with(k)) {
-                let mut actions = crate::doc::yaml_schema::code_actions(&path, &source, position.line);
-                actions.extend(crate::doc::pubdev::code_actions(&path, &source, position.line));
-                actions
-            } else { Vec::new() };
+            let actions =
+                if kind.as_deref().is_none_or(|k| "quickfix".starts_with(k)) {
+                    let mut actions = crate::doc::yaml_schema::code_actions(
+                        &path,
+                        &source,
+                        position.line,
+                    );
+                    actions.extend(crate::doc::pubdev::code_actions(
+                        &path,
+                        &source,
+                        position.line,
+                    ));
+                    actions
+                } else {
+                    Vec::new()
+                };
             callback(Ok((PluginId(0), actions)));
             return;
         }
         if crate::dart::is_dart_path(&path) {
+            if kind.as_deref() == Some(crate::code_action::DART_UNWRAP_KIND) {
+                let actions = doc.syntax.with_untracked(|syntax| {
+                    doc.buffer.with_untracked(|buffer| {
+                        crate::code_action::dart_unwrap_actions(
+                            &path, buffer, syntax, offset,
+                        )
+                    })
+                });
+                callback(Ok((PluginId(0), actions)));
+                return;
+            }
             if !self.common.dart_lsp.is_available() {
+                callback(Err(self.common.dart_lsp.unavailable_reason()));
+                return;
+            }
+            let surround =
+                kind.as_deref() == Some(crate::code_action::DART_SURROUND_KIND);
+            let request_kind = kind.clone();
+            let selection = self.cursor().with_untracked(|cursor| {
+                doc.buffer.with_untracked(|b| cursor.edit_selection(b))
+            });
+            if surround && selection.regions().len() != 1 {
                 callback(Err(
-                    self.common.dart_lsp.unavailable_reason(),
+                    "Select one contiguous range of Dart statements.".into()
                 ));
                 return;
             }
-            let content = doc.buffer.with_untracked(|b| b.to_string());
-            let request_kind=kind.clone();
-            let selection=self.cursor().with_untracked(|cursor|doc.buffer.with_untracked(|b|cursor.edit_selection(b)));
-            let range = if self.cursor().with_untracked(|cursor| cursor.offset()) == offset {
-                doc.buffer.with_untracked(|b| lsp_types::Range::new(b.offset_to_position(selection.min_offset()), b.offset_to_position(selection.max_offset())))
+            let range = if self.cursor().with_untracked(|cursor| cursor.offset())
+                == offset
+            {
+                doc.buffer.with_untracked(|b| {
+                    lsp_types::Range::new(
+                        b.offset_to_position(selection.min_offset()),
+                        b.offset_to_position(selection.max_offset()),
+                    )
+                })
             } else {
                 lsp_types::Range::new(position, position)
             };
-            let local = crate::dart::generate_flutter_code_actions(
-                &path,
-                &content,
-                position.line as usize,
-                position.character as usize,
-            );
+            let local = if surround {
+                Vec::new()
+            } else {
+                let content = doc.buffer.with_untracked(|b| b.to_string());
+                crate::dart::generate_flutter_code_actions(
+                    &path,
+                    &content,
+                    position.line as usize,
+                    position.character as usize,
+                )
+            };
             let send = create_ext_action(
                 self.scope,
                 move |result: Result<
                     Vec<lsp_types::CodeActionOrCommand>,
                     String,
                 >| {
-                    callback(result.map(|actions| {
+                    callback(result.map(|mut actions| {
+                        if surround {
+                            actions.retain(crate::code_action::is_dart_surround);
+                            return (PluginId(0), actions);
+                        }
                         let mut combined = local;
                         for action in actions {
                             let title = |a: &lsp_types::CodeActionOrCommand| match a
@@ -2849,7 +3002,22 @@ impl EditorData {
                                 combined.push(action);
                             }
                         }
-                        if let Some(kind)=&kind{combined.retain(|action|match action{lsp_types::CodeActionOrCommand::CodeAction(a)=>a.kind.as_ref().is_some_and(|k|k.as_str().starts_with(kind))||a.title.to_lowercase().contains(kind.rsplit('.').next().unwrap_or(kind)),lsp_types::CodeActionOrCommand::Command(a)=>a.title.to_lowercase().contains(kind.rsplit('.').next().unwrap_or(kind))});}
+                        if let Some(kind) = &kind {
+                            combined.retain(|action| match action {
+                                lsp_types::CodeActionOrCommand::CodeAction(a) => {
+                                    a.kind.as_ref().is_some_and(|k| {
+                                        k.as_str().starts_with(kind)
+                                    }) || a.title.to_lowercase().contains(
+                                        kind.rsplit('.').next().unwrap_or(kind),
+                                    )
+                                }
+                                lsp_types::CodeActionOrCommand::Command(a) => {
+                                    a.title.to_lowercase().contains(
+                                        kind.rsplit('.').next().unwrap_or(kind),
+                                    )
+                                }
+                            });
+                        }
                         (PluginId(0), combined)
                     }));
                 },
@@ -2859,10 +3027,10 @@ impl EditorData {
                 range,
                 &diagnostics,
                 request_kind.as_deref(),
-                move |result| send(result),
+                send,
             );
         } else {
-            let send = create_ext_action(self.scope, move |result| callback(result));
+            let send = create_ext_action(self.scope, callback);
             self.common.proxy.get_code_actions(
                 path,
                 position,
@@ -2912,13 +3080,21 @@ impl EditorData {
     }
 
     pub fn show_code_actions(&self, mouse_click: bool) {
+        self.show_code_actions_with_kind(mouse_click, None);
+    }
+
+    pub fn show_code_actions_with_kind(
+        &self,
+        mouse_click: bool,
+        kind: Option<String>,
+    ) {
         if self.doc().loaded() {
             self.common
                 .internal_command
                 .send(InternalCommand::RequestCodeActions {
                     offset: self.cursor().with_untracked(|c| c.offset()),
                     mouse_click,
-                    kind:None,
+                    kind,
                 });
         }
     }
@@ -2935,7 +3111,9 @@ impl EditorData {
         let doc = self.doc();
         let is_pristine = doc.is_pristine();
         let content = doc.content.get_untracked();
-        if content.read_only() { return; }
+        if content.read_only() {
+            return;
+        }
 
         if let DocContent::Scratch { .. } = &content {
             self.common
@@ -2963,6 +3141,41 @@ impl EditorData {
         let rev = doc.rev();
         let format_on_save = allow_formatting && config.editor.format_on_save;
         if format_on_save {
+            if crate::dart::is_dart_path(&path)
+                && self.common.dart_lsp.is_available()
+            {
+                let editor = self.clone();
+                let send = create_ext_action(
+                    self.scope,
+                    move |edits: Option<Vec<lsp_types::TextEdit>>| {
+                        if let Some(edits) = edits
+                            && editor.doc().rev() == rev
+                        {
+                            editor.do_text_edit(&edits);
+                        }
+                        editor.do_save(after_action);
+                    },
+                );
+                let tab_size =
+                    u32::try_from(config.editor.tab_width).unwrap_or(4).max(1);
+                let page_width = u32::try_from(config.editor.wrap_column)
+                    .unwrap_or(80)
+                    .max(1);
+                let (tx, rx) = crossbeam_channel::bounded(1);
+                self.common.dart_lsp.formatting(
+                    &path,
+                    tab_size,
+                    page_width,
+                    true,
+                    move |edits| {
+                        let _ = tx.send(edits);
+                    },
+                );
+                std::thread::spawn(move || {
+                    send(rx.recv_timeout(std::time::Duration::from_secs(1)).ok());
+                });
+                return;
+            }
             let editor = self.clone();
             let send = create_ext_action(self.scope, move |result| {
                 if let Ok(Ok(ProxyResponse::GetDocumentFormatting { edits })) =
@@ -3002,20 +3215,29 @@ impl EditorData {
                 if !self.common.dart_lsp.is_available() {
                     return;
                 }
+                if self.format_selected_range(&path) {
+                    return;
+                }
                 let tab_size = u32::try_from(
                     self.common.config.get_untracked().editor.tab_width,
                 )
                 .unwrap_or(4)
                 .max(1);
+                let page_width = u32::try_from(
+                    self.common.config.get_untracked().editor.wrap_column,
+                )
+                .unwrap_or(80)
+                .max(1);
                 let editor = self.clone();
-                let send = create_ext_action(self.scope, move |edits: Vec<TextEdit>| {
-                    if editor.doc().rev() == rev {
-                        editor.do_text_edit(&edits);
-                    }
-                });
+                let send =
+                    create_ext_action(self.scope, move |edits: Vec<TextEdit>| {
+                        if editor.doc().rev() == rev {
+                            editor.do_text_edit(&edits);
+                        }
+                    });
                 self.common
                     .dart_lsp
-                    .formatting(&path, tab_size, true, move |edits| send(edits));
+                    .formatting(&path, tab_size, page_width, true, send);
                 return;
             }
 
@@ -3190,7 +3412,7 @@ impl EditorData {
                     &path,
                     position.line,
                     position.character,
-                    move |result| send(result),
+                    send,
                 );
             } else {
                 send(Err(self.common.dart_lsp.unavailable_reason()));
@@ -3436,10 +3658,17 @@ impl EditorData {
             });
         }
         let hover = &self.common.hover;
-        let start_offset = self.doc().buffer.with_untracked(|b| b.prev_code_boundary(offset));
-        if hover.editor_id.get_untracked() != self.id() || hover.offset.get_untracked() != start_offset {
+        let start_offset = self
+            .doc()
+            .buffer
+            .with_untracked(|b| b.prev_code_boundary(offset));
+        if hover.editor_id.get_untracked() != self.id()
+            || hover.offset.get_untracked() != start_offset
+        {
             hover.active.set(false);
-            hover.request.update(|request| *request = request.wrapping_add(1));
+            hover
+                .request
+                .update(|request| *request = request.wrapping_add(1));
         }
         let hover_delay = self.common.config.get_untracked().editor.hover_delay;
         if hover_delay > 0 {
@@ -3530,8 +3759,12 @@ impl EditorData {
                     None,
                     Some(CommandKind::Focus(FocusCommand::GotoDefinition)),
                     Some(CommandKind::Focus(FocusCommand::GotoTypeDefinition)),
+                    Some(CommandKind::Workbench(SparrowWorkbenchCommand::GoToSuper)),
                     Some(CommandKind::Workbench(
                         SparrowWorkbenchCommand::ShowCallHierarchy,
+                    )),
+                    Some(CommandKind::Workbench(
+                        SparrowWorkbenchCommand::ShowTypeHierarchy,
                     )),
                     Some(CommandKind::Workbench(
                         SparrowWorkbenchCommand::FindReferences,
@@ -3540,6 +3773,7 @@ impl EditorData {
                         SparrowWorkbenchCommand::GoToImplementation,
                     )),
                     Some(CommandKind::Focus(FocusCommand::Rename)),
+                    Some(CommandKind::Workbench(SparrowWorkbenchCommand::FlutterRunTestFile)),
                     Some(CommandKind::Workbench(SparrowWorkbenchCommand::RunCurrentFile)),
                     Some(CommandKind::Workbench(SparrowWorkbenchCommand::DebugCurrentFile)),
                     Some(CommandKind::Workbench(SparrowWorkbenchCommand::ProfileCurrentFile)),
@@ -3556,6 +3790,7 @@ impl EditorData {
                     None,
                     Some(CommandKind::Edit(EditCommand::ClipboardCut)),
                     Some(CommandKind::Edit(EditCommand::ClipboardCopy)),
+                    Some(CommandKind::Workbench(SparrowWorkbenchCommand::CopyReference)),
                     Some(CommandKind::Edit(EditCommand::ClipboardPaste)),
                     None,
                     Some(CommandKind::Workbench(
@@ -3574,21 +3809,72 @@ impl EditorData {
                 )),
             ]
         };
+        if let Some(index) = cmds.iter().position(|cmd| {
+            matches!(cmd, Some(CommandKind::Edit(EditCommand::ClipboardPaste)))
+        }) {
+            cmds.splice(
+                index + 1..index + 1,
+                [
+                    SparrowWorkbenchCommand::PasteFromHistory,
+                    SparrowWorkbenchCommand::CompareWithClipboard,
+                ]
+                .map(|command| Some(CommandKind::Workbench(command))),
+            );
+        }
         if self.diff_editor_id.get_untracked().is_some() && is_file {
             cmds.push(Some(CommandKind::Workbench(
                 SparrowWorkbenchCommand::GoToLocation,
             )));
         }
         let sparrow_command = self.common.sparrow_command;
-        let executable=path.as_deref().is_some_and(crate::dart::is_dart_path)&&doc.buffer.with_untracked(|b|crate::dart::regex::has_entry_point(&b.to_string()));
+        let is_dart = path.as_deref().is_some_and(crate::dart::is_dart_path);
+        let executable = is_dart
+            && doc.buffer.with_untracked(|b| {
+                crate::dart::regex::has_entry_point(&b.to_string())
+            });
         for cmd in cmds {
             if let Some(cmd) = cmd {
-                if matches!(&cmd,CommandKind::Workbench(SparrowWorkbenchCommand::RunCurrentFile|SparrowWorkbenchCommand::DebugCurrentFile|SparrowWorkbenchCommand::ProfileCurrentFile))&&!executable{continue;}
-                if matches!(&cmd,CommandKind::Workbench(SparrowWorkbenchCommand::ProfileCurrentFile))&&path.as_deref().is_none_or(|p|crate::dart::test_runner::is_test_file(p)||!crate::dart::test_runner::project_root(p).as_deref().is_some_and(crate::dart::is_flutter_project)){continue;}
-                let file_command = matches!(
+                if !is_dart
+                    && matches!(
+                        &cmd,
+                        CommandKind::Workbench(
+                            SparrowWorkbenchCommand::GoToSuper
+                                | SparrowWorkbenchCommand::CopyReference
+                                | SparrowWorkbenchCommand::FlutterRunTestFile
+                        )
+                    )
+                {
+                    continue;
+                }
+                if matches!(
                     &cmd,
                     CommandKind::Workbench(
                         SparrowWorkbenchCommand::RunCurrentFile
+                            | SparrowWorkbenchCommand::DebugCurrentFile
+                            | SparrowWorkbenchCommand::ProfileCurrentFile
+                    )
+                ) && !executable
+                {
+                    continue;
+                }
+                if matches!(
+                    &cmd,
+                    CommandKind::Workbench(
+                        SparrowWorkbenchCommand::ProfileCurrentFile
+                    )
+                ) && path.as_deref().is_none_or(|p| {
+                    crate::dart::test_runner::is_test_file(p)
+                        || !crate::dart::test_runner::project_root(p)
+                            .as_deref()
+                            .is_some_and(crate::dart::is_flutter_project)
+                }) {
+                    continue;
+                }
+                let file_command = matches!(
+                    &cmd,
+                    CommandKind::Workbench(
+                        SparrowWorkbenchCommand::FlutterRunTestFile
+                            | SparrowWorkbenchCommand::RunCurrentFile
                             | SparrowWorkbenchCommand::DebugCurrentFile
                             | SparrowWorkbenchCommand::ProfileCurrentFile
                     )
@@ -3660,10 +3946,21 @@ impl EditorData {
         hover_data.editor_id.set(editor_id);
 
         let diagnostics = doc.diagnostics.diagnostics_span.with_untracked(|spans| {
-            spans.iter_chunks(offset..offset).filter(|(range, item)| {
-                range.start <= offset && offset <= range.end && matches!(item.severity,
-                    Some(lsp_types::DiagnosticSeverity::ERROR | lsp_types::DiagnosticSeverity::WARNING))
-            }).map(|(_, item)| item.message.clone()).collect::<Vec<_>>()
+            spans
+                .iter_chunks(offset..offset)
+                .filter(|(range, item)| {
+                    range.start <= offset
+                        && offset <= range.end
+                        && matches!(
+                            item.severity,
+                            Some(
+                                lsp_types::DiagnosticSeverity::ERROR
+                                    | lsp_types::DiagnosticSeverity::WARNING
+                            )
+                        )
+                })
+                .map(|(_, item)| item.message.clone())
+                .collect::<Vec<_>>()
         });
         let has_diagnostics = !diagnostics.is_empty();
         hover_data.diagnostics.set(diagnostics);
@@ -3675,19 +3972,33 @@ impl EditorData {
             hover_data.active.set(true);
             let hover = hover_data.clone();
             let source = doc.clone();
-            self.request_code_actions_at(offset, Some("quickfix".into()), move |result| {
-                if source.rev() != revision || hover.request.get_untracked() != request || !hover.active.get_untracked()
-                    || hover.offset.get_untracked() != offset || hover.editor_id.get_untracked() != editor_id {
-                    return;
-                }
-                if let Ok((_, items)) = result {
-                    hover.suggestion.set(items.into_iter().find_map(|item| match item {
-                        lsp_types::CodeActionOrCommand::CodeAction(action) if action.disabled.is_none() => Some(action.title),
-                        lsp_types::CodeActionOrCommand::Command(command) => Some(command.title),
-                        _ => None,
-                    }));
-                }
-            });
+            self.request_code_actions_at(
+                offset,
+                Some("quickfix".into()),
+                move |result| {
+                    if source.rev() != revision
+                        || hover.request.get_untracked() != request
+                        || !hover.active.get_untracked()
+                        || hover.offset.get_untracked() != offset
+                        || hover.editor_id.get_untracked() != editor_id
+                    {
+                        return;
+                    }
+                    if let Ok((_, items)) = result {
+                        hover.suggestion.set(items.into_iter().find_map(|item| {
+                            match item {
+                                lsp_types::CodeActionOrCommand::CodeAction(
+                                    action,
+                                ) if action.disabled.is_none() => Some(action.title),
+                                lsp_types::CodeActionOrCommand::Command(command) => {
+                                    Some(command.title)
+                                }
+                                _ => None,
+                            }
+                        }));
+                    }
+                },
+            );
         }
 
         // ── Dart fast path ─────────────────────────────────────────
@@ -3701,7 +4012,12 @@ impl EditorData {
             let trigger = create_ext_action(
                 self.scope,
                 move |hover: Option<lsp_types::Hover>| {
-                    if doc.rev() != revision || hover_data_cb.request.get_untracked() != request || hover_focus.get_untracked() == Focus::CodeAction { return; }
+                    if doc.rev() != revision
+                        || hover_data_cb.request.get_untracked() != request
+                        || hover_focus.get_untracked() == Focus::CodeAction
+                    {
+                        return;
+                    }
                     let Some(hover) = hover else { return };
                     let content = parse_hover_resp(hover, &config.get_untracked());
                     hover_data_cb.content.set(content);
@@ -3714,13 +4030,18 @@ impl EditorData {
                 &path,
                 position.line,
                 position.character,
-                move |hover| trigger(hover),
+                trigger,
             );
             return;
         }
 
         let send = create_ext_action(self.scope, move |resp| {
-            if doc.rev() != revision || hover_data.request.get_untracked() != request || hover_focus.get_untracked() == Focus::CodeAction { return; }
+            if doc.rev() != revision
+                || hover_data.request.get_untracked() != request
+                || hover_focus.get_untracked() == Focus::CodeAction
+            {
+                return;
+            }
             if let Ok(ProxyResponse::HoverResponse { hover, .. }) = resp {
                 let content = parse_hover_resp(hover, &config.get_untracked());
                 hover_data.content.set(content);
@@ -3744,7 +4065,16 @@ impl EditorData {
 
     pub fn visual_line(&self, line: usize) -> usize {
         self.kind.with_untracked(|kind| match kind {
-            EditorViewKind::Normal => line,
+            EditorViewKind::Normal => {
+                let doc = self.doc();
+                let folded = doc
+                    .folding_ranges
+                    .with_untracked(|ranges| ranges.get_folded_range());
+                let folded_vlines = folded_visual_ranges(&folded, |line| {
+                    self.editor.vline_of_line(line).get()
+                });
+                visible_vline_for_raw(line, &folded_vlines)
+            }
             EditorViewKind::Diff(diff) => {
                 let is_right = diff.is_right;
                 let mut last_change: Option<&DiffLines> = None;
@@ -3774,12 +4104,11 @@ impl EditorData {
                                 return visual_line + line - range.start;
                             }
                             visual_line += range.len();
-                            if is_right {
-                                if let Some(DiffLines::Left(r)) = last_change {
-                                    let len = r.len() - r.len().min(range.len());
-                                    if len > 0 {
-                                        visual_line += len;
-                                    }
+                            if is_right && let Some(DiffLines::Left(r)) = last_change
+                            {
+                                let len = r.len() - r.len().min(range.len());
+                                if len > 0 {
+                                    visual_line += len;
                                 }
                             }
                         }
@@ -3872,18 +4201,17 @@ impl EditorData {
                             }
                             current_visual_line += len;
                             actual_line += len;
-                            if is_right {
-                                if let Some(DiffLines::Left(r)) = last_change {
-                                    let len = r.len() - r.len().min(range.len());
-                                    if len > 0 {
-                                        current_visual_line += len;
-                                        if current_visual_line > visual_line {
-                                            return if bottom_affinity {
-                                                actual_line
-                                            } else {
-                                                actual_line - range.len()
-                                            };
-                                        }
+                            if is_right && let Some(DiffLines::Left(r)) = last_change
+                            {
+                                let len = r.len() - r.len().min(range.len());
+                                if len > 0 {
+                                    current_visual_line += len;
+                                    if current_visual_line > visual_line {
+                                        return if bottom_affinity {
+                                            actual_line
+                                        } else {
+                                            actual_line - range.len()
+                                        };
                                     }
                                 }
                             }
@@ -3937,30 +4265,19 @@ impl EditorData {
         })
     }
 
-    pub fn jump_highlight(&self, direction: InlineFindDirection) {
+    pub fn jump_highlight(&self, direction: InlineFindDirection) -> bool {
         let doc = self.doc();
         let cursor_offset = self.cursor().with_untracked(|c| c.offset());
 
-        let new_offset = doc.highlights.with_untracked(move |highlights| {
-            let Some(highlights) = highlights else {
-                return None;
-            };
-            let index =
-                DocumentHighlight::find_for_offset(highlights, cursor_offset)?;
-
-            let new_index = match direction {
-                InlineFindDirection::Left => match index {
-                    0 => highlights.len() - 1,
-                    val => val - 1,
-                },
-                InlineFindDirection::Right => match index + 1 {
-                    val if val >= highlights.len() => 0,
-                    val => val,
-                },
-            };
-
-            Some(highlights[new_index].start)
-        });
+        let new_offset = doc
+            .with_current_highlights(|highlights| {
+                DocumentHighlight::adjacent_start(
+                    highlights,
+                    cursor_offset,
+                    matches!(direction, InlineFindDirection::Left),
+                )
+            })
+            .flatten();
 
         if let Some(new_offset) = new_offset {
             self.run_move_command(
@@ -3969,6 +4286,7 @@ impl EditorData {
                 Modifiers::empty(),
             );
         }
+        new_offset.is_some()
     }
 }
 
@@ -4193,7 +4511,7 @@ impl DocSignal {
     }
 
     pub fn try_get_untracked(&self) -> Option<Rc<Doc>> {
-        let doc=self.inner.try_get_untracked()?;
+        let doc = self.inner.try_get_untracked()?;
         (doc as Rc<dyn ::std::any::Any>).downcast().ok()
     }
 
@@ -4278,6 +4596,112 @@ fn show_inline_completion(cmd: &EditCommand) -> bool {
 }
 
 // TODO(minor): Should we just put this on view, since it only requires those values?
+fn folded_visual_ranges(
+    folded: &gutter::FoldedRanges,
+    mut vline_of_line: impl FnMut(usize) -> usize,
+) -> Vec<Range<usize>> {
+    let mut ranges: Vec<_> = folded
+        .0
+        .iter()
+        .filter_map(|range| {
+            let start_line = range.start.line as usize + 1;
+            let end_line = range.end.line as usize;
+            if start_line >= end_line {
+                return None;
+            }
+            let start = vline_of_line(start_line);
+            let end = vline_of_line(end_line);
+            (start < end).then_some(start..end)
+        })
+        .collect();
+    ranges.sort_by_key(|range| (range.start, range.end));
+
+    let mut merged: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        if let Some(previous) = merged.last_mut()
+            && range.start <= previous.end
+        {
+            previous.end = previous.end.max(range.end);
+        } else {
+            merged.push(range);
+        }
+    }
+    merged
+}
+
+fn visible_vline_for_raw(raw_vline: usize, folded: &[Range<usize>]) -> usize {
+    let mut hidden_before = 0;
+    for range in folded {
+        if raw_vline < range.start {
+            break;
+        }
+        if raw_vline < range.end {
+            return range.start.saturating_sub(hidden_before);
+        }
+        hidden_before += range.end - range.start;
+    }
+    raw_vline.saturating_sub(hidden_before)
+}
+
+fn raw_vline_for_visible(visible_vline: usize, folded: &[Range<usize>]) -> usize {
+    let mut hidden_before = 0;
+    for range in folded {
+        let visible_start = range.start.saturating_sub(hidden_before);
+        if visible_vline < visible_start {
+            break;
+        }
+        hidden_before += range.end - range.start;
+    }
+    visible_vline + hidden_before
+}
+
+#[cfg(test)]
+mod folding_visual_line_tests {
+    use super::*;
+
+    #[test]
+    fn maps_compact_viewport_lines_to_and_from_source_lines() {
+        let folded = vec![2..6, 8..10];
+        let visible_to_raw: Vec<_> = (0..7)
+            .map(|visible| raw_vline_for_visible(visible, &folded))
+            .collect();
+        assert_eq!(visible_to_raw, vec![0, 1, 6, 7, 10, 11, 12]);
+
+        let raw_to_visible: Vec<_> = [0, 1, 2, 5, 6, 7, 8, 9, 10, 11]
+            .into_iter()
+            .map(|raw| visible_vline_for_raw(raw, &folded))
+            .collect();
+        assert_eq!(raw_to_visible, vec![0, 1, 2, 2, 2, 3, 4, 4, 4, 5]);
+    }
+
+    #[test]
+    fn merges_overlapping_folded_visual_ranges() {
+        let folded = gutter::FoldedRanges(vec![
+            gutter::FoldedRange {
+                start: gutter::FoldingPosition {
+                    line: 1,
+                    character: None,
+                },
+                end: gutter::FoldingPosition {
+                    line: 6,
+                    character: None,
+                },
+            },
+            gutter::FoldedRange {
+                start: gutter::FoldingPosition {
+                    line: 3,
+                    character: None,
+                },
+                end: gutter::FoldingPosition {
+                    line: 8,
+                    character: None,
+                },
+            },
+        ]);
+        assert_eq!(folded_visual_ranges(&folded, |line| line), vec![2..8]);
+    }
+}
+
 pub(crate) fn compute_screen_lines(
     config: ReadSignal<Arc<SparrowConfig>>,
     base: RwSignal<ScreenLinesBase>,
@@ -4304,13 +4728,23 @@ pub(crate) fn compute_screen_lines(
     doc.content.track();
     doc.loaded.track();
 
+    let view_kind = view_kind.get();
+    let folded_ranges = match &view_kind {
+        EditorViewKind::Normal => doc.folding_ranges.get().get_folded_range(),
+        EditorViewKind::Diff(_) => gutter::FoldedRanges::default(),
+    };
+    let folded_vlines = folded_visual_ranges(&folded_ranges, |line| {
+        lines.vline_of_line(&text_prov, line).get()
+    });
+    let raw_min_vline = raw_vline_for_visible(min_vline.get(), &folded_vlines);
+
     let min_info = once_cell::sync::Lazy::new(|| {
         lines
-            .iter_vlines(text_prov.clone(), false, min_vline)
+            .iter_vlines(text_prov.clone(), false, VLine(raw_min_vline))
             .next()
     });
 
-    match view_kind.get() {
+    match view_kind {
         EditorViewKind::Normal => {
             let mut rvlines = Vec::new();
             let mut info = HashMap::new();
@@ -4324,35 +4758,35 @@ pub(crate) fn compute_screen_lines(
                 };
             };
 
-            // TODO: the original was min_line..max_line + 1, are we iterating too little now?
-            // the iterator is from min_vline..max_vline
             let count = max_vline.get() - min_vline.get();
             let iter = lines.iter_rvlines_init(
-                text_prov,
+                text_prov.clone(),
                 cache_rev,
                 config_id,
                 min_info.rvline,
                 false,
             );
 
-            // let range = doc.folding_ranges.get().get_folded_range();
-            // let mut init_index = 0;
+            let mut visible_count = 0;
+            for vline_info in iter {
+                if folded_ranges.contains_line(vline_info.rvline.line as u32) {
+                    continue;
+                }
 
-            for (i, vline_info) in iter.enumerate() {
-                if rvlines.len() >= count {
+                let raw_vline =
+                    lines.vline_of_rvline(&text_prov, vline_info.rvline).get();
+                let visible_vline = visible_vline_for_raw(raw_vline, &folded_vlines);
+                if visible_vline < min_vline.get() {
+                    continue;
+                }
+                if visible_vline >= max_vline.get() || visible_count >= count {
                     break;
                 }
 
-                // let (folded, next_index) =
-                //     range.contain_line(init_index, vline_info.rvline.line as u32);
-                // init_index = next_index;
-                // if folded {
-                //     continue;
-                // }
                 rvlines.push(vline_info.rvline);
+                visible_count += 1;
 
-                let y_idx = min_vline.get() + i;
-                let vline_y = y_idx * line_height;
+                let vline_y = visible_vline * line_height;
                 let line_y = vline_y - vline_info.rvline.line_index * line_height;
 
                 // Add the information to make it cheap to get in the future.
@@ -4439,20 +4873,19 @@ pub(crate) fn compute_screen_lines(
                         y_idx += height;
 
                         if y_idx < min_vline.get() {
-                            if is_right {
-                                if let Some(DiffLines::Left(r)) = last_change {
-                                    // TODO: count vline count in the other editor since this is skipping an amount dependent on those vlines
-                                    let len = r.len() - r.len().min(range.len());
-                                    if len > 0 {
-                                        diff_sections.push(DiffSection {
-                                            y_idx,
-                                            height: len,
-                                            kind: DiffSectionKind::NoCode,
-                                        });
-                                        y_idx += len;
-                                    }
-                                };
-                            }
+                            if is_right && let Some(DiffLines::Left(r)) = last_change
+                            {
+                                // TODO: count vline count in the other editor since this is skipping an amount dependent on those vlines
+                                let len = r.len() - r.len().min(range.len());
+                                if len > 0 {
+                                    diff_sections.push(DiffSection {
+                                        y_idx,
+                                        height: len,
+                                        kind: DiffSectionKind::NoCode,
+                                    });
+                                    y_idx += len;
+                                }
+                            };
                             last_change = Some(change);
                             continue;
                         }
@@ -4496,20 +4929,18 @@ pub(crate) fn compute_screen_lines(
                             }
                         }
 
-                        if is_right {
-                            if let Some(DiffLines::Left(r)) = last_change {
-                                // TODO: count vline count in the other editor since this is skipping an amount dependent on those vlines
-                                let len = r.len() - r.len().min(range.len());
-                                if len > 0 {
-                                    diff_sections.push(DiffSection {
-                                        y_idx,
-                                        height: len,
-                                        kind: DiffSectionKind::NoCode,
-                                    });
-                                    y_idx += len;
-                                }
-                            };
-                        }
+                        if is_right && let Some(DiffLines::Left(r)) = last_change {
+                            // TODO: count vline count in the other editor since this is skipping an amount dependent on those vlines
+                            let len = r.len() - r.len().min(range.len());
+                            if len > 0 {
+                                diff_sections.push(DiffSection {
+                                    y_idx,
+                                    height: len,
+                                    kind: DiffSectionKind::NoCode,
+                                });
+                                y_idx += len;
+                            }
+                        };
                     }
                     (_, DiffLines::Both(bothinfo)) => {
                         let start = if is_right {
@@ -4549,28 +4980,26 @@ pub(crate) fn compute_screen_lines(
                             }
 
                             // Skip over the lines
-                            if let Some(skip) = bothinfo.skip.as_ref() {
-                                if Some(skip.start) == line.checked_sub(start) {
-                                    y_idx += 1;
+                            if let Some(skip) = bothinfo.skip.as_ref()
+                                && Some(skip.start) == line.checked_sub(start)
+                            {
+                                y_idx += 1;
 
-                                    // restart iterator after the skip
-                                    let start_rvline = lines.rvline_of_line(
+                                // restart iterator after the skip
+                                let start_rvline = lines
+                                    .rvline_of_line(&text_prov, start + skip.end);
+
+                                iter = lines
+                                    .iter_rvlines_init(
                                         &text_prov,
-                                        start + skip.end,
-                                    );
+                                        cache_rev,
+                                        config_id,
+                                        start_rvline,
+                                        false,
+                                    )
+                                    .peekable();
 
-                                    iter = lines
-                                        .iter_rvlines_init(
-                                            &text_prov,
-                                            cache_rev,
-                                            config_id,
-                                            start_rvline,
-                                            false,
-                                        )
-                                        .peekable();
-
-                                    continue;
-                                }
+                                continue;
                             }
 
                             // Add the vline if it is within view

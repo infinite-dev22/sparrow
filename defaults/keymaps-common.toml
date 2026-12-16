@@ -87,6 +87,18 @@ command = "previous_editor_tab"
 # --------------------------------- Rich Language Editing ----------------------------
 
 [[keymaps]]
+key = "alt+/"
+command = "cyclic_expand_word"
+mode = "i"
+when = "editor_focus && !search_focus && !replace_focus"
+
+[[keymaps]]
+key = "alt+shift+/"
+command = "cyclic_expand_word_backward"
+mode = "i"
+when = "editor_focus && !search_focus && !replace_focus"
+
+[[keymaps]]
 key = "shift+F6"
 command = "rename_symbol"
 when = "!file_explorer_focus"
@@ -325,6 +337,12 @@ mode = "i"
 key = "enter"
 command = "insert_new_line"
 when = "!list_focus && !input_focus"
+mode = "i"
+
+[[keymaps]]
+key = "shift+enter"
+command = "new_line_below"
+when = "editor_focus && !search_focus && !replace_focus"
 mode = "i"
 
 [[keymaps]]
@@ -797,10 +815,38 @@ mode = "n"
 key = "ctrl+t"
 command = "flutter_run_test_at_cursor"
 when = "editor_focus"
+
+[[keymaps]]
+key = "alt+shift+t"
+command = "flutter_run_test_file"
+when = "editor_focus && !search_focus && !replace_focus"
+
 [[keymaps]]
 key = "F11"
 command = "toggle_bookmark"
 when = "editor_focus"
+
+[[keymaps]]
+key = "shift+F11"
+command = "show_bookmarks"
+
+[[keymaps]]
+key = "alt+F11"
+command = "next_line_bookmark"
+
+[[keymaps]]
+key = "alt+shift+F11"
+command = "previous_line_bookmark"
+
+[[keymaps]]
+key = "F7"
+command = "next_change"
+when = "editor_focus && !search_focus && !replace_focus"
+
+[[keymaps]]
+key = "shift+F7"
+command = "previous_change"
+when = "editor_focus && !search_focus && !replace_focus"
 
 [[keymaps]]
 key = "ctrl+alt+l"

@@ -86,7 +86,9 @@ pub fn observe(window: std::rc::Rc<crate::window_tab::WindowTabData>) {
         let dap = window.terminal.get_active_dap(true);
         let evaluations = dap.as_ref().map(|dap| dap.evaluation.entries.get().into_iter().map(|entry|
             serde_json::json!({"expression":entry.expression,"watch":entry.watch,"result":entry.result})).collect::<Vec<_>>()).unwrap_or_default();
-        let selected_frame = dap.as_ref().and_then(|dap| dap.selected_frame.get().map(|frame|frame.id));
+        let selected_frame = dap
+            .as_ref()
+            .and_then(|dap| dap.selected_frame.get().map(|frame| frame.id));
         let (paused, frame) = dap.map(|dap| {
             let paused = dap.stopped.get();
             let frame = dap.thread_id.get().and_then(|id|dap.stack_traces.with(|traces|traces.get(&id)
@@ -113,10 +115,16 @@ pub fn observe(window: std::rc::Rc<crate::window_tab::WindowTabData>) {
 
 /// Read-only observations for portal-driven Logcat checks; disabled in normal launches.
 pub fn observe_logcat(snapshot: impl Fn() -> serde_json::Value + 'static) {
-    if std::env::var_os("SPARROW_WAYLAND_GUARD").is_none() { return; }
+    if std::env::var_os("SPARROW_WAYLAND_GUARD").is_none() {
+        return;
+    }
     floem::reactive::create_effect(move |_| {
-        let value=snapshot();
-        GUARD.with(|state|if let Some(state)=state.borrow_mut().as_mut(){state.logcat=value;});
+        let value = snapshot();
+        GUARD.with(|state| {
+            if let Some(state) = state.borrow_mut().as_mut() {
+                state.logcat = value;
+            }
+        });
         write();
     });
 }

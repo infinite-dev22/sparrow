@@ -2,8 +2,10 @@ use std::{path::PathBuf, rc::Rc};
 
 pub use floem::views::editor::command::CommandExecuted;
 use floem::{
-    ViewId, keyboard::Modifiers, peniko::kurbo::Vec2,
-    views::editor::command::Command,
+    ViewId,
+    keyboard::Modifiers,
+    peniko::kurbo::Vec2,
+    views::editor::{command::Command, id::EditorId},
 };
 use indexmap::IndexMap;
 use lsp_types::{CodeActionOrCommand, WorkspaceEdit};
@@ -22,13 +24,13 @@ use strum::{EnumMessage, IntoEnumIterator};
 use strum_macros::{Display, EnumIter, EnumString, IntoStaticStr};
 
 use crate::{
-    widgets::alert::AlertButton,
     debug::RunDebugMode,
     doc::Doc,
     editor::location::EditorLocation,
     editor_tab::EditorTabChild,
     id::EditorTabId,
     main_split::{SplitDirection, SplitMoveDirection, TabCloseKind},
+    widgets::alert::AlertButton,
     workspace::SparrowWorkspace,
 };
 
@@ -58,7 +60,17 @@ impl CommandKind {
             CommandKind::Scroll(cmd) => cmd.get_message(),
             CommandKind::Focus(cmd) => cmd.get_message(),
             CommandKind::MotionMode(cmd) => cmd.get_message(),
-            CommandKind::MultiSelection(cmd) => cmd.get_message(),
+            CommandKind::MultiSelection(cmd) => match cmd {
+                MultiSelectionCommand::SelectNextCurrent => {
+                    Some("Add Selection for Next Occurrence")
+                }
+                MultiSelectionCommand::SelectSkipCurrent => Some("Skip Occurrence"),
+                MultiSelectionCommand::SelectUndo => Some("Unselect Occurrence"),
+                MultiSelectionCommand::SelectAllCurrent => {
+                    Some("Select All Occurrences")
+                }
+                _ => cmd.get_message(),
+            },
         }
     }
 
@@ -187,13 +199,157 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Show Call Hierarchy")]
     ShowCallHierarchy,
 
+    #[strum(serialize = "show_type_hierarchy")]
+    #[strum(message = "Show Type Hierarchy")]
+    ShowTypeHierarchy,
+
     #[strum(serialize = "find_references")]
     #[strum(message = "Find References")]
     FindReferences,
 
+    #[strum(serialize = "show_usages")]
+    #[strum(message = "Show Usages")]
+    ShowUsages,
+
     #[strum(serialize = "go_to_implementation")]
     #[strum(message = "Go to Implementation")]
     GoToImplementation,
+
+    #[strum(serialize = "go_to_super")]
+    #[strum(message = "Go to Super Declaration")]
+    GoToSuper,
+
+    #[strum(serialize = "quick_definition")]
+    #[strum(message = "Quick Definition")]
+    QuickDefinition,
+
+    #[strum(serialize = "context_info")]
+    #[strum(message = "Context Info")]
+    ContextInfo,
+
+    #[strum(serialize = "parameter_info")]
+    #[strum(message = "Parameter Info")]
+    ParameterInfo,
+
+    #[strum(serialize = "cyclic_expand_word")]
+    #[strum(message = "Cyclic Expand Word")]
+    CyclicExpandWord,
+
+    #[strum(serialize = "cyclic_expand_word_backward")]
+    #[strum(message = "Cyclic Expand Word (Backward)")]
+    CyclicExpandWordBackward,
+
+    #[strum(serialize = "recent_files")]
+    #[strum(message = "Recent Files")]
+    RecentFiles,
+
+    #[strum(serialize = "reopen_closed_tab")]
+    #[strum(message = "Reopen Closed Tab")]
+    ReopenClosedTab,
+
+    #[strum(serialize = "recent_locations")]
+    #[strum(message = "Recent Locations")]
+    RecentLocations,
+
+    #[strum(serialize = "recent_edit_locations")]
+    #[strum(message = "Recent Edit Locations")]
+    RecentEditLocations,
+
+    #[strum(serialize = "move_statement_up")]
+    #[strum(message = "Move Statement Up")]
+    MoveStatementUp,
+
+    #[strum(serialize = "toggle_block_comment")]
+    #[strum(message = "Comment with Block Comment")]
+    ToggleBlockComment,
+
+    #[strum(serialize = "copy_reference")]
+    #[strum(message = "Copy Reference")]
+    CopyReference,
+
+    #[strum(serialize = "paste_from_history")]
+    #[strum(message = "Paste from History…")]
+    PasteFromHistory,
+
+    #[strum(serialize = "compare_with_clipboard")]
+    #[strum(message = "Compare with Clipboard")]
+    CompareWithClipboard,
+
+    #[strum(serialize = "duplicate_line_or_selection")]
+    #[strum(message = "Duplicate Line or Selection")]
+    DuplicateLineOrSelection,
+
+    #[strum(serialize = "toggle_case")]
+    #[strum(message = "Toggle Case")]
+    ToggleCase,
+
+    #[strum(serialize = "sort_lines")]
+    #[strum(message = "Sort Lines")]
+    SortLines,
+
+    #[strum(serialize = "reverse_lines")]
+    #[strum(message = "Reverse Lines")]
+    ReverseLines,
+
+    #[strum(serialize = "move_statement_down")]
+    #[strum(message = "Move Statement Down")]
+    MoveStatementDown,
+
+    #[strum(serialize = "move_element_left")]
+    #[strum(message = "Move Element Left")]
+    MoveElementLeft,
+
+    #[strum(serialize = "move_element_right")]
+    #[strum(message = "Move Element Right")]
+    MoveElementRight,
+
+    #[strum(serialize = "surround_with")]
+    #[strum(message = "Surround With…")]
+    SurroundWith,
+
+    #[strum(serialize = "unwrap_remove")]
+    #[strum(message = "Unwrap/Remove…")]
+    UnwrapRemove,
+
+    #[strum(serialize = "complete_current_statement")]
+    #[strum(message = "Complete Current Statement")]
+    CompleteCurrentStatement,
+
+    #[strum(serialize = "expand_postfix_template")]
+    #[strum(message = "Expand Postfix Template")]
+    ExpandPostfixTemplate,
+
+    #[strum(serialize = "previous_method")]
+    #[strum(message = "Previous Method")]
+    PreviousMethod,
+
+    #[strum(serialize = "next_method")]
+    #[strum(message = "Next Method")]
+    NextMethod,
+
+    #[strum(serialize = "previous_todo")]
+    #[strum(message = "Previous TODO")]
+    PreviousTodo,
+
+    #[strum(serialize = "next_todo")]
+    #[strum(message = "Next TODO")]
+    NextTodo,
+
+    #[strum(serialize = "implement_methods")]
+    #[strum(message = "Implement Methods")]
+    ImplementMethods,
+
+    #[strum(serialize = "override_methods")]
+    #[strum(message = "Override Methods")]
+    OverrideMethods,
+
+    #[strum(serialize = "generate_code")]
+    #[strum(message = "Generate Code…")]
+    GenerateCode,
+
+    #[strum(serialize = "go_to_test")]
+    #[strum(message = "Go to Test or Test Subject")]
+    GoToTest,
 
     #[strum(serialize = "reveal_in_panel")]
     #[strum(message = "Reveal in Panel")]
@@ -470,9 +626,88 @@ pub enum SparrowWorkbenchCommand {
     #[strum(serialize = "toggle_breakpoint")]
     #[strum(message = "Toggle Breakpoint")]
     ToggleBreakpoint,
+    #[strum(serialize = "collapse_all_regions")]
+    #[strum(message = "Collapse All Regions")]
+    CollapseAllRegions,
+    #[strum(serialize = "expand_all_regions")]
+    #[strum(message = "Expand All Regions")]
+    ExpandAllRegions,
+    #[strum(serialize = "run_to_cursor")]
+    #[strum(message = "Run to Cursor")]
+    RunToCursor,
     #[strum(serialize = "toggle_bookmark")]
     #[strum(message = "Toggle Bookmark")]
     ToggleBookmark,
+    #[strum(serialize = "show_bookmarks")]
+    #[strum(message = "Show Line Bookmarks")]
+    ShowBookmarks,
+    #[strum(serialize = "next_line_bookmark")]
+    #[strum(message = "Next Line Bookmark")]
+    NextLineBookmark,
+    #[strum(serialize = "previous_line_bookmark")]
+    #[strum(message = "Previous Line Bookmark")]
+    PreviousLineBookmark,
+    #[strum(serialize = "set_bookmark_1")]
+    #[strum(message = "Set Numbered Bookmark 1")]
+    SetBookmark1,
+    #[strum(serialize = "goto_bookmark_1")]
+    #[strum(message = "Go to Numbered Bookmark 1")]
+    GoToBookmark1,
+    #[strum(serialize = "set_bookmark_2")]
+    #[strum(message = "Set Numbered Bookmark 2")]
+    SetBookmark2,
+    #[strum(serialize = "goto_bookmark_2")]
+    #[strum(message = "Go to Numbered Bookmark 2")]
+    GoToBookmark2,
+    #[strum(serialize = "set_bookmark_3")]
+    #[strum(message = "Set Numbered Bookmark 3")]
+    SetBookmark3,
+    #[strum(serialize = "goto_bookmark_3")]
+    #[strum(message = "Go to Numbered Bookmark 3")]
+    GoToBookmark3,
+    #[strum(serialize = "set_bookmark_4")]
+    #[strum(message = "Set Numbered Bookmark 4")]
+    SetBookmark4,
+    #[strum(serialize = "goto_bookmark_4")]
+    #[strum(message = "Go to Numbered Bookmark 4")]
+    GoToBookmark4,
+    #[strum(serialize = "set_bookmark_5")]
+    #[strum(message = "Set Numbered Bookmark 5")]
+    SetBookmark5,
+    #[strum(serialize = "goto_bookmark_5")]
+    #[strum(message = "Go to Numbered Bookmark 5")]
+    GoToBookmark5,
+    #[strum(serialize = "set_bookmark_6")]
+    #[strum(message = "Set Numbered Bookmark 6")]
+    SetBookmark6,
+    #[strum(serialize = "goto_bookmark_6")]
+    #[strum(message = "Go to Numbered Bookmark 6")]
+    GoToBookmark6,
+    #[strum(serialize = "set_bookmark_7")]
+    #[strum(message = "Set Numbered Bookmark 7")]
+    SetBookmark7,
+    #[strum(serialize = "goto_bookmark_7")]
+    #[strum(message = "Go to Numbered Bookmark 7")]
+    GoToBookmark7,
+    #[strum(serialize = "set_bookmark_8")]
+    #[strum(message = "Set Numbered Bookmark 8")]
+    SetBookmark8,
+    #[strum(serialize = "goto_bookmark_8")]
+    #[strum(message = "Go to Numbered Bookmark 8")]
+    GoToBookmark8,
+    #[strum(serialize = "set_bookmark_9")]
+    #[strum(message = "Set Numbered Bookmark 9")]
+    SetBookmark9,
+    #[strum(serialize = "goto_bookmark_9")]
+    #[strum(message = "Go to Numbered Bookmark 9")]
+    GoToBookmark9,
+
+    #[strum(serialize = "next_change")]
+    #[strum(message = "Next Change")]
+    NextChange,
+    #[strum(serialize = "previous_change")]
+    #[strum(message = "Previous Change")]
+    PreviousChange,
 
     #[strum(message = "Debug Selected Configuration")]
     #[strum(serialize = "debug_selected_configuration")]
@@ -481,6 +716,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(message = "Go To Symbol In File")]
     #[strum(serialize = "palette.symbol")]
     PaletteSymbol,
+
+    #[strum(message = "Go To Class")]
+    #[strum(serialize = "palette.workspace_class")]
+    PaletteWorkspaceClass,
 
     #[strum(message = "Go To Symbol In Workspace")]
     #[strum(serialize = "palette.workspace_symbol")]
@@ -717,6 +956,10 @@ pub enum SparrowWorkbenchCommand {
     #[strum(serialize = "jump_location_forward")]
     JumpLocationForward,
 
+    #[strum(message = "Last Edit Location")]
+    #[strum(serialize = "last_edit_location")]
+    LastEditLocation,
+
     #[strum(serialize = "jump_location_backward_local")]
     JumpLocationBackwardLocal,
 
@@ -748,11 +991,11 @@ pub enum SparrowWorkbenchCommand {
     AddRunDebugConfig,
 
     #[strum(serialize = "jump_highlight_next")]
-    #[strum(message = "Jump to next document highlight")]
+    #[strum(message = "Find Next Usage in File")]
     JumpHighlightNext,
 
     #[strum(serialize = "jump_highlight_prev")]
-    #[strum(message = "Jump to previous document highlight")]
+    #[strum(message = "Find Previous Usage in File")]
     JumpHighlightPrev,
 
     #[strum(serialize = "dart.pub.get")]
@@ -776,7 +1019,7 @@ pub enum SparrowWorkbenchCommand {
     FlutterStop,
 
     #[strum(serialize = "flutter_run_test_at_cursor")]
-    #[strum(message = "Flutter: Run Test at Cursor")]
+    #[strum(message = "Run Test at Cursor")]
     FlutterRunTestAtCursor,
 
     #[strum(serialize = "flutter_debug_test_at_cursor")]
@@ -784,11 +1027,11 @@ pub enum SparrowWorkbenchCommand {
     FlutterDebugTestAtCursor,
 
     #[strum(serialize = "flutter_run_test_file")]
-    #[strum(message = "Flutter: Run Test File")]
+    #[strum(message = "Run Tests for Current File")]
     FlutterRunTestFile,
 
     #[strum(serialize = "flutter_rerun_failed_tests")]
-    #[strum(message = "Flutter: Re-run Failed Tests")]
+    #[strum(message = "Re-run Failed Tests")]
     FlutterRerunFailedTests,
 
     #[strum(serialize = "pub_add")]
@@ -813,11 +1056,21 @@ pub enum SparrowWorkbenchCommand {
 
 #[derive(Clone, Debug)]
 pub enum InternalCommand {
-    GitAction {title:String,args:Vec<String>},
-    NewScaffold { base: PathBuf, template: crate::scaffold::Template },
+    GitAction {
+        title: String,
+        args: Vec<String>,
+    },
+    NewScaffold {
+        base: PathBuf,
+        template: crate::scaffold::Template,
+    },
     ReloadConfig,
-    ApplyCodeActionPreview { prepared: crate::code_action_preview::Prepared },
-    QuickFixAt { location: EditorLocation },
+    ApplyCodeActionPreview {
+        prepared: crate::code_action_preview::Prepared,
+    },
+    QuickFixAt {
+        location: EditorLocation,
+    },
     OpenFile {
         path: PathBuf,
     },
@@ -835,6 +1088,10 @@ pub enum InternalCommand {
     OpenFileChanges {
         path: PathBuf,
     },
+    ExternalFileChangeConflict {
+        path: PathBuf,
+        deleted: bool,
+    },
     ReloadFileExplorer,
     FinishRenamePath {
         current_path: PathBuf,
@@ -851,7 +1108,12 @@ pub enum InternalCommand {
     GoToLocation {
         location: EditorLocation,
     },
-    DebugJumpToLocation { location: EditorLocation },
+    GoToTypeDefinition {
+        editor_id: EditorId,
+    },
+    DebugJumpToLocation {
+        location: EditorLocation,
+    },
     JumpToLocation {
         location: EditorLocation,
     },
@@ -909,7 +1171,7 @@ pub enum InternalCommand {
     RequestCodeActions {
         offset: usize,
         mouse_click: bool,
-        kind:Option<String>,
+        kind: Option<String>,
     },
     ShowCodeActions {
         offset: usize,
@@ -938,10 +1200,15 @@ pub enum InternalCommand {
         name: String,
         cwd: Option<PathBuf>,
     },
-    RequestSymbolRename { token:u64, preview:bool },
+    RequestSymbolRename {
+        token: u64,
+        preview: bool,
+    },
     PreparedRename {
-        path:PathBuf, revision:u64, offset:usize,
-        response:Result<Option<lsp_types::PrepareRenameResponse>,String>,
+        path: PathBuf,
+        revision: u64,
+        offset: usize,
+        response: Result<Option<lsp_types::PrepareRenameResponse>, String>,
     },
     Search {
         pattern: Option<String>,
@@ -1016,7 +1283,7 @@ pub enum InternalCommand {
         program: String,
         arguments: Vec<String>,
     },
-    CallHierarchyIncoming {
+    ExpandCallHierarchy {
         item_id: ViewId,
     },
     FlutterRunTestAtCursor {
@@ -1050,7 +1317,9 @@ pub enum WindowCommand {
         workspace: SparrowWorkspace,
         end: bool,
     },
-    OpenProjectTab { workspace: SparrowWorkspace },
+    OpenProjectTab {
+        workspace: SparrowWorkspace,
+    },
     NextWorkspaceTab,
     PreviousWorkspaceTab,
     CloseWindow,

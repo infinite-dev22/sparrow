@@ -1,18 +1,19 @@
 use std::{path::PathBuf, rc::Rc, sync::Arc};
 
 use floem::{
-    View, IntoView,
+    IntoView, View,
     peniko::Color,
     reactive::{
         ReadSignal, SignalGet, SignalUpdate, SignalWith, create_effect,
         create_rw_signal,
     },
-    style::{CursorStyle, Style},
+    style::Style,
     views::{Decorators, container, dyn_stack, label, stack, svg},
 };
 use lsp_types::{DiagnosticRelatedInformation, DiagnosticSeverity};
 
 use super::{data::PanelSection, position::PanelPosition, view::PanelBuilder};
+use crate::widgets::sparrow_scroll;
 use crate::{
     command::InternalCommand,
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
@@ -20,10 +21,10 @@ use crate::{
     editor::location::{EditorLocation, EditorPosition},
     listener::Listener,
     lsp::path_from_url,
+    widgets::selectable_row_style,
     window_tab::WindowTabData,
     workspace::SparrowWorkspace,
 };
-use crate::widgets::sparrow_scroll;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DiagnosticGroup {
@@ -36,7 +37,9 @@ impl DiagnosticGroup {
     pub fn matches(&self, severity: Option<DiagnosticSeverity>) -> bool {
         match self {
             DiagnosticGroup::Error => severity == Some(DiagnosticSeverity::ERROR),
-            DiagnosticGroup::Warning => severity == Some(DiagnosticSeverity::WARNING),
+            DiagnosticGroup::Warning => {
+                severity == Some(DiagnosticSeverity::WARNING)
+            }
             DiagnosticGroup::Lint => {
                 severity == Some(DiagnosticSeverity::INFORMATION)
                     || severity == Some(DiagnosticSeverity::HINT)
@@ -82,7 +85,8 @@ pub fn problem_panel(
             window_tab_data.panel.section_open(PanelSection::Lint),
         )
         .build()
-        .debug_name("Problem Panel").into_any()
+        .debug_name("Problem Panel")
+        .into_any()
 }
 
 fn problem_section(
@@ -220,15 +224,16 @@ fn file_view(
             })
             .style(move |s| {
                 let config = config.get();
-                s.width_pct(100.0)
-                    .min_width(0.0)
-                    .padding_left(10.0 + (config.ui.icon_size() as f32 + 6.0) * 2.0)
-                    .padding_right(10.0)
-                    .hover(|s| {
-                        s.cursor(CursorStyle::Pointer).background(
-                            config.color(SparrowColor::PANEL_HOVERED_BACKGROUND),
+                selectable_row_style(
+                    s.width_pct(100.0)
+                        .min_width(0.0)
+                        .padding_left(
+                            10.0 + (config.ui.icon_size() as f32 + 6.0) * 2.0,
                         )
-                    })
+                        .padding_right(10.0),
+                    &config,
+                    false,
+                )
             }),
             stack((
                 svg(move || {
@@ -316,7 +321,8 @@ fn item_view(
         Some(lsp_types::NumberOrString::Number(n)) => format!(" ({n})"),
         None => String::new(),
     };
-    let formatted_msg = format!("[{line}:{character}]{code_str} {}", d.diagnostic.message);
+    let formatted_msg =
+        format!("[{line}:{character}]{code_str} {}", d.diagnostic.message);
 
     stack((
         container({
@@ -344,11 +350,12 @@ fn item_view(
                 }),
             ))
             .style(move |s| {
-                s.width_pct(100.0).min_width(0.0).hover(|s| {
-                    s.cursor(CursorStyle::Pointer).background(
-                        config.get().color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                    )
-                })
+                let config = config.get();
+                selectable_row_style(
+                    s.width_pct(100.0).min_width(0.0),
+                    &config,
+                    false,
+                )
             })
         })
         .on_click_stop(move |_| {
@@ -406,15 +413,16 @@ fn related_view(
                 })
                 .style(move |s| {
                     let config = config.get();
-                    s.padding_left(10.0 + (config.ui.icon_size() as f32 + 6.0) * 4.0)
+                    selectable_row_style(
+                        s.padding_left(
+                            10.0 + (config.ui.icon_size() as f32 + 6.0) * 4.0,
+                        )
                         .padding_right(10.0)
                         .width_pct(100.0)
-                        .min_width(0.0)
-                        .hover(|s| {
-                            s.cursor(CursorStyle::Pointer).background(
-                                config.color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                            )
-                        })
+                        .min_width(0.0),
+                        &config,
+                        false,
+                    )
                 })
             },
         )

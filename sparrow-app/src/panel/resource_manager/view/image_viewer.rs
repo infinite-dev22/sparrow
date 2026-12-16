@@ -193,7 +193,8 @@ fn open_viewer(
             ))
             .style(move |s| {
                 let config = config.get();
-                let s = s.size_full()
+                let s = s
+                    .size_full()
                     .flex_col()
                     .background(config.color(SparrowColor::PANEL_BACKGROUND))
                     .color(config.color(SparrowColor::EDITOR_FOREGROUND));

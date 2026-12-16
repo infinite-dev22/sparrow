@@ -5,10 +5,7 @@ use crate::panel::resource_manager::{
     AssetImportUndo, AssetRenamePlan, preview_asset_rename,
 };
 use crate::{
-    widgets::{
-        ButtonKind, TextField, m3_from_config, sparrow_scroll,
-        toggle_row,
-    },
+    widgets::{ButtonKind, TextField, m3_from_config, sparrow_scroll, toggle_row},
     window_tab::WindowTabData,
 };
 use floem::{
@@ -19,7 +16,10 @@ use floem::{
     },
     views::{Decorators, label, stack},
 };
-use std::{path::PathBuf, rc::Rc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PubGetState {
@@ -62,8 +62,8 @@ impl AssetRenameForm {
         form
     }
 
-    pub(super) fn show(self, source: &PathBuf) {
-        self.source.set(Some(source.clone()));
+    pub(super) fn show(self, source: &Path) {
+        self.source.set(Some(source.to_path_buf()));
         self.new_stem.set(
             source
                 .file_stem()
@@ -123,10 +123,7 @@ impl AssetRenameForm {
                         }
                     },
                 );
-            crate::dart::run_pub_get(
-                &root,
-                Some(Box::new(move |result| send(result))),
-            );
+            crate::dart::run_pub_get(&root, Some(Box::new(send)));
         };
 
         let close = move || {
@@ -135,8 +132,8 @@ impl AssetRenameForm {
             pub_get_state.set(PubGetState::Hidden);
             error.set(String::new());
         };
-        let close_from_cancel = close.clone();
-        let close_from_success = close.clone();
+        let close_from_cancel = close;
+        let close_from_success = close;
         let click_window = window.clone();
         let click_root = root.clone();
         let click = move || {
@@ -338,7 +335,10 @@ fn update_open_documents(window: &WindowTabData, plan: &AssetRenamePlan) {
             items
                 .values()
                 .filter(|editor| {
-                    editor.doc().content.with_untracked(|content| content.path() == Some(&old_path))
+                    editor
+                        .doc()
+                        .content
+                        .with_untracked(|content| content.path() == Some(&old_path))
                 })
                 .cloned()
                 .collect::<Vec<_>>()

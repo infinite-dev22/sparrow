@@ -122,39 +122,56 @@ pub(crate) struct Hunk {
     pub description: &'static str,
 }
 
+/// Pair the old and new line ranges of each change. An empty range anchors
+/// an insertion or deletion on the side where it has no lines.
+pub(crate) fn changed_ranges<'a>(
+    changes: impl Iterator<Item = &'a DiffLines> + 'a,
+) -> impl Iterator<Item = (Range<usize>, Range<usize>)> + 'a {
+    let mut old = 0;
+    let mut new = 0;
+    let mut changes = changes.peekable();
+    std::iter::from_fn(move || {
+        loop {
+            let (removed, added) = match changes.next()? {
+                DiffLines::Both(info) => {
+                    old = info.left.end;
+                    new = info.right.end;
+                    continue;
+                }
+                DiffLines::Left(range) => {
+                    // The diff engine represents a replacement as Left then Right.
+                    let added =
+                        if let Some(DiffLines::Right(inserted)) = changes.peek() {
+                            let len = inserted.len();
+                            changes.next();
+                            len
+                        } else {
+                            0
+                        };
+                    (range.len(), added)
+                }
+                DiffLines::Right(range) => (0, range.len()),
+            };
+            let original = old..old + removed;
+            let lines = new..new + added;
+            old = original.end;
+            new = lines.end;
+            return Some((original, lines));
+        }
+    })
+}
+
 pub(crate) fn hunks(doc: &Doc, changes: &im::Vector<DiffLines>) -> Vec<Hunk> {
     let head = doc.head_text();
     let buffer = doc.buffer.with_untracked(|buffer| buffer.text().clone());
-    let mut old = 0;
-    let mut new = 0;
     let mut result = Vec::new();
-    let mut changes = changes.iter().peekable();
-    while let Some(change) = changes.next() {
-        let mut removed = 0;
-        let mut added = 0;
-        match change {
-            DiffLines::Both(info) => {
-                old = info.left.end;
-                new = info.right.end;
-                continue;
-            }
-            DiffLines::Left(range) => {
-                removed = range.len();
-                if let Some(DiffLines::Right(range)) = changes.peek() {
-                    added = range.len();
-                    changes.next();
-                }
-            }
-            DiffLines::Right(range) => added = range.len(),
-        }
-        let original = old..old + removed;
-        let lines = new..new + added;
-        let (color, description) = if added == 0 {
+    for (original, lines) in changed_ranges(changes.iter()) {
+        let (color, description) = if lines.is_empty() {
             (
                 SparrowColor::SOURCE_CONTROL_DELETION_MARKER,
                 "Deleted lines",
             )
-        } else if removed == 0 {
+        } else if original.is_empty() {
             let inserted = buffer.slice_to_cow(byte_range(&buffer, &lines));
             if inserted.contains([' ', '\t']) && inserted.trim().is_empty() {
                 (SparrowColor::SOURCE_CONTROL_WHITESPACE, "Whitespace change")
@@ -179,8 +196,6 @@ pub(crate) fn hunks(doc: &Doc, changes: &im::Vector<DiffLines>) -> Vec<Hunk> {
             color,
             description,
         });
-        old += removed;
-        new += added;
     }
     result
 }
@@ -448,7 +463,7 @@ pub(super) fn show_hunk_popover(
             .placeholder("Commit message")
             .colors(move || m3_from_config(config))
             .disabled(move || busy.get())
-            .on_submit(move |message| submit(message))
+            .on_submit(submit)
             .build_with_input_id();
         let field = ViewId::new();
         field.set_children([commit_field.into_view()]);
@@ -496,7 +511,7 @@ pub(super) fn show_hunk_popover(
                     }),
                 button(SparrowIcons::LOGCAT_COPY, "Copy original lines")
                     .on_click_stop(move |_| {
-                        SystemClipboard::new().put_string(&original.get_untracked());
+                        SystemClipboard::new().put_string(original.get_untracked());
                     })
                     .disabled(move || original.with(String::is_empty)),
                 commit_field
@@ -627,4 +642,50 @@ pub(super) fn show_hunk_popover(
             previous_ime,
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, atomic::AtomicU64};
+
+    use lapce_xi_rope::Rope;
+    use sparrow_core::buffer::diff::rope_diff;
+
+    use super::*;
+
+    fn ranges(
+        old: &str,
+        new: &str,
+        context: Option<usize>,
+    ) -> Vec<(Range<usize>, Range<usize>)> {
+        let changes = rope_diff(
+            Rope::from(old),
+            Rope::from(new),
+            0,
+            Arc::new(AtomicU64::new(0)),
+            context,
+        )
+        .unwrap();
+        changed_ranges(changes.iter()).collect()
+    }
+
+    #[test]
+    fn pairs_replacements_and_keeps_both_sides_aligned_across_folded_context() {
+        let old = "a\nb\nc\nold\nd\ne\nf\ndeleted";
+        let new = "added\na\nb\nc\nnew1\nnew2\nd\ne\nf";
+        for context in [None, Some(1)] {
+            assert_eq!(
+                ranges(old, new, context),
+                [(0..0, 0..1), (3..4, 4..6), (7..8, 9..9)]
+            );
+        }
+    }
+
+    #[test]
+    fn handles_no_changes_and_empty_sides() {
+        assert!(ranges("same\n", "same\n", None).is_empty());
+        assert!(ranges("", "", None).is_empty());
+        assert_eq!(ranges("", "a\nb", None), [(0..0, 0..2)]);
+        assert_eq!(ranges("a\nb", "", None), [(0..2, 0..0)]);
+    }
 }

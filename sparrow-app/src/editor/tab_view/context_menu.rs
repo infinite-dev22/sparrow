@@ -2,6 +2,7 @@
 
 use crate::widgets::popup_menu::show_context_menu;
 use crate::widgets::popup_menu::{Menu, MenuItem};
+use floem::reactive::{RwSignal, SignalGet, SignalUpdate};
 use std::path::PathBuf;
 
 use crate::{
@@ -14,17 +15,41 @@ use crate::{
     main_split::{SplitDirection, SplitMoveDirection, TabCloseKind},
 };
 
-pub(super) fn tab_secondary_click(
-    internal_command: Listener<InternalCommand>,
-    commands: Listener<SparrowCommand>,
-    editor_tab_id: EditorTabId,
-    child: EditorTabChild,
-    index: usize,
-    count: usize,
-    path: Option<PathBuf>,
-    workspace: Option<PathBuf>,
-) {
+pub(super) struct TabContextMenu {
+    pub(super) internal_command: Listener<InternalCommand>,
+    pub(super) commands: Listener<SparrowCommand>,
+    pub(super) editor_tab_id: EditorTabId,
+    pub(super) child: EditorTabChild,
+    pub(super) confirmed: Option<RwSignal<bool>>,
+    pub(super) index: usize,
+    pub(super) count: usize,
+    pub(super) path: Option<PathBuf>,
+    pub(super) workspace: Option<PathBuf>,
+}
+
+pub(super) fn tab_secondary_click(context: TabContextMenu) {
+    let TabContextMenu {
+        internal_command,
+        commands,
+        editor_tab_id,
+        child,
+        confirmed,
+        index,
+        count,
+        path,
+        workspace,
+    } = context;
     let mut menu = Menu::new("");
+    if let Some(confirmed) = confirmed {
+        let label = if confirmed.get_untracked() {
+            "Unpin Tab"
+        } else {
+            "Pin Tab"
+        };
+        menu = menu.entry(MenuItem::new(label).action(move || {
+            confirmed.set(!confirmed.get_untracked());
+        }));
+    }
     let child_unmodified = child.clone();
     let child_other = child.clone();
     let child_right = child.clone();
@@ -77,6 +102,14 @@ pub(super) fn tab_secondary_click(
                 child: child_unmodified.clone(),
                 kind: TabCloseKind::CloseUnmodified,
             });
+        }))
+        .entry(MenuItem::new("Reopen Closed Tab").action(move || {
+            commands.send(SparrowCommand {
+                kind: CommandKind::Workbench(
+                    SparrowWorkbenchCommand::ReopenClosedTab,
+                ),
+                data: None,
+            })
         }))
         .separator();
     if let Some(path) = path {

@@ -1,7 +1,24 @@
 use std::path::PathBuf;
 
+use lsp_types::{GotoDefinitionResponse, Location};
 use tracing::{Level, event};
 use url::Url;
+
+pub(crate) fn declaration_locations(
+    response: GotoDefinitionResponse,
+) -> Vec<Location> {
+    match response {
+        GotoDefinitionResponse::Scalar(location) => vec![location],
+        GotoDefinitionResponse::Array(locations) => locations,
+        GotoDefinitionResponse::Link(links) => links
+            .into_iter()
+            .map(|link| Location {
+                uri: link.target_uri,
+                range: link.target_selection_range,
+            })
+            .collect(),
+    }
+}
 
 // Language-server file URIs can contain paths in the form of "file:///<drive>:/...", which gets parsed into URL
 // as "/<drive>://" which is then interpreted by PathBuf::new() as a UNIX-like path from root.

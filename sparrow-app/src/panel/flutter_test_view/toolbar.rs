@@ -53,7 +53,7 @@ pub(super) fn test_toolbar(data: Rc<WindowTabData>) -> impl View {
                     } else if r.success == Some(true) {
                         "✓ Finished"
                     } else {
-                        "Flutter Test"
+                        "Tests"
                     }
                 )
             })

@@ -2,6 +2,7 @@
 use crate::{
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
+    widgets::selectable_row_style,
     window_tab::CommonData,
 };
 use floem::{
@@ -137,10 +138,14 @@ pub fn role(path: &Path, root: Option<&Path>) -> Option<&'static str> {
     let relative = path.strip_prefix(root?).ok()?;
     let first = relative.components().next()?.as_os_str().to_str()?;
     match first {
-        ".dart_tool" | ".sparrow" | "build" | "target" | ".gradle" | "out" => Some("excluded"),
+        ".dart_tool" | ".sparrow" | "build" | "target" | ".gradle" | "out" => {
+            Some("excluded")
+        }
         "lib" => Some("source"),
         "test" | "integration_test" => Some("test"),
-        "android" | "ios" | "macos" | "linux" | "windows" | "web" => Some("platform"),
+        "android" | "ios" | "macos" | "linux" | "windows" | "web" => {
+            Some("platform")
+        }
         _ => None,
     }
 }
@@ -159,7 +164,7 @@ pub fn external_libraries(
     let selected = create_rw_signal(None::<PathBuf>);
     let id = create_rw_signal(None::<floem::ViewId>);
     let errors = create_rw_signal(None::<String>);
-    let pub_get=common.workbench_command;
+    let pub_get = common.workbench_command;
     floem::reactive::create_effect(move |_| {
         library_watch.set_directories(expanded.get().into_iter().collect());
     });
@@ -172,11 +177,11 @@ pub fn external_libraries(
         ) {
             let path = entry.path.clone();
             out.push(entry);
-            if expanded.contains(&path) {
-                if let Some(items) = children.get(&path) {
-                    for child in items {
-                        append(child.clone(), expanded, children, out)
-                    }
+            if expanded.contains(&path)
+                && let Some(items) = children.get(&path)
+            {
+                for child in items {
+                    append(child.clone(), expanded, children, out)
                 }
             }
         }
@@ -375,28 +380,24 @@ pub fn external_libraries(
                     }
                 })
                 .style(move |s| {
-                    s.height(line_height.get())
-                        .items_center()
-                        .padding_left(10.0 + entry.level as f32 * 10.0)
-                        .min_width_full()
-                        .border_radius(4.0)
-                        .hover(|s| {
+                    let config = config.get();
+                    selectable_row_style(
+                        s.height(line_height.get())
+                            .items_center()
+                            .padding_left(10.0 + entry.level as f32 * 10.0)
+                            .min_width_full()
+                            .border_radius(4.0),
+                        &config,
+                        false,
+                    )
+                    .apply_if(
+                        selected.with(|p| p.as_ref() == Some(&style_path)),
+                        |s| {
                             s.background(
-                                config
-                                    .get()
-                                    .color(SparrowColor::PANEL_HOVERED_BACKGROUND),
+                                config.color(SparrowColor::PANEL_CURRENT_BACKGROUND),
                             )
-                        })
-                        .apply_if(
-                            selected.with(|p| p.as_ref() == Some(&style_path)),
-                            |s| {
-                                s.background(
-                                    config.get().color(
-                                        SparrowColor::PANEL_CURRENT_BACKGROUND,
-                                    ),
-                                )
-                            },
-                        )
+                        },
+                    )
                 })
             },
         )
@@ -408,7 +409,9 @@ pub fn external_libraries(
                 .unwrap_or_default()
         })
         .on_click_stop(move |_| {
-            if errors.get_untracked().is_none() && info.with_untracked(|v|v.error.is_some()) {
+            if errors.get_untracked().is_none()
+                && info.with_untracked(|v| v.error.is_some())
+            {
                 pub_get.send(crate::command::SparrowWorkbenchCommand::DartPubGet);
             }
         })
@@ -458,16 +461,14 @@ pub fn external_libraries(
                                 if entry.dir {
                                     let is_open = expanded
                                         .with_untracked(|e| e.contains(&entry.path));
-                                    if key.key.logical_key
+                                    if (key.key.logical_key
                                         != Key::Named(NamedKey::ArrowRight)
-                                        || !is_open
-                                    {
-                                        if key.key.logical_key
+                                        || !is_open)
+                                        && (key.key.logical_key
                                             != Key::Named(NamedKey::ArrowLeft)
-                                            || is_open
-                                        {
-                                            keyboard_toggle(entry);
-                                        }
+                                            || is_open)
+                                    {
+                                        keyboard_toggle(entry);
                                     }
                                 } else if matches!(
                                     key.key.logical_key,
@@ -578,17 +579,32 @@ mod tests {
             role(Path::new("/p/build"), Some(Path::new("/p"))),
             Some("excluded")
         );
-        assert_eq!(role(Path::new("/p/lib/build"), Some(Path::new("/p"))), Some("source"));
+        assert_eq!(
+            role(Path::new("/p/lib/build"), Some(Path::new("/p"))),
+            Some("source")
+        );
     }
 }
 
-#[cfg(test)] mod inherited_role_tests {
+#[cfg(test)]
+mod inherited_role_tests {
     use super::*;
-    #[test] fn roles_propagate_by_path_component_without_leaking_to_similar_names() {
+    #[test]
+    fn roles_propagate_by_path_component_without_leaking_to_similar_names() {
         let root = Path::new("/project");
-        for (path, expected) in [("build/cache/deep/output.bin",Some("excluded")),(".sparrow/caches/index",Some("excluded")),("test/features/widget_test.dart",Some("test")),("lib/features/model.dart",Some("source")),("test_helpers/file.dart",None),("buildable/file.dart",None)] {
+        for (path, expected) in [
+            ("build/cache/deep/output.bin", Some("excluded")),
+            (".sparrow/caches/index", Some("excluded")),
+            ("test/features/widget_test.dart", Some("test")),
+            ("lib/features/model.dart", Some("source")),
+            ("test_helpers/file.dart", None),
+            ("buildable/file.dart", None),
+        ] {
             assert_eq!(role(&root.join(path), Some(root)), expected);
         }
-        assert_eq!(role(Path::new("/elsewhere/test/file.dart"),Some(root)),None);
+        assert_eq!(
+            role(Path::new("/elsewhere/test/file.dart"), Some(root)),
+            None
+        );
     }
 }

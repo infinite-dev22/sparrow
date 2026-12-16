@@ -1,9 +1,15 @@
 # https://github.com/crate-ci/typos/blob/02ea592e44b3a53c302f697cddca7641cd051c3d/docs/reference.md
 
 [files]
+extend-exclude = [
+    # Upstream Flutter Material Icons names include intentional spellings.
+    "extra/fonts/MaterialIcons/codepoints.json",
+]
 
 [default]
 extend-ignore-re = [
+    # Pluralized PNG file-format acronym.
+    "\\bPNGs\\b",
     # Ignore lines that end with `# spellchecker:disable-line`
     "(?Rm)^.*(#|//)\\s*spellchecker:disable-line$",
     # Ignore the line after `# spellchecker:ignore-next-line`:
@@ -15,3 +21,5 @@ extend-ignore-re = [
 [default.extend-identifiers]
 
 [default.extend-words]
+Configurables = "Configurables"
+Darcula = "Darcula"

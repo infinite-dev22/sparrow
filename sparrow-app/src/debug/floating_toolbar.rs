@@ -28,7 +28,7 @@ pub fn debug_floating_toolbar(
         |icon: &'static str, action: Box<dyn Fn()>, tooltip: &'static str| {
             clickable_icon(
                 move || icon,
-                move || action(),
+                action,
                 || false,
                 || false,
                 move || tooltip,

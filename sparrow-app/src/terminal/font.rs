@@ -103,6 +103,36 @@ fn resolve_family(db: &Database, families: &str) -> FamilyOwned {
 mod tests {
     use super::*;
 
+    fn load_terminal_test_fonts() {
+        let mut system = FONT_SYSTEM.lock();
+        for data in [
+            include_bytes!(
+                "../../../extra/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf"
+            )
+            .as_slice(),
+            include_bytes!(
+                "../../../extra/fonts/JetBrainsMono/JetBrainsMono-Medium.ttf"
+            )
+            .as_slice(),
+            include_bytes!(
+                "../../../extra/fonts/JetBrainsMono/JetBrainsMono-MediumItalic.ttf"
+            )
+            .as_slice(),
+            include_bytes!(
+                "../../../extra/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf"
+            )
+            .as_slice(),
+            include_bytes!(
+                "../../../extra/fonts/JetBrainsMono/JetBrainsMono-BoldItalic.ttf"
+            )
+            .as_slice(),
+        ] {
+            system.db_mut().load_font_data(data.to_vec());
+        }
+        system.shape_run_cache.trim(0);
+        system.shape_run_cache.trim(0);
+    }
+
     #[test]
     fn skips_unavailable_families_and_uses_the_first_installed_one() {
         let mut db = Database::new();
@@ -125,15 +155,7 @@ mod tests {
     #[test]
     fn font_size_and_spacing_updates_recalculate_cell_metrics() {
         let font_name = "JetBrains Mono";
-        {
-            let mut system = FONT_SYSTEM.lock();
-            system.db_mut().load_font_data(
-                include_bytes!(
-                    "../../../extra/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf"
-                )
-                    .to_vec(),
-            );
-        }
+        load_terminal_test_fonts();
         let mut config = SparrowConfig::default();
         config.terminal.font_family = font_name.into();
         config.terminal.font_size = 13;
@@ -146,7 +168,12 @@ mod tests {
 
         config.terminal.font_size = 20;
         assert!(font.update(&config));
-        assert!(font.cell_width > original_width);
+        assert!(
+            font.cell_width > original_width,
+            "cell width did not increase: {original_width} -> {} at {}px",
+            font.cell_width,
+            font.size
+        );
         assert_eq!(font.line_height, 28.0);
 
         config.terminal.line_height = 34.0;
@@ -162,24 +189,13 @@ mod tests {
     fn prompt_uses_real_mono_weights_with_pixel_aligned_cells() {
         use floem::text::{Style, Weight};
 
-        {
-            let mut system = FONT_SYSTEM.lock();
-            for data in [
-                include_bytes!("../../../extra/fonts/JetBrainsMono/JetBrainsMono-Medium.ttf").as_slice(),
-                include_bytes!("../../../extra/fonts/JetBrainsMono/JetBrainsMono-MediumItalic.ttf").as_slice(),
-                include_bytes!("../../../extra/fonts/JetBrainsMono/JetBrainsMono-Bold.ttf").as_slice(),
-                include_bytes!("../../../extra/fonts/JetBrainsMono/JetBrainsMono-BoldItalic.ttf").as_slice(),
-            ] {
-                system.db_mut().load_font_data(data.to_vec());
-            }
-        }
+        load_terminal_test_fonts();
         let mut config = SparrowConfig::default();
         config.terminal.font_family = "JetBrains Mono".into();
         config.terminal.font_size = 13;
         config.terminal.font_weight = 500;
         config.terminal.line_height = 1.4;
         let mut font = TerminalFont::new(&config);
-
         assert_eq!(font.cell_width, 8.0);
         for scale in [1.0, 1.25, 1.5, 2.0] {
             font.set_scale(scale);

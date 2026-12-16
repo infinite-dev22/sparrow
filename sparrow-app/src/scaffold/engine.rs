@@ -332,15 +332,14 @@ pub(crate) fn validate_pack(pack: &Pack) -> Result<(), String> {
     if pack.registration.is_some() && pack.target != Target::Package {
         return Err("Registration requires a package-target pack".into());
     }
-    if let Some(suffix) = &pack.suffix {
-        if !suffix.is_empty()
-            && (!suffix.starts_with('_')
-                || !suffix.chars().all(|c| {
-                    c.is_ascii_lowercase() || c == '_' || c.is_ascii_digit()
-                }))
-        {
-            return Err("Suffix must use lower_snake_case starting with _".into());
-        }
+    if let Some(suffix) = &pack.suffix
+        && !suffix.is_empty()
+        && (!suffix.starts_with('_')
+            || !suffix
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c == '_' || c.is_ascii_digit()))
+    {
+        return Err("Suffix must use lower_snake_case starting with _".into());
     }
     for requirement in pack.compatible_with.values() {
         version_requirement(requirement)?;
@@ -408,9 +407,20 @@ fn inputs(root: &Path) -> Result<Vec<(PathBuf, Option<String>)>, String> {
         .collect()
 }
 pub(crate) const TEMPLATE_VARIABLES: &[&str] = &[
-    "name", "variable", "snake", "suffixed_name", "suffixed_snake", "package",
-    "feature_root", "screen_dir", "state_dir", "model_dir", "repository_dir",
-    "screen_import", "model_import", "repository_import",
+    "name",
+    "variable",
+    "snake",
+    "suffixed_name",
+    "suffixed_snake",
+    "package",
+    "feature_root",
+    "screen_dir",
+    "state_dir",
+    "model_dir",
+    "repository_dir",
+    "screen_import",
+    "model_import",
+    "repository_import",
 ];
 fn substitute(text: &str, vars: &BTreeMap<&str, String>) -> Result<String, String> {
     let mut result = String::new();
@@ -572,7 +582,11 @@ pub fn plan_sibling(
     }
     plan_pack_at(ctx, base, pack, name)
 }
-pub(crate) fn template_variables(ctx: &Context,pack: &Pack,name: &str) -> Result<BTreeMap<&'static str,String>,String> {
+pub(crate) fn template_variables(
+    ctx: &Context,
+    pack: &Pack,
+    name: &str,
+) -> Result<BTreeMap<&'static str, String>, String> {
     let (snake, variable) = name_parts(name)?;
     let suffix = pack.suffix.as_deref().unwrap_or("");
     let suffixed_snake = if snake.ends_with(suffix) {
@@ -669,9 +683,13 @@ pub(crate) fn template_variables(ctx: &Context,pack: &Pack,name: &str) -> Result
     ]))
 }
 /// Pure rendering shared by generation and the in-manager draft preview.
-pub(crate) fn render_pack(ctx: &Context, pack: &Pack, name: &str) -> Result<Vec<(PathBuf, String)>, String> {
+pub(crate) fn render_pack(
+    ctx: &Context,
+    pack: &Pack,
+    name: &str,
+) -> Result<Vec<(PathBuf, String)>, String> {
     validate_pack(pack)?;
-    let vars = template_variables(ctx,pack,name)?;
+    let vars = template_variables(ctx, pack, name)?;
     let mut files = vec![];
     let mut seen = BTreeSet::new();
     for file in &pack.files {
@@ -708,17 +726,30 @@ fn plan_pack_at(
     let mut changes = vec![];
     for (rel, after) in render_pack(ctx, pack, name)? {
         let path = base.join(rel);
-        let rel = path.strip_prefix(&ctx.root).map_err(|_| "Output escapes target package")?;
-        if rel.components().next().is_some_and(|c| [".sparrow", ".git", ".dart_tool", "build"].iter().any(|p| c.as_os_str() == *p)) {
+        let rel = path
+            .strip_prefix(&ctx.root)
+            .map_err(|_| "Output escapes target package")?;
+        if rel.components().next().is_some_and(|c| {
+            [".sparrow", ".git", ".dart_tool", "build"]
+                .iter()
+                .any(|p| c.as_os_str() == *p)
+        }) {
             return Err("Pack files cannot replace IDE configuration".into());
         }
         checked_path(&ctx.root, &path)?;
         let before = read(&path)?;
         if before.as_ref().is_some_and(|old| old != &after) {
-            return Err(format!("Already exists with different content: {}", path.display()));
+            return Err(format!(
+                "Already exists with different content: {}",
+                path.display()
+            ));
         }
         if before.as_ref() != Some(&after) {
-            changes.push(Change { path, before, after: Some(after) });
+            changes.push(Change {
+                path,
+                before,
+                after: Some(after),
+            });
         }
     }
     let path = ctx.root.join("pubspec.yaml");
@@ -762,12 +793,11 @@ fn plan_pack_at(
             .and_then(|v| v.get(package))
             .and_then(|v| v.get("version"))
             .and_then(|v| v.as_str())
-        {
-            if !version_requirement(req)?.matches(
+            && !version_requirement(req)?.matches(
                 &semver::Version::parse(version).map_err(|e| e.to_string())?,
-            ) {
-                notes.push(format!("Compatibility warning: {} resolved to {version}; this pack targets {req}. Existing constraints are preserved.",package));
-            }
+            )
+        {
+            notes.push(format!("Compatibility warning: {} resolved to {version}; this pack targets {req}. Existing constraints are preserved.",package));
         }
     }
     Ok(Plan {
@@ -809,7 +839,9 @@ pub(crate) fn plan_export(
 }
 /// Management operations use the same conflict checks, atomic commit and undo.
 pub(crate) fn management_plan(
-    root: &Path, title: &str, files: Vec<(PathBuf, Option<String>)>,
+    root: &Path,
+    title: &str,
+    files: Vec<(PathBuf, Option<String>)>,
     create_only: bool,
 ) -> Result<Plan, String> {
     let root = root.canonicalize().map_err(|e| e.to_string())?;
@@ -817,17 +849,36 @@ pub(crate) fn management_plan(
     let mut seen = std::collections::BTreeSet::new();
     for (path, after) in files {
         checked_path(&root, &path)?;
-        if !seen.insert(path.clone()) { return Err("Duplicate management destination".into()); }
+        if !seen.insert(path.clone()) {
+            return Err("Duplicate management destination".into());
+        }
         let before = read(&path)?;
-        if create_only && before.is_some() { return Err(format!("Destination already exists: {}", path.display())); }
-        if before != after { changes.push(Change { path, before, after }); }
+        if create_only && before.is_some() {
+            return Err(format!("Destination already exists: {}", path.display()));
+        }
+        if before != after {
+            changes.push(Change {
+                path,
+                before,
+                after,
+            });
+        }
     }
-    let plan = Plan { root, title: title.into(), changes, notes: vec![], inputs: vec![] };
+    let plan = Plan {
+        root,
+        title: title.into(),
+        changes,
+        notes: vec![],
+        inputs: vec![],
+    };
     plan.validate()?;
     Ok(plan)
 }
 impl Plan {
-    pub(crate) fn with_management_inputs(mut self, inputs: Vec<(PathBuf, Option<String>)>) -> Result<Self, String> {
+    pub(crate) fn with_management_inputs(
+        mut self,
+        inputs: Vec<(PathBuf, Option<String>)>,
+    ) -> Result<Self, String> {
         self.inputs.extend(inputs);
         self.validate()?;
         Ok(self)

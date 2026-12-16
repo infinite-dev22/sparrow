@@ -25,7 +25,9 @@ impl KeyMapLoader {
     ) -> Result<&'a mut Self> {
         let toml_keymaps: toml_edit::Document = s.parse()?;
         // An empty personal keymap file means there are no overrides.
-        if toml_keymaps.as_table().is_empty() { return Ok(self); }
+        if toml_keymaps.as_table().is_empty() {
+            return Ok(self);
+        }
         let toml_keymaps = toml_keymaps
             .get("keymaps")
             .and_then(|v| v.as_array_of_tables())
@@ -66,10 +68,10 @@ impl KeyMapLoader {
                     current_keymaps.remove(index);
                 }
                 for i in 1..keymap.key.len() + 1 {
-                    if let Some(keymaps) = self.keymaps.get_mut(&keymap.key[..i]) {
-                        if let Some(index) = keymaps.iter().position(is_keymap) {
-                            keymaps.remove(index);
-                        }
+                    if let Some(keymaps) = self.keymaps.get_mut(&keymap.key[..i])
+                        && let Some(index) = keymaps.iter().position(is_keymap)
+                    {
+                        keymaps.remove(index);
                     }
                 }
             }
@@ -142,6 +144,135 @@ mod tests {
 
     use super::*;
     use crate::keypress::keymap::KeyMapKey;
+
+    #[test]
+    fn numbered_bookmark_bindings_cover_all_slots_on_each_platform() {
+        use crate::keypress::{
+            DEFAULT_KEYMAPS_COMMON, DEFAULT_KEYMAPS_MACOS, DEFAULT_KEYMAPS_NONMACOS,
+        };
+        for (platform, modifier) in [
+            (DEFAULT_KEYMAPS_MACOS, "meta"),
+            (DEFAULT_KEYMAPS_NONMACOS, "ctrl"),
+        ] {
+            let mut loader = KeyMapLoader::new();
+            loader.load_from_str(DEFAULT_KEYMAPS_COMMON, false).unwrap();
+            loader.load_from_str(platform, false).unwrap();
+            let (bindings, _) = loader.finalize();
+            for number in 1..=9 {
+                let set = KeyMapPress::parse(&format!("{modifier}+shift+{number}"));
+                assert_eq!(
+                    bindings[&set][0].command,
+                    format!("set_bookmark_{number}")
+                );
+                let go = KeyMapPress::parse(&format!("{modifier}+{number}"));
+                assert_eq!(
+                    bindings[&go][0].command,
+                    format!("goto_bookmark_{number}")
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn shift_enter_starts_a_line_in_the_editor_and_searches_backward_in_find() {
+        use crate::keypress::{
+            DEFAULT_KEYMAPS_COMMON, DEFAULT_KEYMAPS_MACOS, DEFAULT_KEYMAPS_NONMACOS,
+        };
+
+        for platform in [DEFAULT_KEYMAPS_MACOS, DEFAULT_KEYMAPS_NONMACOS] {
+            let mut loader = KeyMapLoader::new();
+            loader.load_from_str(DEFAULT_KEYMAPS_COMMON, false).unwrap();
+            loader.load_from_str(platform, false).unwrap();
+            let (bindings, _) = loader.finalize();
+            let actions = &bindings[&KeyMapPress::parse("shift+enter")];
+            assert_eq!(actions.len(), 2);
+            for (command, condition) in [
+                (
+                    "new_line_below",
+                    "editor_focus && !search_focus && !replace_focus",
+                ),
+                ("search_backward", "search_focus"),
+            ] {
+                assert!(actions.iter().any(|action| {
+                    action.command == command
+                        && action.modes == Modes::INSERT
+                        && action.when.as_deref() == Some(condition)
+                }));
+            }
+        }
+    }
+
+    #[test]
+    fn reopen_is_global_and_preserves_go_to_test() {
+        use crate::{
+            command::SparrowWorkbenchCommand::{GoToTest, ReopenClosedTab},
+            keypress::{
+                DEFAULT_KEYMAPS_COMMON, DEFAULT_KEYMAPS_MACOS,
+                DEFAULT_KEYMAPS_NONMACOS,
+            },
+        };
+
+        for (platform, modifier) in [
+            (DEFAULT_KEYMAPS_MACOS, "meta"),
+            (DEFAULT_KEYMAPS_NONMACOS, "ctrl"),
+        ] {
+            let mut loader = KeyMapLoader::new();
+            loader.load_from_str(DEFAULT_KEYMAPS_COMMON, false).unwrap();
+            loader.load_from_str(platform, false).unwrap();
+            let (bindings, _) = loader.finalize();
+            let reopen = KeyMapPress::parse(&format!("{modifier}+alt+shift+t"));
+            let actions = &bindings[&reopen];
+            assert_eq!(actions.len(), 1);
+            assert_eq!(actions[0].command, ReopenClosedTab.to_string());
+            assert!(actions[0].when.is_none() && actions[0].modes.is_empty());
+            let test = KeyMapPress::parse(&format!("{modifier}+shift+t"));
+            assert!(
+                bindings[&test]
+                    .iter()
+                    .any(|item| item.command == GoToTest.to_string())
+            );
+        }
+    }
+
+    #[test]
+    fn todo_navigation_bindings_are_available_on_each_platform() {
+        use crate::keypress::{
+            DEFAULT_KEYMAPS_COMMON, DEFAULT_KEYMAPS_MACOS, DEFAULT_KEYMAPS_NONMACOS,
+        };
+
+        for (platform, bindings) in [
+            (
+                DEFAULT_KEYMAPS_MACOS,
+                [
+                    ("ctrl+alt+shift+up", "previous_todo"),
+                    ("ctrl+alt+shift+down", "next_todo"),
+                ],
+            ),
+            (
+                DEFAULT_KEYMAPS_NONMACOS,
+                [
+                    ("alt+shift+pageup", "previous_todo"),
+                    ("alt+shift+pagedown", "next_todo"),
+                ],
+            ),
+        ] {
+            let mut loader = KeyMapLoader::new();
+            loader.load_from_str(DEFAULT_KEYMAPS_COMMON, false).unwrap();
+            loader.load_from_str(platform, false).unwrap();
+            let (keymaps, _) = loader.finalize();
+
+            for (key, command) in bindings {
+                let actions = &keymaps[&KeyMapPress::parse(key)];
+                assert_eq!(
+                    actions.len(),
+                    1,
+                    "unexpected binding collision for {key}"
+                );
+                assert_eq!(actions[0].command, command);
+                assert_eq!(actions[0].when.as_deref(), Some("editor_focus"));
+            }
+        }
+    }
 
     #[test]
     fn test_keymap() {
@@ -261,7 +392,15 @@ mod optional_overrides_tests {
         for source in ["", "# Personal keymap overrides\n"] {
             assert!(KeyMapLoader::new().load_from_str(source, false).is_ok());
         }
-        assert!(KeyMapLoader::new().load_from_str("[[keymaps]", false).is_err());
-        assert!(KeyMapLoader::new().load_from_str("unrelated = true", false).is_err());
+        assert!(
+            KeyMapLoader::new()
+                .load_from_str("[[keymaps]", false)
+                .is_err()
+        );
+        assert!(
+            KeyMapLoader::new()
+                .load_from_str("unrelated = true", false)
+                .is_err()
+        );
     }
 }

@@ -32,6 +32,8 @@ mod form;
 mod layout;
 mod menu_editor;
 mod navigation;
+mod profiles;
+mod sdk_status;
 mod setting_row;
 mod tokens;
 
@@ -398,8 +400,8 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     });
     let all = cx.create_rw_signal(Vec::<SettingsItem>::new());
     let debugger_settings = window.common.debugger_settings;
-    let debugger_items = can_project
-        .then(|| {
+    let debugger_items = if can_project {
+        {
             crate::debug_settings::OPTIONS
                 .iter()
                 .map(|&(key, title, accessor)| {
@@ -420,8 +422,10 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                     )
                 })
                 .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+        }
+    } else {
+        Default::default()
+    };
     cx.create_effect(move |_| {
         let mut combined = items.get();
         combined.extend(plugins.get());
@@ -485,7 +489,6 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     cx.create_effect({
         let window = window.clone();
         let revision = settings_config_revision.clone();
-        let settings_config = settings_config;
         let db = db.clone();
         move |_| {
             let _ = config.get();
@@ -723,7 +726,9 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                     match result {
                         Ok((debugger, pages)) => {
                             if let Some(settings) = debugger {
-                                crate::debug_settings::apply_to_window(&window, settings);
+                                crate::debug_settings::apply_to_window(
+                                    &window, settings,
+                                );
                                 debugger_pending.set(Pending::new());
                             }
                             pending.set(Pending::new());
@@ -859,6 +864,30 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
         accounts::view(config, window.notifications).style(move |s| {
             s.apply_if(displayed_page.get() != Page::VersionControl, |s| s.hide())
         });
+    let profiles_view = profiles::view(
+        keyboard.clone(),
+        config,
+        move || dirty.get_untracked(),
+        window.clone(),
+    )
+    .style(move |s| {
+        s.apply_if(
+            displayed_page.get() != Page::Profiles || !show_page_actions(),
+            |s| s.hide(),
+        )
+    });
+    let dart_sdk_status = sdk_status::view(
+        Page::Dart,
+        config,
+        move || displayed_page.get(),
+        window.workspace.path.clone(),
+    );
+    let flutter_sdk_status = sdk_status::view(
+        Page::Flutter,
+        config,
+        move || displayed_page.get(),
+        window.workspace.path.clone(),
+    );
     let ai_window = window.clone();
     let ai_keyboard = keyboard.clone();
     let ai_cloud_settings = dyn_stack(
@@ -1129,6 +1158,9 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
                 startup_preview,
                 motion_lab,
                 external_buttons,
+                dart_sdk_status,
+                flutter_sdk_status,
+                profiles_view,
                 account_settings,
                 ai_cloud_settings,
                 menu_editor,

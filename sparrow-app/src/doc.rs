@@ -1,6 +1,6 @@
+pub(crate) mod pubdev;
 mod yaml;
 pub(crate) mod yaml_schema;
-pub(crate) mod pubdev;
 use std::{
     borrow::Cow,
     cell::RefCell,
@@ -33,7 +33,7 @@ use floem::{
         id::EditorId,
         layout::{LineExtraStyle, TextLayoutLine},
         phantom_text::{PhantomText, PhantomTextKind, PhantomTextLine},
-        text::{Document, DocumentPhantom, PreeditData, Styling, SystemClipboard},
+        text::{Document, DocumentPhantom, PreeditData, Styling},
         view::{ScreenLines, ScreenLinesBase},
     },
 };
@@ -43,8 +43,8 @@ use lapce_xi_rope::{
     spans::{Spans, SpansBuilder},
 };
 use lsp_types::{
-    CodeActionOrCommand, CodeLens, Diagnostic, DiagnosticSeverity,
-    InlayHint, InlayHintLabel, TextEdit,
+    CodeActionOrCommand, CodeLens, Diagnostic, DiagnosticSeverity, InlayHint,
+    InlayHintLabel, TextEdit,
 };
 use serde::{Deserialize, Serialize};
 use smallvec::SmallVec;
@@ -77,7 +77,7 @@ use sparrow_rpc::{
 };
 
 use crate::{
-    command::{CommandKind, SparrowCommand},
+    command::{CommandKind, InternalCommand, SparrowCommand},
     config::{SparrowConfig, color::SparrowColor},
     editor::{EditorData, compute_screen_lines, gutter::FoldingRanges},
     find::{Find, FindProgress, FindResult},
@@ -89,6 +89,8 @@ use crate::{
     workspace::SparrowWorkspace,
 };
 
+type SaveCompletion = Rc<RefCell<Option<Box<dyn FnOnce(Result<(), String>)>>>>;
+
 #[derive(Clone, Debug)]
 pub struct DiagnosticData {
     pub expanded: RwSignal<bool>,
@@ -98,15 +100,35 @@ pub struct DiagnosticData {
 
 impl DiagnosticData {
     /// A language server update must not erase local YAML parser diagnostics.
-    pub(crate) fn set_external(&self, external: impl IntoIterator<Item = Diagnostic>) {
-        let builtin = self.diagnostics.get_untracked().into_iter().filter(yaml::is_builtin);
-        self.diagnostics.set(external.into_iter().chain(builtin)
-            .sorted_by_key(|diagnostic| diagnostic.range.start).collect());
+    pub(crate) fn set_external(
+        &self,
+        external: impl IntoIterator<Item = Diagnostic>,
+    ) {
+        let builtin = self
+            .diagnostics
+            .get_untracked()
+            .into_iter()
+            .filter(yaml::is_builtin);
+        self.diagnostics.set(
+            external
+                .into_iter()
+                .chain(builtin)
+                .sorted_by_key(|diagnostic| diagnostic.range.start)
+                .collect(),
+        );
     }
     fn set_yaml(&self, diagnostics: Vec<Diagnostic>) {
-        let external = self.diagnostics.get_untracked().into_iter().filter(|d| !yaml::is_builtin(d));
-        self.diagnostics.set(external.chain(diagnostics)
-            .sorted_by_key(|diagnostic| diagnostic.range.start).collect());
+        let external = self
+            .diagnostics
+            .get_untracked()
+            .into_iter()
+            .filter(|d| !yaml::is_builtin(d));
+        self.diagnostics.set(
+            external
+                .chain(diagnostics)
+                .sorted_by_key(|diagnostic| diagnostic.range.start)
+                .collect(),
+        );
     }
 }
 
@@ -215,8 +237,38 @@ impl DocumentHighlight {
         .ok()
     }
 
-    pub fn sort(list: &mut [DocumentHighlight]) {
-        list.sort_by(|lhs, rhs| lhs.start.cmp(&rhs.start));
+    pub(crate) fn adjacent_start(
+        ranges: &[Self],
+        offset: usize,
+        backwards: bool,
+    ) -> Option<usize> {
+        let index = Self::find_for_offset(ranges, offset)?;
+        let index = if backwards {
+            index.checked_sub(1).unwrap_or(ranges.len() - 1)
+        } else {
+            (index + 1) % ranges.len()
+        };
+        Some(ranges[index].start)
+    }
+
+    fn from_lsp(
+        buffer: &Buffer,
+        highlights: Vec<lsp_types::DocumentHighlight>,
+    ) -> Vec<Self> {
+        let mut ranges = highlights
+            .into_iter()
+            .filter_map(|highlight| {
+                let start = buffer.offset_of_position(&highlight.range.start);
+                let end = buffer.offset_of_position(&highlight.range.end);
+                (start < end
+                    && buffer.offset_to_position(start) == highlight.range.start
+                    && buffer.offset_to_position(end) == highlight.range.end)
+                    .then_some(Self { start, end })
+            })
+            .collect::<Vec<_>>();
+        ranges.sort_unstable_by_key(|range| (range.start, range.end));
+        ranges.dedup_by_key(|range| range.start);
+        ranges
     }
 }
 
@@ -235,6 +287,7 @@ pub struct Doc {
     pub inlay_hints: RwSignal<Option<Spans<InlayHint>>>,
     /// Closing labels for Flutter/Dart widget trees
     pub closing_labels: RwSignal<Option<Vec<crate::dart::ClosingLabel>>>,
+    pub(crate) method_separators: RwSignal<Option<(u64, Vec<usize>)>>,
     /// Current completion lens text, if any.
     /// This will be displayed even on views that are not focused.
     pub completion_lens: RwSignal<Option<String>>,
@@ -257,6 +310,7 @@ pub struct Doc {
     /// Stores information about different versions of the document from source control.
     histories: RwSignal<im::HashMap<String, DocumentHistory>>,
     pub head_changes: RwSignal<im::Vector<DiffLines>>,
+    head_changes_rev: RwSignal<Option<u64>>,
 
     line_styles: Rc<RefCell<LineStyles>>,
     pub parser: Rc<RefCell<BracketParser>>,
@@ -276,9 +330,59 @@ pub struct Doc {
 
     autosave_timer: RwSignal<Option<TimerToken>>,
     disk_revision_stale: RwSignal<bool>,
+    external_change_pending: RwSignal<Option<ExternalFileChangeNotification>>,
 
     get_highlights_status: RwSignal<DocumentHighlightsStatus>,
-    pub highlights: RwSignal<Option<Vec<DocumentHighlight>>>,
+    pub highlights: RwSignal<Option<(u64, Vec<DocumentHighlight>)>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExternalFileChangeAction {
+    Unchanged,
+    Reload,
+    PreserveLocalAndNotify,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExternalFileChangeNotification {
+    Changed,
+    Deleted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExternalFileDeleteAction {
+    RemoveDocument,
+    PreserveLocalAndNotify,
+}
+
+fn external_file_change_action(
+    is_pristine: bool,
+    content_matches: bool,
+) -> ExternalFileChangeAction {
+    if content_matches {
+        ExternalFileChangeAction::Unchanged
+    } else if is_pristine {
+        ExternalFileChangeAction::Reload
+    } else {
+        ExternalFileChangeAction::PreserveLocalAndNotify
+    }
+}
+
+fn should_notify_external_file_change(
+    pending: Option<ExternalFileChangeNotification>,
+    next: ExternalFileChangeNotification,
+) -> bool {
+    pending != Some(next)
+}
+
+pub(crate) fn external_file_delete_action(
+    is_pristine: bool,
+) -> ExternalFileDeleteAction {
+    if is_pristine {
+        ExternalFileDeleteAction::RemoveDocument
+    } else {
+        ExternalFileDeleteAction::PreserveLocalAndNotify
+    }
 }
 
 impl Doc {
@@ -291,8 +395,13 @@ impl Doc {
     ) -> Self {
         let syntax = Syntax::init(&path);
         let config = common.config.get_untracked();
-        let read_only = matches!(common.workspace.kind, crate::workspace::SparrowWorkspaceType::Local)
-            && crate::dart::library_access::read_only(&path, common.workspace.path.as_deref());
+        let read_only = matches!(
+            common.workspace.kind,
+            crate::workspace::SparrowWorkspaceType::Local
+        ) && crate::dart::library_access::read_only(
+            &path,
+            common.workspace.path.as_deref(),
+        );
         Doc {
             scope: cx,
             buffer_id: BufferId::next(),
@@ -307,19 +416,18 @@ impl Doc {
             semantic_styles: cx.create_rw_signal(None),
             inlay_hints: cx.create_rw_signal(None),
             closing_labels: cx.create_rw_signal(None),
+            method_separators: cx.create_rw_signal(None),
             diagnostics,
             completion_lens: cx.create_rw_signal(None),
             completion_pos: cx.create_rw_signal((0, 0)),
             inline_completion: cx.create_rw_signal(None),
             inline_completion_pos: cx.create_rw_signal((0, 0)),
             cache_rev: cx.create_rw_signal(0),
-            content: cx.create_rw_signal(DocContent::File {
-                path,
-                read_only,
-            }),
+            content: cx.create_rw_signal(DocContent::File { path, read_only }),
             loaded: cx.create_rw_signal(false),
             histories: cx.create_rw_signal(im::HashMap::new()),
             head_changes: cx.create_rw_signal(im::Vector::new()),
+            head_changes_rev: cx.create_rw_signal(None),
             sticky_headers: Rc::new(RefCell::new(HashMap::new())),
             code_actions: cx.create_rw_signal(im::HashMap::new()),
             find_result: FindResult::new(cx),
@@ -330,6 +438,7 @@ impl Doc {
             folding_ranges: cx.create_rw_signal(FoldingRanges::default()),
             autosave_timer: cx.create_rw_signal(None),
             disk_revision_stale: cx.create_rw_signal(false),
+            external_change_pending: cx.create_rw_signal(None),
             get_highlights_status: cx
                 .create_rw_signal(DocumentHighlightsStatus::Ready),
             highlights: cx.create_rw_signal(None),
@@ -362,6 +471,7 @@ impl Doc {
             semantic_styles: cx.create_rw_signal(None),
             inlay_hints: cx.create_rw_signal(None),
             closing_labels: cx.create_rw_signal(None),
+            method_separators: cx.create_rw_signal(None),
             diagnostics: DiagnosticData {
                 expanded: cx.create_rw_signal(true),
                 diagnostics: cx.create_rw_signal(im::Vector::new()),
@@ -375,6 +485,7 @@ impl Doc {
             content: cx.create_rw_signal(content),
             histories: cx.create_rw_signal(im::HashMap::new()),
             head_changes: cx.create_rw_signal(im::Vector::new()),
+            head_changes_rev: cx.create_rw_signal(None),
             sticky_headers: Rc::new(RefCell::new(HashMap::new())),
             loaded: cx.create_rw_signal(true),
             find_result: FindResult::new(cx),
@@ -386,6 +497,7 @@ impl Doc {
             folding_ranges: cx.create_rw_signal(FoldingRanges::default()),
             autosave_timer: cx.create_rw_signal(None),
             disk_revision_stale: cx.create_rw_signal(false),
+            external_change_pending: cx.create_rw_signal(None),
             get_highlights_status: cx
                 .create_rw_signal(DocumentHighlightsStatus::Ready),
             highlights: cx.create_rw_signal(None),
@@ -418,6 +530,7 @@ impl Doc {
             semantic_styles: cx.create_rw_signal(None),
             inlay_hints: cx.create_rw_signal(None),
             closing_labels: cx.create_rw_signal(None),
+            method_separators: cx.create_rw_signal(None),
             diagnostics: DiagnosticData {
                 expanded: cx.create_rw_signal(true),
                 diagnostics: cx.create_rw_signal(im::Vector::new()),
@@ -433,6 +546,7 @@ impl Doc {
             loaded: cx.create_rw_signal(true),
             histories: cx.create_rw_signal(im::HashMap::new()),
             head_changes: cx.create_rw_signal(im::Vector::new()),
+            head_changes_rev: cx.create_rw_signal(None),
             code_actions: cx.create_rw_signal(im::HashMap::new()),
             find_result: FindResult::new(cx),
             preedit: PreeditData::new(cx),
@@ -442,6 +556,7 @@ impl Doc {
             folding_ranges: cx.create_rw_signal(FoldingRanges::default()),
             autosave_timer: cx.create_rw_signal(None),
             disk_revision_stale: cx.create_rw_signal(false),
+            external_change_pending: cx.create_rw_signal(None),
             get_highlights_status: cx
                 .create_rw_signal(DocumentHighlightsStatus::Ready),
             highlights: cx.create_rw_signal(None),
@@ -566,22 +681,66 @@ impl Doc {
     pub fn reload(&self, content: Rope, set_pristine: bool) {
         // self.code_actions.clear();
         // self.inlay_hints = None;
+        if set_pristine {
+            self.external_change_pending.set(None);
+        }
         let delta = self
             .buffer
             .try_update(|buffer| buffer.reload(content, set_pristine))
             .unwrap();
-        self.apply_deltas(&[delta]);
+        self.update_after_deltas(&[delta], crate::workspace_undo::ChangeKind::Other);
     }
 
     pub fn handle_file_changed(&self, content: Rope) {
-        let changed = self.is_pristine() && self.buffer.with_untracked(|buffer| {
+        let content_matches = self.buffer.with_untracked(|buffer| {
             let current = buffer.text();
-            current.len() != content.len()
-                || current.iter_chunks(..).flat_map(str::bytes)
-                    .ne(content.iter_chunks(..).flat_map(str::bytes))
+            current.len() == content.len()
+                && current
+                    .iter_chunks(..)
+                    .flat_map(str::bytes)
+                    .eq(content.iter_chunks(..).flat_map(str::bytes))
         });
-        if changed {
-            self.reload(content, true);
+
+        match external_file_change_action(self.is_pristine(), content_matches) {
+            ExternalFileChangeAction::Unchanged => {
+                self.external_change_pending.set(None);
+            }
+            ExternalFileChangeAction::Reload => {
+                self.external_change_pending.set(None);
+                self.reload(content, true);
+            }
+            ExternalFileChangeAction::PreserveLocalAndNotify => {
+                self.notify_external_file_change(false);
+            }
+        }
+    }
+
+    pub fn handle_file_deleted(&self) {
+        if !self.is_pristine() {
+            self.notify_external_file_change(true);
+        }
+    }
+
+    fn notify_external_file_change(&self, deleted: bool) {
+        let notification = if deleted {
+            ExternalFileChangeNotification::Deleted
+        } else {
+            ExternalFileChangeNotification::Changed
+        };
+        if !should_notify_external_file_change(
+            self.external_change_pending.get_untracked(),
+            notification,
+        ) {
+            return;
+        }
+        self.external_change_pending.set(Some(notification));
+        if let Some(path) = self
+            .content
+            .with_untracked(|content| content.path().cloned())
+        {
+            self.common
+                .internal_command
+                .send(InternalCommand::ExternalFileChangeConflict { path, deleted });
         }
     }
 
@@ -617,7 +776,10 @@ impl Doc {
             buffer.set_cursor_before(old_cursor);
             buffer.set_cursor_after(cursor.mode.clone());
         });
-        self.apply_deltas_with_kind(&deltas,crate::workspace_undo::ChangeKind::Insert);
+        self.apply_deltas_with_kind(
+            &deltas,
+            crate::workspace_undo::ChangeKind::Insert,
+        );
         deltas
     }
 
@@ -630,13 +792,24 @@ impl Doc {
             return None;
         }
 
-        let unchanged=self.buffer.with_untracked(|buffer|edits.iter().all(|(selection,text)|selection.as_ref().regions().iter().all(|region|buffer.slice_to_cow(region.min()..region.max()).as_ref()==*text)));
-        if unchanged {return None;}
+        let unchanged = self.buffer.with_untracked(|buffer| {
+            edits.iter().all(|(selection, text)| {
+                selection.as_ref().regions().iter().all(|region| {
+                    buffer.slice_to_cow(region.min()..region.max()).as_ref() == *text
+                })
+            })
+        });
+        if unchanged {
+            return None;
+        }
         let (text, delta, inval_lines) = self
             .buffer
             .try_update(|buffer| buffer.edit(edits, edit_type))
             .unwrap();
-        self.apply_deltas_with_kind(&[(text.clone(), delta.clone(), inval_lines.clone())],crate::workspace_undo::ChangeKind::from_edit_type(edit_type));
+        self.apply_deltas_with_kind(
+            &[(text.clone(), delta.clone(), inval_lines.clone())],
+            crate::workspace_undo::ChangeKind::from_edit_type(edit_type),
+        );
         Some((text, delta, inval_lines))
     }
 
@@ -648,14 +821,34 @@ impl Doc {
         register: &mut Register,
         smart_tab: bool,
     ) -> Vec<(Rope, RopeDelta, InvalLines)> {
+        self.edit_with_paste(cursor, cmd, modal, register, smart_tab, None)
+    }
+
+    pub(crate) fn edit_with_paste(
+        &self,
+        cursor: &mut Cursor,
+        cmd: &EditCommand,
+        modal: bool,
+        register: &mut Register,
+        smart_tab: bool,
+        paste: Option<&str>,
+    ) -> Vec<(Rope, RopeDelta, InvalLines)> {
         if self.content.with_untracked(|c| c.read_only())
             && !cmd.not_changing_buffer()
         {
             return Vec::new();
         }
 
-        let mut clipboard = SystemClipboard::new();
-        let kind=crate::workspace_undo::ChangeKind::command(cmd,cursor);
+        let mut clipboard = crate::clipboard_history::EditorClipboard {
+            system: floem::views::editor::text::SystemClipboard::new(),
+            history: (matches!(
+                cmd,
+                EditCommand::ClipboardCopy | EditCommand::ClipboardCut
+            ) && !self.content.with_untracked(DocContent::is_local))
+            .then_some(&self.common.clipboard_history),
+            paste,
+        };
+        let kind = crate::workspace_undo::ChangeKind::command(cmd, cursor);
         let old_cursor = cursor.mode.clone();
         let deltas = self.syntax.with_untracked(|syntax| {
             self.buffer
@@ -688,19 +881,45 @@ impl Doc {
                 buffer.set_cursor_before(old_cursor);
                 buffer.set_cursor_after(cursor.mode.clone());
             });
-            self.apply_deltas_with_kind(&deltas,kind);
+            self.apply_deltas_with_kind(&deltas, kind);
         }
 
         deltas
     }
 
-    pub fn apply_deltas(&self, deltas: &[(Rope, RopeDelta, InvalLines)]) {
-        self.apply_deltas_with_kind(deltas,crate::workspace_undo::ChangeKind::Other);
+    pub(crate) fn apply_deltas_with_kind(
+        &self,
+        deltas: &[(Rope, RopeDelta, InvalLines)],
+        kind: crate::workspace_undo::ChangeKind,
+    ) {
+        self.update_after_deltas(deltas, kind);
+        if let Some(offset) =
+            last_delta_offset(deltas.iter().map(|(_, delta, _)| delta))
+            && let Some(path) = self
+                .content
+                .with_untracked(|content| content.path().cloned())
+        {
+            let position =
+                self.buffer.with_untracked(|b| b.offset_to_position(offset));
+            self.common
+                .recent_locations
+                .update(|locations| locations.edit(path.clone(), position));
+            self.common.last_edit.set(Some((path, position)));
+        }
     }
 
-    pub(crate) fn apply_deltas_with_kind(&self,deltas:&[(Rope,RopeDelta,InvalLines)],kind:crate::workspace_undo::ChangeKind) {
-        if self.content.with_untracked(|c|c.is_file()) {
-            self.common.workspace_undo.borrow_mut().observe(self.buffer_id,kind,deltas.len(),self.rev());
+    fn update_after_deltas(
+        &self,
+        deltas: &[(Rope, RopeDelta, InvalLines)],
+        kind: crate::workspace_undo::ChangeKind,
+    ) {
+        if self.content.with_untracked(|c| c.is_file()) {
+            self.common.workspace_undo.borrow_mut().observe(
+                self.buffer_id,
+                kind,
+                deltas.len(),
+                self.rev(),
+            );
         }
         let rev = self.rev() - deltas.len() as u64;
         batch(|| {
@@ -711,7 +930,7 @@ impl Doc {
                 self.update_completion_lens(delta);
                 self.update_find_result(delta);
                 if let DocContent::File { path, .. } = self.content.get_untracked() {
-                    self.update_breakpoints(delta, &path, &inval.old_text);
+                    self.update_file_markers(delta, &path, &inval.old_text);
                     self.common.proxy.update(
                         path,
                         delta.clone(),
@@ -737,7 +956,6 @@ impl Doc {
         !self.disk_revision_stale.get_untracked()
             && self.buffer.with_untracked(|b| b.is_pristine())
     }
-
 
     /// Get the buffer's current revision. This is used to track whether the buffer has changed.
     pub fn rev(&self) -> u64 {
@@ -770,27 +988,47 @@ impl Doc {
 
     fn queue_yaml_lint(&self) {
         if self.syntax.with_untracked(|s| s.language) != SparrowLanguage::Yaml {
-            if self.diagnostics.diagnostics.with_untracked(|d| d.iter().any(yaml::is_builtin)) {
+            if self
+                .diagnostics
+                .diagnostics
+                .with_untracked(|d| d.iter().any(yaml::is_builtin))
+            {
                 self.diagnostics.set_yaml(vec![]);
                 self.init_diagnostics();
             }
             return;
         }
-        if !self.loaded() { return; }
+        if !self.loaded() {
+            return;
+        }
         let revision = self.rev();
         let doc = self.clone();
         exec_after(Duration::from_millis(150), move |_| {
-            if doc.buffer.try_with_untracked(|b| b.as_ref().map(|b| b.rev())) != Some(revision)
-                || doc.syntax.try_with_untracked(|s| s.as_ref().map(|s| s.language)) != Some(SparrowLanguage::Yaml)
-            { return; }
+            if doc
+                .buffer
+                .try_with_untracked(|b| b.as_ref().map(|b| b.rev()))
+                != Some(revision)
+                || doc
+                    .syntax
+                    .try_with_untracked(|s| s.as_ref().map(|s| s.language))
+                    != Some(SparrowLanguage::Yaml)
+            {
+                return;
+            }
             let text = doc.buffer.with_untracked(|b| b.to_string());
             let path = doc.content.with_untracked(|c| c.path().cloned());
             let scope = doc.scope;
             let package_doc = doc.clone();
             let atomic_revision = doc.buffer.with_untracked(|b| b.atomic_rev());
             let publish_packages = create_ext_action(scope, move |diagnostics| {
-                if package_doc.buffer.try_with_untracked(|b| b.as_ref().map(|b| b.rev())) == Some(revision)
-                    && package_doc.syntax.try_with_untracked(|s| s.as_ref().map(|s| s.language)) == Some(SparrowLanguage::Yaml)
+                if package_doc
+                    .buffer
+                    .try_with_untracked(|b| b.as_ref().map(|b| b.rev()))
+                    == Some(revision)
+                    && package_doc
+                        .syntax
+                        .try_with_untracked(|s| s.as_ref().map(|s| s.language))
+                        == Some(SparrowLanguage::Yaml)
                 {
                     package_doc.diagnostics.set_yaml(diagnostics);
                     package_doc.init_diagnostics();
@@ -799,32 +1037,48 @@ impl Doc {
             });
             let progress = doc.common.background_tasks.reporter();
             let publish = create_ext_action(scope, move |diagnostics| {
-                if doc.buffer.try_with_untracked(|b| b.as_ref().map(|b| b.rev())) == Some(revision)
-                    && doc.syntax.try_with_untracked(|s| s.as_ref().map(|s| s.language)) == Some(SparrowLanguage::Yaml)
+                if doc
+                    .buffer
+                    .try_with_untracked(|b| b.as_ref().map(|b| b.rev()))
+                    == Some(revision)
+                    && doc
+                        .syntax
+                        .try_with_untracked(|s| s.as_ref().map(|s| s.language))
+                        == Some(SparrowLanguage::Yaml)
                 {
                     doc.diagnostics.set_yaml(diagnostics);
                     doc.init_diagnostics();
                 }
             });
             rayon::spawn(move || {
-                let task = progress.begin("Validating YAML and dependency compatibility");
+                let task =
+                    progress.begin("Validating YAML and dependency compatibility");
                 let mut diagnostics = yaml::diagnostics(&text);
                 let syntax_valid = diagnostics.is_empty();
-                if syntax_valid {
-                    if let Some(path) = &path {
-                        diagnostics.extend(yaml_schema::diagnostics(path, &text));
-                    }
+                if syntax_valid && let Some(path) = &path {
+                    diagnostics.extend(yaml_schema::diagnostics(path, &text));
                 }
                 let mut immediate = diagnostics.clone();
-                if syntax_valid && path.as_ref().is_some_and(|p| p.file_name().is_some_and(|n| n == "pubspec.yaml")) {
-                    immediate.push(Diagnostic { range: Default::default(), severity: Some(lsp_types::DiagnosticSeverity::HINT), source: Some(yaml::SOURCE.into()), message: "Pub is checking the complete dependency graph…".into(), ..Default::default() });
+                if syntax_valid
+                    && path.as_ref().is_some_and(|p| {
+                        p.file_name().is_some_and(|n| n == "pubspec.yaml")
+                    })
+                {
+                    immediate.push(Diagnostic {
+                        range: Default::default(),
+                        severity: Some(lsp_types::DiagnosticSeverity::HINT),
+                        source: Some(yaml::SOURCE.into()),
+                        message: "Pub is checking the complete dependency graph…"
+                            .into(),
+                        ..Default::default()
+                    });
                 }
                 publish(immediate);
-                if syntax_valid {
-                    if let Some(path) = path {
-                        task.report("Checking Pub dependency compatibility", None);
-                        diagnostics.extend(pubdev::diagnostics(&path, &text, || atomic_revision.load(atomic::Ordering::Acquire) != revision));
-                    }
+                if syntax_valid && let Some(path) = path {
+                    task.report("Checking Pub dependency compatibility", None);
+                    diagnostics.extend(pubdev::diagnostics(&path, &text, || {
+                        atomic_revision.load(atomic::Ordering::Acquire) != revision
+                    }));
                 }
                 publish_packages(diagnostics);
             });
@@ -873,7 +1127,11 @@ impl Doc {
             self.autosave_timer.set(None);
         }
         let delay = self.common.config.get_untracked().editor.autosave_interval;
-        let DocContent::File { path, read_only: false } = self.content.get_untracked() else {
+        let DocContent::File {
+            path,
+            read_only: false,
+        } = self.content.get_untracked()
+        else {
             return;
         };
         if delay == 0 || !self.loaded() || self.is_pristine() {
@@ -908,6 +1166,46 @@ impl Doc {
             self.save(|| {});
             return;
         }
+        if crate::dart::is_dart_path(&path) && self.common.dart_lsp.is_available() {
+            let doc = self.clone();
+            let save_path = path.clone();
+            let send = create_ext_action(
+                self.scope,
+                move |edits: Option<Vec<lsp_types::TextEdit>>| {
+                    if !doc.can_auto_save(&save_path, revision) {
+                        return;
+                    }
+                    let config = doc.common.config.get_untracked();
+                    if config.editor.format_on_save
+                        && config.editor.format_on_autosave
+                        && doc.preedit.preedit.with_untracked(Option::is_none)
+                        && let Some(edits) = edits
+                    {
+                        doc.do_text_edit(&edits);
+                    }
+                    doc.save(|| {});
+                },
+            );
+            let tab_size =
+                u32::try_from(config.editor.tab_width).unwrap_or(4).max(1);
+            let page_width = u32::try_from(config.editor.wrap_column)
+                .unwrap_or(80)
+                .max(1);
+            let (tx, rx) = crossbeam_channel::bounded(1);
+            self.common.dart_lsp.formatting(
+                &path,
+                tab_size,
+                page_width,
+                true,
+                move |edits| {
+                    let _ = tx.send(edits);
+                },
+            );
+            std::thread::spawn(move || {
+                send(rx.recv_timeout(Duration::from_secs(1)).ok());
+            });
+            return;
+        }
         let doc = self.clone();
         let format_path = path.clone();
         let send = create_ext_action(self.scope, move |result| {
@@ -918,7 +1216,8 @@ impl Doc {
             if config.editor.format_on_save
                 && config.editor.format_on_autosave
                 && doc.preedit.preedit.with_untracked(Option::is_none)
-                && let Ok(Ok(ProxyResponse::GetDocumentFormatting { edits })) = result
+                && let Ok(Ok(ProxyResponse::GetDocumentFormatting { edits })) =
+                    result
             {
                 doc.do_text_edit(&edits);
             }
@@ -1055,7 +1354,10 @@ impl Doc {
             } else {
                 return;
             };
-        if !crate::dart::is_dart_path(&path) || !self.common.dart_lsp.is_available() { return; }
+        if !crate::dart::is_dart_path(&path) || !self.common.dart_lsp.is_available()
+        {
+            return;
+        }
         let (atomic_rev, rev, len) = self
             .buffer
             .with_untracked(|b| (b.atomic_rev(), b.rev(), b.len()));
@@ -1086,8 +1388,9 @@ impl Doc {
                         return;
                     };
                     let source = doc.buffer.with_untracked(|b| b.text().clone());
-                    let line_styles =
-                        crate::dart::semantic_tokens::decode(&tokens, &source, &legend);
+                    let line_styles = crate::dart::semantic_tokens::decode(
+                        &tokens, &source, &legend,
+                    );
                     let mut styles_span = SpansBuilder::new(len);
                     for style in line_styles {
                         styles_span.add_span(
@@ -1101,19 +1404,17 @@ impl Doc {
                 },
             );
             let path_clone = path.clone();
-            self.common
-                .dart_lsp
-                .semantic_tokens(&path_clone, move |t| trigger(t));
+            self.common.dart_lsp.semantic_tokens(&path_clone, trigger);
             return;
         }
 
         let doc = self.clone();
         let send = create_ext_action(self.scope, move |styles| {
-            if let Some(styles) = styles {
-                if doc.buffer.with_untracked(|b| b.rev()) == rev {
-                    doc.semantic_styles.set(Some(styles));
-                    doc.clear_style_cache();
-                }
+            if let Some(styles) = styles
+                && doc.buffer.with_untracked(|b| b.rev()) == rev
+            {
+                doc.semantic_styles.set(Some(styles));
+                doc.clear_style_cache();
             }
         });
 
@@ -1150,7 +1451,13 @@ impl Doc {
     }
 
     pub fn get_code_lens(&self) {
-        if !self.loaded() || !self.content.with_untracked(|c|c.path().is_some_and(|path|crate::dart::is_dart_path(path))) {return;}
+        if !self.loaded()
+            || !self.content.with_untracked(|c| {
+                c.path().is_some_and(|path| crate::dart::is_dart_path(path))
+            })
+        {
+            return;
+        }
         let cx = self.scope;
         let doc = self.clone();
         self.code_lens.update(|code_lens| {
@@ -1209,7 +1516,10 @@ impl Doc {
             } else {
                 return;
             };
-        if !crate::dart::is_dart_path(&path) || !self.common.dart_lsp.is_available() { return; }
+        if !crate::dart::is_dart_path(&path) || !self.common.dart_lsp.is_available()
+        {
+            return;
+        }
 
         let (buffer, rev, len) = self
             .buffer
@@ -1228,7 +1538,7 @@ impl Doc {
                 // Sort the inlay hints by their position, as the LSP does not guarantee that it will
                 // provide them in the order that they are in within the file
                 // as well, Spans does not iterate in the order that they appear
-                hints.sort_by(|left, right| left.position.cmp(&right.position));
+                hints.sort_by_key(|left| left.position);
 
                 let mut hints_span = SpansBuilder::new(len);
                 for hint in hints {
@@ -1284,40 +1594,33 @@ impl Doc {
     }
 
     pub fn get_folding_range(&self) {
-        // let cx = self.scope;
-        // let doc = self.clone();
-        // let rev = self.rev();
-        // if let DocContent::File { path, .. } = doc.content.get_untracked() {
-        //     let send = create_ext_action(cx, {
-        //         move |result| {
-        //             if rev != doc.rev() {
-        //                 return;
-        //             }
-        //             if let Ok(ProxyResponse::LspFoldingRangeResponse {
-        //                 resp, ..
-        //             }) = result
-        //             {
-        //                 let folding = resp
-        //                     .unwrap_or_default()
-        //                     .into_iter()
-        //                     .map(|x| {
-        //                         crate::editor::gutter::FoldingRange::from_lsp(x)
-        //                     })
-        //                     .sorted_by(|x, y| x.start.line.cmp(&y.start.line))
-        //                     .collect();
-        //                 doc.folding_ranges.update(|symbol| {
-        //                     symbol.0 = folding;
-        //                 });
-        //             }
-        //         }
-        //     });
-
-        //     self.common
-        //         .proxy
-        //         .get_lsp_folding_range(path, move |result| {
-        //             send(result);
-        //         });
-        // }
+        let doc = self.clone();
+        let revision = self.rev();
+        if let DocContent::File { path, .. } = self.content.get_untracked() {
+            let send = create_ext_action(self.scope, move |result| {
+                if revision != doc.rev() {
+                    return;
+                }
+                if let Ok(ProxyResponse::LspFoldingRangeResponse { resp, .. }) =
+                    result
+                {
+                    let ranges = resp
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter(|range| range.end_line > range.start_line)
+                        .map(crate::editor::gutter::FoldingRange::from_lsp)
+                        .collect();
+                    doc.folding_ranges.update(|folding_ranges| {
+                        folding_ranges.replace(ranges);
+                    });
+                }
+            });
+            self.common
+                .proxy
+                .get_lsp_folding_range(path, move |result| send(result));
+        } else {
+            self.folding_ranges.set(Default::default());
+        }
     }
 
     /// Get the current completion lens text
@@ -1345,7 +1648,7 @@ impl Doc {
         }
     }
 
-    fn update_breakpoints(&self, delta: &RopeDelta, path: &Path, old_text: &Rope) {
+    fn update_file_markers(&self, delta: &RopeDelta, path: &Path, old_text: &Rope) {
         // Each delta has its own old text. The buffer already contains the final
         // edit batch, so consulting it here moves markers twice in multi-edits.
         let new_text = delta.apply(old_text);
@@ -1356,15 +1659,55 @@ impl Doc {
             // markers outside the actual changed text instead of collapsing them.
             reload_delta = minimal_marker_delta(old_text, &new_text);
             &reload_delta
-        } else { delta };
-        if self.common.bookmarks.with_untracked(|items| items.contains_key(path)) {
+        } else {
+            delta
+        };
+        if self
+            .common
+            .recent_locations
+            .with_untracked(|locations| locations.contains(path))
+        {
+            self.common.recent_locations.update(|locations| {
+                let first_changed_line =
+                    old_text.line_of_offset(delta.summary().0.start());
+                locations.rebase(path, |position| {
+                    if (position.line as usize) < first_changed_line {
+                        return position;
+                    }
+                    let offset = old_text.offset_of_position(&position);
+                    new_text.offset_to_position(
+                        Transformer::new(delta).transform(offset, false),
+                    )
+                });
+            });
+        }
+        if self.common.last_edit.with_untracked(|edit| {
+            edit.as_ref().is_some_and(|(file, _)| file == path)
+        }) {
+            self.common.last_edit.update(|edit| {
+                if let Some((_, position)) = edit {
+                    let offset = old_text.offset_of_position(position);
+                    let offset = Transformer::new(delta).transform(offset, false);
+                    *position = new_text.offset_to_position(offset);
+                }
+            });
+        }
+        if self
+            .common
+            .bookmarks
+            .with_untracked(|items| items.contains_key(path))
+        {
             self.common.bookmarks.update(|items| {
                 if let Some(lines) = items.get_mut(path) {
                     let mut transform = Transformer::new(delta);
-                    *lines = lines.iter().map(|line| {
-                        let offset = transform.transform(old_text.offset_of_line(*line), false);
-                        new_text.line_of_offset(offset)
-                    }).collect();
+                    *lines = lines
+                        .iter()
+                        .map(|line| {
+                            let offset = transform
+                                .transform(old_text.offset_of_line(*line), false);
+                            new_text.line_of_offset(offset)
+                        })
+                        .collect();
                 }
             });
         }
@@ -1535,15 +1878,24 @@ impl Doc {
         self.head_changes
     }
 
+    pub(crate) fn current_head_changes(&self) -> Option<im::Vector<DiffLines>> {
+        (self.head_changes_rev.get_untracked() == Some(self.rev()))
+            .then(|| self.head_changes.get_untracked())
+    }
+
     pub(crate) fn head_text(&self) -> Option<Rope> {
         self.histories.with_untracked(|histories| {
-            histories.get("head").map(|history| history.buffer.text().clone())
+            histories
+                .get("head")
+                .map(|history| history.buffer.text().clone())
         })
     }
 
     pub(crate) fn head_commit_id(&self) -> Option<String> {
         self.histories.with_untracked(|histories| {
-            histories.get("head").and_then(|history| history.commit_id.clone())
+            histories
+                .get("head")
+                .and_then(|history| history.commit_id.clone())
         })
     }
 
@@ -1557,7 +1909,9 @@ impl Doc {
                 let doc = self.clone();
                 create_ext_action(self.scope, move |result| {
                     if let Ok(ProxyResponse::BufferHeadResponse {
-                        content, commit_id, ..
+                        content,
+                        commit_id,
+                        ..
                     }) = result
                     {
                         let history = DocumentHistory::new(
@@ -1606,6 +1960,10 @@ impl Doc {
         let send = {
             let atomic_rev = atomic_rev.clone();
             let head_changes = self.head_changes;
+            let compared_rev = self.head_changes_rev;
+            let histories = self.histories;
+            let base = left_rope.clone();
+            compared_rev.set(None);
             create_ext_action(self.scope, move |changes| {
                 let changes = if let Some(changes) = changes {
                     changes
@@ -1617,7 +1975,17 @@ impl Doc {
                     return;
                 }
 
-                head_changes.set(changes);
+                // HEAD may have changed during the diff without a buffer edit.
+                if histories.with_untracked(|items| {
+                    items
+                        .get("head")
+                        .is_some_and(|head| head.buffer.text().ptr_eq(&base))
+                }) {
+                    batch(|| {
+                        head_changes.set(changes);
+                        compared_rev.set(Some(rev));
+                    });
+                }
             })
         };
 
@@ -1638,7 +2006,10 @@ impl Doc {
 
     /// Save the current revision and report failures to workflows that must wait
     /// for disk contents, such as package resolution.
-    pub fn save_with_result(&self, after_action: impl FnOnce(Result<(), String>) + 'static) {
+    pub fn save_with_result(
+        &self,
+        after_action: impl FnOnce(Result<(), String>) + 'static,
+    ) {
         let content = self.content.get_untracked();
         if content.read_only() {
             after_action(Err("The document is read-only.".into()));
@@ -1657,7 +2028,9 @@ impl Doc {
             if !doc.content.try_with_untracked(|content| {
                 content.and_then(DocContent::path) == Some(&saved_path)
             }) {
-                after_action(Err(format!("{display_path}: The document moved while saving.")));
+                after_action(Err(format!(
+                    "{display_path}: The document moved while saving."
+                )));
                 return;
             }
             let current_rev = buffer.with_untracked(|buffer| buffer.rev());
@@ -1671,11 +2044,13 @@ impl Doc {
                 }
             }
             let result = saved_revision_result(rev, current_rev, result);
-            let retry_auto_save = result.is_err() && current_rev == rev && !doc.is_pristine();
+            let retry_auto_save =
+                result.is_err() && current_rev == rev && !doc.is_pristine();
             if result.is_ok() {
                 batch(|| {
                     buffer.update(|buffer| buffer.set_pristine());
                     doc.disk_revision_stale.set(false);
+                    doc.external_change_pending.set(None);
                 });
             }
             after_action(result.map_err(|error| format!("{display_path}: {error}")));
@@ -1683,24 +2058,19 @@ impl Doc {
                 doc.check_auto_save();
             }
         });
-        self.common
-            .proxy
-            .save(rev, path, true, move |result| send(result));
+        self.common.proxy.save(rev, path, true, send);
     }
 
     pub(crate) fn save_until_pristine(
         &self,
         after_action: impl FnOnce(Result<(), String>) + 'static,
     ) {
-        self.save_until_pristine_with_callback(Rc::new(RefCell::new(Some(Box::new(
-            after_action,
-        )))));
+        self.save_until_pristine_with_callback(Rc::new(RefCell::new(Some(
+            Box::new(after_action),
+        ))));
     }
 
-    fn save_until_pristine_with_callback(
-        &self,
-        after_action: Rc<RefCell<Option<Box<dyn FnOnce(Result<(), String>)>>>>,
-    ) {
+    fn save_until_pristine_with_callback(&self, after_action: SaveCompletion) {
         if self.is_pristine() {
             if let Some(after_action) = after_action.borrow_mut().take() {
                 after_action(Ok(()));
@@ -1811,91 +2181,124 @@ impl Doc {
             })
     }
 
-    pub fn update_highlights(&self, offset: usize) {
-        if !self.loaded() {
+    pub(crate) fn with_current_highlights<T>(
+        &self,
+        read: impl FnOnce(&[DocumentHighlight]) -> T,
+    ) -> Option<T> {
+        let revision = self.rev();
+        self.highlights.with_untracked(|highlights| {
+            let (source_revision, ranges) = highlights.as_ref()?;
+            (*source_revision == revision).then(|| read(ranges))
+        })
+    }
+
+    pub(crate) fn request_highlights(
+        &self,
+        offset: usize,
+        callback: impl FnOnce(Option<Vec<DocumentHighlight>>) + 'static,
+    ) {
+        let Some(path) = self
+            .content
+            .with_untracked(|content| content.path().cloned())
+            .filter(|_| self.loaded())
+        else {
+            callback(None);
             return;
-        }
-
-        let path =
-            if let DocContent::File { path, .. } = self.content.get_untracked() {
-                path
-            } else {
-                return;
-            };
-
-        let cursor_in_highlight = self.highlights.with_untracked(|highlights| {
-            if let Some(highlights) = highlights {
-                DocumentHighlight::find_for_offset(highlights, offset).is_some()
-            } else {
-                false
-            }
-        });
-
-        if cursor_in_highlight {
-            // Cursor is in the region of same highlight, skip querying LSP.
-            return;
-        }
-
-        let need_start = match self.get_highlights_status.get_untracked() {
-            DocumentHighlightsStatus::Ready => true,
-            DocumentHighlightsStatus::Busy(_) => false,
         };
+        let (position, rev) = self.buffer.with_untracked(|buffer| {
+            (
+                buffer.offset_to_position(offset.min(buffer.len())),
+                buffer.rev(),
+            )
+        });
+        let doc = self.clone();
+        let receive = create_ext_action(
+            self.scope,
+            move |highlights: Vec<lsp_types::DocumentHighlight>| {
+                callback(doc.buffer.with_untracked(|buffer| {
+                    (buffer.rev() == rev)
+                        .then(|| DocumentHighlight::from_lsp(buffer, highlights))
+                }));
+            },
+        );
+        if crate::dart::is_dart_path(&path) && self.common.dart_lsp.is_available() {
+            // A caret or buffer effect can run before the regular Dart sync effect.
+            self.common
+                .dart_lsp
+                .sync_document_if_needed(&path, rev as i64, || {
+                    self.buffer.with_untracked(|buffer| buffer.to_string())
+                });
+            self.common
+                .dart_lsp
+                .document_highlights(&path, position, receive);
+        } else {
+            self.common.proxy.get_document_highlights(
+                path,
+                position,
+                move |response| {
+                    let highlights = match response {
+                        Ok(ProxyResponse::GetDocumentHighlights { highlights }) => {
+                            highlights.unwrap_or_default()
+                        }
+                        _ => Vec::new(),
+                    };
+                    receive(highlights);
+                },
+            );
+        }
+    }
 
+    pub fn update_highlights(&self, offset: usize) {
+        if !self.loaded()
+            || !self.content.with_untracked(|content| content.is_file())
+            || self.with_current_highlights(|ranges| {
+                DocumentHighlight::find_for_offset(ranges, offset).is_some()
+            }) == Some(true)
+        {
+            return;
+        }
+        let need_start = matches!(
+            self.get_highlights_status.get_untracked(),
+            DocumentHighlightsStatus::Ready
+        );
         self.get_highlights_status
-            .update(|status| *status = DocumentHighlightsStatus::Busy(offset));
-
+            .set(DocumentHighlightsStatus::Busy(offset));
         if !need_start {
             return;
         }
 
-        let (position, rev) = self
-            .buffer
-            .with_untracked(|b| (b.offset_to_position(offset), b.rev()));
-
         let doc = self.clone();
-
-        let handle_response = create_ext_action(self.scope, move |response| {
-            let mut new_highlights: Option<Vec<DocumentHighlight>> = None;
-
-            if doc.buffer.with_untracked(|b| b.rev()) == rev {
-                if let DocumentHighlightsStatus::Busy(offset) =
-                    doc.get_highlights_status.get_untracked()
+        self.request_highlights(offset, move |ranges| {
+            let DocumentHighlightsStatus::Busy(current_offset) =
+                doc.get_highlights_status.get_untracked()
+            else {
+                return;
+            };
+            doc.get_highlights_status
+                .set(DocumentHighlightsStatus::Ready);
+            if doc.with_current_highlights(|ranges| {
+                DocumentHighlight::find_for_offset(ranges, current_offset).is_some()
+            }) == Some(true)
+            {
+                return;
+            }
+            match ranges {
+                Some(ranges)
+                    if DocumentHighlight::find_for_offset(
+                        &ranges,
+                        current_offset,
+                    )
+                    .is_some() =>
                 {
-                    if let Ok(ProxyResponse::GetDocumentHighlights {
-                        highlights: Some(highlights),
-                    }) = response
-                    {
-                        new_highlights = doc.buffer.with_untracked(move |buffer| {
-                            let mut result = highlights
-                                .iter()
-                                .map(|highlight| DocumentHighlight {
-                                    start: buffer
-                                        .offset_of_position(&highlight.range.start),
-                                    end: buffer
-                                        .offset_of_position(&highlight.range.end),
-                                })
-                                .collect::<Vec<_>>();
-                            DocumentHighlight::sort(&mut result);
-
-                            // This is a kind of debouncing - if cursor moves before we got response from LSP,
-                            // check if cursor is still in the region.
-                            // In case cursor moved too far we may want to issue LSP request again, for new offset
-                            // but it is easily recoverable by the user - just move cursor a bit to update highlights.
-                            DocumentHighlight::find_for_offset(&result, offset)
-                                .map(|_| result)
-                        });
-                    }
+                    doc.highlights.set(Some((doc.rev(), ranges)));
+                }
+                Some(_) if current_offset == offset => doc.highlights.set(None),
+                _ => {
+                    doc.highlights.set(None);
+                    doc.update_highlights(current_offset);
                 }
             }
-
-            doc.highlights.update(|value| *value = new_highlights);
-            doc.get_highlights_status
-                .update(|status| *status = DocumentHighlightsStatus::Ready);
         });
-
-        self.common
-            .proxy
-            .get_document_highlights(path, position, handle_response);
     }
 }
 
@@ -2006,7 +2409,10 @@ impl Document for Doc {
             .buffer
             .try_update(|buffer| buffer.edit(iter, edit_type))
             .unwrap();
-        self.apply_deltas_with_kind(&[delta],crate::workspace_undo::ChangeKind::from_edit_type(edit_type));
+        self.apply_deltas_with_kind(
+            &[delta],
+            crate::workspace_undo::ChangeKind::from_edit_type(edit_type),
+        );
     }
 }
 
@@ -2059,19 +2465,19 @@ impl DocumentPhantom for Doc {
                             affinity = Some(CursorAffinity::Forward)
                         }
                     };
-                    if affinity.is_none() {
-                        if let Some(next_char) = next_char {
-                            let c = get_char_property(next_char);
-                            if c == CharClassification::Other {
-                                affinity = Some(CursorAffinity::Forward)
-                            } else if matches!(
-                                c,
-                                CharClassification::Lf
-                                    | CharClassification::Cr
-                                    | CharClassification::Space
-                            ) {
-                                affinity = Some(CursorAffinity::Backward)
-                            }
+                    if affinity.is_none()
+                        && let Some(next_char) = next_char
+                    {
+                        let c = get_char_property(next_char);
+                        if c == CharClassification::Other {
+                            affinity = Some(CursorAffinity::Forward)
+                        } else if matches!(
+                            c,
+                            CharClassification::Lf
+                                | CharClassification::Cr
+                                | CharClassification::Space
+                        ) {
+                            affinity = Some(CursorAffinity::Backward)
                         }
                     }
 
@@ -2100,16 +2506,26 @@ impl DocumentPhantom for Doc {
         // this later has the diagnostics added onto it, but that's still likely to be below six
         // overall.
         let mut text: SmallVec<[PhantomText; 6]> = hints.collect();
-        if let Some(values) = self.common.debug_inline_values.get_untracked() {
-            if values.line == line && self.content.with_untracked(|c|c.path() == Some(&values.path)) {
-                let col = self.buffer.with_untracked(|b| b.line_content(line).trim_end_matches(['\r','\n']).len());
-                text.push(PhantomText { kind: PhantomTextKind::InlayHint, col,
-                    text:format!("  {}", values.text), affinity:Some(CursorAffinity::Forward),
-                    fg:Some(config.color(SparrowColor::INLAY_HINT_FOREGROUND)),
-                    font_size:Some(config.editor.inlay_hint_font_size()), bg:None, under_line:None });
-            }
+        if let Some(values) = self.common.debug_inline_values.get_untracked()
+            && values.line == line
+            && self
+                .content
+                .with_untracked(|c| c.path() == Some(&values.path))
+        {
+            let col = self.buffer.with_untracked(|b| {
+                b.line_content(line).trim_end_matches(['\r', '\n']).len()
+            });
+            text.push(PhantomText {
+                kind: PhantomTextKind::InlayHint,
+                col,
+                text: format!("  {}", values.text),
+                affinity: Some(CursorAffinity::Forward),
+                fg: Some(config.color(SparrowColor::INLAY_HINT_FOREGROUND)),
+                font_size: Some(config.editor.inlay_hint_font_size()),
+                bg: None,
+                under_line: None,
+            });
         }
-
 
         // If error lens is enabled, and the diagnostics field is filled, then get the diagnostics
         // that end on this line which have a severity worse than HINT and convert them into
@@ -2187,14 +2603,22 @@ impl DocumentPhantom for Doc {
         text.append(&mut diag_text);
 
         // ── Flutter / Dart Closing Labels ─────────────────────────────
-        if let Some(labels) = self.closing_labels.get_untracked().filter(|_| config.editor.enable_inlay_hints) {
+        if let Some(labels) = self
+            .closing_labels
+            .get_untracked()
+            .filter(|_| config.editor.enable_inlay_hints)
+        {
             for label in labels {
                 if label.range.end.line as usize == line {
                     let source_line = self.buffer.with_untracked(|buffer| {
-                        buffer.text().slice_to_cow(start_offset..end_offset).into_owned()
+                        buffer
+                            .text()
+                            .slice_to_cow(start_offset..end_offset)
+                            .into_owned()
                     });
                     let col = crate::dart::closing_labels::inlay_column(
-                        &source_line, label.range.end.character as usize,
+                        &source_line,
+                        label.range.end.character as usize,
                     );
                     // Existing source comments already identify the widget.
                     if source_line.get(col..).is_some_and(|tail| {
@@ -2313,7 +2737,10 @@ impl CommonAction for Doc {
                 )
             })
             .unwrap();
-        self.apply_deltas(&deltas);
+        self.apply_deltas_with_kind(
+            &deltas,
+            crate::workspace_undo::ChangeKind::Other,
+        );
     }
 
     fn do_edit(
@@ -2349,13 +2776,12 @@ impl DocStyling {
         if let Some(bracket_styles) = self.doc.parser.borrow().bracket_pos.get(&line)
         {
             for bracket_style in bracket_styles.iter() {
-                if let Some(fg_color) = bracket_style.style.fg_color.as_ref() {
-                    if let Some(fg_color) = config.style_color(fg_color) {
-                        let start = phantom_text.col_at(bracket_style.start);
-                        let end = phantom_text.col_at(bracket_style.end);
-                        attrs_list
-                            .add_span(start..end, attrs.clone().color(fg_color));
-                    }
+                if let Some(fg_color) = bracket_style.style.fg_color.as_ref()
+                    && let Some(fg_color) = config.style_color(fg_color)
+                {
+                    let start = phantom_text.col_at(bracket_style.start);
+                    let end = phantom_text.col_at(bracket_style.end);
+                    attrs_list.add_span(start..end, attrs.clone().color(fg_color));
                 }
             }
         }
@@ -2436,12 +2862,12 @@ impl Styling for DocStyling {
 
         let phantom_text = self.doc.phantom_text(edid, style, line);
         for line_style in self.doc.line_style(line).iter() {
-            if let Some(fg_color) = line_style.style.fg_color.as_ref() {
-                if let Some(fg_color) = config.style_color(fg_color) {
-                    let start = phantom_text.col_at(line_style.start);
-                    let end = phantom_text.col_at(line_style.end);
-                    attrs_list.add_span(start..end, default.clone().color(fg_color));
-                }
+            if let Some(fg_color) = line_style.style.fg_color.as_ref()
+                && let Some(fg_color) = config.style_color(fg_color)
+            {
+                let start = phantom_text.col_at(line_style.start);
+                let end = phantom_text.col_at(line_style.end);
+                attrs_list.add_span(start..end, default.clone().color(fg_color));
             }
         }
         let (line_start, line_end) = self.doc.buffer.with_untracked(|b| {
@@ -2754,13 +3180,98 @@ fn needs_line_ending_normalization(buffer: &Buffer) -> bool {
 }
 
 #[cfg(test)]
+mod document_highlight_tests {
+    use super::*;
+    use lsp_types::{DocumentHighlight as LspHighlight, Position, Range};
+
+    #[test]
+    fn occurrences_wrap_in_both_directions_and_keep_utf16_positions() {
+        let buffer = Buffer::new("x('🙂'); x(); x();\n");
+        let highlight = |start| LspHighlight {
+            range: Range::new(Position::new(0, start), Position::new(0, start + 1)),
+            kind: None,
+        };
+        let ranges = DocumentHighlight::from_lsp(
+            &buffer,
+            vec![
+                highlight(14),
+                highlight(0),
+                highlight(9),
+                highlight(9),
+                highlight(80),
+            ],
+        );
+        assert_eq!(
+            ranges.iter().map(|range| range.start).collect::<Vec<_>>(),
+            [0, 11, 16]
+        );
+        assert_eq!(
+            DocumentHighlight::adjacent_start(&ranges, 0, true),
+            Some(16)
+        );
+        assert_eq!(
+            DocumentHighlight::adjacent_start(&ranges, 16, false),
+            Some(0)
+        );
+        assert_eq!(
+            DocumentHighlight::adjacent_start(&ranges, 11, false),
+            Some(16)
+        );
+        assert_eq!(DocumentHighlight::adjacent_start(&ranges, 6, false), None);
+    }
+}
+
+#[cfg(test)]
 mod save_result_tests {
     use super::*;
 
     #[test]
+    fn external_change_notifies_for_dirty_documents_without_reloading() {
+        assert_eq!(
+            external_file_change_action(false, false),
+            ExternalFileChangeAction::PreserveLocalAndNotify
+        );
+        assert_eq!(
+            external_file_change_action(true, false),
+            ExternalFileChangeAction::Reload
+        );
+        assert_eq!(
+            external_file_change_action(false, true),
+            ExternalFileChangeAction::Unchanged
+        );
+    }
+
+    #[test]
+    fn external_delete_preserves_dirty_documents_and_removes_pristine_ones() {
+        assert_eq!(
+            external_file_delete_action(false),
+            ExternalFileDeleteAction::PreserveLocalAndNotify
+        );
+        assert_eq!(
+            external_file_delete_action(true),
+            ExternalFileDeleteAction::RemoveDocument
+        );
+    }
+
+    #[test]
+    fn distinct_external_change_kinds_each_get_a_notification() {
+        assert!(!should_notify_external_file_change(
+            Some(ExternalFileChangeNotification::Changed),
+            ExternalFileChangeNotification::Changed,
+        ));
+        assert!(should_notify_external_file_change(
+            Some(ExternalFileChangeNotification::Changed),
+            ExternalFileChangeNotification::Deleted,
+        ));
+    }
+
+    #[test]
     fn normalizing_matching_line_endings_preserves_redo() {
         let mut buffer = Buffer::new("original\n");
-        buffer.edit(&[(Selection::caret(0), "// suppression\n")], EditType::Other);
+        buffer.edit(
+            &[(Selection::caret(0), "// suppression\n")],
+            EditType::Other,
+        );
         buffer.do_undo().unwrap();
 
         assert!(!needs_line_ending_normalization(&buffer));
@@ -2774,7 +3285,9 @@ mod save_result_tests {
 
     #[test]
     fn workflow_save_requires_matching_revision_and_propagates_disk_errors() {
-        assert!(saved_revision_result(4, 4, Ok(ProxyResponse::SaveResponse {})).is_ok());
+        assert!(
+            saved_revision_result(4, 4, Ok(ProxyResponse::SaveResponse {})).is_ok()
+        );
         assert!(
             saved_revision_result(4, 5, Ok(ProxyResponse::SaveResponse {}))
                 .unwrap_err()
@@ -2792,27 +3305,70 @@ mod save_result_tests {
     }
 }
 
+fn last_delta_offset<'a>(
+    mut deltas: impl DoubleEndedIterator<Item = &'a RopeDelta>,
+) -> Option<usize> {
+    deltas
+        .rfind(|delta| !delta.is_identity())
+        .map(|delta| delta.summary().0.start())
+}
 
 fn minimal_marker_delta(old: &Rope, new: &Rope) -> RopeDelta {
-    let old_text=old.to_string(); let new_text=new.to_string();
-    let prefix=old_text.chars().zip(new_text.chars()).take_while(|(a,b)|a==b).map(|(c,_)|c.len_utf8()).sum::<usize>();
-    let suffix=old_text[prefix..].chars().rev().zip(new_text[prefix..].chars().rev()).take_while(|(a,b)|a==b).map(|(c,_)|c.len_utf8()).sum::<usize>();
-    RopeDelta::simple_edit(Interval::new(prefix, old.len()-suffix), Rope::from(&new_text[prefix..new.len()-suffix]),old.len())
+    let old_text = old.to_string();
+    let new_text = new.to_string();
+    let prefix = old_text
+        .chars()
+        .zip(new_text.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(c, _)| c.len_utf8())
+        .sum::<usize>();
+    let suffix = old_text[prefix..]
+        .chars()
+        .rev()
+        .zip(new_text[prefix..].chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(c, _)| c.len_utf8())
+        .sum::<usize>();
+    RopeDelta::simple_edit(
+        Interval::new(prefix, old.len() - suffix),
+        Rope::from(&new_text[prefix..new.len() - suffix]),
+        old.len(),
+    )
 }
 #[cfg(test)]
 mod gutter_reload_tests {
     use super::*;
     #[test]
     fn reload_preserves_markers_and_tracks_inserted_lines_with_unicode() {
-        let old=Rope::from("// café\nfirst\nsecond\nlast\n");
-        let same_line_edit=Rope::from("// café\nfirst changed\nsecond\nlast\n");
-        let delta=minimal_marker_delta(&old,&same_line_edit);
-        let offset=Transformer::new(&delta).transform(old.offset_of_line(2),false);
-        assert_eq!(same_line_edit.line_of_offset(offset),2);
-        let inserted=Rope::from("// café\ninserted\nfirst\nsecond\nlast\n");
-        let delta=minimal_marker_delta(&old,&inserted);
-        let offset=Transformer::new(&delta).transform(old.offset_of_line(2),false);
-        assert_eq!(inserted.line_of_offset(offset),3);
-        assert_eq!(delta.apply(&old).to_string(),inserted.to_string());
+        let old = Rope::from("// café\nfirst\nsecond\nlast\n");
+        let same_line_edit = Rope::from("// café\nfirst changed\nsecond\nlast\n");
+        let delta = minimal_marker_delta(&old, &same_line_edit);
+        let offset =
+            Transformer::new(&delta).transform(old.offset_of_line(2), false);
+        assert_eq!(same_line_edit.line_of_offset(offset), 2);
+        let inserted = Rope::from("// café\ninserted\nfirst\nsecond\nlast\n");
+        let delta = minimal_marker_delta(&old, &inserted);
+        let offset =
+            Transformer::new(&delta).transform(old.offset_of_line(2), false);
+        assert_eq!(inserted.line_of_offset(offset), 3);
+        assert_eq!(delta.apply(&old).to_string(), inserted.to_string());
+    }
+}
+
+#[cfg(test)]
+mod last_edit_tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_last_actual_edit_after_a_trailing_no_op() {
+        let first = RopeDelta::simple_edit(Interval::new(0, 0), Rope::from("a"), 3);
+        let last = RopeDelta::simple_edit(Interval::new(3, 4), Rope::from(""), 4);
+        let identity =
+            RopeDelta::simple_edit(Interval::new(0, 0), Rope::from(""), 3);
+        assert_eq!(
+            last_delta_offset([&first, &last, &identity].into_iter()),
+            Some(3)
+        );
+        assert_eq!(last_delta_offset([&identity].into_iter()), None);
     }
 }

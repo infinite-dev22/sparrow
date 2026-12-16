@@ -28,7 +28,6 @@ version      = "0.4.6"
 edition      = "2024"
 rust-version = "1.98.0"
 license      = "Apache-2.0"
-homepage     = "https://github.com/infinite-dev22/sparrow"
 authors      = ["Sparrow contributors", "Dongdong Zhou <dzhou121@gmail.com>"]
 
 [workspace.dependencies]
@@ -42,7 +41,6 @@ flate2            = { version = "1.0" }
 git2              = { version = "0.21.0", features = ["vendored-openssl", "vendored-libgit2"] }
 keyring           = { version = "4.2.0", default-features = false, features = ["v1"] }
 globset           = { version = "0.4.14" }
-hashbrown         = { version = "0.14.5", features = ["serde"] }
 im                = { version = "15.0.0", features = ["serde"] }
 include_dir       = { version = "0.7" }
 indexmap          = { version = "2.0", features = ["serde"] }

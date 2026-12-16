@@ -1,9 +1,10 @@
 //! Device Manager using live daemon devices and installed emulator metadata.
 use super::{kind::PanelKind, position::PanelPosition};
+use crate::widgets::sparrow_scroll;
 use crate::{
-    widgets::clickable_icon,
     config::{color::SparrowColor, icon::SparrowIcons},
     dart::hot_reload::device_platform_icon,
+    widgets::{clickable_icon, selectable_row_style},
     window_tab::WindowTabData,
 };
 use floem::{
@@ -12,7 +13,6 @@ use floem::{
     views::{Decorators, dyn_stack, empty, label, stack, svg},
 };
 use std::rc::Rc;
-use crate::widgets::sparrow_scroll;
 
 pub fn device_manager_panel(
     window: Rc<WindowTabData>,
@@ -152,24 +152,21 @@ pub fn device_manager_panel(
                         ))
                         .on_click_stop(move |_| selected.set(Some(copy.clone())))
                         .style(move |s| {
-                            s.height(44.0)
-                                .items_center()
-                                .width_full()
-                                .apply_if(
+                            let config = config.get();
+                            selectable_row_style(
+                                s.height(44.0).items_center().width_full().apply_if(
                                     selected.with(|d| {
                                         d.as_ref().is_some_and(|d| d.id == id)
                                     }),
                                     |s| {
-                                        s.background(config.get().color(
+                                        s.background(config.color(
                                             SparrowColor::PANEL_CURRENT_BACKGROUND,
                                         ))
                                     },
-                                )
-                                .hover(|s| {
-                                    s.background(config.get().color(
-                                        SparrowColor::PANEL_HOVERED_BACKGROUND,
-                                    ))
-                                })
+                                ),
+                                &config,
+                                false,
+                            )
                         })
                     },
                 )
@@ -220,7 +217,8 @@ pub fn device_manager_panel(
                                 || false,
                                 || "Launch Virtual Device",
                                 config,
-                            ).style(|s|s.width(48.0)),
+                            )
+                            .style(|s| s.width(48.0)),
                         ))
                         .style(move |s| {
                             s.height(44.0).items_center().width_full().hover(|s| {

@@ -1,4 +1,158 @@
 [[keymaps]]
+key = "ctrl+alt+shift+t"
+command = "reopen_closed_tab"
+
+[[keymaps]]
+key = "ctrl+shift+t"
+command = "go_to_test"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+alt+u"
+command = "go_to_super"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+b"
+command = "goto_type_definition"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+i"
+command = "quick_definition"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+alt+shift+c"
+command = "copy_reference"
+when = "editor_focus && !search_focus && !replace_focus"
+
+[[keymaps]]
+key = "ctrl+shift+v"
+command = "paste_from_history"
+when = "editor_focus && !search_focus && !replace_focus"
+mode = "i"
+
+[[keymaps]]
+key = "ctrl+alt+shift+d"
+command = "compare_with_clipboard"
+when = "editor_focus && !search_focus && !replace_focus"
+
+[[keymaps]]
+key = "ctrl+alt+e"
+command = "recent_files"
+
+[[keymaps]]
+key = "ctrl+alt+shift+e"
+command = "recent_locations"
+
+[[keymaps]]
+key = "ctrl+alt+shift+up"
+command = "move_statement_up"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+alt+shift+down"
+command = "move_statement_down"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+alt+shift+left"
+command = "move_element_left"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+alt+shift+right"
+command = "move_element_right"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+alt+t"
+command = "surround_with"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+delete"
+command = "unwrap_remove"
+when = "editor_focus && !search_focus && !replace_focus"
+
+[[keymaps]]
+key = "ctrl+alt+enter"
+command = "complete_current_statement"
+when = "editor_focus && !search_focus && !replace_focus"
+mode = "i"
+
+[[keymaps]]
+key = "alt+shift+enter"
+command = "expand_postfix_template"
+when = "editor_focus && !search_focus && !replace_focus"
+mode = "i"
+
+[[keymaps]]
+key = "alt+pageup"
+command = "previous_method"
+when = "editor_focus"
+
+[[keymaps]]
+key = "alt+pagedown"
+command = "next_method"
+when = "editor_focus"
+
+[[keymaps]]
+key = "alt+shift+pageup"
+command = "previous_todo"
+when = "editor_focus"
+
+[[keymaps]]
+key = "alt+shift+pagedown"
+command = "next_todo"
+when = "editor_focus"
+
+[[keymaps]]
+key = "alt+shift+f7"
+command = "show_usages"
+when = "editor_focus"
+
+[[keymaps]]
+key = "alt+q"
+command = "context_info"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+alt+p"
+command = "parameter_info"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+f7"
+command = "jump_highlight_next"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+f7"
+command = "jump_highlight_prev"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+/"
+command = "toggle_block_comment"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+alt+i"
+command = "implement_methods"
+when = "editor_focus"
+
+[[keymaps]]
+key = "alt+o"
+command = "override_methods"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+backspace"
+command = "last_edit_location"
+
+[[keymaps]]
 command = "close_window"
 key = "Alt+F4"
 
@@ -188,6 +342,7 @@ mode = "i"
 [[keymaps]]
 key = "ctrl+d"
 command = "select_next_current"
+when = "!editor_focus || search_focus || replace_focus"
 mode = "i"
 
 [[keymaps]]
@@ -403,8 +558,15 @@ mode = "i"
 # Duplicate Line or Selection
 [[keymaps]]
 key = "ctrl+d"
-command = "duplicate_line_down"
-when = "editor_focus"
+command = "duplicate_line_or_selection"
+when = "editor_focus && !search_focus && !replace_focus"
+mode = "i"
+
+# Toggle Case
+[[keymaps]]
+key = "ctrl+shift+u"
+command = "toggle_case"
+when = "editor_focus && !search_focus && !replace_focus"
 mode = "i"
 
 # Delete Line
@@ -494,7 +656,12 @@ command = "palette.command"
 key = "ctrl+shift+n"
 command = "palette"
 
-# Go to Class / Symbol
+# Go to Class
+[[keymaps]]
+key = "ctrl+alt+n"
+command = "palette.workspace_class"
+
+# Go to Symbol
 [[keymaps]]
 key = "ctrl+n"
 command = "palette.workspace_symbol"
@@ -565,3 +732,94 @@ command = "debug_current_file"
 # [[keymaps]]
 # key = "ctrl+k"
 # command = "source_control_commit"
+
+# Numbered bookmarks
+[[keymaps]]
+key = "ctrl+shift+1"
+command = "set_bookmark_1"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+1"
+command = "goto_bookmark_1"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+2"
+command = "set_bookmark_2"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+2"
+command = "goto_bookmark_2"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+3"
+command = "set_bookmark_3"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+3"
+command = "goto_bookmark_3"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+4"
+command = "set_bookmark_4"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+4"
+command = "goto_bookmark_4"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+5"
+command = "set_bookmark_5"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+5"
+command = "goto_bookmark_5"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+6"
+command = "set_bookmark_6"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+6"
+command = "goto_bookmark_6"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+7"
+command = "set_bookmark_7"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+7"
+command = "goto_bookmark_7"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+8"
+command = "set_bookmark_8"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+8"
+command = "goto_bookmark_8"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+shift+9"
+command = "set_bookmark_9"
+when = "editor_focus"
+
+[[keymaps]]
+key = "ctrl+9"
+command = "goto_bookmark_9"
+when = "editor_focus"

@@ -1,11 +1,12 @@
 //! Flat, navigable diagnostic table matching the Dart Analysis tool window.
 use super::kind::PanelKind;
 use crate::widgets::popup_menu::{Menu, MenuItem, PopupMenuExt};
+use crate::widgets::sparrow_scroll;
 use crate::{
-    widgets::clickable_icon,
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
     editor::location::{EditorLocation, EditorPosition},
+    widgets::{clickable_icon, selectable_row_style},
     window_tab::WindowTabData,
 };
 use floem::{
@@ -15,7 +16,6 @@ use floem::{
 };
 use lsp_types::{Diagnostic, DiagnosticSeverity};
 use std::{path::PathBuf, rc::Rc};
-use crate::widgets::sparrow_scroll;
 
 #[derive(Clone, PartialEq)]
 struct Row {
@@ -161,7 +161,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                     let send=floem::ext_event::create_ext_action(scope,move |result:serde_json::Value|{
                         if let Some(error)=result.get("error"){super::workflow_tools::record(notifications,"Dart analysis",&error.to_string());}
                     });
-                    reanalyze.request_async("dart/reanalyze",serde_json::Value::Null,move |result|send(result));
+                    reanalyze.request_async("dart/reanalyze",serde_json::Value::Null,send);
                 },||false,||false,||"Reanalyze project",config),
                 clickable_icon(||SparrowIcons::SETTINGS,move ||settings.set(true),||false,||false,||"Analysis settings",config),
                 clickable_icon(
@@ -208,9 +208,23 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
             stack((
                 stack((
                     label(move ||if !sort_location.get(){if ascending.get(){"Description ↑"}else{"Description ↓"}}else{"Description"})
-                        .on_click_stop(move |_|{if !sort_location.get_untracked(){ascending.update(|v|*v=!*v);}else{sort_location.set(false);ascending.set(true);}}).style(|s| s.padding_left(6.0).width_pct(50.0)),
+                        .on_click_stop(move |_| {
+                            if !sort_location.get_untracked() {
+                                ascending.update(|value| *value = !*value);
+                            } else {
+                                sort_location.set(false);
+                                ascending.set(true);
+                            }
+                        }).style(|s| s.padding_left(6.0).width_pct(50.0)),
                     label(move ||if sort_location.get(){if ascending.get(){"Location ↑"}else{"Location ↓"}}else{"Location"})
-                        .on_click_stop(move |_|{if sort_location.get_untracked(){ascending.update(|v|*v=!*v);}else{sort_location.set(true);ascending.set(true);}})
+                        .on_click_stop(move |_| {
+                            if sort_location.get_untracked() {
+                                ascending.update(|value| *value = !*value);
+                            } else {
+                                sort_location.set(true);
+                                ascending.set(true);
+                            }
+                        })
                         .style(move |s| s.padding_left(8.0).width_pct(50.0).border_left(1.0).border_color(config.get().color(SparrowColor::SPARROW_BORDER))),
                 ))
                 .style(move |s| {
@@ -312,18 +326,25 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                                 if let Some(description)=diagnostic.code_description.as_ref(){let url=description.href.to_string();menu=menu.entry(MenuItem::new("Open documentation").action(move ||{let _=open::that(&url);}));}menu
                             })
                             .style(move |s| {
-                                s.height(height).apply_if(selected.with(|selected|selected.as_ref()==Some(&check)),|s|s.background(config.get().color(SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND)))
+                                let style = s
+                                    .height(height)
+                                    .apply_if(
+                                        selected.with(|selected| {
+                                            selected.as_ref() == Some(&check)
+                                        }),
+                                        |s| {
+                                            s.background(config.get().color(
+                                                SparrowColor::SPARROW_TAB_ACTIVE_BACKGROUND,
+                                            ))
+                                        },
+                                    )
                                     .width_full()
-                                    .items_center()
-                                    .hover(|s| {
-                                        s.background(config.get().color(
-                                            SparrowColor::PANEL_HOVERED_BACKGROUND,
-                                        ))
-                                    })
+                                    .items_center();
+                                selectable_row_style(style, &config.get(), false)
                             })
                         },
                     )
-                    .item_size_fixed(move || f64::from(height))
+                    .item_size_fixed(move || height)
                     .style(|s| s.absolute().width_full().flex_col()),
                 )
                 .style(move |s| {

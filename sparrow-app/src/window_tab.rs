@@ -44,6 +44,7 @@ use sparrow_core::{
     meta,
     mode::Mode,
     register::Register,
+    syntax::MoveDirection,
 };
 use sparrow_rpc::{
     RpcError,
@@ -60,7 +61,9 @@ use tracing::{Level, debug, error, event};
 use crate::dart::{
     DartLspService, FlutterHotReloadData, FlutterInspectorData, SignatureHelpData,
 };
-use crate::outline::OutlineData;
+use crate::outline::{
+    OutlineData, OutlineSource, adjacent_method, dart_outline_path,
+};
 use crate::widget_tree::WidgetTreeData;
 use crate::{
     about::AboutData,
@@ -72,11 +75,15 @@ use crate::{
     completion::{CompletionData, CompletionStatus},
     config::SparrowConfig,
     db::SparrowDb,
-    debug::{DapData, RunDebugMode, RunDebugProcess, SparrowBreakpoint},
+    debug::{
+        DapData, RunDebugMode, RunDebugProcess, SparrowBreakpoint,
+        restore_temporary_breakpoint, temporary_breakpoint_was_hit,
+    },
     doc::DocContent,
     editor::{
-        InlineFindDirection,
+        EditorData, InlineFindDirection,
         location::{EditorLocation, EditorPosition},
+        syntax_move::DartMove,
     },
     editor_tab::EditorTabChild,
     file_explorer::data::FileExplorerData,
@@ -91,7 +98,7 @@ use crate::{
     main_split::{MainSplitData, SplitData, SplitDirection, SplitMoveDirection},
     palette::{DEFAULT_RUN_TOML, PaletteData, PaletteStatus, kind::PaletteKind},
     panel::{
-        call_hierarchy_view::{CallHierarchyData, CallHierarchyItemData},
+        call_hierarchy_view::CallHierarchyData,
         data::{
             PanelData, PanelSection, default_panel_order, normalize_panel_layout,
         },
@@ -144,6 +151,15 @@ pub struct WorkProgress {
     pub percentage: Option<u32>,
 }
 
+#[derive(Clone, Copy)]
+enum DeclarationQuery {
+    Type {
+        editor_id: floem::views::editor::id::EditorId,
+    },
+    Super,
+    QuickDefinition,
+}
+
 #[derive(Clone)]
 pub struct CommonData {
     pub debugger_settings: RwSignal<sparrow_rpc::dap_types::DebuggerSettings>,
@@ -151,7 +167,11 @@ pub struct CommonData {
     pub background_tasks: crate::background_tasks::BackgroundTasks,
     pub project_color: RwSignal<Option<[u8; 3]>>,
     pub document_views: RwSignal<BTreeMap<PathBuf, String>>,
-    pub bookmarks: RwSignal<BTreeMap<PathBuf, std::collections::BTreeSet<usize>>>,
+    pub bookmarks: RwSignal<crate::bookmarks::Bookmarks>,
+    pub numbered_bookmarks: RwSignal<crate::bookmarks::NumberedBookmarks>,
+    pub last_edit: RwSignal<Option<(PathBuf, lsp_types::Position)>>,
+    pub(crate) recent_files: RwSignal<crate::recent_files::RecentFiles>,
+    pub(crate) recent_locations: RwSignal<crate::recent_locations::RecentLocations>,
     pub workspace_undo: crate::workspace_undo::SharedHistory,
     pub workspace: Arc<SparrowWorkspace>,
     pub scope: Scope,
@@ -161,6 +181,7 @@ pub struct CommonData {
     pub inline_completion: RwSignal<InlineCompletionData>,
     pub hover: HoverData,
     pub register: RwSignal<Register>,
+    pub(crate) clipboard_history: crate::clipboard_history::ClipboardHistory,
     pub find: Find,
     pub dart_lsp: DartLspService,
     pub signature_help: RwSignal<SignatureHelpData>,
@@ -222,6 +243,7 @@ pub struct WindowTabData {
     pub git_actions: crate::git_actions::State,
     pub global_search: GlobalSearchData,
     pub call_hierarchy_data: CallHierarchyData,
+    pub(crate) type_hierarchy: crate::panel::type_hierarchy_view::TypeHierarchyData,
     pub about_data: AboutData,
     pub alert_data: AlertBoxData,
     pub settings_modal_visible: RwSignal<bool>,
@@ -556,11 +578,27 @@ impl WindowTabData {
                     .map(|info| info.document_views.clone())
                     .unwrap_or_default(),
             ),
+            numbered_bookmarks: cx.create_rw_signal(
+                workspace_info
+                    .as_ref()
+                    .map(|info| info.numbered_bookmarks.clone())
+                    .unwrap_or_default(),
+            ),
             bookmarks: cx.create_rw_signal(
                 workspace_info
                     .as_ref()
                     .map(|info| info.bookmarks.clone())
                     .unwrap_or_default(),
+            ),
+            last_edit: cx.create_rw_signal(None),
+            recent_locations: cx.create_rw_signal(Default::default()),
+            recent_files: cx.create_rw_signal(
+                crate::recent_files::RecentFiles::restore(
+                    workspace_info
+                        .as_ref()
+                        .map(|info| info.recent_files.clone())
+                        .unwrap_or_default(),
+                ),
             ),
             workspace_undo: Default::default(),
             workspace: workspace.clone(),
@@ -573,6 +611,7 @@ impl WindowTabData {
             dart_lsp: dart_lsp.clone(),
             signature_help,
             register,
+            clipboard_history: Default::default(),
             find,
             internal_command,
             sparrow_command,
@@ -641,6 +680,7 @@ impl WindowTabData {
             cx,
             workspace.clone(),
             main_split.clone(),
+            outline.clone(),
             keypress.read_only(),
             source_control.clone(),
             common.clone(),
@@ -831,7 +871,13 @@ impl WindowTabData {
             search_everywhere: crate::search_everywhere::State::new(cx),
             git_actions: crate::git_actions::State::new(cx),
             global_search,
+            type_hierarchy:
+                crate::panel::type_hierarchy_view::TypeHierarchyData::new(
+                    common.clone(),
+                ),
             call_hierarchy_data: CallHierarchyData {
+                other_root: cx.create_rw_signal(None),
+                request: cx.create_rw_signal(0),
                 root: cx.create_rw_signal(None),
                 common: common.clone(),
                 scroll_to_line: cx.create_rw_signal(None),
@@ -918,6 +964,7 @@ impl WindowTabData {
                 data.panel.size.track();
                 data.common.breakpoints.track();
                 data.common.bookmarks.track();
+                data.common.recent_files.track();
                 data.common.document_views.track();
                 data.source_control.editor.doc().buffer.track();
                 data.source_control.amend.track();
@@ -1017,6 +1064,49 @@ impl WindowTabData {
             );
         }
 
+        {
+            let explorer = window_tab_data.file_explorer.clone();
+            let panel = window_tab_data.panel.clone();
+            let active_editor = main_split.active_editor;
+            let config = window_tab_data.common.config;
+            let generation = cx.create_rw_signal(0u64);
+            cx.create_effect(move |previous: Option<Option<PathBuf>>| {
+                let target = if config
+                    .with(|config| config.core.always_select_opened_file)
+                {
+                    panel.panels.track();
+                    panel.styles.track();
+                    if panel.is_panel_visible(&PanelKind::FileExplorer)
+                        && explorer.naming.with(|naming| naming.state().is_none())
+                    {
+                        active_editor.get().and_then(|editor| {
+                            editor
+                                .doc_signal()
+                                .get()
+                                .content
+                                .with(|content| content.path().cloned())
+                        })
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if previous.as_ref() != Some(&target) {
+                    let request = generation.get_untracked().wrapping_add(1);
+                    generation.set(request);
+                    if let Some(path) = &target {
+                        floem::reactive::untrack(|| {
+                            explorer.reveal_while_current(path.clone(), move || {
+                                generation.get_untracked() == request
+                            });
+                        });
+                    }
+                }
+                target
+            });
+        }
+
         // Only a run-state transition opens the console. Device discovery and
         // manual panel toggles must not steal editor space in an idle workspace.
         {
@@ -1025,15 +1115,15 @@ impl WindowTabData {
             cx.create_effect(move |previous: Option<bool>| {
                 let running = state.get() == crate::dart::FlutterRunState::Running;
                 floem::reactive::untrack(|| {
-                    if previous.is_none() && !running {
-                        if let Some((PanelKind::FlutterRun, true)) = panel
+                    if previous.is_none()
+                        && !running
+                        && let Some((PanelKind::FlutterRun, true)) = panel
                             .active_panel_at_position(
                                 &crate::panel::position::PanelPosition::BottomLeft,
                                 false,
                             )
-                        {
-                            panel.hide_panel(&PanelKind::FlutterRun);
-                        }
+                    {
+                        panel.hide_panel(&PanelKind::FlutterRun);
                     }
                 });
                 running
@@ -1113,6 +1203,7 @@ impl WindowTabData {
                     widget_tree.clear();
                     return;
                 }
+                widget_tree.set_source_path(path);
                 // Track loaded + rev so both async-load and edits trigger.
                 let _ = doc.loaded.get();
                 let _ = doc.buffer.with(|b| b.rev());
@@ -1177,6 +1268,7 @@ impl WindowTabData {
             let notices = window_tab_data.notifications;
             let messages = window_tab_data.messages;
             let main_split_apply = main_split.clone();
+            let widget_tree_apply = widget_tree.clone();
             let notification = create_signal_from_channel(dart_lsp_rx);
 
             cx.create_effect(move |_| {
@@ -1216,6 +1308,22 @@ impl WindowTabData {
                             {
                                 doc.closing_labels.set(Some(labels.clone()));
                                 doc.clear_text_cache();
+                            }
+                        }
+                        DartNotification::FlutterOutline { path, outline } => {
+                            let widgets =
+                                main_split_apply.docs.with_untracked(|docs| {
+                                    let doc = docs.get(path)?;
+                                    let source = doc
+                                        .buffer
+                                        .with_untracked(|buffer| buffer.to_string());
+                                    crate::dart::widget_lsp::analyze_flutter_outline(
+                                        &source, outline,
+                                    )
+                                });
+                            if let Some(widgets) = widgets {
+                                widget_tree_apply
+                                    .apply_update(path.clone(), widgets);
                             }
                         }
                         DartNotification::Log(msg) => {
@@ -1310,12 +1418,19 @@ impl WindowTabData {
         // ── Dart outline: apply completed analyses ───────────────────
         {
             let outline = outline.clone();
+            let active_editor = main_split.active_editor;
             cx.create_effect(move |_| {
                 outline.updates.with(|notif| {
-                    let Some((path, symbols)) = notif.as_ref() else {
+                    let Some((source, symbols)) = notif.as_ref() else {
                         return;
                     };
-                    outline.apply_update(path.clone(), symbols.clone());
+                    if let Some(editor) = active_editor.get_untracked() {
+                        outline.apply_update(
+                            &editor.doc(),
+                            *source,
+                            symbols.clone(),
+                        );
+                    }
                 });
             });
         }
@@ -1463,6 +1578,7 @@ impl WindowTabData {
             CommandKind::Scroll(_)
             | CommandKind::Focus(_)
             | CommandKind::Edit(_)
+            | CommandKind::MultiSelection(_)
             | CommandKind::Move(_) => {
                 if self.palette.status.get_untracked() != PaletteStatus::Inactive {
                     self.palette.run_command(&cmd, None, Modifiers::empty());
@@ -1486,7 +1602,6 @@ impl WindowTabData {
                 }
             }
             CommandKind::MotionMode(_) => {}
-            CommandKind::MultiSelection(_) => {}
         }
     }
 
@@ -1964,13 +2079,7 @@ impl WindowTabData {
                 self.common.focus.set(Focus::Panel(PanelKind::Terminal));
             }
             FlutterDebugTestAtCursor => self.run_test_at_cursor(true),
-            FlutterRunTestFile => {
-                if let Some(editor) = self.main_split.active_editor.get_untracked() {
-                    if let Some(path) = editor.doc().content.with_untracked(|c| c.path().cloned()) {
-                        self.prepare_flutter_tests(vec![(path, String::new())], false, false);
-                    }
-                }
-            }
+            FlutterRunTestFile => self.run_tests_for_file(data),
             FlutterRerunFailedTests => self.rerun_flutter_tests(true),
             FlutterRunTestAtCursor => {
                 self.run_test_at_cursor(false);
@@ -2030,8 +2139,92 @@ impl WindowTabData {
             }
 
             // ==== Palette Commands ====
+            ShowBookmarks => self.palette.run(PaletteKind::Bookmarks),
             PaletteHelp => self.palette.run(PaletteKind::PaletteHelp),
             PaletteHelpAndFile => self.palette.run(PaletteKind::HelpAndFile),
+            RecentFiles => self.palette.run(PaletteKind::RecentFiles),
+            ReopenClosedTab => self.main_split.reopen_closed_tab(),
+            RecentLocations => self.palette.run(PaletteKind::RecentLocations),
+            RecentEditLocations => self.palette.run(PaletteKind::RecentEdits),
+            PreviousMethod => self.navigate_method(MoveDirection::Earlier),
+            PreviousTodo => self.navigate_todo(MoveDirection::Earlier),
+            ToggleBlockComment => self.with_dart_syntax(
+                "Block Comment",
+                EditorData::toggle_dart_block_comment,
+            ),
+            CopyReference => self.copy_reference(),
+            PasteFromHistory => self.palette.run(PaletteKind::ClipboardHistory),
+            CompareWithClipboard => self.compare_with_clipboard(),
+            CyclicExpandWord | CyclicExpandWordBackward => {
+                if let Some(editor) = self.main_split.active_editor.get_untracked() {
+                    editor.cyclic_expand_word(
+                        &self.main_split,
+                        cmd == CyclicExpandWordBackward,
+                    );
+                }
+            }
+            DuplicateLineOrSelection => {
+                if let Some(editor) = self.main_split.active_editor.get_untracked() {
+                    editor.duplicate_line_or_selection();
+                }
+            }
+            ToggleCase => {
+                if let Some(editor) = self.main_split.active_editor.get_untracked() {
+                    editor.toggle_case();
+                }
+            }
+            SortLines => {
+                if let Some(editor) = self.main_split.active_editor.get_untracked() {
+                    editor.sort_lines();
+                }
+            }
+            ReverseLines => {
+                if let Some(editor) = self.main_split.active_editor.get_untracked() {
+                    editor.reverse_lines();
+                }
+            }
+            NextMethod => self.navigate_method(MoveDirection::Later),
+            NextTodo => self.navigate_todo(MoveDirection::Later),
+            MoveStatementUp => {
+                self.move_dart_syntax(DartMove::Statement, MoveDirection::Earlier);
+            }
+            MoveStatementDown => {
+                self.move_dart_syntax(DartMove::Statement, MoveDirection::Later);
+            }
+            MoveElementLeft => {
+                self.move_dart_syntax(DartMove::Element, MoveDirection::Earlier);
+            }
+            MoveElementRight => {
+                self.move_dart_syntax(DartMove::Element, MoveDirection::Later);
+            }
+            SurroundWith => {
+                if let Some(editor) = self.main_split.active_editor.get_untracked()
+                    && editor.doc().content.with_untracked(|content| {
+                        !content.read_only()
+                            && content.path().is_some_and(|path| crate::dart::is_dart_path(path))
+                    })
+                {
+                    editor.show_code_actions_with_kind(
+                        false,
+                        Some(crate::code_action::DART_SURROUND_KIND.into()),
+                    );
+                }
+            }
+            UnwrapRemove => self.with_dart_syntax("Unwrap/Remove", |editor| {
+                editor.show_code_actions_with_kind(
+                    false,
+                    Some(crate::code_action::DART_UNWRAP_KIND.into()),
+                );
+            }),
+            CompleteCurrentStatement => self.with_dart_syntax(
+                "Complete Current Statement",
+                EditorData::complete_current_statement,
+            ),
+            ExpandPostfixTemplate => {
+                if let Some(editor) = self.main_split.active_editor.get_untracked() {
+                    editor.expand_dart_postfix();
+                }
+            }
             PaletteLine => {
                 self.palette.run(PaletteKind::Line);
             }
@@ -2041,7 +2234,12 @@ impl WindowTabData {
             PaletteSymbol => {
                 self.palette.run(PaletteKind::DocumentSymbol);
             }
-            PaletteWorkspaceSymbol => {}
+            PaletteWorkspaceClass => {
+                self.palette.run(PaletteKind::WorkspaceClass);
+            }
+            PaletteWorkspaceSymbol => {
+                self.palette.run(PaletteKind::WorkspaceSymbol);
+            }
             PaletteCommand => {
                 self.palette.run(PaletteKind::Command);
             }
@@ -2160,25 +2358,22 @@ impl WindowTabData {
                 self.common.view_id.get_untracked().request_focus();
             }
             ShowPanel => {
-                if let Some(data) = data {
-                    if let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
+                if let Some(data) = data
+                    && let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
                         self.show_panel(kind);
                     }
-                }
             }
             TogglePanelFocus => {
-                if let Some(data) = data {
-                    if let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
+                if let Some(data) = data
+                    && let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
                         self.toggle_panel_focus(kind);
                     }
-                }
             }
             TogglePanelVisual => {
-                if let Some(data) = data {
-                    if let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
+                if let Some(data) = data
+                    && let Ok(kind) = serde_json::from_value::<PanelKind>(data) {
                         self.toggle_panel_visual(kind);
                     }
-                }
             }
             TogglePanelLeftVisual => {
                 self.toggle_container_visual(&PanelContainerPosition::Left);
@@ -2316,8 +2511,8 @@ impl WindowTabData {
                 {
                     let release = release.clone();
                     let update_in_progress = self.update_in_progress;
-                    if release.version != *meta::VERSION {
-                        if let Ok(process_path) = env::current_exe() {
+                    if release.version != *meta::VERSION
+                        && let Ok(process_path) = env::current_exe() {
                             update_in_progress.set(true);
                             let send = create_ext_action(
                                 self.common.scope,
@@ -2345,7 +2540,6 @@ impl WindowTabData {
                                 send(false);
                             }).unwrap();
                         }
-                    }
                 }
             }
 
@@ -2368,6 +2562,7 @@ impl WindowTabData {
                     }
                 )
             }
+            LastEditLocation => self.main_split.jump_to_last_edit(),
             JumpLocationForward => {
                 self.main_split.jump_location_forward(false);
             }
@@ -2404,8 +2599,7 @@ impl WindowTabData {
             SourceControlOpenActiveFileRemoteUrl => {
                 if let Some(editor_data) =
                     self.main_split.active_editor.get_untracked()
-                {
-                    if let DocContent::File {path, ..} = editor_data.doc().content.get_untracked() {
+                    && let DocContent::File {path, ..} = editor_data.doc().content.get_untracked() {
                         let offset = editor_data.cursor().with_untracked(|c| c.offset());
                         let line = editor_data.doc()
                             .buffer
@@ -2416,22 +2610,18 @@ impl WindowTabData {
                                 if let Ok(ProxyResponse::GitGetRemoteFileUrl {
                                               file_url
                                           }) = result
-                                {
-                                    if let Err(err) = open::that(format!("{}#L{}", file_url, line)) {
+                                    && let Err(err) = open::that(format!("{}#L{}", file_url, line)) {
                                         error!("Failed to open file in github: {}",  err);
                                     }
-                                }
                             }),
                         );
 
                     }
-                }
             }
             RevealInFileExplorer => {
                 if let Some(editor_data) =
                     self.main_split.active_editor.get_untracked()
-                {
-                    if let DocContent::File {path, ..} = editor_data.doc().content.get_untracked() {
+                    && let DocContent::File {path, ..} = editor_data.doc().content.get_untracked() {
                         let path = path.parent().unwrap_or(&path);
                         if !path.exists() {
                             return;
@@ -2443,13 +2633,13 @@ impl WindowTabData {
                         );
                         }
                     }
-                }
             }
+            ShowTypeHierarchy => self.show_type_hierarchy(),
             ShowCallHierarchy => {
                 if let Some(editor_data) =
                     self.main_split.active_editor.get_untracked()
                 {
-                    editor_data.call_hierarchy(self.clone());
+                    self.show_call_hierarchy(&editor_data);
                 }
             }
             FindReferences => {
@@ -2459,6 +2649,24 @@ impl WindowTabData {
                     editor_data.find_reference(self.clone());
                 }
             }
+            ShowUsages => self.palette.run(PaletteKind::ShowUsages),
+            GoToTest => self.go_to_test(),
+            GoToSuper => self.go_to_declaration(DeclarationQuery::Super),
+            QuickDefinition => self.go_to_declaration(DeclarationQuery::QuickDefinition),
+            ContextInfo => self.palette.run(PaletteKind::ContextInfo),
+            ParameterInfo => {
+                if let Some(editor) = self.main_split.active_editor.get_untracked() {
+                    editor.show_parameter_info();
+                }
+            }
+            ImplementMethods => self.implement_methods(),
+            OverrideMethods => self.override_methods(),
+            GenerateCode => self.with_dart_syntax("Generate Code", |editor| {
+                editor.show_code_actions_with_kind(
+                    false,
+                    Some("source.generate".into()),
+                );
+            }),
             GoToImplementation => {
                 if let Some(editor_data) =
                     self.main_split.active_editor.get_untracked()
@@ -2526,27 +2734,12 @@ impl WindowTabData {
                 }
             }
 
-            JumpHighlightNext => {
-                if let Some(editor_data) =
-                    self.main_split.active_editor.get_untracked()
-                {
-                    editor_data.jump_highlight(InlineFindDirection::Right);
-                }
-            }
-            JumpHighlightPrev => {
-                if let Some(editor_data) =
-                    self.main_split.active_editor.get_untracked()
-                {
-                    editor_data.jump_highlight(InlineFindDirection::Left);
-                }
-            }
+            JumpHighlightNext => self.jump_to_file_usage(InlineFindDirection::Right),
+            JumpHighlightPrev => self.jump_to_file_usage(InlineFindDirection::Left),
             RunCurrentFile | DebugCurrentFile | ProfileCurrentFile => {
-                let path = data.clone().and_then(|value| serde_json::from_value::<PathBuf>(value).ok())
-                    .or_else(|| self.main_split.active_editor.get_untracked()
-                        .and_then(|editor| editor.doc().content.with_untracked(|content| content.path().cloned())));
-                if let Some(path) = path {
+                if let Some(path) = self.command_file_path(data) {
                     enum Action {
-                        Run(sparrow_rpc::dap_types::RunDebugConfig, RunDebugMode),
+                        Run(Box<sparrow_rpc::dap_types::RunDebugConfig>, RunDebugMode),
                         FlutterTests(PathBuf, bool),
                         Error(String, String),
                     }
@@ -2563,7 +2756,10 @@ impl WindowTabData {
                         match action {
                             Action::Run(config, mode) => {
                                 tab.common.internal_command.send(
-                                    InternalCommand::RunAndDebug { mode, config },
+                                    InternalCommand::RunAndDebug {
+                                        mode,
+                                        config: *config,
+                                    },
                                 );
                             }
                             Action::FlutterTests(path, debug) => {
@@ -2599,7 +2795,7 @@ impl WindowTabData {
                         }
                         if crate::dart::test_runner::is_test_file(&path)
                             && crate::dart::test_runner::project_root(&path)
-                                .is_some_and(|root| crate::dart::is_flutter_project(&root))
+                                .is_some_and(|root| !debug || crate::dart::is_flutter_project(&root))
                         {
                             send(Action::FlutterTests(path, debug));
                             return;
@@ -2623,7 +2819,7 @@ impl WindowTabData {
                                         .push("--profile".into());
                                 }
                                 send(Action::Run(
-                                    config,
+                                    Box::new(config),
                                     if debug {
                                         RunDebugMode::Debug
                                     } else {
@@ -2660,14 +2856,14 @@ impl WindowTabData {
                                 commands.send(InternalCommand::RunCodeAction { plugin_id: PluginId(0), action });
                             }
                         });
-                        self.common.dart_lsp.code_actions_with_kind(&path, 0, 0, &[], Some("source.organizeImports"), move |actions| apply(actions));
+                        self.common.dart_lsp.code_actions_with_kind(&path, 0, 0, &[], Some("source.organizeImports"), apply);
                     }
                 }
             }
             CopyActiveFile => {if let Some(path)=self.main_split.active_editor.get_untracked().and_then(|e|e.doc().content.with_untracked(|c|c.path().cloned())){self.show_panel(PanelKind::FileExplorer);self.file_explorer.reveal_in_file_tree(path.clone());self.file_explorer.begin_naming(sparrow_rpc::file::Naming::Duplicating(sparrow_rpc::file::Duplicating{state:sparrow_rpc::file::NamingState::Naming,path,destination:None,is_dir:false,move_on_finish:false,editor_needs_reset:true}));}}
             RefactorExtract | RefactorInline => {if let Some(editor)=self.main_split.active_editor.get_untracked(){self.common.internal_command.send(InternalCommand::RequestCodeActions{offset:editor.cursor().with_untracked(|c|c.offset()),mouse_click:false,kind:Some(if cmd==RefactorExtract{"refactor.extract"}else{"refactor.inline"}.into())});}}
             SafeDeleteFile => {let path=data.and_then(|d|serde_json::from_value::<PathBuf>(d).ok()).or_else(||self.main_split.active_editor.get_untracked().and_then(|e|e.doc().content.with_untracked(|c|c.path().cloned())));if let Some(path)=path.filter(|p|crate::dart::is_dart_path(p)){self.file_refactor.open_delete(path);}}
-            MoveActiveFile => {let path=data.and_then(|d|serde_json::from_value::<PathBuf>(d).ok()).or_else(||self.main_split.active_editor.get_untracked().and_then(|e|e.doc().content.with_untracked(|c|c.path().cloned())));if let (Some(path),Some(root))=(path,self.workspace.path.as_deref()){if crate::dart::is_dart_path(&path){self.file_refactor.open_move(path,root);}}}
+            MoveActiveFile => {let path=data.and_then(|d|serde_json::from_value::<PathBuf>(d).ok()).or_else(||self.main_split.active_editor.get_untracked().and_then(|e|e.doc().content.with_untracked(|c|c.path().cloned())));if let (Some(path),Some(root))=(path,self.workspace.path.as_deref())&& crate::dart::is_dart_path(&path){self.file_refactor.open_move(path,root);}}
             RenameActiveFile => {
                 let path = data.and_then(|value| serde_json::from_value::<PathBuf>(value).ok())
                     .or_else(|| self.main_split.active_editor.get_untracked().and_then(|editor| editor.doc().content.with_untracked(|content| content.path().cloned())));
@@ -2682,17 +2878,41 @@ impl WindowTabData {
                     }
                 }
             }
-            ToggleBookmark => {
-                if let Some(editor)=self.main_split.active_editor.get_untracked() {
-                    let doc=editor.doc();
-                    if let Some(path)=doc.content.with_untracked(|content|content.path().cloned()) {
-                        let offset=editor.cursor().with_untracked(|cursor|cursor.offset());
-                        let line=doc.buffer.with_untracked(|buffer|buffer.line_of_offset(offset));
-                        self.common.bookmarks.update(|items|{let lines=items.entry(path).or_default();if !lines.remove(&line){lines.insert(line);}});
-                    }
-                }
+            ToggleBookmark => self.main_split.toggle_bookmark(),
+            SetBookmark1 => self.main_split.set_numbered_bookmark(1),
+            GoToBookmark1 => self.main_split.jump_to_numbered_bookmark(1),
+            SetBookmark2 => self.main_split.set_numbered_bookmark(2),
+            GoToBookmark2 => self.main_split.jump_to_numbered_bookmark(2),
+            SetBookmark3 => self.main_split.set_numbered_bookmark(3),
+            GoToBookmark3 => self.main_split.jump_to_numbered_bookmark(3),
+            SetBookmark4 => self.main_split.set_numbered_bookmark(4),
+            GoToBookmark4 => self.main_split.jump_to_numbered_bookmark(4),
+            SetBookmark5 => self.main_split.set_numbered_bookmark(5),
+            GoToBookmark5 => self.main_split.jump_to_numbered_bookmark(5),
+            SetBookmark6 => self.main_split.set_numbered_bookmark(6),
+            GoToBookmark6 => self.main_split.jump_to_numbered_bookmark(6),
+            SetBookmark7 => self.main_split.set_numbered_bookmark(7),
+            GoToBookmark7 => self.main_split.jump_to_numbered_bookmark(7),
+            SetBookmark8 => self.main_split.set_numbered_bookmark(8),
+            GoToBookmark8 => self.main_split.jump_to_numbered_bookmark(8),
+            SetBookmark9 => self.main_split.set_numbered_bookmark(9),
+            GoToBookmark9 => self.main_split.jump_to_numbered_bookmark(9),
+
+            NextLineBookmark | PreviousLineBookmark => {
+                self.main_split.jump_to_bookmark(cmd == PreviousLineBookmark);
+            }
+            NextChange | PreviousChange => {
+                self.main_split.jump_to_change(cmd == PreviousChange);
             }
             ToggleBreakpoint => self.toggle_breakpoint_at_cursor(),
+            RunToCursor => self.run_to_cursor(),
+            CollapseAllRegions | ExpandAllRegions => {
+                if let Some(editor) = self.main_split.active_editor.get_untracked() {
+                    editor.doc().folding_ranges.update(|ranges| {
+                        ranges.set_all_folded(cmd == CollapseAllRegions);
+                    });
+                }
+            }
             RunSelectedConfiguration | DebugSelectedConfiguration => {
                 let mode = if cmd == RunSelectedConfiguration { RunDebugMode::Run } else { RunDebugMode::Debug };
                 self.launch_selected_configuration(mode);
@@ -2799,6 +3019,27 @@ impl WindowTabData {
             InternalCommand::OpenFileChanges { path } => {
                 self.main_split.open_file_changes(path);
             }
+            InternalCommand::ExternalFileChangeConflict { path, deleted } => {
+                crate::panel::workflow_tools::announce(
+                    self.notifications,
+                    self.messages,
+                    "File Sync",
+                    &ShowMessageParams {
+                        typ: lsp_types::MessageType::WARNING,
+                        message: if deleted {
+                            format!(
+                                "{} was deleted on disk while this document has unsaved edits. Sparrow kept the editor contents; saving may recreate the file.",
+                                path.display()
+                            )
+                        } else {
+                            format!(
+                                "{} changed on disk while this document has unsaved edits. Sparrow kept the editor contents; saving may overwrite the external changes.",
+                                path.display()
+                            )
+                        },
+                    },
+                );
+            }
             InternalCommand::ReloadFileExplorer => {
                 self.file_explorer.reload();
             }
@@ -2812,6 +3053,10 @@ impl WindowTabData {
                 let editors = self.main_split.editors;
                 let docs = self.main_split.docs;
                 let diagnostics = self.main_split.diagnostics;
+                let last_edit = self.common.last_edit;
+                let closed_tabs = self.main_split.closed_tabs;
+                let recent_files = self.common.recent_files;
+                let recent_locations = self.common.recent_locations;
                 let dart_lsp = self.common.dart_lsp.clone();
 
                 let send = create_ext_action(
@@ -2836,6 +3081,18 @@ impl WindowTabData {
                                     new_path.join(suffix)
                                 })
                             };
+
+                            closed_tabs.update(|tabs| tabs.retarget(retarget));
+                            recent_files.update(|files| files.retarget(retarget));
+                            recent_locations
+                                .update(|locations| locations.retarget(retarget));
+                            last_edit.update(|edit| {
+                                if let Some((path, _)) = edit
+                                    && let Some(target) = retarget(path)
+                                {
+                                    *path = target;
+                                }
+                            });
 
                             // If the renamed item is a file, update any editors the file is open
                             // in to use the new path.
@@ -2865,10 +3122,10 @@ impl WindowTabData {
 
                             for content in renamed_editors_content {
                                 content.update(|content| {
-                                    if let DocContent::File { path, .. } = content {
-                                        if let Some(target) = retarget(path) {
-                                            *path = target;
-                                        }
+                                    if let DocContent::File { path, .. } = content
+                                        && let Some(target) = retarget(path)
+                                    {
+                                        *path = target;
                                     }
                                 });
                             }
@@ -3020,14 +3277,16 @@ impl WindowTabData {
             InternalCommand::GoToLocation { location } => {
                 self.main_split.go_to_location(location, None);
             }
+            InternalCommand::GoToTypeDefinition { editor_id } => {
+                self.go_to_declaration(DeclarationQuery::Type { editor_id });
+            }
             InternalCommand::DebugJumpToLocation { location } => {
                 self.main_split.jump_to_location(location, None);
-                if !self.common.debugger_settings.get_untracked().preview_files {
-                    if let Some(editor) =
+                if !self.common.debugger_settings.get_untracked().preview_files
+                    && let Some(editor) =
                         self.main_split.active_editor.get_untracked()
-                    {
-                        editor.confirmed.set(true);
-                    }
+                {
+                    editor.confirmed.set(true);
                 }
             }
             InternalCommand::JumpToLocation { location } => {
@@ -3099,16 +3358,18 @@ impl WindowTabData {
                 else {
                     return;
                 };
-                if !doc.loaded()
-                    || editor.cursor().with_untracked(|c| c.offset()) != offset
-                {
+                let cursor = editor.cursor().get_untracked();
+                if !doc.loaded() || cursor.offset() != offset {
                     return;
                 }
+                let initial_mode = cursor.mode;
                 let revision = doc.rev();
+                let cache_result = kind.is_none();
                 self.common.hover.active.set(false);
                 let mut data = self.code_action.get_untracked();
                 data.show(PluginId(0), im::Vector::new(), offset, mouse_click);
                 data.origin = Some((path.clone(), revision));
+                data.request_kind = kind.clone();
                 data.request_state = crate::code_action::ActionRequestState::Loading;
                 let request_id = data.request_id;
                 self.code_action.set(data);
@@ -3129,29 +3390,29 @@ impl WindowTabData {
                     let current = active_editor.get();
                     if current.is_none_or(|e| e.id() != current_editor.id())
                         || !Rc::ptr_eq(&current_editor.doc_signal().get(), &source)
-                        || current_editor.cursor().with(|c| c.offset()) != offset
+                        || !current_editor.cursor().with(|c| c.mode == initial_mode)
                         || source.buffer.with(|b| b.rev()) != revision
                     {
                         data.cancel();
                         scope.dispose();
                     }
                 });
-                let send =
-                    create_ext_action(
-                        scope,
-                        move |result: Result<
-                            (PluginId, Vec<lsp_types::CodeActionOrCommand>),
-                            String,
-                        >| {
-                            let mut data = actions.get_untracked();
-                            if data.request_id != request_id
-                                || data.status.get_untracked()
-                                    != crate::code_action::CodeActionStatus::Active
-                            {
-                                return;
-                            }
-                            match result {
-                                Ok((plugin_id, items)) => {
+                let send = create_ext_action(
+                    scope,
+                    move |result: Result<
+                        (PluginId, Vec<lsp_types::CodeActionOrCommand>),
+                        String,
+                    >| {
+                        let mut data = actions.get_untracked();
+                        if data.request_id != request_id
+                            || data.status.get_untracked()
+                                != crate::code_action::CodeActionStatus::Active
+                        {
+                            return;
+                        }
+                        match result {
+                            Ok((plugin_id, items)) => {
+                                if cache_result {
                                     doc.code_actions().update(|cache| {
                                         cache.insert(
                                             offset,
@@ -3161,19 +3422,22 @@ impl WindowTabData {
                                             ),
                                         );
                                     });
-                                    data.replace_items(
-                                        plugin_id,
-                                        items.into_iter().collect(),
-                                    );
                                 }
-                                Err(error) => data.request_state =
+                                data.replace_items(
+                                    plugin_id,
+                                    items.into_iter().collect(),
+                                );
+                            }
+                            Err(error) => {
+                                data.request_state =
                                     crate::code_action::ActionRequestState::Failed(
                                         error,
-                                    ),
+                                    )
                             }
-                            actions.set(data);
-                        },
-                    );
+                        }
+                        actions.set(data);
+                    },
+                );
                 editor.request_code_actions_with_kind(kind, move |result| {
                     send(result)
                 });
@@ -3473,8 +3737,8 @@ impl WindowTabData {
                     }
                 };
             }
-            InternalCommand::CallHierarchyIncoming { item_id } => {
-                self.call_hierarchy_incoming(item_id);
+            InternalCommand::ExpandCallHierarchy { item_id } => {
+                self.expand_call_hierarchy(item_id);
             }
             InternalCommand::FlutterRunTest { path, name, debug } => {
                 self.prepare_flutter_tests(vec![(path, name)], debug, false);
@@ -3525,17 +3789,16 @@ impl WindowTabData {
                     self.flutter_hot_reload.ws_uri.set(Some(uri.to_owned()));
                 }
 
-                if let Some(output) = event.get("output").and_then(|v| v.as_str()) {
-                    if self
+                if let Some(output) = event.get("output").and_then(|v| v.as_str())
+                    && self
                         .terminal
                         .debug
                         .daps
                         .with_untracked(|daps| daps.contains_key(dap_id))
-                    {
-                        self.terminal.debug.console_output.update(|buffers| {
-                            buffers.entry(*dap_id).or_default().append(output);
-                        });
-                    }
+                {
+                    self.terminal.debug.console_output.update(|buffers| {
+                        buffers.entry(*dap_id).or_default().append(output);
+                    });
                 }
                 if event.get("type").and_then(|v| v.as_str()) == Some("terminated")
                     && self
@@ -3545,7 +3808,7 @@ impl WindowTabData {
                         .with_untracked(|sessions| sessions.contains_key(dap_id))
                 {
                     self.terminal.debug.adapter_sessions.update(|sessions| {
-                        if let Some((_, process)) = sessions.get_mut(&dap_id) {
+                        if let Some((_, process)) = sessions.get_mut(dap_id) {
                             process.stopped = true;
                         }
                     });
@@ -3750,6 +4013,21 @@ impl WindowTabData {
                 stack_frames,
                 variables,
             } => {
+                if let Some(dap) = self
+                    .terminal
+                    .debug
+                    .daps
+                    .with_untracked(|daps| daps.get(dap_id).cloned())
+                    && dap.temporary_breakpoint.with_untracked(|temporary| {
+                        temporary_breakpoint_was_hit(
+                            temporary.as_ref(),
+                            stopped,
+                            stack_frames,
+                        )
+                    })
+                {
+                    self.cleanup_run_to_cursor_breakpoint(&dap);
+                }
                 crate::background_tasks::debug_ready(
                     &self.common.background_tasks.reporter(),
                     dap_id,
@@ -3772,8 +4050,7 @@ impl WindowTabData {
                     {
                         let mut line_changed = HashSet::new();
                         let mut i = 0;
-                        for (_, current_breakpoint) in current_breakpoints.iter_mut()
-                        {
+                        for current_breakpoint in current_breakpoints.values_mut() {
                             if !current_breakpoint.active {
                                 continue;
                             }
@@ -3783,12 +4060,12 @@ impl WindowTabData {
                                 current_breakpoint
                                     .message
                                     .clone_from(&breakpoint.message);
-                                if let Some(new_line) = breakpoint.line {
-                                    if current_breakpoint.line + 1 != new_line {
-                                        line_changed.insert(current_breakpoint.line);
-                                        current_breakpoint.line =
-                                            new_line.saturating_sub(1);
-                                    }
+                                if let Some(new_line) = breakpoint.line
+                                    && current_breakpoint.line + 1 != new_line
+                                {
+                                    line_changed.insert(current_breakpoint.line);
+                                    current_breakpoint.line =
+                                        new_line.saturating_sub(1);
                                 }
                             }
                             i += 1;
@@ -3807,18 +4084,17 @@ impl WindowTabData {
                     .main_split
                     .docs
                     .with_untracked(|docs| docs.get(path).cloned())
+                    && doc.loaded()
                 {
-                    if doc.loaded() {
-                        self.common.proxy.notification(
-                            sparrow_rpc::proxy::ProxyNotification::SyncBuffer {
-                                path: path.clone(),
-                                rev: doc.rev(),
-                                content: doc
-                                    .buffer
-                                    .with_untracked(|buffer| buffer.to_string()),
-                            },
-                        );
-                    }
+                    self.common.proxy.notification(
+                        sparrow_rpc::proxy::ProxyNotification::SyncBuffer {
+                            path: path.clone(),
+                            rev: doc.rev(),
+                            content: doc
+                                .buffer
+                                .with_untracked(|buffer| buffer.to_string()),
+                        },
+                    );
                 }
             }
             CoreNotification::OpenFileChanged { path, content } => {
@@ -3941,21 +4217,18 @@ impl WindowTabData {
             return false;
         }
         if self.alert_data.active.get_untracked() {
-            if let EventRef::Keyboard(key) = event.into() {
-                if key.modifiers.is_empty()
-                    && key.key.logical_key
-                        == floem::keyboard::Key::Named(
-                            floem::keyboard::NamedKey::Escape,
-                        )
-                {
-                    self.alert_data.active.set(false);
-                    self.common
-                        .window_common
-                        .app_view_id
-                        .get_untracked()
-                        .request_focus();
-                    return true;
-                }
+            if let EventRef::Keyboard(key) = event.into()
+                && key.modifiers.is_empty()
+                && key.key.logical_key
+                    == floem::keyboard::Key::Named(floem::keyboard::NamedKey::Escape)
+            {
+                self.alert_data.active.set(false);
+                self.common
+                    .window_common
+                    .app_view_id
+                    .get_untracked()
+                    .request_focus();
+                return true;
             }
             return false;
         }
@@ -3983,10 +4256,10 @@ impl WindowTabData {
                 })
             }
             Focus::Panel(PanelKind::FileExplorer) => {
-                if let EventRef::Keyboard(key) = event.into() {
-                    if self.file_explorer.navigate_key(key) {
-                        return true;
-                    }
+                if let EventRef::Keyboard(key) = event.into()
+                    && self.file_explorer.navigate_key(key)
+                {
+                    return true;
                 }
                 Some(keypress.key_down(event, &self.file_explorer))
             }
@@ -4061,6 +4334,11 @@ impl WindowTabData {
             }),
             document_views: self.common.document_views.get_untracked(),
             bookmarks: self.common.bookmarks.get_untracked(),
+            numbered_bookmarks: self.common.numbered_bookmarks.get_untracked(),
+            recent_files: self
+                .common
+                .recent_files
+                .with_untracked(|files| files.paths().to_vec()),
             split: main_split_data.get_untracked().split_info(self)?,
             panel: self.panel.panel_info(),
             breakpoints: self
@@ -4070,7 +4348,13 @@ impl WindowTabData {
                 .get_untracked()
                 .into_iter()
                 .map(|(path, breakpoints)| {
-                    (path, breakpoints.into_values().collect::<Vec<_>>())
+                    (
+                        path,
+                        breakpoints
+                            .into_values()
+                            .filter(|breakpoint| !breakpoint.temporary)
+                            .collect::<Vec<_>>(),
+                    )
                 })
                 .collect(),
         })
@@ -4126,12 +4410,14 @@ impl WindowTabData {
         use floem::peniko::kurbo::Vec2;
         use sparrow_core::cursor::CursorAffinity;
 
-        let sh = self.common.signature_help.get_untracked();
-        if !sh.is_active() {
+        let sh = self.common.signature_help.get();
+        if !sh.is_active() || self.common.focus.get() != Focus::Workbench {
             return None;
         }
-        let editor_data = self.main_split.active_editor.get_untracked()?;
-        if Some(editor_data.id()) != sh.editor_id {
+        let editor_data = self.main_split.active_editor.get()?;
+        if Some(editor_data.id()) != sh.editor_id
+            || Some(editor_data.doc_signal().get().buffer_id) != sh.buffer_id
+        {
             return None;
         }
         let (window_origin, viewport, editor) = (
@@ -4140,7 +4426,7 @@ impl WindowTabData {
             &editor_data.editor,
         );
         let offset = editor_data.cursor().with_untracked(|c| c.offset());
-        let (_, point_below) =
+        let (point_above, point_below) =
             editor.points_of_offset(offset, CursorAffinity::Forward);
         let window_origin =
             window_origin.get() - self.common.window_origin.get().to_vec2();
@@ -4159,6 +4445,13 @@ impl WindowTabData {
         }
         if origin.x < 0.0 {
             origin.x = 0.0;
+        }
+        if origin.y + sh_size.height + 8.0 > tab_size.height {
+            origin.y = (window_origin.y + point_above.y
+                - viewport.y0
+                - sh_size.height
+                - 4.0)
+                .max(0.0);
         }
 
         Some(origin)
@@ -4353,6 +4646,7 @@ impl WindowTabData {
             PanelKind::Plugin
             | PanelKind::Problem
             | PanelKind::CallHierarchy
+            | PanelKind::TypeHierarchy
             | PanelKind::References
             | PanelKind::Implementation => {
                 // Some panels don't accept focus (yet). Fall back to visibility check
@@ -4379,6 +4673,7 @@ impl WindowTabData {
             | PanelKind::PullRequests
             | PanelKind::MobilePreview
             | PanelKind::RunningDevices
+            | PanelKind::Todos
             | PanelKind::FileExplorer => self.is_panel_focused(kind),
         };
         if should_hide {
@@ -4452,13 +4747,11 @@ impl WindowTabData {
         if matches!(
             kind,
             PanelKind::FlutterInspector | PanelKind::FlutterPerformance
+        ) && let (Some(term), Some(uri)) = (
+            self.flutter_hot_reload.active_term.get_untracked(),
+            self.flutter_hot_reload.ws_uri.get_untracked(),
         ) {
-            if let (Some(term), Some(uri)) = (
-                self.flutter_hot_reload.active_term.get_untracked(),
-                self.flutter_hot_reload.ws_uri.get_untracked(),
-            ) {
-                self.flutter_inspector.on_vm_url(term, uri);
-            }
+            self.flutter_inspector.on_vm_url(term, uri);
         }
         if kind == PanelKind::Terminal
             && self
@@ -4477,12 +4770,11 @@ impl WindowTabData {
         self.panel.show_panel(&kind);
         if kind == PanelKind::FileExplorer
             && self.file_explorer.select.get_untracked().is_none()
+            && let Some(path) = self.workspace.path.clone()
         {
-            if let Some(path) = self.workspace.path.clone() {
-                self.file_explorer
-                    .select
-                    .set(Some(sparrow_rpc::file::FileNodeViewKind::Path(path)));
-            }
+            self.file_explorer
+                .select
+                .set(Some(sparrow_rpc::file::FileNodeViewKind::Path(path)));
         }
         self.common.view_id.get_untracked().request_focus();
         if kind == PanelKind::Search
@@ -4490,10 +4782,10 @@ impl WindowTabData {
         {
             let active_editor = self.main_split.active_editor.get_untracked();
             let word = active_editor.map(|editor| editor.word_at_cursor());
-            if let Some(word) = word {
-                if !word.is_empty() {
-                    self.global_search.set_pattern(word);
-                }
+            if let Some(word) = word
+                && !word.is_empty()
+            {
+                self.global_search.set_pattern(word);
             }
         }
         self.common.focus.set(Focus::Panel(kind));
@@ -4530,15 +4822,13 @@ impl WindowTabData {
         self.main_split.editors.with_editors_untracked(|editors| {
             for editor in editors.values() {
                 let doc = editor.doc();
-                if !doc.is_pristine() {
-                    if let Some(path) = doc
+                if !doc.is_pristine()
+                    && let Some(path) = doc
                         .content
                         .with_untracked(|content| content.path().cloned())
-                    {
-                        if paths.insert(path) {
-                            dirty.push(editor.clone());
-                        }
-                    }
+                    && paths.insert(path)
+                {
+                    dirty.push(editor.clone());
                 }
             }
         });
@@ -4575,6 +4865,76 @@ impl WindowTabData {
                 self.common.clone(),
             );
         }
+    }
+
+    fn run_to_cursor(&self) {
+        let Some(editor) = self.main_split.active_editor.get_untracked() else {
+            return;
+        };
+        let Some(dap) = self.terminal.get_active_dap(false) else {
+            return;
+        };
+        if !dap.stopped.get_untracked() {
+            return;
+        }
+        let Some(thread_id) = dap.thread_id.get_untracked() else {
+            return;
+        };
+        let doc = editor.doc();
+        let Some(path) = doc.content.get_untracked().path().cloned() else {
+            return;
+        };
+        let offset = editor.cursor().with_untracked(|cursor| cursor.offset());
+        let line = doc
+            .buffer
+            .with_untracked(|buffer| buffer.line_of_offset(offset));
+        let offset = doc
+            .buffer
+            .with_untracked(|buffer| buffer.offset_of_line(line));
+        let prior_active = self.terminal.debug.breakpoints.with_untracked(|all| {
+            all.get(&path)
+                .and_then(|items| items.get(&line))
+                .map(|breakpoint| breakpoint.active)
+        });
+        if prior_active == Some(true) {
+            self.common.proxy.dap_continue(dap.dap_id, thread_id);
+            return;
+        }
+        self.terminal.debug.breakpoints.update(|all| {
+            let breakpoint =
+                all.entry(path.clone()).or_default().entry(line).or_insert(
+                    SparrowBreakpoint {
+                        id: None,
+                        verified: false,
+                        message: None,
+                        line,
+                        offset,
+                        dap_line: None,
+                        active: true,
+                        condition: None,
+                        hit_condition: None,
+                        log_message: None,
+                        temporary: true,
+                    },
+                );
+            breakpoint.active = true;
+            breakpoint.temporary = true;
+        });
+        dap.temporary_breakpoint
+            .set(Some((path, line, prior_active)));
+        self.common.proxy.dap_continue(dap.dap_id, thread_id);
+    }
+
+    fn cleanup_run_to_cursor_breakpoint(&self, dap: &DapData) {
+        let Some((path, line, prior_active)) =
+            dap.temporary_breakpoint.get_untracked()
+        else {
+            return;
+        };
+        dap.temporary_breakpoint.set(None);
+        self.terminal.debug.breakpoints.update(|all| {
+            restore_temporary_breakpoint(all, &path, line, prior_active);
+        });
     }
 
     pub fn launch_selected_configuration(&self, mode: RunDebugMode) {
@@ -4993,59 +5353,6 @@ impl WindowTabData {
             });
     }
 
-    pub fn call_hierarchy_incoming(&self, item_id: ViewId) {
-        let Some(root) = self.call_hierarchy_data.root.get_untracked() else {
-            return;
-        };
-        let Some(item) = CallHierarchyItemData::find_by_id(root, item_id) else {
-            return;
-        };
-        let root_item = item;
-        let path: PathBuf = item.get_untracked().item.uri.to_file_path().unwrap();
-        let scope = self.scope;
-        let send =
-            create_ext_action(scope, move |_rs: Result<ProxyResponse, RpcError>| {
-                match _rs {
-                    Ok(ProxyResponse::CallHierarchyIncomingResponse { items }) => {
-                        if let Some(items) = items {
-                            let mut item_children = Vec::new();
-                            for x in items {
-                                let item = Rc::new(x.from);
-                                for range in x.from_ranges {
-                                    item_children.push(scope.create_rw_signal(
-                                        CallHierarchyItemData {
-                                            view_id: ViewId::new(),
-                                            item: item.clone(),
-                                            from_range: range,
-                                            init: false,
-                                            open: scope.create_rw_signal(false),
-                                            children:
-                                                scope.create_rw_signal(Vec::new()),
-                                        },
-                                    ))
-                                }
-                            }
-                            root_item.update(|x| {
-                                x.init = true;
-                                x.children.update(|children| {
-                                    *children = item_children;
-                                })
-                            });
-                        }
-                    }
-                    Err(err) => {
-                        error!("{:?}", err);
-                    }
-                    Ok(_) => {}
-                }
-            });
-        self.common.proxy.call_hierarchy_incoming(
-            path,
-            item.get_untracked().item.as_ref().clone(),
-            send,
-        );
-    }
-
     fn reference_appearance_values()
     -> Vec<(&'static str, &'static str, toml_edit::Value)> {
         vec![
@@ -5133,6 +5440,764 @@ impl WindowTabData {
         self.show_panel(PanelKind::FlutterPerformance);
     }
 
+    fn show_type_hierarchy(&self) {
+        let Some(editor) = self.main_split.active_editor.get_untracked() else {
+            return;
+        };
+        let doc = editor.doc();
+        let path = doc
+            .content
+            .with_untracked(|content| content.path().cloned());
+        let Some(path) =
+            path.filter(|path| doc.loaded() && crate::dart::is_dart_path(path))
+        else {
+            self.show_alert(
+                "Type Hierarchy".into(),
+                "Place the caret on a type in a Dart file.".into(),
+                Vec::new(),
+            );
+            return;
+        };
+        let offset = editor.cursor().with_untracked(|cursor| cursor.offset());
+        let position = doc
+            .buffer
+            .with_untracked(|text| text.offset_to_position(offset));
+        self.show_panel(PanelKind::TypeHierarchy);
+        self.type_hierarchy.open(doc, path, position);
+    }
+
+    fn copy_reference(&self) {
+        let active = self.main_split.active_editor;
+        let Some(editor) = active.get_untracked() else {
+            return;
+        };
+        let doc = editor.doc();
+        let Some(path) = dart_outline_path(&doc) else {
+            self.show_message(
+                "Copy Reference",
+                &ShowMessageParams {
+                    typ: lsp_types::MessageType::INFO,
+                    message: "Place the caret on a Dart symbol.".into(),
+                },
+            );
+            return;
+        };
+        let cursor = editor.cursor().get_untracked();
+        let position = doc.buffer.with_untracked(|buffer| {
+            let selection = cursor.edit_selection(buffer);
+            let offset = selection
+                .last_inserted()
+                .map(|region| region.min())
+                .unwrap_or_else(|| cursor.offset());
+            buffer.offset_to_position(offset)
+        });
+        let source = OutlineSource::new(&doc);
+        let window = self.clone();
+        let receive = create_ext_action(
+            editor.scope,
+            move |result: Result<String, String>| {
+                if !active.get_untracked().is_some_and(|current| {
+                    current.id() == editor.id()
+                        && OutlineSource::new(&current.doc()) == source
+                        && current
+                            .cursor()
+                            .with_untracked(|now| now.mode == cursor.mode)
+                }) || window.common.focus.get_untracked() != Focus::Workbench
+                {
+                    return;
+                }
+                let (typ, message) = match result {
+                    Ok(name) => match floem::Clipboard::set_contents(name.clone()) {
+                        Ok(()) => {
+                            window.common.clipboard_history.record(&name);
+                            (lsp_types::MessageType::INFO, format!("Copied {name}"))
+                        }
+                        Err(_) => (
+                            lsp_types::MessageType::ERROR,
+                            "Could not write to the clipboard.".into(),
+                        ),
+                    },
+                    Err(message) => (lsp_types::MessageType::INFO, message),
+                };
+                window.show_message(
+                    "Copy Reference",
+                    &ShowMessageParams { typ, message },
+                );
+            },
+        );
+        self.common
+            .dart_lsp
+            .qualified_reference(&path, position, receive);
+    }
+
+    fn go_to_declaration(&self, query: DeclarationQuery) {
+        use lsp_types::{Location, MessageType};
+
+        let Some(editor) = self.main_split.active_editor.get_untracked() else {
+            return;
+        };
+        if let DeclarationQuery::Type { editor_id } = query
+            && editor.id() != editor_id
+        {
+            return;
+        }
+
+        let (title, target) = match query {
+            DeclarationQuery::Type { .. } => {
+                ("Go to Type Definition", "type declaration")
+            }
+            DeclarationQuery::Super => {
+                ("Go to Super Declaration", "super declaration")
+            }
+            DeclarationQuery::QuickDefinition => ("Quick Definition", "definition"),
+        };
+        let doc = editor.doc();
+        let path = doc
+            .content
+            .with_untracked(|content| content.path().cloned());
+        let Some(path) = path.filter(|path| {
+            doc.loaded()
+                && (matches!(query, DeclarationQuery::Type { .. })
+                    || crate::dart::is_dart_path(path))
+        }) else {
+            self.show_message(
+                title,
+                &ShowMessageParams {
+                    typ: MessageType::INFO,
+                    message: match query {
+                        DeclarationQuery::Type { .. } => "Open a source file and place the caret on a symbol.",
+                        DeclarationQuery::Super => "Open a Dart file and place the caret on a class or method.",
+                        DeclarationQuery::QuickDefinition => "Open a Dart file and place the caret on a symbol.",
+                    }.into(),
+                },
+            );
+            return;
+        };
+
+        let offset = editor.cursor().with_untracked(|cursor| cursor.offset());
+        let revision = doc.rev();
+        let position = doc
+            .buffer
+            .with_untracked(|buffer| buffer.offset_to_position(offset));
+        let window = self.clone();
+        let requested_path = path.clone();
+        let editor_id = editor.id();
+        let active_editor = self.main_split.active_editor;
+        let receive = create_ext_action(
+            editor.scope,
+            move |result: Result<Vec<Location>, String>| {
+                if !active_editor.get_untracked().is_some_and(|editor| {
+                    editor.id() == editor_id
+                        && Rc::ptr_eq(&editor.doc(), &doc)
+                        && editor.cursor().with_untracked(|cursor| cursor.offset())
+                            == offset
+                }) || doc.rev() != revision
+                    || !doc.content.with_untracked(|content| {
+                        content.path() == Some(&requested_path)
+                    })
+                {
+                    return;
+                }
+
+                let quick_definition =
+                    matches!(query, DeclarationQuery::QuickDefinition);
+                if quick_definition
+                    && window.common.focus.get_untracked() != Focus::Workbench
+                {
+                    return;
+                }
+                let (typ, message) = match result {
+                    Ok(locations) if locations.is_empty() => (
+                        MessageType::INFO,
+                        format!("No {target} found at the caret."),
+                    ),
+                    Ok(locations) => {
+                        let mut seen = std::collections::HashSet::new();
+                        let locations: Vec<_> = locations
+                            .into_iter()
+                            .filter(|location| location.uri.scheme() == "file")
+                            .filter_map(|location| {
+                                let path = crate::lsp::path_from_url(&location.uri);
+                                seen.insert((path.clone(), location.range.start))
+                                    .then_some(EditorLocation {
+                                        path,
+                                        position: Some(EditorPosition::Position(
+                                            location.range.start,
+                                        )),
+                                        scroll_offset: None,
+                                        ignore_unconfirmed: false,
+                                        same_editor_tab: false,
+                                    })
+                            })
+                            .collect();
+                        match locations.as_slice() {
+                            [] => (
+                                MessageType::INFO,
+                                format!(
+                                    "The {target} is not in a file Sparrow can open."
+                                ),
+                            ),
+                            _ if quick_definition => {
+                                window.palette.references.set(locations);
+                                window.palette.run(PaletteKind::QuickDefinition);
+                                return;
+                            }
+                            [location] => {
+                                window
+                                    .main_split
+                                    .jump_to_location(location.clone(), None);
+                                return;
+                            }
+                            _ => {
+                                window.common.internal_command.send(
+                                    InternalCommand::PaletteReferences {
+                                        references: locations,
+                                    },
+                                );
+                                return;
+                            }
+                        }
+                    }
+                    Err(error) => (MessageType::WARNING, error),
+                };
+                window.show_message(title, &ShowMessageParams { typ, message });
+            },
+        );
+        match query {
+            DeclarationQuery::QuickDefinition => {
+                self.common.dart_lsp.definition_result(&path, position, receive);
+            }
+            DeclarationQuery::Super => self.common.dart_lsp.super_declaration(
+                &path, position, move |result| {
+                    receive(result.map(|location| location.into_iter().collect()));
+                },
+            ),
+            DeclarationQuery::Type { .. }
+                if crate::dart::is_dart_path(&path) && !self.workspace.kind.is_remote() =>
+            {
+                self.common.dart_lsp.type_definition(&path, position, receive);
+            }
+            DeclarationQuery::Type { .. } => self.common.proxy.get_type_definition(
+                0,
+                path,
+                position,
+                move |result: Result<ProxyResponse, RpcError>| receive(match result {
+                    Ok(ProxyResponse::GetTypeDefinition { definition, .. }) => {
+                        Ok(crate::lsp::declaration_locations(definition))
+                    }
+                    Ok(_) => Err("The language server returned an invalid type declaration.".into()),
+                    Err(error) => Err(error.message),
+                }),
+            ),
+        }
+    }
+
+    fn navigate_method(&self, direction: MoveDirection) {
+        let active_editor = self.main_split.active_editor;
+        let Some(editor) = active_editor.get_untracked() else {
+            return;
+        };
+        let doc = editor.doc();
+        let Some(path) = dart_outline_path(&doc) else {
+            return;
+        };
+        let cursor = editor.cursor().get_untracked();
+        let offset = cursor.offset();
+        let caret = doc
+            .buffer
+            .with_untracked(|buffer| buffer.offset_to_position(offset));
+        let jump = {
+            let main_split = self.main_split.clone();
+            let editor = editor.clone();
+            let path = path.clone();
+            move |methods: &[lsp_types::Position]| {
+                if let Some(position) = adjacent_method(methods, caret, direction) {
+                    let scroll =
+                        editor.viewport().get_untracked().origin().to_vec2();
+                    main_split.save_jump_location(path, offset, scroll);
+                    main_split.common.focus.set(Focus::Workbench);
+                    editor.cancel_completion();
+                    editor.go_to_position(
+                        EditorPosition::Position(position),
+                        None,
+                        None,
+                    );
+                }
+            }
+        };
+        if let Some(methods) = self
+            .outline
+            .methods(&doc)
+            .filter(|methods| !methods.is_empty())
+        {
+            jump(&methods);
+            return;
+        }
+
+        if !self.common.dart_lsp.is_available() {
+            self.show_message(
+                "Method Navigation",
+                &ShowMessageParams {
+                    typ: lsp_types::MessageType::INFO,
+                    message: self.common.dart_lsp.unavailable_reason(),
+                },
+            );
+            return;
+        }
+        let source = OutlineSource::new(&doc);
+        let outline = self.outline.clone();
+        let send = create_ext_action(editor.scope, move |symbols| {
+            if !active_editor
+                .get_untracked()
+                .is_some_and(|active| active.id() == editor.id())
+                || OutlineSource::new(&editor.doc()) != source
+                || !editor
+                    .cursor()
+                    .with_untracked(|current| current.mode == cursor.mode)
+            {
+                return;
+            }
+            outline.apply_update(&doc, source, symbols);
+            if let Some(methods) = outline.methods(&doc) {
+                jump(&methods);
+            }
+        });
+        self.common.dart_lsp.document_symbols(&path, send);
+    }
+
+    fn navigate_todo(&self, direction: MoveDirection) {
+        let Some(editor) = self.main_split.active_editor.get_untracked() else {
+            return;
+        };
+        let doc = editor.doc();
+        let Some(path) = doc
+            .content
+            .with_untracked(|content| content.path().cloned())
+            .filter(|path| crate::dart::is_dart_path(path))
+        else {
+            return;
+        };
+        let offset = editor.cursor().with_untracked(|cursor| cursor.offset());
+        let revision = doc.rev();
+        let position = doc.syntax.with_untracked(|syntax| {
+            (syntax.rev == revision)
+                .then(|| syntax.dart_todo_position(offset, direction))
+                .flatten()
+        });
+        let Some(position) = position else {
+            return;
+        };
+
+        let scroll = editor.viewport().get_untracked().origin().to_vec2();
+        self.main_split.save_jump_location(path, offset, scroll);
+        self.main_split.common.focus.set(Focus::Workbench);
+        editor.cancel_completion();
+        editor.go_to_position(EditorPosition::Offset(position), None, None);
+    }
+
+    fn jump_to_file_usage(&self, direction: InlineFindDirection) {
+        let active_editor = self.main_split.active_editor;
+        let Some(editor) = active_editor.get_untracked() else {
+            return;
+        };
+        if editor.jump_highlight(direction) {
+            return;
+        }
+        let doc = editor.doc();
+        if dart_outline_path(&doc).is_none() {
+            return;
+        }
+        let title = "Find Usages in File";
+        if !self.common.dart_lsp.is_available() {
+            self.show_message(
+                title,
+                &ShowMessageParams {
+                    typ: lsp_types::MessageType::INFO,
+                    message: self.common.dart_lsp.unavailable_reason(),
+                },
+            );
+            return;
+        }
+
+        let offset = editor.cursor().with_untracked(|cursor| cursor.offset());
+        let source = OutlineSource::new(&doc);
+        let window = self.clone();
+        let focus = self.common.focus.get_untracked();
+        doc.request_highlights(offset, move |ranges| {
+            if window.common.focus.get_untracked() != focus
+                || !active_editor.get_untracked().is_some_and(|current| {
+                    current.id() == editor.id()
+                        && OutlineSource::new(&current.doc()) == source
+                        && current.cursor().with_untracked(|cursor| cursor.offset())
+                            == offset
+                })
+            {
+                return;
+            }
+            let Some(ranges) = ranges else {
+                return;
+            };
+            if crate::doc::DocumentHighlight::find_for_offset(&ranges, offset)
+                .is_some()
+            {
+                let doc = editor.doc();
+                doc.highlights.set(Some((doc.rev(), ranges)));
+                editor.jump_highlight(direction);
+            } else {
+                window.show_message(
+                    title,
+                    &ShowMessageParams {
+                        typ: lsp_types::MessageType::INFO,
+                        message: "No usages found for the symbol at the caret."
+                            .into(),
+                    },
+                );
+            }
+        });
+    }
+
+    fn move_dart_syntax(&self, kind: DartMove, direction: MoveDirection) {
+        let title = match kind {
+            DartMove::Statement => "Move Statement",
+            DartMove::Element => "Move Element",
+        };
+        self.with_dart_syntax(title, move |editor| {
+            editor.move_dart_syntax(kind, direction);
+        });
+    }
+
+    fn with_dart_syntax(
+        &self,
+        title: &'static str,
+        action: impl Fn(&EditorData) + 'static,
+    ) {
+        let Some(editor) = self.main_split.active_editor.get_untracked() else {
+            return;
+        };
+        let doc = editor.doc();
+        if !doc.loaded()
+            || !doc.content.with_untracked(|content| {
+                !content.read_only()
+                    && content
+                        .path()
+                        .is_some_and(|path| crate::dart::is_dart_path(path))
+            })
+        {
+            return;
+        }
+        let revision = doc.rev();
+        let (available, ready) = doc.syntax.with_untracked(|syntax| {
+            (syntax.layers.is_some(), syntax.rev == revision)
+        });
+        if !available {
+            self.show_message(
+                title,
+                &ShowMessageParams {
+                    typ: lsp_types::MessageType::INFO,
+                    message: format!("{title} requires the Dart syntax grammar."),
+                },
+            );
+            return;
+        }
+        if ready {
+            action(&editor);
+            return;
+        }
+
+        // Wait for the existing parser job when an edit has invalidated the tree.
+        let active = self.main_split.active_editor;
+        let initial_mode =
+            editor.cursor().with_untracked(|cursor| cursor.mode.clone());
+        let scope = editor.scope.create_child();
+        scope.create_effect(move |_| {
+            if !active
+                .get()
+                .is_some_and(|current| current.id() == editor.id())
+                || !Rc::ptr_eq(&editor.doc_signal().get(), &doc)
+                || doc.buffer.with(|buffer| buffer.rev()) != revision
+                || !editor.cursor().with(|cursor| cursor.mode == initial_mode)
+            {
+                scope.dispose();
+                return;
+            }
+            if doc.syntax.with(|syntax| syntax.rev == revision) {
+                scope.dispose();
+                action(&editor);
+            }
+        });
+    }
+
+    fn override_methods(&self) {
+        use lsp_types::{CompletionItem, MessageType};
+        let title = "Override Methods";
+        let Some(editor) = self.main_split.active_editor.get_untracked() else {
+            return;
+        };
+        let doc = editor.doc();
+        let Some(path) = doc.content.with_untracked(|content| match content {
+            DocContent::File {
+                path,
+                read_only: false,
+            } if doc.loaded() && crate::dart::is_dart_path(path) => {
+                Some(path.clone())
+            }
+            _ => None,
+        }) else {
+            self.show_message(title, &ShowMessageParams {
+                typ: MessageType::INFO,
+                message: "Open an editable Dart file and place the caret at a class member position.".into(),
+            });
+            return;
+        };
+        let analyzer = &self.common.dart_lsp;
+        if !analyzer.is_available() {
+            self.show_message(
+                title,
+                &ShowMessageParams {
+                    typ: MessageType::WARNING,
+                    message: analyzer.unavailable_reason(),
+                },
+            );
+            return;
+        }
+
+        let offset = editor.cursor().with_untracked(|cursor| cursor.offset());
+        let (start, position) = doc.buffer.with_untracked(|buffer| {
+            (
+                buffer.prev_code_boundary(offset),
+                buffer.offset_to_position(offset),
+            )
+        });
+        let revision = doc.rev();
+        let completion = self.common.completion;
+        let (request, _) = completion
+            .try_update(|completion| {
+                completion.begin_direct(
+                    editor.id(),
+                    path.clone(),
+                    start,
+                    String::new(),
+                    revision,
+                )
+            })
+            .unwrap();
+
+        let window = self.clone();
+        let requested_path = path.clone();
+        let receive = create_ext_action(
+            editor.scope,
+            move |items: Vec<CompletionItem>| {
+                if !completion.with_untracked(|completion| {
+                    completion.request_id == request
+                        && completion.status == CompletionStatus::Started
+                }) {
+                    return;
+                }
+                let same_source =
+                    window.main_split.active_editor.get_untracked().is_some_and(
+                        |active| {
+                            active.id() == editor.id()
+                                && Rc::ptr_eq(&active.doc(), &doc)
+                                && active.cursor().with_untracked(|cursor| {
+                                    cursor.offset() == offset
+                                })
+                        },
+                    ) && doc.rev() == revision
+                        && doc.content.with_untracked(|content| {
+                            content.path() == Some(&requested_path)
+                                && !content.read_only()
+                        });
+                if !same_source {
+                    completion.update(|completion| completion.cancel());
+                    return;
+                }
+                if items.is_empty() {
+                    editor.cancel_completion();
+                    window.show_message(title, &ShowMessageParams {
+                    typ: MessageType::INFO,
+                    message: "No overrides found here. Try a blank line inside the Dart class body.".into(),
+                });
+                    return;
+                }
+                completion.update(|completion| {
+                    completion.receive_direct(request, items, PluginId(0))
+                });
+            },
+        );
+        analyzer.override_completions(&path, position, receive);
+    }
+
+    fn implement_methods(&self) {
+        use lsp_types::MessageType;
+
+        let Some(editor) = self.main_split.active_editor.get_untracked() else {
+            return;
+        };
+        let doc = editor.doc();
+        let title = "Implement Methods";
+        let Some(path) = doc.content.with_untracked(|content| match content {
+            DocContent::File {
+                path,
+                read_only: false,
+            } if doc.loaded() && crate::dart::is_dart_path(path) => {
+                Some(path.clone())
+            }
+            _ => None,
+        }) else {
+            self.show_message(title, &ShowMessageParams {
+                typ: MessageType::INFO,
+                message: "Open an editable Dart file and place the caret inside the class.".into(),
+            });
+            return;
+        };
+        let offset = editor.cursor().with_untracked(|cursor| cursor.offset());
+        let position = doc
+            .buffer
+            .with_untracked(|buffer| buffer.offset_to_position(offset));
+        let revision = doc.rev();
+        let diagnostics = doc
+            .diagnostics()
+            .diagnostics
+            .get_untracked()
+            .into_iter()
+            .collect();
+        let editor_id = editor.id();
+        let window = self.clone();
+        let requested_path = path.clone();
+        let receive = create_ext_action(
+            editor.scope,
+            move |result: Result<Vec<CodeActionOrCommand>, String>| {
+                let current = window.main_split.active_editor.get_untracked();
+                if !current.is_some_and(|editor| {
+                    editor.id() == editor_id
+                        && Rc::ptr_eq(&editor.doc(), &doc)
+                        && editor
+                            .cursor()
+                            .with_untracked(|cursor| cursor.offset() == offset)
+                }) || doc.rev() != revision
+                    || !doc.content.with_untracked(|content| {
+                        content.path() == Some(&requested_path)
+                            && !content.read_only()
+                    })
+                {
+                    return;
+                }
+                let message = match result {
+                    Ok(actions) if !actions.is_empty() => {
+                        window.common.internal_command.send(InternalCommand::ShowCodeActions {
+                            offset,
+                            mouse_click: false,
+                            plugin_id: PluginId(0),
+                            code_actions: actions.into_iter().collect(),
+                        });
+                        return;
+                    }
+                    Ok(_) => "Dart analysis found no missing overrides it can generate here.".into(),
+                    Err(error) => error,
+                };
+                window.show_message(
+                    title,
+                    &ShowMessageParams {
+                        typ: MessageType::INFO,
+                        message,
+                    },
+                );
+            },
+        );
+        self.common.dart_lsp.missing_member_actions(
+            &path,
+            position,
+            diagnostics,
+            receive,
+        );
+    }
+
+    fn go_to_test(&self) {
+        let title = "Go to Test or Test Subject";
+        let path = self.command_file_path(None);
+        let Some(path) = path.filter(|path| crate::dart::is_dart_path(path)) else {
+            self.show_alert(
+                title.into(),
+                "Open a Dart source or test file first.".into(),
+                Vec::new(),
+            );
+            return;
+        };
+        if self.workspace.kind.is_remote() {
+            self.show_alert(
+                title.into(),
+                "Test navigation currently requires a local workspace.".into(),
+                Vec::new(),
+            );
+            return;
+        }
+
+        let locations: Vec<_> = crate::dart::test_navigation::counterparts(&path)
+            .into_iter()
+            .map(|path| EditorLocation {
+                path,
+                position: None,
+                scroll_offset: None,
+                ignore_unconfirmed: false,
+                same_editor_tab: false,
+            })
+            .collect();
+        match locations.as_slice() {
+            [] => self.offer_create_test(path),
+            [location] => self.main_split.jump_to_location(location.clone(), None),
+            _ => self.common.internal_command.send(
+                InternalCommand::PaletteReferences {
+                    references: locations,
+                },
+            ),
+        }
+    }
+
+    fn command_file_path(&self, data: Option<Value>) -> Option<PathBuf> {
+        if let Some(value) = data {
+            return serde_json::from_value(value).ok();
+        }
+        self.main_split
+            .active_editor
+            .get_untracked()?
+            .doc()
+            .content
+            .with_untracked(|content| content.path().cloned())
+    }
+
+    fn run_tests_for_file(&self, data: Option<Value>) {
+        let title = "Run Tests for Current File";
+        if self.workspace.kind != SparrowWorkspaceType::Local {
+            self.show_alert(
+                title.into(),
+                "Tests currently require a local workspace.".into(),
+                Vec::new(),
+            );
+            return;
+        }
+        let path = self.command_file_path(data);
+        let Some(path) = path.filter(|p| crate::dart::is_dart_path(p)) else {
+            self.show_alert(
+                title.into(),
+                "Open a Dart source or test file first.".into(),
+                Vec::new(),
+            );
+            return;
+        };
+        match crate::dart::test_navigation::test_files_for(&path) {
+            Ok(files) if files.is_empty() => self.offer_create_test(path),
+            Ok(files) => self.prepare_flutter_tests(
+                files
+                    .into_iter()
+                    .map(|file| (file, String::new()))
+                    .collect(),
+                false,
+                false,
+            ),
+            Err(reason) => self.show_alert(title.into(), reason.into(), Vec::new()),
+        }
+    }
+
     fn run_test_at_cursor(&self, debug: bool) {
         use crate::dart::test_runner;
 
@@ -5144,6 +6209,11 @@ impl WindowTabData {
             return;
         };
         if !test_runner::is_test_file(&path) {
+            self.show_alert(
+                "No test at cursor".into(),
+                "Open a unit test, or use Run Tests for Current File to run related tests.".into(),
+                Vec::new(),
+            );
             return;
         }
         let source = doc.buffer.with_untracked(|b| b.to_string());
@@ -5264,8 +6334,8 @@ impl WindowTabData {
         }
         if self.workspace.kind != SparrowWorkspaceType::Local {
             self.show_alert(
-                "Flutter Test".into(),
-                "Flutter tests currently require a local workspace.".into(),
+                "Run Tests".into(),
+                "Tests currently require a local workspace.".into(),
                 Vec::new(),
             );
             return;
@@ -5276,38 +6346,24 @@ impl WindowTabData {
         {
             return;
         }
-        // Save all edited files before starting, including implementation files
-        // used by the tests. A failed save never launches stale code.
-        let dirty = self.main_split.docs.with_untracked(|docs| {
-            docs.values()
-                .filter(|doc| !doc.buffer.with_untracked(|b| b.is_pristine()))
-                .cloned()
-                .collect::<Vec<_>>()
-        });
-        let internal = self.common.internal_command;
-        let remaining = Rc::new(std::cell::Cell::new(dirty.len()));
-        if dirty.is_empty() {
-            internal.send(InternalCommand::FlutterStartTests {
-                targets,
-                debug,
-                exact,
-            });
-        } else {
-            for doc in dirty {
-                let remaining = remaining.clone();
-                let targets = targets.clone();
-                doc.save(move || {
-                    remaining.set(remaining.get() - 1);
-                    if remaining.get() == 0 {
-                        internal.send(InternalCommand::FlutterStartTests {
-                            targets,
-                            debug,
-                            exact,
-                        });
-                    }
-                });
+        let tab = self.clone();
+        self.main_split.save_unsaved_files(move |result| {
+            if let Err(error) = result {
+                tab.show_alert(
+                    "Run Tests".into(),
+                    format!("Tests could not start because saving failed.\n{error}"),
+                    Vec::new(),
+                );
+                return;
             }
-        }
+            tab.common
+                .internal_command
+                .send(InternalCommand::FlutterStartTests {
+                    targets,
+                    debug,
+                    exact,
+                });
+        });
     }
 
     fn start_flutter_tests(

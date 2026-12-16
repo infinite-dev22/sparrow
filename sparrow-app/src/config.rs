@@ -4,20 +4,6 @@ use std::{
     sync::Arc,
 };
 
-use ::core::slice;
-use floem::{peniko::Color, prelude::palette::css};
-use floem::reactive::{ReadSignal, SignalGet};
-use itertools::Itertools;
-use lsp_types::{CompletionItemKind, SymbolKind};
-use once_cell::sync::Lazy;
-use parking_lot::RwLock;
-use serde::Deserialize;
-use sparrow_core::directory::Directory;
-use sparrow_proxy::plugin::themes::find_themes;
-use sparrow_rpc::plugin::VoltID;
-use strum::VariantNames;
-use tracing::error;
-use crate::text_input::M3Colors;
 use self::svg::missing_icon_svg;
 use self::{
     color::SparrowColor,
@@ -30,7 +16,21 @@ use self::{
     terminal::TerminalConfig,
     ui::UIConfig,
 };
+use crate::text_input::M3Colors;
 use crate::workspace::{SparrowWorkspace, SparrowWorkspaceType};
+use ::core::slice;
+use floem::reactive::{ReadSignal, SignalGet};
+use floem::{peniko::Color, prelude::palette::css};
+use itertools::Itertools;
+use lsp_types::{CompletionItemKind, SymbolKind};
+use once_cell::sync::Lazy;
+use parking_lot::RwLock;
+use serde::Deserialize;
+use sparrow_core::directory::Directory;
+use sparrow_proxy::plugin::themes::find_themes;
+use sparrow_rpc::plugin::VoltID;
+use strum::VariantNames;
+use tracing::error;
 
 pub mod ai_commit;
 pub mod color;
@@ -89,6 +89,50 @@ static DEFAULT_ICON_THEME_ICON_CONFIG: Lazy<IconThemeConfig> = Lazy::new(|| {
     .expect("Failed to load default icon theme. This is likely due to a missing or misnamed field in icon-theme.toml")
 });
 
+fn validate_settings_types(
+    defaults: &toml::Value,
+    imported: &toml::Value,
+    parent: &str,
+) -> Result<(), String> {
+    let defaults = defaults
+        .as_table()
+        .ok_or("Bundled settings defaults must be a table")?;
+    let imported = imported
+        .as_table()
+        .ok_or("Settings file must contain a TOML table")?;
+    for (key, default) in defaults {
+        let Some(value) = imported.get(key) else {
+            continue;
+        };
+        let setting = if parent.is_empty() {
+            key.clone()
+        } else {
+            format!("{parent}.{key}")
+        };
+        match (default, value) {
+            (toml::Value::Table(defaults), toml::Value::Table(values)) => {
+                validate_settings_types(
+                    &toml::Value::Table(defaults.clone()),
+                    &toml::Value::Table(values.clone()),
+                    &setting,
+                )?;
+            }
+            (toml::Value::Table(_), _) => {
+                return Err(format!("{setting} must be a TOML table."));
+            }
+            (toml::Value::String(_), toml::Value::String(_))
+            | (toml::Value::Integer(_), toml::Value::Integer(_))
+            | (toml::Value::Float(_), toml::Value::Integer(_))
+            | (toml::Value::Float(_), toml::Value::Float(_))
+            | (toml::Value::Boolean(_), toml::Value::Boolean(_))
+            | (toml::Value::Array(_), toml::Value::Array(_))
+            | (toml::Value::Datetime(_), toml::Value::Datetime(_)) => {}
+            _ => return Err(format!("{setting} has the wrong TOML value type.")),
+        }
+    }
+    Ok(())
+}
+
 /// Used for creating a `DropdownData` for a setting
 #[derive(Debug, Clone)]
 pub struct DropdownInfo {
@@ -96,6 +140,9 @@ pub struct DropdownInfo {
     pub active_value: String,
     pub items: im::Vector<String>,
 }
+
+pub type SettingValueChange = (String, String, Option<toml_edit::Value>);
+pub type ScopedSettingsChange = (PathBuf, Vec<SettingValueChange>);
 
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(rename_all = "kebab-case")]
@@ -577,30 +624,47 @@ impl SparrowConfig {
     pub fn settings_file() -> Option<PathBuf> {
         let path = Directory::config_directory()?.join("settings.toml");
 
-        if !path.exists() {
-            if let Err(err) = std::fs::OpenOptions::new()
+        if !path.exists()
+            && let Err(err) = std::fs::OpenOptions::new()
                 .create_new(true)
                 .write(true)
                 .open(&path)
-            {
-                tracing::error!("{:?}", err);
-            }
+        {
+            tracing::error!("{:?}", err);
         }
 
         Some(path)
     }
 
+    pub fn validate_settings_content(contents: &str) -> Result<(), String> {
+        let defaults = DEFAULT_SETTINGS
+            .parse::<toml::Value>()
+            .expect("bundled settings defaults are valid TOML");
+        let imported = contents
+            .parse::<toml::Value>()
+            .map_err(|error| error.to_string())?;
+        validate_settings_types(&defaults, &imported, "")?;
+        let config = config::Config::builder()
+            .add_source(DEFAULT_CONFIG.clone())
+            .add_source(config::File::from_str(contents, config::FileFormat::Toml))
+            .build()
+            .map_err(|error| error.to_string())?;
+        config
+            .try_deserialize::<Self>()
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
     pub fn keymaps_file() -> Option<PathBuf> {
         let path = Directory::config_directory()?.join("keymaps.toml");
 
-        if !path.exists() {
-            if let Err(err) = std::fs::OpenOptions::new()
+        if !path.exists()
+            && let Err(err) = std::fs::OpenOptions::new()
                 .create_new(true)
                 .write(true)
                 .open(&path)
-            {
-                tracing::error!("{:?}", err);
-            }
+        {
+            tracing::error!("{:?}", err);
         }
 
         Some(path)
@@ -947,14 +1011,12 @@ impl SparrowConfig {
                     .map(|(id, _)| id.to_owned())
                     .collect(),
             ),
-            ("core", "color-theme") => (
-                &self.color_theme.name,
-                self.color_theme_list.clone(),
-            ),
-            ("core", "icon-theme") => (
-                &self.icon_theme.name,
-                self.icon_theme_list.clone(),
-            ),
+            ("core", "color-theme") => {
+                (&self.color_theme.name, self.color_theme_list.clone())
+            }
+            ("core", "icon-theme") => {
+                (&self.icon_theme.name, self.icon_theme_list.clone())
+            }
             ("editor", "wrap-style") => (
                 self.editor.wrap_style.as_str(),
                 self.wrap_style_list.clone(),
@@ -989,7 +1051,10 @@ impl SparrowConfig {
         } else {
             items.front().cloned().unwrap_or_default()
         };
-        Some(DropdownInfo { active_value, items })
+        Some(DropdownInfo {
+            active_value,
+            items,
+        })
     }
 
     fn get_file_table() -> Option<toml_edit::Document> {
@@ -1051,7 +1116,7 @@ impl SparrowConfig {
         }
     }
     pub fn update_scoped_settings(
-        changes: Vec<(PathBuf, Vec<(String, String, Option<toml_edit::Value>)>)>,
+        changes: Vec<ScopedSettingsChange>,
     ) -> Result<(), String> {
         let files = changes
             .into_iter()
@@ -1193,8 +1258,10 @@ mod dropdown_tests {
     fn tab_close_button_selection_matches_the_saved_value() {
         for name in ["Left", "Off", "Right"] {
             let mut config = DEFAULT_SPARROW_CONFIG.clone();
-            config.ui.tab_close_button = serde_json::from_value(name.into()).unwrap();
-            let options = config.get_dropdown_info("ui", "tab-close-button").unwrap();
+            config.ui.tab_close_button =
+                serde_json::from_value(name.into()).unwrap();
+            let options =
+                config.get_dropdown_info("ui", "tab-close-button").unwrap();
             assert_eq!(options.active_value, name);
             assert!(options.items.iter().any(|option| option == name));
         }
@@ -1207,10 +1274,7 @@ mod theme_tests {
 
     #[test]
     fn bundled_text_font_defaults_match_across_settings_and_themes() {
-        assert_eq!(
-            DEFAULT_SPARROW_CONFIG.ui.font_family,
-            "Roboto, sans-serif"
-        );
+        assert_eq!(DEFAULT_SPARROW_CONFIG.ui.font_family, "Roboto, sans-serif");
         assert_eq!(
             DEFAULT_SPARROW_CONFIG.editor.font_family,
             "JetBrains Mono, monospace"

@@ -1,22 +1,99 @@
 //! Debugger breakpoint list and gutter navigation.
 
-use std::rc::Rc;
+use std::{path::PathBuf, rc::Rc};
 
 use floem::{
-    View,
+    IntoView, View,
     event::EventListener,
-    reactive::{SignalGet, SignalUpdate, create_rw_signal},
-    views::{Decorators, container, dyn_stack, stack, text},
+    reactive::{
+        SignalGet, SignalUpdate, SignalWith, create_effect, create_rw_signal,
+    },
+    views::{Decorators, container, dyn_container, dyn_stack, label, stack, text},
 };
 
+use crate::widgets::sparrow_scroll;
 use crate::{
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
     editor::location::{EditorLocation, EditorPosition},
-    widgets::clickable_icon,
+    widgets::text_input::TextInputBuilder,
+    widgets::{clickable_icon, selectable_row_style},
     window_tab::WindowTabData,
 };
-use crate::widgets::sparrow_scroll;
+
+#[derive(Clone, Copy)]
+enum BreakpointOption {
+    Condition,
+    HitCondition,
+    LogMessage,
+}
+
+fn breakpoint_option_input(
+    window: Rc<WindowTabData>,
+    path: PathBuf,
+    line: usize,
+    label: &'static str,
+    value: Option<String>,
+    option: BreakpointOption,
+) -> impl View {
+    let editor = window
+        .main_split
+        .editors
+        .make_local(window.scope, window.common.clone());
+    let editor_id = editor.id();
+    let editors = window.main_split.editors;
+    let doc = editor.doc_signal();
+    let breakpoints = window.terminal.debug.breakpoints;
+    create_effect(move |_| {
+        let value = doc.get().buffer.with(|buffer| buffer.to_string());
+        let value = (!value.is_empty()).then_some(value);
+        breakpoints.update(|all| {
+            if let Some(breakpoint) =
+                all.get_mut(&path).and_then(|items| items.get_mut(&line))
+            {
+                match option {
+                    BreakpointOption::Condition => breakpoint.condition = value,
+                    BreakpointOption::HitCondition => {
+                        breakpoint.hit_condition = value
+                    }
+                    BreakpointOption::LogMessage => breakpoint.log_message = value,
+                }
+            }
+        });
+    });
+    let config = window.common.config;
+    stack((
+        text(label).style(move |s| {
+            s.font_size(11.0)
+                .color(config.get().color(SparrowColor::EDITOR_DIM))
+        }),
+        container(
+            TextInputBuilder::new()
+                .value(value.unwrap_or_default())
+                .build_editor(editor)
+                .on_cleanup(move || {
+                    editors.remove(editor_id);
+                })
+                .style(|s| s.width_pct(100.0)),
+        )
+        .style(move |s| {
+            s.height(26.0)
+                .width_pct(100.0)
+                .padding_horiz(5.0)
+                .items_center()
+                .border(1.0)
+                .border_radius(4.0)
+                .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
+                .background(config.get().color(SparrowColor::EDITOR_BACKGROUND))
+        }),
+    ))
+    .style(|s| {
+        s.flex_col()
+            .width_pct(100.0)
+            .padding_horiz(10.0)
+            .padding_vert(3.0)
+    })
+}
 
 pub(in crate::panel) fn breakpoints_view(
     window_tab_data: Rc<WindowTabData>,
@@ -59,8 +136,14 @@ pub(in crate::panel) fn breakpoints_view(
                     let folder =
                         path.parent().and_then(|s| s.to_str()).unwrap_or("");
                     let folder_empty = folder.is_empty();
+                    let editing = create_rw_signal(false);
+                    let option_window = window_tab_data.clone();
+                    let option_path = full_path.clone();
+                    let condition = breakpoint.condition.clone();
+                    let hit_condition = breakpoint.hit_condition.clone();
+                    let log_message = breakpoint.log_message.clone();
 
-                    stack((
+                    let row = stack((
                         clickable_icon(
                             move || SparrowIcons::CLOSE,
                             move || {
@@ -85,12 +168,10 @@ pub(in crate::panel) fn breakpoints_view(
                                 breakpoints.update(|breakpoints| {
                                     if let Some(breakpoints) =
                                         breakpoints.get_mut(&full_path)
-                                    {
-                                        if let Some(breakpoint) =
+                                        && let Some(breakpoint) =
                                             breakpoints.get_mut(&line)
-                                        {
-                                            breakpoint.active = active;
-                                        }
+                                    {
+                                        breakpoint.active = active;
                                     }
                                 });
                             })
@@ -118,16 +199,24 @@ pub(in crate::panel) fn breakpoints_view(
                                 .margin_left(6.0)
                                 .apply_if(folder_empty, |s| s.hide())
                         }),
+                        label(move || {
+                            if editing.get() { "Done" } else { "Edit…" }.to_string()
+                        })
+                        .on_click_stop(move |_| {
+                            editing.update(|value| *value = !*value)
+                        })
+                        .style(move |s| {
+                            s.padding_horiz(8.0)
+                                .color(config.get().color(SparrowColor::EDITOR_LINK))
+                                .cursor(floem::style::CursorStyle::Pointer)
+                        }),
                     ))
                     .style(move |s| {
-                        s.items_center().padding_horiz(10.0).width_pct(100.0).hover(
-                            |s| {
-                                s.background(
-                                    config.get().color(
-                                        SparrowColor::PANEL_HOVERED_BACKGROUND,
-                                    ),
-                                )
-                            },
+                        let config = config.get();
+                        selectable_row_style(
+                            s.items_center().padding_horiz(10.0).width_pct(100.0),
+                            &config,
+                            false,
                         )
                     })
                     .on_click_stop(move |_| {
@@ -142,7 +231,48 @@ pub(in crate::panel) fn breakpoints_view(
                                 },
                             },
                         );
-                    })
+                    });
+                    stack((
+                        row,
+                        dyn_container(
+                            move || editing.get(),
+                            move |show| {
+                                if show {
+                                    stack((
+                                        breakpoint_option_input(
+                                            option_window.clone(),
+                                            option_path.clone(),
+                                            line,
+                                            "Condition",
+                                            condition.clone(),
+                                            BreakpointOption::Condition,
+                                        ),
+                                        breakpoint_option_input(
+                                            option_window.clone(),
+                                            option_path.clone(),
+                                            line,
+                                            "Hit condition",
+                                            hit_condition.clone(),
+                                            BreakpointOption::HitCondition,
+                                        ),
+                                        breakpoint_option_input(
+                                            option_window.clone(),
+                                            option_path.clone(),
+                                            line,
+                                            "Log message",
+                                            log_message.clone(),
+                                            BreakpointOption::LogMessage,
+                                        ),
+                                    ))
+                                    .style(|s| s.flex_col().width_pct(100.0))
+                                    .into_any()
+                                } else {
+                                    floem::views::empty().into_any()
+                                }
+                            },
+                        ),
+                    ))
+                    .style(|s| s.flex_col().width_pct(100.0))
                 },
             )
             .style(|s| s.flex_col().line_height(1.6).width_pct(100.0)),

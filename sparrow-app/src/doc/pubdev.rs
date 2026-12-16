@@ -139,16 +139,13 @@ impl Registry {
         };
         if let (Reply::Data(bytes), Some(path), true) =
             (&reply, &disk, fetched && !failed)
+            && let Some(dir) = path.parent()
+            && std::fs::create_dir_all(dir).is_ok()
+            && let Ok(mut tmp) = tempfile::NamedTempFile::new_in(dir)
         {
-            if let Some(dir) = path.parent() {
-                if std::fs::create_dir_all(dir).is_ok() {
-                    if let Ok(mut tmp) = tempfile::NamedTempFile::new_in(dir) {
-                        use std::io::Write;
-                        if tmp.write_all(bytes).is_ok() {
-                            let _ = tmp.persist(path);
-                        }
-                    }
-                }
+            use std::io::Write;
+            if tmp.write_all(bytes).is_ok() {
+                let _ = tmp.persist(path);
             }
         }
         let mut cache = self.memory.lock().unwrap();
@@ -166,7 +163,12 @@ impl Registry {
         reply
     }
     fn fetch(&self, endpoint: &str) -> Reply {
-        if self.retry_after.lock().unwrap().is_some_and(|until| Instant::now() < until) {
+        if self
+            .retry_after
+            .lock()
+            .unwrap()
+            .is_some_and(|until| Instant::now() < until)
+        {
             return Reply::Failed;
         }
         let result = (|| -> Result<Vec<u8>, String> {
@@ -214,11 +216,14 @@ impl Registry {
             Ok(bytes) => {
                 *self.retry_after.lock().unwrap() = None;
                 Reply::Data(Arc::new(bytes))
-            },
+            }
             Err(e) if e == "404" => Reply::Missing,
             Err(e) => {
-                *self.retry_after.lock().unwrap() = Some(Instant::now() + Duration::from_secs(60));
-                tracing::debug!("pub.dev temporarily unavailable; using cached metadata and pausing registry requests for 60s: {e}");
+                *self.retry_after.lock().unwrap() =
+                    Some(Instant::now() + Duration::from_secs(60));
+                tracing::debug!(
+                    "pub.dev temporarily unavailable; using cached metadata and pausing registry requests for 60s: {e}"
+                );
                 Reply::Failed
             }
         }
@@ -245,7 +250,7 @@ impl Registry {
             PACKAGE_TTL,
         ) {
             Reply::Data(bytes) => serde_json::from_slice::<Package>(&bytes)
-                .map(|p| Some(p))
+                .map(Some)
                 .map_err(|_| ()),
             Reply::Missing => Ok(None),
             Reply::Failed => Err(()),
@@ -340,9 +345,9 @@ struct Environment {
     actual_dart: Option<Version>,
     actual_flutter: Option<Version>,
 }
-static SDKS: LazyLock<
-    Mutex<HashMap<PathBuf, (Instant, Option<Version>, Option<Version>)>>,
-> = LazyLock::new(Default::default);
+type CachedSdks = HashMap<PathBuf, (Instant, Option<Version>, Option<Version>)>;
+
+static SDKS: LazyLock<Mutex<CachedSdks>> = LazyLock::new(Default::default);
 fn environment(doc: &Yaml, root: &Path) -> Environment {
     let mut env = Environment {
         flutter_project: doc
@@ -427,34 +432,33 @@ fn usable(release: &Release, doc: &Yaml, env: &Environment) -> Result<(), String
             .get("environment")
             .and_then(|e| e.get(key))
             .and_then(serde_json::Value::as_str)
+            && let Some(constraint) = Constraint::parse(required)
         {
-            if let Some(constraint) = Constraint::parse(required) {
-                if key == "sdk"
-                    && actual.as_ref().is_some_and(|v| v.major >= 3)
-                    && !constraint.null_safe()
-                {
-                    return Err(format!(
-                        "requires a null-safe Dart SDK lower bound (package declares {required})"
-                    ));
-                }
-                let constraint = if key == "sdk" {
-                    constraint.dart_sdk()
-                } else {
-                    constraint.flutter_sdk()
-                };
-                if declared.as_ref().is_some_and(|v| !v.overlaps(&constraint)) {
-                    return Err(format!(
-                        "requires {} {required}, outside the declared SDK range",
-                        if key == "sdk" { "Dart" } else { "Flutter" }
-                    ));
-                }
-                if actual.as_ref().is_some_and(|v| !constraint.contains(v)) {
-                    return Err(format!(
-                        "requires {} {required}; selected SDK is {}",
-                        if key == "sdk" { "Dart" } else { "Flutter" },
-                        actual.as_ref().unwrap()
-                    ));
-                }
+            if key == "sdk"
+                && actual.as_ref().is_some_and(|v| v.major >= 3)
+                && !constraint.null_safe()
+            {
+                return Err(format!(
+                    "requires a null-safe Dart SDK lower bound (package declares {required})"
+                ));
+            }
+            let constraint = if key == "sdk" {
+                constraint.dart_sdk()
+            } else {
+                constraint.flutter_sdk()
+            };
+            if declared.as_ref().is_some_and(|v| !v.overlaps(&constraint)) {
+                return Err(format!(
+                    "requires {} {required}, outside the declared SDK range",
+                    if key == "sdk" { "Dart" } else { "Flutter" }
+                ));
+            }
+            if actual.as_ref().is_some_and(|v| !constraint.contains(v)) {
+                return Err(format!(
+                    "requires {} {required}; selected SDK is {}",
+                    if key == "sdk" { "Dart" } else { "Flutter" },
+                    actual.as_ref().unwrap()
+                ));
             }
         }
     }
@@ -481,13 +485,12 @@ fn usable(release: &Release, doc: &Yaml, env: &Environment) -> Result<(), String
             if let (Some(a), Some(b)) = (
                 Constraint::parse(&dep.requirement),
                 Constraint::parse(other),
-            ) {
-                if !a.overlaps(&b) {
-                    return Err(format!(
-                        "requires {} {other}, conflicting with {}",
-                        dep.name, dep.requirement
-                    ));
-                }
+            ) && !a.overlaps(&b)
+            {
+                return Err(format!(
+                    "requires {} {other}, conflicting with {}",
+                    dep.name, dep.requirement
+                ));
             }
         }
     }
@@ -499,7 +502,7 @@ fn sorted_releases(package: &Package) -> Vec<&Release> {
         .iter()
         .filter(|r| !r.retracted && release_version(r).is_some())
         .collect();
-    releases.sort_by(|a, b| release_version(b).cmp(&release_version(a)));
+    releases.sort_by_key(|release| std::cmp::Reverse(release_version(release)));
     releases
 }
 fn best<'a>(
@@ -651,7 +654,7 @@ impl CompletionRequest {
                 }
             }
             RequestKind::Versions { name } => {
-                let Some(package) = registry.package(&name).ok().flatten() else {
+                let Some(package) = registry.package(name).ok().flatten() else {
                     return vec![];
                 };
                 let doc =
@@ -807,10 +810,10 @@ fn reports_at(
                 severity: DiagnosticSeverity::WARNING,
                 fix: None,
             });
-        } else if let Some(release) = recommended {
-            if !requirement.contains(&release_version(release).unwrap()) {
-                result.push(Report{range,message:format!("{} {} is available outside this constraint (SDK/direct checks passed; run Pub to resolve transitive dependencies).",dep.name,release.version),severity:DiagnosticSeverity::HINT,fix});
-            }
+        } else if let Some(release) = recommended
+            && !requirement.contains(&release_version(release).unwrap())
+        {
+            result.push(Report{range,message:format!("{} {} is available outside this constraint (SDK/direct checks passed; run Pub to resolve transitive dependencies).",dep.name,release.version),severity:DiagnosticSeverity::HINT,fix});
         }
     }
     result
@@ -826,15 +829,29 @@ pub(crate) fn diagnostics(
     let Ok(doc) = serde_yaml::from_str::<Yaml>(text) else {
         return vec![];
     };
-    if cancelled() { return vec![]; }
-    let mut diagnostics = if dependencies(&doc).is_empty() { vec![] } else {
+    if cancelled() {
+        return vec![];
+    }
+    let mut diagnostics = if dependencies(&doc).is_empty() {
+        vec![]
+    } else {
         let env = environment(&doc, path.parent().unwrap_or(Path::new(".")));
         reports(&doc, text, &env, |name| {
-            if cancelled() { Err(()) } else { REGISTRY.package(name) }
-        }).into_iter().map(|r| Diagnostic {
-            range: r.range, message: r.message, severity: Some(r.severity),
-            source: Some(super::yaml::SOURCE.into()), ..Default::default()
-        }).collect::<Vec<_>>()
+            if cancelled() {
+                Err(())
+            } else {
+                REGISTRY.package(name)
+            }
+        })
+        .into_iter()
+        .map(|r| Diagnostic {
+            range: r.range,
+            message: r.message,
+            severity: Some(r.severity),
+            source: Some(super::yaml::SOURCE.into()),
+            ..Default::default()
+        })
+        .collect::<Vec<_>>()
     };
     diagnostics.extend(solver::diagnostics(path, text, &cancelled));
     diagnostics
@@ -847,7 +864,9 @@ pub(crate) fn code_actions(
     if !is_pubspec(path) {
         return vec![];
     }
-    if let Some(actions) = solver::code_actions(path, text) { return actions; }
+    if let Some(actions) = solver::code_actions(path, text) {
+        return actions;
+    }
     let Ok(doc) = serde_yaml::from_str::<Yaml>(text) else {
         return vec![];
     };
@@ -1042,13 +1061,26 @@ mod tests {
             stream.write_all(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
         });
         let cache = tempfile::tempdir().unwrap();
-        std::fs::write(cache.path().join("old.json"), b"{\"name\":\"old\"}").unwrap();
-        let registry = Registry::new(format!("http://{address}"), Some(cache.path().to_path_buf()));
-        assert!(matches!(registry.get("old", "/old", Duration::ZERO), Reply::Data(_)));
+        std::fs::write(cache.path().join("old.json"), b"{\"name\":\"old\"}")
+            .unwrap();
+        let registry = Registry::new(
+            format!("http://{address}"),
+            Some(cache.path().to_path_buf()),
+        );
+        assert!(matches!(
+            registry.get("old", "/old", Duration::ZERO),
+            Reply::Data(_)
+        ));
         worker.join().unwrap();
-        assert!(matches!(registry.get("other", "/other", PACKAGE_TTL), Reply::Failed));
+        assert!(matches!(
+            registry.get("other", "/other", PACKAGE_TTL),
+            Reply::Failed
+        ));
         listener.set_nonblocking(true).unwrap();
-        assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
         assert!(cache.path().join("old.json").is_file());
     }
     #[test]

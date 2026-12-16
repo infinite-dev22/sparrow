@@ -1,5 +1,7 @@
 //! Analyzer code action review, diff and apply controls.
 
+use super::{Preview, PreviewFile, install};
+use crate::widgets::sparrow_scroll;
 use crate::{
     code_action::CodeActionStatus, config::color::SparrowColor,
     window_tab::WindowTabData,
@@ -18,8 +20,6 @@ use std::{
     rc::Rc,
     sync::{Arc, atomic::AtomicU64},
 };
-use crate::widgets::sparrow_scroll;
-use super::{Preview, PreviewFile, install};
 
 #[derive(Clone)]
 struct DiffRow {
@@ -66,16 +66,16 @@ fn diff_rows(file: &PreviewFile) -> Vec<DiffRow> {
             }
             DiffLines::Both(info) => {
                 for (n, (left, right)) in info.left.zip(info.right).enumerate() {
-                    if let Some(skip) = &info.skip {
-                        if skip.contains(&n) {
-                            if n == skip.start {
-                                rows.push(DiffRow {
-                                    text: "          …".into(),
-                                    kind: 0,
-                                });
-                            }
-                            continue;
+                    if let Some(skip) = &info.skip
+                        && skip.contains(&n)
+                    {
+                        if n == skip.start {
+                            rows.push(DiffRow {
+                                text: "          …".into(),
+                                kind: 0,
+                            });
                         }
+                        continue;
                     }
                     rows.push(DiffRow {
                         text: format!(
@@ -192,7 +192,7 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
     let apply_data = data;
     let close_data = data;
     let retry_window = window.clone();
-    let list=sparrow_scroll(stack((label(move ||data.with(|d|match &d.request_state {crate::code_action::ActionRequestState::Loading=>"Finding quick fixes…".to_string(),crate::code_action::ActionRequestState::Failed(error)=>error.clone(),crate::code_action::ActionRequestState::Ready=>"No quick fixes available".to_string()})).style(move |s|s.padding(10.0).apply_if(!data.with(|d|d.filtered_items.is_empty()),|s|s.hide())),dyn_stack(move ||data.with(|d|d.filtered_items.clone().into_iter().enumerate().collect::<Vec<_>>()),move |(i,_)|(data.with_untracked(|d|d.request_id),*i),move |(i,item)|{
+    let list=sparrow_scroll(stack((label(move || data.with(|d| d.status_message())).style(move |s|s.padding(10.0).apply_if(!data.with(|d|d.filtered_items.is_empty()),|s|s.hide())),dyn_stack(move ||data.with(|d|d.filtered_items.clone().into_iter().enumerate().collect::<Vec<_>>()),move |(i,_)|(data.with_untracked(|d|d.request_id),*i),move |(i,item)|{
         let title=item.title().replace('\n'," ");let disabled=matches!(&item.item,CodeActionOrCommand::CodeAction(a) if a.disabled.is_some());
         label(move ||title.clone()).on_click_stop(move |_|{let d=data.get_untracked();d.active.set(i);})
             .on_double_click_stop(move |_|data.get_untracked().select())
@@ -212,11 +212,15 @@ pub fn view(window: Rc<WindowTabData>) -> impl View {
             empty().style(|s| s.flex_grow(1.0_f32)),
             label(|| "Retry")
                 .on_click_stop(move |_| {
-                    data.get_untracked().cancel();
+                    let request = data.get_untracked();
+                    request.cancel();
                     if let Some(editor) =
                         retry_window.main_split.active_editor.get_untracked()
                     {
-                        editor.show_code_actions(false);
+                        editor.show_code_actions_with_kind(
+                            false,
+                            request.request_kind,
+                        );
                     }
                 })
                 .style(move |s| {

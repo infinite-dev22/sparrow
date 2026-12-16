@@ -329,7 +329,9 @@ impl PluginCatalog {
                 }
             }
             DapAdvanced { dap_id, action } => {
-                if let Some(dap) = self.daps.get(&dap_id) { dap.advanced(action); }
+                if let Some(dap) = self.daps.get(&dap_id) {
+                    dap.advanced(action);
+                }
             }
             DapHotReload { dap_id, restart } => {
                 if let Some(dap) = self.daps.get(&dap_id).cloned() {

@@ -4,8 +4,8 @@ use crate::{
     config::color::SparrowColor,
     panel::resource_manager::splash_screens::{
         SplashPlan, SplashTarget, WebSplashLayout, WebSplashPlacement,
-        has_revertible_splash, load_splash_settings, preview_splash_plan_for_targets,
-        revert_last_splash,
+        has_revertible_splash, load_splash_settings,
+        preview_splash_plan_for_targets, revert_last_splash,
     },
     widgets::file_picker::{FileDialogOptions, open_file},
     widgets::{
@@ -22,12 +22,15 @@ use floem::{
     },
     style::{Style, TextOverflow},
     views::{
-        Decorators,
+        Decorators, dyn_container,
         editor::{core::register::Clipboard, text::SystemClipboard},
-        dyn_container, img, label, stack, stack_from_iter,
+        img, label, stack, stack_from_iter,
     },
 };
-use std::{path::{Path, PathBuf}, rc::Rc};
+use std::{
+    path::{Path, PathBuf},
+    rc::Rc,
+};
 
 const ANDROIDX_KEEP_ON_SCREEN_SNIPPET: &str = concat!(
     "// Inside Activity.onCreate; call installSplashScreen before super.onCreate\n",
@@ -48,15 +51,23 @@ fn dart_background_snippet(background: &str) -> Option<String> {
     ))
 }
 
-fn selected_targets(root: &Path, saved: Option<&[SplashTarget]>) -> Vec<SplashTarget> {
+fn selected_targets(
+    root: &Path,
+    saved: Option<&[SplashTarget]>,
+) -> Vec<SplashTarget> {
     SplashTarget::ALL
         .into_iter()
-        .filter(|target| target.present(root) && saved.is_none_or(|saved| saved.contains(target)))
+        .filter(|target| {
+            target.present(root) && saved.is_none_or(|saved| saved.contains(target))
+        })
         .collect()
 }
 
 fn help_text(style: Style) -> Style {
-    style.width_full().min_width(0.0).text_overflow(TextOverflow::Wrap)
+    style
+        .width_full()
+        .min_width(0.0)
+        .text_overflow(TextOverflow::Wrap)
 }
 
 #[derive(Clone, Copy)]
@@ -108,7 +119,8 @@ impl SplashForm {
         let message = match root.as_deref() {
             Some(root) => match load_splash_settings(root) {
                 Ok(Some(settings)) => {
-                    self.targets.set(selected_targets(root, settings.targets.as_deref()));
+                    self.targets
+                        .set(selected_targets(root, settings.targets.as_deref()));
                     let image_path = settings.ios_image_path.map(PathBuf::from);
                     self.ios_image_label.set(
                         image_path
@@ -186,18 +198,27 @@ impl SplashForm {
 
         let preview_root = root.clone();
         let project_is_open = preview_root.is_some();
-        let has_android = move || targets.with(|targets| targets.contains(&SplashTarget::Android));
-        let has_ios = move || targets.with(|targets| targets.contains(&SplashTarget::Ios));
-        let has_web = move || targets.with(|targets| targets.contains(&SplashTarget::Web));
-        let target_picker = stack_from_iter(SplashTarget::ALL.into_iter().map(|target| {
-            let present = root.as_deref().is_some_and(|root| target.present(root));
-            M3Checkbox::new(move || targets.with(|targets| targets.contains(&target)))
+        let has_android =
+            move || targets.with(|targets| targets.contains(&SplashTarget::Android));
+        let has_ios =
+            move || targets.with(|targets| targets.contains(&SplashTarget::Ios));
+        let has_web =
+            move || targets.with(|targets| targets.contains(&SplashTarget::Web));
+        let target_picker =
+            stack_from_iter(SplashTarget::ALL.into_iter().map(|target| {
+                let present =
+                    root.as_deref().is_some_and(|root| target.present(root));
+                M3Checkbox::new(move || {
+                    targets.with(|targets| targets.contains(&target))
+                })
                 .config(config)
                 .colors(move || m3_from_config(config))
-                .label(move || if present {
-                    target.label().to_owned()
-                } else {
-                    format!("{} (missing)", target.label())
+                .label(move || {
+                    if present {
+                        target.label().to_owned()
+                    } else {
+                        format!("{} (missing)", target.label())
+                    }
                 })
                 .on_change(move |enabled| {
                     targets.update(|targets| {
@@ -206,15 +227,18 @@ impl SplashForm {
                             targets.push(target);
                         }
                     });
-                    message.set(if targets.with_untracked(Vec::is_empty) {
-                        "Select at least one platform to preview splash files."
-                    } else {
-                        "Preview the selected platforms before applying."
-                    }.into());
+                    message.set(
+                        if targets.with_untracked(Vec::is_empty) {
+                            "Select at least one platform to preview splash files."
+                        } else {
+                            "Preview the selected platforms before applying."
+                        }
+                        .into(),
+                    );
                 })
                 .disabled(move || !present || busy.get())
-        }))
-        .style(|s| s.gap(8.0).flex_wrap(floem::taffy::FlexWrap::Wrap));
+            }))
+            .style(|s| s.gap(8.0).flex_wrap(floem::taffy::FlexWrap::Wrap));
         let browse_splash_image = icon_button(
             || crate::config::icon::SparrowIcons::DIRECTORY,
             || "Browse splash PNG",
@@ -246,20 +270,23 @@ impl SplashForm {
             );
         })
         .disabled(move || busy.get());
-        let clear_splash_image = crate::widgets::M3Button::new(|| "Clear splash image")
-            .kind(crate::widgets::ButtonKind::Outlined)
-            .colors(move || crate::widgets::m3_from_config(config))
-            .disabled(move || busy.get() || ios_image.with(|path| path.is_none()))
-            .into_view()
-        .on_click_stop(move |_| {
-            ios_image.set(None);
-            ios_image_label.set("No custom splash image selected.".into());
-            plan.set(None);
-            message.set(
+        let clear_splash_image =
+            crate::widgets::M3Button::new(|| "Clear splash image")
+                .kind(crate::widgets::ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .disabled(move || {
+                    busy.get() || ios_image.with(|path| path.is_none())
+                })
+                .into_view()
+                .on_click_stop(move |_| {
+                    ios_image.set(None);
+                    ios_image_label.set("No custom splash image selected.".into());
+                    plan.set(None);
+                    message.set(
                 "Preview to clear the managed splash image; Apply to confirm."
                     .into(),
             );
-        });
+                });
         let preview = crate::widgets::M3Button::new(move || {
                 if busy.get() {
                     "Working…"
@@ -377,30 +404,40 @@ impl SplashForm {
             .colors(move || crate::widgets::m3_from_config(config))
             .disabled(move || busy.get() || !can_revert.get())
             .into_view()
-        .on_click_stop(move |_| {
-            let Some(root) = revert_root.clone() else {
-                return;
-            };
-            let settings_root = root.clone();
-            busy.set(true);
-            message.set("Restoring previous splash files…".into());
-            let send = floem::ext_event::create_ext_action(scope, move |result| {
-                busy.set(false);
-                match result {
-                    Ok(()) => {
-                        can_revert.set(false);
-                        plan.set(None);
-                        match load_splash_settings(&settings_root) {
-                            Ok(Some(settings)) => {
-                                targets.set(selected_targets(&settings_root, settings.targets.as_deref()));
-                                light_background.set(settings.light_background);
-                                dark_background.set(settings.dark_background);
-                                use_launcher_icon.set(settings.use_launcher_icon);
-                                web_placement.set(settings.web_layout.placement);
-                                web_scale.set(settings.web_layout.scale_percent);
-                                let image_path =
-                                    settings.ios_image_path.map(PathBuf::from);
-                                ios_image_label.set(
+            .on_click_stop(move |_| {
+                let Some(root) = revert_root.clone() else {
+                    return;
+                };
+                let settings_root = root.clone();
+                busy.set(true);
+                message.set("Restoring previous splash files…".into());
+                let send =
+                    floem::ext_event::create_ext_action(scope, move |result| {
+                        busy.set(false);
+                        match result {
+                            Ok(()) => {
+                                can_revert.set(false);
+                                plan.set(None);
+                                match load_splash_settings(&settings_root) {
+                                    Ok(Some(settings)) => {
+                                        targets.set(selected_targets(
+                                            &settings_root,
+                                            settings.targets.as_deref(),
+                                        ));
+                                        light_background
+                                            .set(settings.light_background);
+                                        dark_background
+                                            .set(settings.dark_background);
+                                        use_launcher_icon
+                                            .set(settings.use_launcher_icon);
+                                        web_placement
+                                            .set(settings.web_layout.placement);
+                                        web_scale
+                                            .set(settings.web_layout.scale_percent);
+                                        let image_path = settings
+                                            .ios_image_path
+                                            .map(PathBuf::from);
+                                        ios_image_label.set(
                                     image_path
                                         .as_ref()
                                         .map(|path| {
@@ -410,30 +447,41 @@ impl SplashForm {
                                             "No custom splash image selected.".into()
                                         }),
                                 );
-                                ios_image.set(image_path);
+                                        ios_image.set(image_path);
+                                    }
+                                    Ok(None) => {
+                                        targets.set(selected_targets(
+                                            &settings_root,
+                                            None,
+                                        ));
+                                        light_background.set("#FFFFFF".into());
+                                        dark_background.set(String::new());
+                                        use_launcher_icon.set(false);
+                                        web_placement.set(
+                                            WebSplashLayout::default().placement,
+                                        );
+                                        web_scale.set(
+                                            WebSplashLayout::default().scale_percent,
+                                        );
+                                        ios_image.set(None);
+                                        ios_image_label.set(
+                                            "No custom splash image selected."
+                                                .into(),
+                                        );
+                                    }
+                                    Err(_) => {}
+                                }
+                                message.set(
+                                    "The previous splash files were restored."
+                                        .into(),
+                                );
+                                refresh.update(|generation| *generation += 1);
                             }
-                            Ok(None) => {
-                                targets.set(selected_targets(&settings_root, None));
-                                light_background.set("#FFFFFF".into());
-                                dark_background.set(String::new());
-                                use_launcher_icon.set(false);
-                                web_placement.set(WebSplashLayout::default().placement);
-                                web_scale.set(WebSplashLayout::default().scale_percent);
-                                ios_image.set(None);
-                                ios_image_label
-                                    .set("No custom splash image selected.".into());
-                            }
-                            Err(_) => {}
+                            Err(error) => message.set(error),
                         }
-                        message
-                            .set("The previous splash files were restored.".into());
-                        refresh.update(|generation| *generation += 1);
-                    }
-                    Err(error) => message.set(error),
-                }
+                    });
+                std::thread::spawn(move || send(revert_last_splash(&root)));
             });
-            std::thread::spawn(move || send(revert_last_splash(&root)));
-        });
 
         let copy_background = crate::widgets::M3Button::new(|| "Copy Dart color line")
             .kind(crate::widgets::ButtonKind::Outlined)
@@ -611,11 +659,14 @@ impl SplashForm {
                     .colors(move || crate::widgets::m3_from_config(config))
                     .disabled(move || busy.get())
                     .into_view()
-                .on_click_stop(move |_| open.set(false)),
+                    .on_click_stop(move |_| open.set(false)),
                 preview,
                 revert,
             ))
-            .style(|s| s.flex_wrap(floem::taffy::FlexWrap::Wrap).flex_shrink(0.0_f32)),
+            .style(|s| {
+                s.flex_wrap(floem::taffy::FlexWrap::Wrap)
+                    .flex_shrink(0.0_f32)
+            }),
         ))
         .style(move |style| {
             style

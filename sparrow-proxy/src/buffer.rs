@@ -4,7 +4,6 @@ use std::{
     fs::File,
     io::{Read, Seek, Write},
     path::{Path, PathBuf},
-    time::SystemTime,
 };
 
 use anyhow::{Result, anyhow};
@@ -22,7 +21,6 @@ pub struct Buffer {
     pub rope: Rope,
     pub path: PathBuf,
     pub rev: u64,
-    pub mod_time: Option<SystemTime>,
 }
 
 impl Buffer {
@@ -49,7 +47,6 @@ impl Buffer {
         let rope = Rope::from(s);
         let rev = u64::from(!rope.is_empty());
         let language_id = language_id_from_path(&path).unwrap_or("");
-        let mod_time = get_mod_time(&path);
         Buffer {
             id,
             rope,
@@ -57,7 +54,6 @@ impl Buffer {
             path,
             language_id,
             rev,
-            mod_time,
         }
     }
 
@@ -96,7 +92,6 @@ impl Buffer {
                             "Save failed: {write_error}. Restoring the previous file also failed: {error}"
                         ));
                     }
-                    self.mod_time = get_mod_time(&path);
                     return Err(write_error.into());
                 }
             }
@@ -114,7 +109,6 @@ impl Buffer {
             Err(error) => return Err(error.into()),
         }
 
-        self.mod_time = get_mod_time(&path);
         Ok(())
     }
 
@@ -166,6 +160,15 @@ impl Buffer {
 
     pub fn get_document(&self) -> String {
         self.rope.to_string()
+    }
+
+    pub fn content_matches(&self, content: &str) -> bool {
+        self.rope.len() == content.len()
+            && self
+                .rope
+                .iter_chunks(..)
+                .flat_map(str::bytes)
+                .eq(content.bytes())
     }
 
     pub fn offset_of_line(&self, line: usize) -> usize {
@@ -290,15 +293,6 @@ fn get_document_content_changes(
     }
 }
 
-/// Returns the modification timestamp for the file at a given path,
-/// if present.
-pub fn get_mod_time<P: AsRef<Path>>(path: P) -> Option<SystemTime> {
-    File::open(path)
-        .and_then(|f| f.metadata())
-        .and_then(|meta| meta.modified())
-        .ok()
-}
-
 #[cfg(test)]
 mod dart_scope_tests {
     use super::*;
@@ -397,5 +391,27 @@ mod synchronization_tests {
         assert!(buffer.synchronize(7, "older".into()).is_none());
         assert_eq!(buffer.rev, 8);
         assert_eq!(buffer.get_document(), "newer");
+    }
+
+    #[test]
+    fn external_edit_with_preserved_timestamp_is_not_filtered_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("main.dart");
+        fs::write(&path, "before\n").unwrap();
+        let buffer = Buffer::new(BufferId::next(), path.clone());
+        let original_mod_time = fs::metadata(&path).unwrap().modified().unwrap();
+
+        fs::write(&path, "after!\n").unwrap();
+        File::open(&path)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(original_mod_time))
+            .unwrap();
+
+        assert_eq!(
+            fs::metadata(&path).unwrap().modified().unwrap(),
+            original_mod_time
+        );
+        let external_content = load_file(&path).unwrap();
+        assert!(!buffer.content_matches(&external_content));
     }
 }

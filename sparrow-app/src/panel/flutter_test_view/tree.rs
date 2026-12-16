@@ -12,8 +12,9 @@ use floem::{
 };
 use std::collections::BTreeSet;
 
-use floem::reactive::RwSignal;
+use super::super::tree_row::tree_row;
 use crate::widgets::sparrow_scroll;
+use floem::reactive::RwSignal;
 
 pub(super) fn test_tree(
     data: &WindowTabData,
@@ -25,17 +26,29 @@ pub(super) fn test_tree(
     sparrow_scroll(
         dyn_stack(
             move || run.with(|r| rows(r, &collapsed.get())),
-            |r| (r.key.clone(), r.text.clone(), r.status.map(TestStatus::symbol)),
+            |r| {
+                (
+                    r.key.clone(),
+                    r.text.clone(),
+                    r.status.map(TestStatus::symbol),
+                )
+            },
             move |row| {
                 let key = row.key;
                 let chevron_key = key.clone();
+                let toggle_key = key.clone();
                 let test = row.test;
                 let status = row.status;
-                stack((
-                    crate::widgets::tree_chevron(config, move || !collapsed.with(|rows| rows.contains(&chevron_key)), move || test.is_none()),
+                let depth = row.depth;
+                let text = row.text;
+                let hovered = RwSignal::new(false);
+                let selected_row = move || test.is_some() && selected.get() == test;
+                let content = stack((
                     dyn_container(
-                        move || status == Some(TestStatus::Running)
-                            && !crate::system_motion::workbench_reduces_motion(),
+                        move || {
+                            status == Some(TestStatus::Running)
+                                && !crate::system_motion::workbench_reduces_motion()
+                        },
                         move |spin| {
                             let icon = label(move || {
                                 status.map(TestStatus::symbol).unwrap_or_default()
@@ -44,7 +57,9 @@ pub(super) fn test_tree(
                                 icon.animation(|a| {
                                     a.duration(std::time::Duration::from_secs(1))
                                         .keyframe(0, |f| f.style(|s| s.rotate(0.0)))
-                                        .keyframe(100, |f| f.style(|s| s.rotate(360.0)))
+                                        .keyframe(100, |f| {
+                                            f.style(|s| s.rotate(360.0))
+                                        })
                                         .repeat(true)
                                 })
                                 .into_any()
@@ -53,26 +68,14 @@ pub(super) fn test_tree(
                             }
                         },
                     ),
-                    label(move || row.text.clone()),
+                    label(move || text.clone()),
                 ))
-                .on_click_stop(move |_| {
-                    if let Some(id) = test {
-                        selected.set(Some(id));
-                    } else {
-                        collapsed.update(|set| {
-                            if !set.remove(&key) {
-                                set.insert(key.clone());
-                            }
-                        });
-                    }
-                })
                 .style(move |s| {
                     let c = config.get();
                     s.items_center()
                         .gap(4.0)
-                        .padding_left((row.depth * 14 + 6) as f32)
-                        .padding_vert(3.0)
-                        .min_width_full()
+                        .flex_grow(1.0_f32)
+                        .min_width(0.0)
                         .color(c.color(match status {
                             Some(TestStatus::Failed) => SparrowColor::SPARROW_ERROR,
                             Some(TestStatus::Passed) => {
@@ -80,22 +83,42 @@ pub(super) fn test_tree(
                             }
                             _ => SparrowColor::PANEL_FOREGROUND,
                         }))
-                        .apply_if(test.is_some() && selected.get() == test, |s| {
-                            s.background(
-                                c.color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                            )
-                        })
-                        .hover(|s| {
-                            s.background(
-                                c.color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                            )
-                        })
-                })
+                });
+
+                tree_row(
+                    depth,
+                    14.0,
+                    || 22.0,
+                    move || !collapsed.with(|rows| rows.contains(&chevron_key)),
+                    move || test.is_none(),
+                    false,
+                    move || toggle_collapsed(collapsed, &toggle_key),
+                    config,
+                    hovered,
+                    selected_row,
+                    true,
+                    content,
+                    move || {
+                        if let Some(id) = test {
+                            selected.set(Some(id));
+                        } else {
+                            toggle_collapsed(collapsed, &key);
+                        }
+                    },
+                )
             },
         )
         .style(|s| s.flex_col().min_width_full()),
     )
     .style(|s| s.width_pct(45.0).height_full())
+}
+
+fn toggle_collapsed(collapsed: RwSignal<BTreeSet<String>>, key: &str) {
+    collapsed.update(|set| {
+        if !set.remove(key) {
+            set.insert(key.to_string());
+        }
+    });
 }
 
 #[derive(Clone)]
@@ -119,7 +142,11 @@ fn rows(run: &TestRun, collapsed: &BTreeSet<String>) -> Vec<Row> {
         let closed = collapsed.contains(&key);
         result.push(Row {
             key,
-            text: run.suites.get(&suite).cloned().unwrap_or_else(|| "Loading tests".into()),
+            text: run
+                .suites
+                .get(&suite)
+                .cloned()
+                .unwrap_or_else(|| "Loading tests".into()),
             depth: 0,
             test: None,
             status: None,

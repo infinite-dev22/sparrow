@@ -15,6 +15,8 @@ use std::{
     str::FromStr,
 };
 
+type ResolvedEdits = (Vec<(Range<usize>, String)>, usize);
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Choice {
     version: i64,
@@ -454,7 +456,7 @@ impl Snapshot {
         &self,
         choice: &Choice,
         item: &CompletionItem,
-    ) -> Result<(Vec<(Range<usize>, String)>, usize), String> {
+    ) -> Result<ResolvedEdits, String> {
         if choice.version != self.version {
             return Err("Dart completion is stale; request it again".into());
         }
@@ -665,7 +667,10 @@ impl Session {
                         let Some(p) = snapshot.files.get(&path) else {
                             return;
                         };
-                        target.raw_diagnostics.borrow_mut().insert(path.clone(), diagnostics.clone());
+                        target
+                            .raw_diagnostics
+                            .borrow_mut()
+                            .insert(path.clone(), diagnostics.clone());
                         let mapped = diagnostics
                             .into_iter()
                             .filter_map(|d| {
@@ -970,8 +975,7 @@ impl Session {
                 }
             },
         );
-        self.service
-            .resolve_completion(item, move |resolved| cb(resolved));
+        self.service.resolve_completion(item, cb);
     }
 }
 

@@ -28,4 +28,9 @@ pub struct CoreConfig {
         desc = "Only allow double-click to open files in the file explorer"
     )]
     pub file_explorer_double_click: bool,
+    #[serde(default)]
+    #[field_names(
+        desc = "Automatically select the active editor file in the visible Project tree."
+    )]
+    pub always_select_opened_file: bool,
 }

@@ -6,7 +6,7 @@ use floem::{
     reactive::{
         Memo, ReadSignal, RwSignal, SignalGet, SignalUpdate, SignalWith, create_memo,
     },
-    style::{AlignItems, CursorStyle, Display},
+    style::{AlignItems, Display},
     views::{Decorators, label, stack, svg},
 };
 use lsp_types::DiagnosticSeverity;
@@ -20,7 +20,7 @@ use crate::{
     palette::kind::PaletteKind,
     panel::kind::PanelKind,
     source_control::SourceControlData,
-    widgets::tooltip_label,
+    widgets::{interactive_row_style, tooltip_label},
     window_tab::WindowTabData,
 };
 
@@ -57,8 +57,9 @@ pub fn status(
         }
         (errors, warnings)
     });
-    let background_progress = crate::background_tasks::status(window_tab_data.clone());
-    let tab_data = window_tab_data.mode().clone();
+    let background_progress =
+        crate::background_tasks::status(window_tab_data.clone());
+    let tab_data = window_tab_data.mode();
     let mode = create_memo(move |_| tab_data);
 
     stack((
@@ -160,17 +161,14 @@ pub fn status(
                     panel.show_panel(&PanelKind::Problem);
                 })
                 .style(move |s| {
-                    s.height_pct(100.0)
-                        .apply_if(diagnostic_count.get() == (0, 0), |s| s.hide())
-                        .padding_horiz(8.0)
-                        .items_center()
-                        .hover(|s| {
-                            s.cursor(CursorStyle::Pointer).background(
-                                config
-                                    .get()
-                                    .color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                            )
-                        })
+                    let config = config.get();
+                    interactive_row_style(
+                        s.height_pct(100.0)
+                            .apply_if(diagnostic_count.get() == (0, 0), |s| s.hide())
+                            .padding_horiz(8.0)
+                            .items_center(),
+                        &config,
+                    )
                 })
             },
         ))
@@ -238,19 +236,22 @@ pub fn status(
             })
             .ide_popout_menu(move || {
                 crate::widgets::popup_menu::Menu::new("").entry(
-                    crate::widgets::popup_menu::MenuItem::new("Editor Settings...").action(
-                        move || {
+                    crate::widgets::popup_menu::MenuItem::new("Editor Settings...")
+                        .action(move || {
                             workbench_command
                                 .send(SparrowWorkbenchCommand::OpenSettings)
-                        },
-                    ),
+                        }),
                 )
             });
             let file_access = tooltip_label(
                 config,
                 svg(move || {
                     let read_only = editor.get().is_some_and(|editor| {
-                        editor.doc_signal().get().content.with(|content| content.read_only())
+                        editor
+                            .doc_signal()
+                            .get()
+                            .content
+                            .with(|content| content.read_only())
                     });
                     config.get().ui_svg(if read_only {
                         "status.read-only"
@@ -266,7 +267,11 @@ pub fn status(
                 }),
                 move || {
                     if editor.get().is_some_and(|editor| {
-                        editor.doc_signal().get().content.with(|content| content.read_only())
+                        editor
+                            .doc_signal()
+                            .get()
+                            .content
+                            .with(|content| content.read_only())
                     }) {
                         "Read-only"
                     } else {
@@ -331,15 +336,14 @@ fn status_text<S: std::fmt::Display + 'static>(
             Display::None
         };
 
-        s.display(display)
-            .height_full()
-            .padding_horiz(8.0)
-            .items_center()
-            .color(config.color(SparrowColor::STATUS_FOREGROUND))
-            .hover(|s| {
-                s.cursor(CursorStyle::Pointer)
-                    .background(config.color(SparrowColor::PANEL_HOVERED_BACKGROUND))
-            })
-            .selectable(false)
+        interactive_row_style(
+            s.display(display)
+                .height_full()
+                .padding_horiz(8.0)
+                .items_center()
+                .color(config.color(SparrowColor::STATUS_FOREGROUND))
+                .selectable(false),
+            &config,
+        )
     })
 }

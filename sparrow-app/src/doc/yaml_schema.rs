@@ -121,27 +121,26 @@ fn validate(s: &Json, value: &Yaml, path: &mut Vec<Part>, issues: &mut Vec<Issue
         report(format!("Expected {}.", ts.join(" or ")), replacement);
         return;
     }
-    if let Some(choices) = s["enum"].as_array() {
-        if !choices
+    if let Some(choices) = s["enum"].as_array()
+        && !choices
             .iter()
             .any(|c| serde_yaml::to_value(c).ok().as_ref() == Some(value))
-        {
-            let fix = value
-                .as_str()
-                .and_then(|v| nearest(v, choices.iter().filter_map(Json::as_str)))
-                .map(str::to_owned);
-            report(
-                format!(
-                    "Expected one of: {}.",
-                    choices
-                        .iter()
-                        .map(Json::to_string)
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-                fix,
-            );
-        }
+    {
+        let fix = value
+            .as_str()
+            .and_then(|v| nearest(v, choices.iter().filter_map(Json::as_str)))
+            .map(str::to_owned);
+        report(
+            format!(
+                "Expected one of: {}.",
+                choices
+                    .iter()
+                    .map(Json::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            fix,
+        );
     }
     if s["format"] == "semver"
         && value
@@ -153,25 +152,24 @@ fn validate(s: &Json, value: &Yaml, path: &mut Vec<Part>, issues: &mut Vec<Issue
             None,
         );
     }
-    if let Some(pattern) = s["pattern"].as_str() {
-        if value.as_str().is_some_and(|v| {
+    if let Some(pattern) = s["pattern"].as_str()
+        && value.as_str().is_some_and(|v| {
             regex::Regex::new(pattern).is_ok_and(|r| !r.is_match(v))
-        }) {
-            report("Use a lower_case_with_underscores package name that does not begin with a digit.".into(),None);
-        }
+        })
+    {
+        report("Use a lower_case_with_underscores package name that does not begin with a digit.".into(),None);
     }
-    if let Some(n) = value.as_f64() {
-        if s["minimum"].as_f64().is_some_and(|min| n < min)
-            || s["maximum"].as_f64().is_some_and(|max| n > max)
-        {
-            report(
-                format!(
-                    "Value is outside the allowed range (minimum {}, maximum {}).",
-                    s["minimum"], s["maximum"]
-                ),
-                None,
-            );
-        }
+    if let Some(n) = value.as_f64()
+        && (s["minimum"].as_f64().is_some_and(|min| n < min)
+            || s["maximum"].as_f64().is_some_and(|max| n > max))
+    {
+        report(
+            format!(
+                "Value is outside the allowed range (minimum {}, maximum {}).",
+                s["minimum"], s["maximum"]
+            ),
+            None,
+        );
     }
     if let Some(map) = value.as_mapping() {
         if let Some(required) = s["required"].as_array() {
@@ -717,7 +715,7 @@ mod tests {
     }
     #[test]
     fn exact_locations_and_small_fixes_preserve_comments_and_flow_yaml() {
-        let text = "analyzer:\r\n  errors: {unused_import: warnign} # é🙂\r\nformatter: {trailing_commas: presrve}\r\n";
+        let text = "analyzer:\r\n  errors: {unused_import: warning} # é🙂\r\nformatter: {trailing_commas: preserve}\r\n";
         let diagnostics = diagnostics(Path::new(OPT), text);
         assert_eq!(diagnostics.len(), 2);
         assert_eq!(diagnostics[0].range.start, Position::new(1, 26));
@@ -735,7 +733,7 @@ mod tests {
     }
     #[test]
     fn typo_key_and_boolean_fixes_work_but_aliases_are_not_rewritten() {
-        let text = "analyzer:\n  langauge: {strict-casts: true}\n";
+        let text = "analyzer:\n  langauge: {strict-casts: true}\n"; // spellchecker:disable-line
         let actions = code_actions(Path::new(OPT), text, 1);
         assert_eq!(actions.len(), 1);
         let text = "analyzer:\n  language:\n    strict-casts: 'true' # keep me\n";
@@ -790,22 +788,22 @@ pub(super) fn completion_context(
     let mut found = None;
     for replacement in [CURSOR.to_owned(), format!("{CURSOR}: null")] {
         let probe = format!("{}{replacement}{}", &text[..start], &text[end..]);
-        if let Ok(value) = serde_yaml::from_str::<Yaml>(&probe) {
-            if let Some((path, key)) = cursor_path(&value, &mut vec![]) {
-                // An unfinished mapping key can parse as its parent's scalar
-                // value. Try the key probe before accepting that interpretation.
-                if !key
-                    && at_path(root, &path).is_some_and(|s| {
-                        types(s).contains(&"object")
-                            && !types(s).contains(&"string")
-                            && !types(s).contains(&"array")
-                    })
-                {
-                    continue;
-                }
-                found = Some((value, path, key));
-                break;
+        if let Ok(value) = serde_yaml::from_str::<Yaml>(&probe)
+            && let Some((path, key)) = cursor_path(&value, &mut vec![])
+        {
+            // An unfinished mapping key can parse as its parent's scalar
+            // value. Try the key probe before accepting that interpretation.
+            if !key
+                && at_path(root, &path).is_some_and(|s| {
+                    types(s).contains(&"object")
+                        && !types(s).contains(&"string")
+                        && !types(s).contains(&"array")
+                })
+            {
+                continue;
             }
+            found = Some((value, path, key));
+            break;
         }
     }
     let (document, context, key) = found?;

@@ -5,9 +5,8 @@ use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
     project_search::{preview, view::open_files},
     widgets::{
-        ButtonKind, Divider, empty_state,
+        ButtonKind, Divider, M3Checkbox, empty_state,
         floating_search::{floating_search, search_field},
-        M3Checkbox,
         modal_focus::{ModalChoice, ModalFocus, restore_workbench_on_close},
         search_match_options::search_match_options,
         search_result_row::{search_result_bounds, search_result_row},
@@ -462,11 +461,11 @@ pub(crate) fn view(window: Rc<WindowTabData>) -> impl View {
         },
     )
     .on_event(EventListener::KeyDown, move |event| {
-        if let Event::KeyDown(key) = event {
-            if key.key.logical_key == Key::Named(NamedKey::Escape) {
-                active.set(false);
-                return EventPropagation::Stop;
-            }
+        if let Event::KeyDown(key) = event
+            && key.key.logical_key == Key::Named(NamedKey::Escape)
+        {
+            active.set(false);
+            return EventPropagation::Stop;
         }
         EventPropagation::Continue
     });

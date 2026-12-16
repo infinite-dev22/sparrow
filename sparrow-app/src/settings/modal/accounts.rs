@@ -14,9 +14,7 @@ use crate::{
     config::{SparrowConfig, color::SparrowColor},
     panel::workflow_tools::{Notice, record},
     vcs_credentials::{self, Account, AccountProvider, AccountStatus, StorageKind},
-    widgets::{
-        ButtonKind, TextField, dropdown_with_label, m3_from_config,
-    },
+    widgets::{ButtonKind, TextField, dropdown_with_label, m3_from_config},
 };
 
 fn refresh_accounts(reload: RwSignal<u64>) {
@@ -174,25 +172,26 @@ pub(super) fn view(
         .kind(ButtonKind::Outlined)
         .colors(move || crate::widgets::m3_from_config(config))
         .into_view()
-    .on_click_stop(move |_| {
-        let host = link_host.get_untracked();
-        match vcs_credentials::token_creation_page(&host) {
-            Ok(url) => {
-                let send = create_ext_action(Scope::current(), move |result| {
-                    if let Err(error) = result {
-                        link_status.set(error);
-                    }
-                });
-                thread::spawn(move || {
-                    send(open::that(url).map_err(|_| {
-                        "Unable to open the token page in your browser.".to_string()
-                    }));
-                });
+        .on_click_stop(move |_| {
+            let host = link_host.get_untracked();
+            match vcs_credentials::token_creation_page(&host) {
+                Ok(url) => {
+                    let send = create_ext_action(Scope::current(), move |result| {
+                        if let Err(error) = result {
+                            link_status.set(error);
+                        }
+                    });
+                    thread::spawn(move || {
+                        send(open::that(url).map_err(|_| {
+                            "Unable to open the token page in your browser."
+                                .to_string()
+                        }));
+                    });
+                }
+                Err(error) => link_status.set(error),
             }
-            Err(error) => link_status.set(error),
-        }
-    })
-    .style(move |s| s.apply_if(provider.get() != "github", |s| s.hide()));
+        })
+        .style(move |s| s.apply_if(provider.get() != "github", |s| s.hide()));
 
     let provider_picker = dropdown_with_label(
         provider,
@@ -205,12 +204,15 @@ pub(super) fn view(
         |_| {},
     );
     let fallback_toggle = crate::widgets::M3Button::new(move || {
-            if allow_session_fallback.get() {
-                "✓ Allow session-only memory fallback (default)"
-            } else {
-                "Allow session-only memory fallback"
-            }
-        }).kind(ButtonKind::Plain).colors(move || crate::widgets::m3_from_config(config)).into_view()
+        if allow_session_fallback.get() {
+            "✓ Allow session-only memory fallback (default)"
+        } else {
+            "Allow session-only memory fallback"
+        }
+    })
+    .kind(ButtonKind::Plain)
+    .colors(move || crate::widgets::m3_from_config(config))
+    .into_view()
     .on_click_stop(move |_| {
         allow_session_fallback.update(|enabled| *enabled = !*enabled);
     });

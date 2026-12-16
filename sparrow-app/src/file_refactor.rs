@@ -4,9 +4,7 @@ mod view;
 pub use view::view;
 
 use crate::window_tab::WindowTabData;
-use floem::{
-    reactive::{RwSignal, Scope, SignalGet, SignalUpdate, SignalWith},
-};
+use floem::reactive::{RwSignal, Scope, SignalGet, SignalUpdate, SignalWith};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -152,11 +150,10 @@ impl State {
             .plan
             .get_untracked()
             .filter(|p| !deleting && p.old == old && p.new == new)
+            && !preview
         {
-            if !preview {
-                self.apply(window, plan);
-                return;
-            }
+            self.apply(window, plan);
+            return;
         }
         if !window.common.dart_lsp.is_available() {
             self.error
@@ -225,15 +222,13 @@ impl State {
                         for (path, _, text) in &completion.files {
                             if path != &completion.old {
                                 w.main_split.docs.with_untracked(|docs| {
-                                    if let Some(doc) = docs.get(path) {
-                                        if doc.is_pristine() {
-                                            doc.reload(
-                                                lapce_xi_rope::Rope::from(
-                                                    text.clone(),
-                                                ),
-                                                true,
-                                            );
-                                        }
+                                    if let Some(doc) = docs.get(path)
+                                        && doc.is_pristine()
+                                    {
+                                        doc.reload(
+                                            lapce_xi_rope::Rope::from(text.clone()),
+                                            true,
+                                        );
                                     }
                                 });
                             }
@@ -280,19 +275,19 @@ impl State {
                                 editor.update_doc(doc.clone());
                             }
                         }
-                        if !completion.deleting {
-                            if let Some(root) = w.workspace.path.as_deref() {
-                                w.run_configs.update(|configs| {
-                                    for config in configs {
-                                        crate::dart::run_config::rebind_file(
-                                            config,
-                                            root,
-                                            &completion.old,
-                                            &completion.new,
-                                        );
-                                    }
-                                });
-                            }
+                        if !completion.deleting
+                            && let Some(root) = w.workspace.path.as_deref()
+                        {
+                            w.run_configs.update(|configs| {
+                                for config in configs {
+                                    crate::dart::run_config::rebind_file(
+                                        config,
+                                        root,
+                                        &completion.old,
+                                        &completion.new,
+                                    );
+                                }
+                            });
                         }
                         w.main_split.docs.update(|docs| {
                             docs.remove(&completion.old);
@@ -307,9 +302,56 @@ impl State {
                                 items.insert(completion.new.clone(), value);
                             }
                         });
+                        if completion.deleting {
+                            w.main_split
+                                .closed_tabs
+                                .update(|tabs| tabs.remove(&completion.old));
+                            w.common
+                                .recent_files
+                                .update(|files| files.remove(&completion.old));
+                            w.common.recent_locations.update(|locations| {
+                                locations.remove(&completion.old)
+                            });
+                        } else {
+                            let retarget = |path: &Path| {
+                                (path == completion.old)
+                                    .then(|| completion.new.clone())
+                            };
+                            w.main_split
+                                .closed_tabs
+                                .update(|tabs| tabs.retarget(retarget));
+                            w.common
+                                .recent_files
+                                .update(|files| files.retarget(retarget));
+                            w.common
+                                .recent_locations
+                                .update(|locations| locations.retarget(retarget));
+                        }
+                        w.common.last_edit.update(|edit| {
+                            if let Some((path, _)) = edit
+                                && *path == completion.old
+                            {
+                                if completion.deleting {
+                                    *edit = None;
+                                } else {
+                                    *path = completion.new.clone();
+                                }
+                            }
+                        });
                         w.common.bookmarks.update(|items| {
                             if let Some(value) = items.remove(&completion.old) {
                                 items.insert(completion.new.clone(), value);
+                            }
+                        });
+                        w.common.numbered_bookmarks.update(|items| {
+                            if completion.deleting {
+                                items.retain(|_, mark| mark.path != completion.old);
+                            } else {
+                                for mark in items.values_mut() {
+                                    if mark.path == completion.old {
+                                        mark.path = completion.new.clone();
+                                    }
+                                }
                             }
                         });
                         w.common.dart_lsp.send_close(completion.old.clone());
@@ -322,8 +364,14 @@ impl State {
                 }
             },
         );
-        let task = window.common.background_tasks.begin("Applying file refactor", None);
-        std::thread::spawn(move || { let _task = task; send(plan.apply()); });
+        let task = window
+            .common
+            .background_tasks
+            .begin("Applying file refactor", None);
+        std::thread::spawn(move || {
+            let _task = task;
+            send(plan.apply());
+        });
     }
 }
 fn prepare(

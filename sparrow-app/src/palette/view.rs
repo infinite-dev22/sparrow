@@ -8,7 +8,9 @@ use crate::{
     palette::{
         PaletteStatus,
         item::{PaletteItem, PaletteItemContent},
+        kind::PaletteKind,
     },
+    widgets::selectable_row_style,
     window_tab::WindowTabData,
 };
 use floem::{
@@ -16,12 +18,11 @@ use floem::{
     event::EventListener,
     peniko::kurbo::{Point, Rect, Size},
     reactive::{ReadSignal, SignalGet, SignalUpdate, SignalWith},
-    style::{AlignItems, CursorStyle, Display, Position},
+    style::{AlignItems, Display, Position},
     unit::PxPctAuto,
     views::{
-        Decorators, VirtualVector, container,
-        scroll::PropagatePointerWheel,
-        stack, text, virtual_stack,
+        Decorators, VirtualVector, container, label, scroll::PropagatePointerWheel,
+        stack, virtual_stack,
     },
 };
 
@@ -29,10 +30,10 @@ mod input;
 mod item;
 mod preview;
 
+use crate::widgets::sparrow_scroll;
 use input::palette_input;
 use item::palette_item;
 use preview::palette_preview;
-use crate::widgets::sparrow_scroll;
 
 struct PaletteItems(im::Vector<PaletteItem>);
 
@@ -61,6 +62,10 @@ fn palette_content(
     layout_rect: ReadSignal<Rect>,
 ) -> impl View {
     let items = window_tab_data.palette.filtered_items;
+    let kind = window_tab_data.palette.kind;
+    let bookmarks = window_tab_data.common.bookmarks;
+    let numbered_bookmarks = window_tab_data.common.numbered_bookmarks;
+    let source_message = window_tab_data.palette.source_message;
     let keymaps = window_tab_data
         .palette
         .keypress
@@ -111,13 +116,8 @@ fn palette_content(
                         clicked_index.set(Some(i));
                     })
                     .style(move |s| {
-                        s.width_full().cursor(CursorStyle::Pointer).hover(|s| {
-                            s.background(
-                                config
-                                    .get()
-                                    .color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                            )
-                        })
+                        let config = config.get();
+                        selectable_row_style(s.width_full(), &config, false)
                     })
                 },
             )
@@ -137,7 +137,27 @@ fn palette_content(
                 .min_height(0.0)
                 .set(PropagatePointerWheel, false)
         }),
-        text("No matching results").style(move |s| {
+        label(move || {
+            if matches!(
+                input.with(|input| input.kind),
+                PaletteKind::WorkspaceClass
+                    | PaletteKind::WorkspaceSymbol
+                    | PaletteKind::ClipboardHistory
+                    | PaletteKind::ShowUsages
+                    | PaletteKind::ContextInfo
+            ) {
+                source_message.get()
+            } else if kind.get() == PaletteKind::Bookmarks
+                && bookmarks
+                    .with(|items| items.values().all(|lines| lines.is_empty()))
+                && numbered_bookmarks.with(|items| items.is_empty())
+            {
+                "Use Toggle Bookmark in the editor to add a line bookmark.".into()
+            } else {
+                "No matching results".into()
+            }
+        })
+        .style(move |s| {
             s.display(if items.with(|items| items.is_empty()) {
                 Display::Flex
             } else {

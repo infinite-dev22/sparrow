@@ -12,7 +12,10 @@ use floem::{
     reactive::SignalGet,
     style::{Background, CursorStyle, Style, StyleClass, Transition},
     style_class,
-    views::{Decorators, Scroll, scroll, scroll::{Handle, Track}},
+    views::{
+        Decorators, Scroll, scroll,
+        scroll::{Handle, Track},
+    },
 };
 
 use super::motion::PopupAppearance;
@@ -49,7 +52,10 @@ pub(crate) fn scrollbar_theme(style: Style, color: Color) -> Style {
 }
 
 /// Let the popup drive the handle and track opacity while its input is disabled.
-pub(crate) fn popup_scrollbar_style(style: Style, appearance: PopupAppearance) -> Style {
+pub(crate) fn popup_scrollbar_style(
+    style: Style,
+    appearance: PopupAppearance,
+) -> Style {
     let color = match style.clone().apply_class(Handle).get(Background) {
         Some(Brush::Solid(color)) => color,
         _ if appearance.open.get() => return style,

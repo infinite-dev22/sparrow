@@ -4,10 +4,7 @@ use floem::{
     View,
     event::EventListener,
     reactive::{SignalGet, SignalUpdate},
-    views::{
-        Decorators,
-        stack,
-    },
+    views::{Decorators, stack},
 };
 
 use super::kind::PanelKind;

@@ -243,8 +243,8 @@ color-preference = "dark"
         let base = theme
             .base
             .resolve(Some(&DEFAULT_DARK_THEME_COLOR_CONFIG.base));
-        let ui = theme
-            .resolve_ui_color(&base, Some(&DEFAULT_SPARROW_CONFIG.color.ui));
+        let ui =
+            theme.resolve_ui_color(&base, Some(&DEFAULT_SPARROW_CONFIG.color.ui));
 
         // Basic override from the test theme.
         assert_eq!(

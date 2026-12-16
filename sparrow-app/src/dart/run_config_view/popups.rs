@@ -15,8 +15,8 @@ use crate::{
     config::color::SparrowColor,
     dart::run_config::{self},
     widgets::{
-        ButtonKind, M3Checkbox, TextField, dropdown_with_label, m3_from_config,
-        sparrow_scroll,
+        ButtonKind, M3Checkbox, TextField, dropdown_with_label,
+        interactive_row_style, m3_from_config, sparrow_scroll,
     },
 };
 use floem::{
@@ -272,13 +272,13 @@ pub(super) fn env_dialog(d: Rc<Dialog>, popups: Popups, cx: Scope) -> impl View 
             })
             .style(move |s| {
                 let c = config.get();
-                s.size(24.0, 22.0)
-                    .items_center()
-                    .justify_center()
-                    .border_radius(4.0)
-                    .hover(|s| {
-                        s.background(c.color(SparrowColor::PANEL_HOVERED_BACKGROUND))
-                    })
+                interactive_row_style(
+                    s.size(24.0, 22.0)
+                        .items_center()
+                        .justify_center()
+                        .border_radius(4.0),
+                    &c,
+                )
             })
     };
 

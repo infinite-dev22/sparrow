@@ -293,10 +293,10 @@ impl VmServiceClient {
     pub fn set_debug_paint(&self, isolate_id: Option<&str>, enabled: bool) {
         let mut params =
             json!({ "enabled": if enabled { "true" } else { "false" } });
-        if let Some(id) = isolate_id {
-            if let Some(map) = params.as_object_mut() {
-                map.insert("isolateId".to_string(), json!(id));
-            }
+        if let Some(id) = isolate_id
+            && let Some(map) = params.as_object_mut()
+        {
+            map.insert("isolateId".to_string(), json!(id));
         }
         self.call_service_extension("ext.flutter.debugPaint", params);
     }
@@ -305,10 +305,10 @@ impl VmServiceClient {
     pub fn set_performance_overlay(&self, isolate_id: Option<&str>, enabled: bool) {
         let mut params =
             json!({ "enabled": if enabled { "true" } else { "false" } });
-        if let Some(id) = isolate_id {
-            if let Some(map) = params.as_object_mut() {
-                map.insert("isolateId".to_string(), json!(id));
-            }
+        if let Some(id) = isolate_id
+            && let Some(map) = params.as_object_mut()
+        {
+            map.insert("isolateId".to_string(), json!(id));
         }
         self.call_service_extension("ext.flutter.showPerformanceOverlay", params);
     }
@@ -317,10 +317,10 @@ impl VmServiceClient {
     pub fn set_slow_animations(&self, isolate_id: Option<&str>, enabled: bool) {
         let mut params =
             json!({ "timeDilation": if enabled { "5.0" } else { "1.0" } });
-        if let Some(id) = isolate_id {
-            if let Some(map) = params.as_object_mut() {
-                map.insert("isolateId".to_string(), json!(id));
-            }
+        if let Some(id) = isolate_id
+            && let Some(map) = params.as_object_mut()
+        {
+            map.insert("isolateId".to_string(), json!(id));
         }
         self.call_service_extension("ext.flutter.timeDilation", params);
     }
@@ -329,10 +329,10 @@ impl VmServiceClient {
     pub fn set_repaint_rainbow(&self, isolate_id: Option<&str>, enabled: bool) {
         let mut params =
             json!({ "enabled": if enabled { "true" } else { "false" } });
-        if let Some(id) = isolate_id {
-            if let Some(map) = params.as_object_mut() {
-                map.insert("isolateId".to_string(), json!(id));
-            }
+        if let Some(id) = isolate_id
+            && let Some(map) = params.as_object_mut()
+        {
+            map.insert("isolateId".to_string(), json!(id));
         }
         self.call_service_extension("ext.flutter.repaintRainbow", params);
     }
@@ -340,10 +340,10 @@ impl VmServiceClient {
     /// Force Flutter widget tree reassembly.
     pub fn reassemble(&self, isolate_id: Option<&str>) {
         let mut params = json!({});
-        if let Some(id) = isolate_id {
-            if let Some(map) = params.as_object_mut() {
-                map.insert("isolateId".to_string(), json!(id));
-            }
+        if let Some(id) = isolate_id
+            && let Some(map) = params.as_object_mut()
+        {
+            map.insert("isolateId".to_string(), json!(id));
         }
         self.call_service_extension("ext.flutter.reassemble", params);
     }
@@ -1334,10 +1334,11 @@ impl FlutterInspectorData {
     /// `flutter run` banner for the active Flutter terminal.
     pub fn on_vm_url(&self, term_id: TermId, url: String) {
         // Ignore if we already have this exact URL for this term.
-        if let Some((existing_term, existing_url)) = self.vm_url.get_untracked() {
-            if existing_term == term_id && existing_url == url {
-                return;
-            }
+        if let Some((existing_term, existing_url)) = self.vm_url.get_untracked()
+            && existing_term == term_id
+            && existing_url == url
+        {
+            return;
         }
         self.root.set(None);
         self.select_widget(None);
@@ -1475,16 +1476,16 @@ impl FlutterInspectorData {
                 widget_id,
                 layout,
                 result,
-            } if self.is_current(*generation) => {
-                if self.requested_widget.get_untracked().as_ref() == Some(widget_id)
-                {
-                    let target = if *layout {
-                        self.widget_layout
-                    } else {
-                        self.widget_details
-                    };
-                    target.set(result.clone());
-                }
+            } if self.is_current(*generation)
+                && self.requested_widget.get_untracked().as_ref()
+                    == Some(widget_id) =>
+            {
+                let target = if *layout {
+                    self.widget_layout
+                } else {
+                    self.widget_details
+                };
+                target.set(result.clone());
             }
             _ => {}
         }

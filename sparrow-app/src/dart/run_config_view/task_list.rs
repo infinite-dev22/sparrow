@@ -69,24 +69,26 @@ pub(super) fn task_list(d: Rc<Dialog>) -> impl View {
                         keyboard.control(
                             crate::widgets::M3Checkbox::new(checked)
                                 .config(config)
-                                .colors(move || crate::widgets::m3_from_config(config))
+                                .colors(move || {
+                                    crate::widgets::m3_from_config(config)
+                                })
                                 .on_change(set_enabled)
                                 .into_view()
                                 // ModalFocus moves focus to the wrapper. Pointer clicks
                                 // still use the checkbox's change handler.
                                 .on_event(EventListener::KeyDown, move |event| {
-                                    if let Event::KeyDown(key) = event {
-                                        if matches!(
+                                    if let Event::KeyDown(key) = event
+                                        && matches!(
                                             key.key.physical_key,
                                             PhysicalKey::Code(
                                                 KeyCode::Space
                                                     | KeyCode::Enter
                                                     | KeyCode::NumpadEnter
                                             )
-                                        ) {
-                                            activate(!is_enabled());
-                                            return EventPropagation::Stop;
-                                        }
+                                        )
+                                    {
+                                        activate(!is_enabled());
+                                        return EventPropagation::Stop;
                                     }
                                     EventPropagation::Continue
                                 }),

@@ -31,26 +31,28 @@ pub(crate) fn hover(window_tab_data: Rc<WindowTabData>) -> impl View {
                 floem::views::label(move || hover_data.diagnostics.get().join("\n"))
                     .style(|s| s.max_width(600.0)),
                 crate::widgets::M3Button::new(move || {
-                        hover_data
-                            .suggestion
-                            .get()
-                            .map(|title| format!("Quick fixes · {title}"))
-                            .unwrap_or_else(|| "Quick fixes (Alt+Enter)".into())
-                    }).kind(crate::widgets::ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
+                    hover_data
+                        .suggestion
+                        .get()
+                        .map(|title| format!("Quick fixes · {title}"))
+                        .unwrap_or_else(|| "Quick fixes (Alt+Enter)".into())
+                })
+                .kind(crate::widgets::ButtonKind::Outlined)
+                .colors(move || crate::widgets::m3_from_config(config))
+                .into_view()
                 .on_click_stop(move |_| {
                     if let Some(editor) =
                         actions_window.main_split.active_editor.get_untracked()
+                        && editor.id() == hover_data.editor_id.get_untracked()
                     {
-                        if editor.id() == hover_data.editor_id.get_untracked() {
-                            editor.go_to_position(
-                                crate::editor::location::EditorPosition::Offset(
-                                    hover_data.offset.get_untracked(),
-                                ),
-                                None,
-                                None,
-                            );
-                            editor.show_code_actions(false);
-                        }
+                        editor.go_to_position(
+                            crate::editor::location::EditorPosition::Offset(
+                                hover_data.offset.get_untracked(),
+                            ),
+                            None,
+                            None,
+                        );
+                        editor.show_code_actions(false);
                     }
                 }),
             ))

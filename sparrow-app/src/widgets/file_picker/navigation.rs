@@ -20,8 +20,8 @@ use super::{Browser, Complete, Config, FileDialogOptions};
 use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
     widgets::{
-        ButtonKind, TextField, breadcrumb_item, clickable_icon,
-        dropdown::Dropdown, horizontal_scroll, m3_from_config, tooltip_label,
+        ButtonKind, TextField, breadcrumb_item, clickable_icon, dropdown::Dropdown,
+        horizontal_scroll, m3_from_config, tooltip_label,
     },
 };
 
@@ -178,7 +178,10 @@ fn action_menu(
                     .border_radius(6)
                     .class(ListItemClass, |s| {
                         s.selected(|s| {
-                            s.background(config.color(SparrowColor::PANEL_SELECTION_BACKGROUND))
+                            s.background(
+                                config
+                                    .color(SparrowColor::PANEL_SELECTION_BACKGROUND),
+                            )
                         })
                     })
                     .class(Handle, |s| {
@@ -189,16 +192,30 @@ fn action_menu(
     tooltip_label(config, menu, move || tooltip)
 }
 
-pub(super) fn header(
-    title: String,
-    browser: Browser,
-    home: Option<PathBuf>,
-    project: Option<PathBuf>,
-    location: impl View + 'static,
-    show_preview: RwSignal<bool>,
-    finish: Complete,
-    config: Config,
+pub(super) struct HeaderParams<Location> {
+    pub(super) title: String,
+    pub(super) browser: Browser,
+    pub(super) home: Option<PathBuf>,
+    pub(super) project: Option<PathBuf>,
+    pub(super) location: Location,
+    pub(super) show_preview: RwSignal<bool>,
+    pub(super) finish: Complete,
+    pub(super) config: Config,
+}
+
+pub(super) fn header<Location: View + 'static>(
+    params: HeaderParams<Location>,
 ) -> impl View {
+    let HeaderParams {
+        title,
+        browser,
+        home,
+        project,
+        location,
+        show_preview,
+        finish,
+        config,
+    } = params;
     let back = browser.clone();
     let history = browser.history;
     let forward = browser.clone();

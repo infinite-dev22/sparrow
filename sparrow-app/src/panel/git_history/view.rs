@@ -5,7 +5,7 @@ use super::{
     BranchKind, ChangedFile, ChipKind, Details, Filters, Log, TreeRow, build_tree,
     files, load, ref_chips,
 };
-use crate::panel::{kind::PanelKind, reference_tools::output};
+use crate::panel::{kind::PanelKind, reference_tools::output, tree_row::tree_row};
 use crate::widgets::{TextField, m3_from_config};
 use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
@@ -49,12 +49,11 @@ fn file_tree(files: &[ChangedFile], closed: &BTreeSet<PathBuf>) -> Vec<FileRow> 
     ) {
         let mut directories = BTreeSet::new();
         for file in files {
-            if let Ok(relative) = file.path.strip_prefix(prefix) {
-                if relative.components().count() > 1 {
-                    if let Some(first) = relative.components().next() {
-                        directories.insert(prefix.join(first.as_os_str()));
-                    }
-                }
+            if let Ok(relative) = file.path.strip_prefix(prefix)
+                && relative.components().count() > 1
+                && let Some(first) = relative.components().next()
+            {
+                directories.insert(prefix.join(first.as_os_str()));
             }
         }
         for path in directories {
@@ -304,7 +303,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     };
     let branch_tree = dyn_stack(
         move || tree.get(),
-        |row| tree_key(row),
+        tree_key,
         move |row| {
             let checkout = checkout.clone();
             match row {
@@ -333,30 +332,51 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         })
                         .into_any()
                 }
-                TreeRow::Section { id, title, open } => stack((
-                    crate::widgets::tree_chevron(config, move || open, || true),
-                    label(move || title),
-                ))
-                .on_click_stop(move |_| toggle_tree(id.to_string()))
-                .style(|s| s.height(24.0).items_center().gap(5.0).padding_left(8.0))
-                .into_any(),
+                TreeRow::Section { id, title, open } => {
+                    let toggle = Rc::new(move || toggle_tree(id.to_string()));
+                    let on_toggle = toggle.clone();
+                    tree_row(
+                        0,
+                        14.0,
+                        || 24.0,
+                        move || open,
+                        || true,
+                        false,
+                        move || on_toggle(),
+                        config,
+                        RwSignal::new(false),
+                        || false,
+                        true,
+                        label(move || title).style(|s| s.padding_left(4.0)),
+                        move || toggle(),
+                    )
+                    .into_any()
+                }
                 TreeRow::Folder {
                     id,
                     name,
                     depth,
                     open,
-                } => stack((
-                    crate::widgets::tree_chevron(config, move || open, || true),
-                    label(move || name.clone()),
-                ))
-                .on_click_stop(move |_| toggle_tree(id.clone()))
-                .style(move |s| {
-                    s.height(24.0)
-                        .items_center()
-                        .gap(5.0)
-                        .padding_left(16.0 + depth as f32 * 14.0)
-                })
-                .into_any(),
+                } => {
+                    let toggle = Rc::new(move || toggle_tree(id.clone()));
+                    let on_toggle = toggle.clone();
+                    tree_row(
+                        depth,
+                        14.0,
+                        || 24.0,
+                        move || open,
+                        || true,
+                        false,
+                        move || on_toggle(),
+                        config,
+                        RwSignal::new(false),
+                        || false,
+                        true,
+                        label(move || name.clone()).style(|s| s.padding_left(12.0)),
+                        move || toggle(),
+                    )
+                    .into_any()
+                }
                 TreeRow::Ref {
                     branch: item,
                     name,
@@ -559,27 +579,26 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
         .keyboard_navigable()
         .on_event_cont(EventListener::PointerDown, move |_| log_id.request_focus())
         .on_event(EventListener::KeyDown, move |event| {
-            if let Event::KeyDown(key) = event {
-                if matches!(
+            if let Event::KeyDown(key) = event
+                && matches!(
                     key.key.logical_key,
                     Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown)
-                ) {
-                    let rows = filtered.get_untracked();
-                    let at = rows
-                        .iter()
-                        .position(|row| row.hash == selected.get_untracked())
-                        .unwrap_or(0);
-                    let next =
-                        if key.key.logical_key == Key::Named(NamedKey::ArrowUp) {
-                            at.saturating_sub(1)
-                        } else {
-                            (at + 1).min(rows.len().saturating_sub(1))
-                        };
-                    if let Some(row) = rows.get(next) {
-                        selected.set(row.hash.clone());
-                    }
-                    return EventPropagation::Stop;
+                )
+            {
+                let rows = filtered.get_untracked();
+                let at = rows
+                    .iter()
+                    .position(|row| row.hash == selected.get_untracked())
+                    .unwrap_or(0);
+                let next = if key.key.logical_key == Key::Named(NamedKey::ArrowUp) {
+                    at.saturating_sub(1)
+                } else {
+                    (at + 1).min(rows.len().saturating_sub(1))
+                };
+                if let Some(row) = rows.get(next) {
+                    selected.set(row.hash.clone());
                 }
+                return EventPropagation::Stop;
             }
             EventPropagation::Continue
         });
@@ -617,7 +636,9 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                     .padding_horiz(10.0)
                     .items_center()
                     .border_radius(3.0)
-                    .background(config.get().color(SparrowColor::PANEL_HOVERED_BACKGROUND))
+                    .background(
+                        config.get().color(SparrowColor::PANEL_HOVERED_BACKGROUND),
+                    )
             }),
         ),
         stack((
@@ -629,14 +650,14 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                 crate::widgets::sparrow_scroll(branch_tree)
                     .style(|s| s.flex_grow(1.0_f32).width_full().min_height(0.0)),
             ))
-                .style(move |s| {
-                    s.width_pct(24.0)
-                        .height_full()
-                        .padding(6.0)
-                        .flex_col()
-                        .border_right(1.0)
-                        .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
-                }),
+            .style(move |s| {
+                s.width_pct(24.0)
+                    .height_full()
+                    .padding(6.0)
+                    .flex_col()
+                    .border_right(1.0)
+                    .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
+            }),
             // ── log ──
             stack((
                 stack((
@@ -670,7 +691,7 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         },
                         |_| {},
                     )
-                        .style(|s| s.max_width(130.0)),
+                    .style(|s| s.max_width(130.0)),
                     TextField::new(path)
                         .colors(move || m3_from_config(config))
                         .placeholder("Paths")
@@ -694,13 +715,13 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         config,
                     ),
                 ))
-                    .style(|s| {
-                        s.min_height(30.0)
-                            .width_full()
-                            .gap(6.0)
-                            .padding_horiz(6.0)
-                            .items_center()
-                    }),
+                .style(|s| {
+                    s.min_height(30.0)
+                        .width_full()
+                        .gap(6.0)
+                        .padding_horiz(6.0)
+                        .items_center()
+                }),
                 label(move || state.with(|s| s.error.clone())).style(move |s| {
                     s.width_full()
                         .padding(12.0)
@@ -712,61 +733,66 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                 }),
                 log_rows,
             ))
-                .style(|s| s.width_pct(50.0).height_full().flex_col()),
+            .style(|s| s.width_pct(50.0).height_full().flex_col()),
             // ── details ──
             stack((
                 crate::widgets::sparrow_scroll(
                     dyn_stack(
                         move || detail.with(|d| file_tree(&d.files, &closed.get())),
-                        move |file| (selected.get_untracked(), file.path.clone(), file.directory),
+                        move |file| {
+                            (
+                                selected.get_untracked(),
+                                file.path.clone(),
+                                file.directory,
+                            )
+                        },
                         move |file| {
                             let target = file.path.clone();
-                            let folder_toggle = file.path.clone();
                             let selection = file.path.clone();
-                            let highlight = file.path.clone();
                             let directory = file.directory;
                             let level = file.level;
                             let count = file.count;
                             let revision = selected.get_untracked();
                             let split = split.clone();
                             let root = state.with_untracked(|s| s.root.clone());
+                            let file_name = file
+                                .path
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .to_string();
                             let folder = file
                                 .path
                                 .parent()
                                 .unwrap_or(Path::new(""))
                                 .to_string_lossy()
                                 .to_string();
-                            stack((
-                                crate::widgets::tree_chevron(
-                                    config,
-                                    move || !closed.with(|set| set.contains(&folder_toggle)),
-                                    move || directory,
-                                ),
+                            let row_color = match file.status.as_str() {
+                                "A" => SparrowColor::SOURCE_CONTROL_ADDED,
+                                "D" => SparrowColor::SOURCE_CONTROL_REMOVED,
+                                _ if directory => SparrowColor::PANEL_FOREGROUND,
+                                _ => SparrowColor::SOURCE_CONTROL_MODIFIED,
+                            };
+                            let icon_path = file.path.clone();
+                            let content = stack((
                                 svg({
-                                    let path = file.path.clone();
                                     move || {
                                         if directory {
-                                            config.get().folder_svg(&path).0
+                                            config.get().folder_svg(&icon_path).0
                                         } else {
-                                            config.get().file_svg(&path).0
+                                            config.get().file_svg(&icon_path).0
                                         }
                                     }
                                 })
-                                    .style(|s| s.size(14.0, 14.0)),
+                                .style(|s| s.size(14.0, 14.0)),
                                 label(move || {
-                                    let name = file
-                                        .path
-                                        .file_name()
-                                        .unwrap_or_default()
-                                        .to_string_lossy()
-                                        .to_string();
                                     if directory {
-                                        format!("{name}  {count} files")
+                                        format!("{file_name}  {count} files")
                                     } else {
-                                        name
+                                        file_name.clone()
                                     }
                                 })
-                                    .style(|s| s.text_ellipsis()),
+                                .style(|s| s.text_ellipsis()),
                                 label(move || {
                                     if directory {
                                         String::new()
@@ -774,66 +800,82 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                                         folder.clone()
                                     }
                                 })
-                                    .style(move |s| {
-                                        s.min_width(0.0)
-                                            .text_ellipsis()
-                                            .color(config.get().color(SparrowColor::EDITOR_DIM))
-                                    }),
-                            ))
-                                .on_click_stop(move |_| {
-                                    selected_file.set(Some(selection.clone()));
-                                    if directory {
-                                        closed.update(|set| {
-                                            if !set.remove(&selection) {
-                                                set.insert(selection.clone());
-                                            }
-                                        });
-                                    }
-                                })
-                                .on_double_click_stop(move |_| {
-                                    if !directory {
-                                        split.open_revision_diff(
-                                            root.join(&target),
-                                            revision.clone(),
-                                            root.clone(),
-                                        );
-                                    }
-                                })
                                 .style(move |s| {
-                                    s.height(24.0)
-                                        .width_full()
-                                        .items_center()
-                                        .gap(6.0)
-                                        .padding_left((level * 14 + 6) as f32)
-                                        .padding_right(6.0)
-                                        .apply_if(
-                                            selected_file.with(|sel| sel.as_ref() == Some(&highlight)),
-                                            |s| {
-                                                s.background(
-                                                    config
-                                                        .get()
-                                                        .color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                                                )
-                                            },
-                                        )
-                                        .color(config.get().color(match file.status.as_str() {
-                                            "A" => SparrowColor::SOURCE_CONTROL_ADDED,
-                                            "D" => SparrowColor::SOURCE_CONTROL_REMOVED,
-                                            _ if directory => SparrowColor::PANEL_FOREGROUND,
-                                            _ => SparrowColor::SOURCE_CONTROL_MODIFIED,
-                                        }))
-                                })
+                                    s.min_width(0.0).text_ellipsis().color(
+                                        config.get().color(SparrowColor::EDITOR_DIM),
+                                    )
+                                }),
+                            ))
+                            .style(|s| {
+                                s.flex_grow(1.0_f32)
+                                    .min_width(0.0)
+                                    .items_center()
+                                    .gap(6.0)
+                                    .margin_left(2.0)
+                            });
+                            let activate = Rc::new(move || {
+                                selected_file.set(Some(selection.clone()));
+                                if directory {
+                                    closed.update(|set| {
+                                        if !set.remove(&selection) {
+                                            set.insert(selection.clone());
+                                        }
+                                    });
+                                }
+                            });
+                            let on_toggle = activate.clone();
+                            let on_activate = activate.clone();
+                            let selected_path = file.path.clone();
+                            let expanded_path = file.path.clone();
+                            tree_row(
+                                level,
+                                14.0,
+                                || 24.0,
+                                move || {
+                                    !closed.with(|set| set.contains(&expanded_path))
+                                },
+                                move || directory,
+                                false,
+                                move || on_toggle(),
+                                config,
+                                create_rw_signal(false),
+                                move || {
+                                    selected_file.with(|selected| {
+                                        selected.as_ref() == Some(&selected_path)
+                                    })
+                                },
+                                true,
+                                content,
+                                move || on_activate(),
+                            )
+                            .on_double_click_stop(move |_| {
+                                if !directory {
+                                    split.open_revision_diff(
+                                        root.join(&target),
+                                        revision.clone(),
+                                        root.clone(),
+                                    );
+                                }
+                            })
+                            .style(move |s| {
+                                s.width_full()
+                                    .padding_left(6.0)
+                                    .padding_right(6.0)
+                                    .color(config.get().color(row_color))
+                            })
                         },
                     )
-                        .style(|s| s.flex_col().width_full()),
+                    .style(|s| s.flex_col().width_full()),
                 )
-                    .style(move |s| {
-                        s.width_full()
-                            .height_pct(50.0)
-                            .min_height(40.0)
-                            .border_bottom(1.0)
-                            .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
-                    }),
+                .style(move |s| {
+                    s.width_full()
+                        .height_pct(50.0)
+                        .min_height(40.0)
+                        .border_bottom(1.0)
+                        .border_color(
+                            config.get().color(SparrowColor::SPARROW_BORDER),
+                        )
+                }),
                 crate::widgets::sparrow_scroll(
                     label(move || {
                         detail.with(|d| {
@@ -844,19 +886,19 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                             }
                         })
                     })
-                        .style(|s| s.width_full().padding(12.0)),
+                    .style(|s| s.width_full().padding(12.0)),
                 )
-                    .style(|s| s.width_full().flex_grow(1.0_f32).min_height(0.0)),
+                .style(|s| s.width_full().flex_grow(1.0_f32).min_height(0.0)),
             ))
-                .style(move |s| {
-                    s.width_pct(26.0)
-                        .height_full()
-                        .flex_col()
-                        .border_left(1.0)
-                        .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
-                }),
+            .style(move |s| {
+                s.width_pct(26.0)
+                    .height_full()
+                    .flex_col()
+                    .border_left(1.0)
+                    .border_color(config.get().color(SparrowColor::SPARROW_BORDER))
+            }),
         ))
-            .style(|s| s.width_full().flex_grow(1.0_f32).min_height(0.0)),
+        .style(|s| s.width_full().flex_grow(1.0_f32).min_height(0.0)),
     ))
-        .style(|s| s.absolute().size_full().flex_col().font_size(13.0))
+    .style(|s| s.absolute().size_full().flex_col().font_size(13.0))
 }

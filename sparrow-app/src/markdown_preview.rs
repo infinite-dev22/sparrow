@@ -1,8 +1,6 @@
 //! Live Markdown document preview sharing the editor's unsaved buffer.
 use crate::editor::EditorData;
-use floem::reactive::{
-        SignalWith,
-    };
+use floem::reactive::SignalWith;
 use std::path::Path;
 mod document;
 mod toolbar;

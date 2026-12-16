@@ -291,18 +291,18 @@ impl Snapshot {
             if let Some(deps) = value.get_mut(section).and_then(Yaml::as_mapping_mut)
             {
                 for dep in deps.values_mut() {
-                    if let Some(p) = dep.get_mut("path") {
-                        if let Some(s) = p.as_str() {
-                            let original = base
-                                .join(s)
-                                .canonicalize()
-                                .map_err(|e| e.to_string())?;
-                            *p = Yaml::String(
-                                mirror(self.temp.path(), &original)
-                                    .to_string_lossy()
-                                    .into_owned(),
-                            );
-                        }
+                    if let Some(p) = dep.get_mut("path")
+                        && let Some(s) = p.as_str()
+                    {
+                        let original = base
+                            .join(s)
+                            .canonicalize()
+                            .map_err(|e| e.to_string())?;
+                        *p = Yaml::String(
+                            mirror(self.temp.path(), &original)
+                                .to_string_lossy()
+                                .into_owned(),
+                        );
                     }
                 }
             }
@@ -346,14 +346,14 @@ struct Sdk {
 }
 impl Sdk {
     fn find(root: &Path) -> Result<Self, String> {
-        if crate::dart::is_flutter_project(root) {
-            if let Some(sdk) = crate::dart::sdk::find_flutter_sdk(Some(root)) {
-                return Ok(Self {
-                    dart: sdk.dart_bin,
-                    flutter: Some(sdk.root),
-                    cache: None,
-                });
-            }
+        if crate::dart::is_flutter_project(root)
+            && let Some(sdk) = crate::dart::sdk::find_flutter_sdk(Some(root))
+        {
+            return Ok(Self {
+                dart: sdk.dart_bin,
+                flutter: Some(sdk.root),
+                cache: None,
+            });
         }
         let sdk = crate::dart::sdk::find_dart_sdk(Some(root)).ok_or(
             "Select a Dart/Flutter SDK to check transitive dependencies with Pub",
@@ -597,10 +597,10 @@ fn relax(text: &str) -> Result<String, String> {
             for value in map.values_mut() {
                 if value.is_string() {
                     *value = Yaml::String("any".into());
-                } else if let Some(version) = value.get_mut("version") {
-                    if version.is_string() {
-                        *version = Yaml::String("any".into());
-                    }
+                } else if let Some(version) = value.get_mut("version")
+                    && version.is_string()
+                {
+                    *version = Yaml::String("any".into());
                 }
             }
         }
@@ -611,10 +611,10 @@ fn parse_rows(text: &str) -> Option<serde_json::Value> {
     for (i, _) in text.match_indices('{').take(32) {
         let mut stream = serde_json::Deserializer::from_str(&text[i..])
             .into_iter::<serde_json::Value>();
-        if let Some(Ok(value)) = stream.next() {
-            if value["packages"].is_array() {
-                return Some(value);
-            }
+        if let Some(Ok(value)) = stream.next()
+            && value["packages"].is_array()
+        {
+            return Some(value);
         }
     }
     None
@@ -650,17 +650,17 @@ fn solve(
             for section in ["dependencies", "dev_dependencies"] {
                 if let Some(deps) = doc.get(section).and_then(Yaml::as_mapping) {
                     for name in deps.keys().filter_map(Yaml::as_str) {
-                        if original.text.contains(&format!("depends on {name} ")) {
-                            if let Some(range) = yaml_schema::scalar_range(
+                        if original.text.contains(&format!("depends on {name} "))
+                            && let Some(range) = yaml_schema::scalar_range(
                                 source,
                                 vec![
                                     Part::Key(section.into()),
                                     Part::Key(name.into()),
                                 ],
                                 true,
-                            ) {
-                                return Some(range);
-                            }
+                            )
+                        {
+                            return Some(range);
                         }
                     }
                 }
@@ -697,21 +697,21 @@ fn solve(
     );
     let mut changes = BTreeMap::<Url, Vec<TextEdit>>::new();
     let mut proposed = BTreeMap::new();
-    if let Ok(output) = outdated {
-        if let Some(rows) = parse_rows(&output.text) {
-            for path in &snapshot.targets {
-                let Some(before) = snapshot.manifests.get(path) else {
-                    continue;
-                };
-                let edits = proposed_edits(path, before, &rows);
-                if edits.is_empty() {
-                    continue;
-                }
-                let after = crate::code_action_preview::edited(before, &edits)?;
-                if let Ok(uri) = Url::from_file_path(path) {
-                    changes.insert(uri, edits);
-                    proposed.insert(path.clone(), after);
-                }
+    if let Ok(output) = outdated
+        && let Some(rows) = parse_rows(&output.text)
+    {
+        for path in &snapshot.targets {
+            let Some(before) = snapshot.manifests.get(path) else {
+                continue;
+            };
+            let edits = proposed_edits(path, before, &rows);
+            if edits.is_empty() {
+                continue;
+            }
+            let after = crate::code_action_preview::edited(before, &edits)?;
+            if let Ok(uri) = Url::from_file_path(path) {
+                changes.insert(uri, edits);
+                proposed.insert(path.clone(), after);
             }
         }
     }

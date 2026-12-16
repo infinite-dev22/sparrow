@@ -18,7 +18,9 @@ use floem::{
 };
 use lsp_types::{Diagnostic, DiagnosticSeverity};
 
-use super::{data::PanelSection, kind::PanelKind, position::PanelPosition};
+use super::{
+    data::PanelSection, kind::PanelKind, position::PanelPosition, tree_row::tree_row,
+};
 use crate::{
     config::{color::SparrowColor, icon::SparrowIcons},
     editor::location::{EditorLocation, EditorPosition},
@@ -104,10 +106,10 @@ fn jump(window: &WindowTabData, issue: &Issue, preview_tab: bool) {
     window
         .main_split
         .jump_to_location(issue.location(preview_tab), None);
-    if !preview_tab {
-        if let Some(editor) = window.main_split.active_editor.get_untracked() {
-            editor.confirmed.set(true);
-        }
+    if !preview_tab
+        && let Some(editor) = window.main_split.active_editor.get_untracked()
+    {
+        editor.confirmed.set(true);
     }
 }
 
@@ -382,10 +384,10 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
                         })
                         .style(|s| s.max_width(240.0).text_ellipsis()),
                         crate::widgets::tab_close_button(
-                        move || inspection.close(),
-                        "Close inspection",
-                        config,
-                    )
+                            move || inspection.close(),
+                            "Close inspection",
+                            config,
+                        )
                         .style(move |s| {
                             s.margin_left(6.0)
                                 .apply_if(item != Tab::Inspection, |s| s.hide())
@@ -482,148 +484,139 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
     });
 
     let rows_window = window.clone();
-    let list =
-        sparrow_scroll(
-            dyn_stack(
-                move || groups.get().into_iter().enumerate(),
-                |(index, (group, rows))| {
-                    (
-                        *index,
-                        group.clone(),
-                        rows.iter()
-                            .map(|issue| {
-                                (
-                                    issue.path.clone(),
-                                    issue.diagnostic.range.start,
-                                    issue.diagnostic.range.end,
-                                    issue.rule(),
-                                    issue.diagnostic.message.clone(),
-                                    rank(&issue.diagnostic),
-                                    issue.offset,
-                                )
-                            })
-                            .collect::<Vec<_>>(),
-                    )
-                },
-                move |(_, (group, rows))| {
-                    let name = match &group {
-                        Group::File(path) => rows_window
-                            .workspace
-                            .path
-                            .as_deref()
-                            .and_then(|root| path.strip_prefix(root).ok())
-                            .unwrap_or(path)
-                            .display()
-                            .to_string(),
-                        Group::Rule(rule) => rule.replace('_', " "),
-                    };
-                    let counts = colors::counts(&rows);
-                    let group_in_style = group.clone();
-                    let group_in_click = group.clone();
-                    let row_window = rows_window.clone();
-                    stack((
-                        stack((
-                            svg(move || {
-                                config.get().ui_svg(
-                                    if collapsed.with(|closed| {
-                                        closed.contains(&group_in_style)
-                                    }) {
-                                        SparrowIcons::ITEM_CLOSED
-                                    } else {
-                                        SparrowIcons::ITEM_OPENED
-                                    },
-                                )
-                            })
-                            .style(|s| s.size(14.0, 14.0)),
-                            label(move || name.clone()).style(|s| {
-                                s.min_width(0.0)
-                                    .text_ellipsis()
-                                    .font_weight(floem::text::Weight(600))
-                            }),
-                            colors::badges(config, move || counts, true),
-                        ))
-                        .style(move |s| {
-                            let config = config.get();
-                            s.height(24.0)
-                                .width_full()
-                                .items_center()
-                                .gap(7.0)
-                                .padding_horiz(8.0)
-                                .padding_vert(2.0)
-                                .background(colors::surface(&config))
-                                .color(config.color(SparrowColor::PANEL_FOREGROUND))
-                                .cursor(CursorStyle::Pointer)
-                                .hover(|s| {
-                                    s.background(config.color(
-                                        SparrowColor::PANEL_HOVERED_BACKGROUND,
-                                    ))
-                                })
+    let list = sparrow_scroll(
+        dyn_stack(
+            move || groups.get().into_iter().enumerate(),
+            |(index, (group, rows))| {
+                (
+                    *index,
+                    group.clone(),
+                    rows.iter()
+                        .map(|issue| {
+                            (
+                                issue.path.clone(),
+                                issue.diagnostic.range.start,
+                                issue.diagnostic.range.end,
+                                issue.rule(),
+                                issue.diagnostic.message.clone(),
+                                rank(&issue.diagnostic),
+                                issue.offset,
+                            )
                         })
-                        .on_click_stop(move |_| {
-                            collapsed.update(|closed| {
-                                if !closed.remove(&group_in_click) {
-                                    closed.insert(group_in_click.clone());
-                                }
-                            });
-                            if let Some(id) = view_id.get_untracked() {
-                                id.request_focus();
-                            }
-                        }),
-                        dyn_stack(
-                            move || {
-                                if collapsed.with(|closed| closed.contains(&group)) {
-                                    Vec::new()
-                                } else {
-                                    rows.clone()
-                                }
-                            },
-                            |issue| {
-                                (
-                                    issue.path.clone(),
-                                    issue.diagnostic.range.start,
-                                    issue.diagnostic.range.end,
-                                    issue.rule(),
-                                    issue.diagnostic.message.clone(),
-                                )
-                            },
-                            move |issue| {
-                                row::row(
-                                    row_window.clone(),
-                                    issue,
-                                    selection,
-                                    excluded,
-                                    options,
-                                    view_id,
-                                )
-                            },
-                        )
-                        .style(|s| s.flex_col().width_full()),
-                    ))
-                    .style(|s| s.flex_col().width_full())
-                },
-            )
-            .style(|s| s.flex_col().width_full()),
-        )
-        .scroll_to(move || {
-            let issue = selection.get()?;
-            let mut y = 0.0_f64;
-            for (group, rows) in groups.get() {
-                y += 24.0;
-                if !collapsed.with(|closed| closed.contains(&group)) {
-                    if let Some(index) = rows.iter().position(|row| row == &issue) {
-                        return Some(
-                            (0.0, (y + index as f64 * 23.0 - 65.0).max(0.0)).into(),
-                        );
+                        .collect::<Vec<_>>(),
+                )
+            },
+            move |(_, (group, rows))| {
+                let name = match &group {
+                    Group::File(path) => rows_window
+                        .workspace
+                        .path
+                        .as_deref()
+                        .and_then(|root| path.strip_prefix(root).ok())
+                        .unwrap_or(path)
+                        .display()
+                        .to_string(),
+                    Group::Rule(rule) => rule.replace('_', " "),
+                };
+                let counts = colors::counts(&rows);
+                let group_in_expanded = group.clone();
+                let group_in_toggle = group.clone();
+                let row_window = rows_window.clone();
+                let toggle_group = Rc::new(move || {
+                    collapsed.update(|closed| {
+                        if !closed.remove(&group_in_toggle) {
+                            closed.insert(group_in_toggle.clone());
+                        }
+                    });
+                    if let Some(id) = view_id.get_untracked() {
+                        id.request_focus();
                     }
-                    y += rows.len() as f64 * 23.0;
+                });
+                let on_toggle = toggle_group.clone();
+                let on_activate = toggle_group.clone();
+                let content = stack((
+                    label(move || name.clone()).style(|s| {
+                        s.min_width(0.0)
+                            .text_ellipsis()
+                            .font_weight(floem::text::Weight(600))
+                    }),
+                    colors::badges(config, move || counts, true),
+                ))
+                .style(|s| s.width_full().items_center().gap(7.0));
+                stack((
+                    tree_row(
+                        0,
+                        14.0,
+                        || 24.0,
+                        move || {
+                            !collapsed
+                                .with(|closed| closed.contains(&group_in_expanded))
+                        },
+                        || true,
+                        false,
+                        move || on_toggle(),
+                        config,
+                        RwSignal::new(false),
+                        || false,
+                        true,
+                        content,
+                        move || on_activate(),
+                    ),
+                    dyn_stack(
+                        move || {
+                            if collapsed.with(|closed| closed.contains(&group)) {
+                                Vec::new()
+                            } else {
+                                rows.clone()
+                            }
+                        },
+                        |issue| {
+                            (
+                                issue.path.clone(),
+                                issue.diagnostic.range.start,
+                                issue.diagnostic.range.end,
+                                issue.rule(),
+                                issue.diagnostic.message.clone(),
+                            )
+                        },
+                        move |issue| {
+                            row::row(
+                                row_window.clone(),
+                                issue,
+                                selection,
+                                excluded,
+                                options,
+                                view_id,
+                            )
+                        },
+                    )
+                    .style(|s| s.flex_col().width_full()),
+                ))
+                .style(|s| s.flex_col().width_full())
+            },
+        )
+        .style(|s| s.flex_col().width_full()),
+    )
+    .scroll_to(move || {
+        let issue = selection.get()?;
+        let mut y = 0.0_f64;
+        for (group, rows) in groups.get() {
+            y += 24.0;
+            if !collapsed.with(|closed| closed.contains(&group)) {
+                if let Some(index) = rows.iter().position(|row| row == &issue) {
+                    return Some(
+                        (0.0, (y + index as f64 * 23.0 - 65.0).max(0.0)).into(),
+                    );
                 }
+                y += rows.len() as f64 * 23.0;
             }
-            None
-        })
-        .style(move |s| {
-            s.size_full()
-                .apply_if(groups.with(|g| g.is_empty()), |s| s.hide())
-        });
+        }
+        None
+    })
+    .style(move |s| {
+        s.size_full()
+            .apply_if(groups.with(|g| g.is_empty()), |s| s.hide())
+    });
 
     let summary = stack((
         label(|| "Dart inspection")
@@ -719,18 +712,16 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
         .keyboard_navigable()
         .on_event(EventListener::KeyDown, move |event| {
             let Event::KeyDown(key) = event else { return EventPropagation::Continue; };
-            if key.modifiers.alt() && key.key.logical_key == Key::Named(NamedKey::Enter) {
-                if let Some(issue) = selection.get_untracked() {
+            if key.modifiers.alt() && key.key.logical_key == Key::Named(NamedKey::Enter)
+                && let Some(issue) = selection.get_untracked() {
                     details::show_actions(navigator.clone(), issue, selection, false);
                     return EventPropagation::Stop;
                 }
-            }
-            if key.modifiers.control() && matches!(&key.key.logical_key, Key::Character(ch) if ch.as_str() == "c") {
-                if let Some(issue) = selection.get_untracked() {
+            if key.modifiers.control() && matches!(&key.key.logical_key, Key::Character(ch) if ch.as_str() == "c")
+                && let Some(issue) = selection.get_untracked() {
                     crate::menus::copy_text(&issue.diagnostic.message);
                     return EventPropagation::Stop;
                 }
-            }
             if !key.modifiers.is_empty() { return EventPropagation::Continue; }
             match key.key.logical_key {
                 Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp | NamedKey::Home | NamedKey::End) => {
@@ -762,10 +753,9 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
             floem::action::exec_after(std::time::Duration::ZERO, move |_| {
                 if focus.try_get_untracked()
                     == Some(Focus::Panel(PanelKind::Problems))
+                    && let Some(Some(id)) = view_id.try_get_untracked()
                 {
-                    if let Some(Some(id)) = view_id.try_get_untracked() {
-                        id.request_focus();
-                    }
+                    id.request_focus();
                 }
             });
         }
@@ -779,9 +769,14 @@ pub fn panel(window: Rc<WindowTabData>) -> impl View {
         config,
         crate::widgets::IconButtonStyle::default,
     )
-    .ide_popout_menu(move || options::panel_options(&header_window, options, excluded));
+    .ide_popout_menu(move || {
+        options::panel_options(&header_window, options, excluded)
+    });
     let header = panel_title_bar(
-        "Problems", None, tabs, Some(actions.into_any()),
+        "Problems",
+        None,
+        tabs,
+        Some(actions.into_any()),
         move || hide.hide_panel(&PanelKind::Problems),
         config,
     );
@@ -852,28 +847,28 @@ fn empty_state(
             .kind(crate::widgets::ButtonKind::Primary)
             .colors(move || crate::widgets::m3_from_config(config))
             .into_view()
-        .on_click_stop(move |_| inspection.start(&start))
-        .style(move |s| {
-            s.apply_if(
-                tab.get() == Tab::File || report.get() == Report::Running,
-                |s| s.hide(),
-            )
-        }),
+            .on_click_stop(move |_| inspection.start(&start))
+            .style(move |s| {
+                s.apply_if(
+                    tab.get() == Tab::File || report.get() == Report::Running,
+                    |s| s.hide(),
+                )
+            }),
         crate::widgets::M3Button::new(|| "Reset filters")
             .kind(crate::widgets::ButtonKind::Outlined)
             .colors(move || crate::widgets::m3_from_config(config))
             .into_view()
-        .on_click_stop(move |_| {
-            options.show.set([true; 4]);
-            excluded.set(Vec::new());
-        })
-        .style(move |s| {
-            s.apply_if(
-                options.show.get() == [true; 4]
-                    && excluded.with(|rows| rows.is_empty()),
-                |s| s.hide(),
-            )
-        }),
+            .on_click_stop(move |_| {
+                options.show.set([true; 4]);
+                excluded.set(Vec::new());
+            })
+            .style(move |s| {
+                s.apply_if(
+                    options.show.get() == [true; 4]
+                        && excluded.with(|rows| rows.is_empty()),
+                    |s| s.hide(),
+                )
+            }),
     ))
     .style(move |s| {
         s.absolute()

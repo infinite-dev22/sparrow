@@ -55,11 +55,10 @@ pub(super) fn badge(
     severity: usize,
 ) -> impl View {
     stack((
-        svg(move || config.get().ui_svg(severity_icon(severity)))
-            .style(move |s| {
-                let (_, ink) = badge_colors(&config.get(), severity);
-                s.size(10.0, 10.0).flex_shrink(0.0_f32).color(ink)
-            }),
+        svg(move || config.get().ui_svg(severity_icon(severity))).style(move |s| {
+            let (_, ink) = badge_colors(&config.get(), severity);
+            s.size(10.0, 10.0).flex_shrink(0.0_f32).color(ink)
+        }),
         label(move || text.clone()).style(|s| s.selectable(false)),
     ))
     .style(move |s| {

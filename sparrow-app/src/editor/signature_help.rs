@@ -7,7 +7,7 @@ use floem::{
     View,
     event::EventListener,
     peniko::kurbo::Rect,
-    reactive::{SignalGet, SignalUpdate, SignalWith, create_rw_signal},
+    reactive::{SignalGet, SignalUpdate, SignalWith},
     style::Position,
     views::{Decorators, container, scroll::PropagatePointerWheel},
 };
@@ -18,7 +18,6 @@ pub(crate) fn signature_help(window_tab_data: Rc<WindowTabData>) -> impl View {
 
     let sig = window_tab_data.common.signature_help;
     let config = window_tab_data.common.config;
-    let layout_rect = create_rw_signal(Rect::ZERO);
 
     // Helper: byte range of the active param within the label.
     fn active_range(
@@ -72,7 +71,7 @@ pub(crate) fn signature_help(window_tab_data: Rc<WindowTabData>) -> impl View {
         if let Some((start, end)) = active_range(
             &signature.label,
             signature.parameters.as_deref(),
-            sh.active_parameter,
+            sh.current_parameter(),
         ) {
             let active_attrs = base_attrs
                 .color(cfg.color(SparrowColor::EDITOR_FOCUS))
@@ -98,8 +97,10 @@ pub(crate) fn signature_help(window_tab_data: Rc<WindowTabData>) -> impl View {
             .max_width(600.0)
             .set(PropagatePointerWheel, false)
     }),))
-    .on_resize(move |rect| {
-        layout_rect.set(rect);
+    .on_resize(move |rect: Rect| {
+        if sig.with_untracked(|state| state.layout_rect.size() != rect.size()) {
+            sig.update(|state| state.layout_rect = rect);
+        }
     })
     .on_event_stop(EventListener::PointerMove, |_| {})
     .on_event_stop(EventListener::PointerDown, |_| {})

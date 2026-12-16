@@ -162,9 +162,13 @@ pub struct WorkspaceInfo {
     #[serde(default)]
     pub selected_run_configuration: Option<String>,
     #[serde(default)]
+    pub recent_files: Vec<PathBuf>,
+    #[serde(default)]
     pub document_views: std::collections::BTreeMap<PathBuf, String>,
     #[serde(default)]
-    pub bookmarks: std::collections::BTreeMap<PathBuf, std::collections::BTreeSet<usize>>,
+    pub bookmarks: crate::bookmarks::Bookmarks,
+    #[serde(default)]
+    pub numbered_bookmarks: crate::bookmarks::NumberedBookmarks,
     pub split: SplitInfo,
     pub panel: PanelInfo,
     pub breakpoints: HashMap<PathBuf, Vec<SparrowBreakpoint>>,

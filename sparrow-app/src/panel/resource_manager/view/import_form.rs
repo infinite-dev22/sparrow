@@ -334,10 +334,7 @@ impl ImportForm {
                         }
                     },
                 );
-            crate::dart::run_pub_get(
-                &root,
-                Some(Box::new(move |result| send(result))),
-            );
+            crate::dart::run_pub_get(&root, Some(Box::new(send)));
         };
         let browse_source = source;
         let browse_preview = preview;
@@ -861,7 +858,6 @@ impl ImportForm {
                 .z_index(50)
                 .apply_if(!import_open.get(), |s| s.hide())
         })
-
     }
 }
 

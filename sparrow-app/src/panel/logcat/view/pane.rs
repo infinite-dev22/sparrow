@@ -1,21 +1,27 @@
 //! Logcat capture pane with device, query and scroll controls.
 
-use crate::panel::logcat::{Buffer, Pane, State};
-use crate::{
-    config::{color::SparrowColor, icon::SparrowIcons},
-    widgets::clickable_icon,
-    widgets::popup_menu::{Menu, MenuItem, PopupMenuExt},
-};
-use floem::{event::{Event, EventListener, EventPropagation}, keyboard::{Key, NamedKey}, peniko::{Color, kurbo::Point}, reactive::{SignalGet, SignalUpdate, SignalWith, create_memo, create_rw_signal}, style::CursorStyle, views::{
-    Decorators, dyn_container, empty, label, stack, svg, virtual_stack,
-}, IntoView, View};
-use std::sync::Arc;
-use crate::widgets::sparrow_scroll;
 use super::history::history;
 use super::row::{Row, log_row, wrap_message};
 use super::toolbar::{
     PRIMARY_ACTIONS, TOOLBAR_BUTTON, TOOLBAR_DIVIDER, TOOLBAR_WIDTH, logcat_toolbar,
 };
+use crate::panel::logcat::{Buffer, Pane, State};
+use crate::widgets::sparrow_scroll;
+use crate::{
+    config::{color::SparrowColor, icon::SparrowIcons},
+    widgets::clickable_icon,
+    widgets::popup_menu::{Menu, MenuItem, PopupMenuExt},
+};
+use floem::{
+    IntoView, View,
+    event::{Event, EventListener, EventPropagation},
+    keyboard::{Key, NamedKey},
+    peniko::{Color, kurbo::Point},
+    reactive::{SignalGet, SignalUpdate, SignalWith, create_memo, create_rw_signal},
+    style::CursorStyle,
+    views::{Decorators, dyn_container, empty, label, stack, svg, virtual_stack},
+};
+use std::sync::Arc;
 
 pub(super) fn pane_view(state: State, pane: Pane) -> impl View {
     let config = state.window.common.config;
@@ -105,11 +111,11 @@ pub(super) fn pane_view(state: State, pane: Pane) -> impl View {
         .placeholder("Filter logs (Ctrl+Space)")
         .on_submit(move |_| record.remember(&q.get_untracked(), false))
         .on_input_event(EventListener::KeyUp, move |event| {
-            if let Event::KeyUp(key) = event {
-                if key.modifiers.control()
+            if let Event::KeyUp(key) = event
+                && (key.modifiers.control()
                     && matches!(&key.key.logical_key, Key::Named(NamedKey::Space))
                     || key.modifiers.control()
-                        && matches!(&key.key.logical_key, Key::Character(c) if c.as_str() == " ")
+                        && matches!(&key.key.logical_key, Key::Character(c) if c.as_str() == " "))
                 {
                     crate::widgets::popup_menu::show_context_menu(
                         history(suggest.clone(), suggest_p.clone(), true),
@@ -117,7 +123,6 @@ pub(super) fn pane_view(state: State, pane: Pane) -> impl View {
                     );
                     return EventPropagation::Stop;
                 }
-            }
             EventPropagation::Continue
         })
         .into_view()
@@ -380,7 +385,7 @@ pub(super) fn pane_view(state: State, pane: Pane) -> impl View {
         },
         move |row| log_row(row, row_window.clone()),
     )
-    .item_size_fixed(move || row_height())
+    .item_size_fixed(row_height)
     .style(|s| s.flex_col().min_width_full());
     let viewport = sparrow_scroll(rows)
         .on_event_cont(EventListener::PointerWheel, move |_| {

@@ -110,54 +110,55 @@ pub(super) fn panel(
         config,
         crate::widgets::IconButtonStyle::default,
     )
-        .ide_popout_menu(move || {
-            let close = menu_window.terminal.clone();
-            let maximize = menu_window.panel.clone();
-            let edit = menu_window.common.workbench_command;
-            let mut menu = Menu::new("Debug")
-                .entry(
-                    Menu::new("Customize Toolbar").entry(
-                        MenuItem::new(if steps_visible.get_untracked() {
-                            "✓ Show stepping controls"
-                        } else {
-                            "Show stepping controls"
-                        })
-                        .action(move || steps_visible.update(|show| *show = !*show)),
-                    ),
-                )
-                .entry(MenuItem::new("Modify Run Configuration…").action(
-                    move || {
-                        edit.send(SparrowWorkbenchCommand::EditRunConfigurations)
-                    },
-                ))
-                .separator()
-                .entry(MenuItem::new("Close All").action(move || {
-                    for (id, p) in close.run_debug_process(false) {
-                        if p.mode == RunDebugMode::Debug {
-                            close.close_run_debug_session(id);
-                        }
+    .ide_popout_menu(move || {
+        let close = menu_window.terminal.clone();
+        let maximize = menu_window.panel.clone();
+        let edit = menu_window.common.workbench_command;
+        let mut menu = Menu::new("Debug")
+            .entry(
+                Menu::new("Customize Toolbar").entry(
+                    MenuItem::new(if steps_visible.get_untracked() {
+                        "✓ Show stepping controls"
+                    } else {
+                        "Show stepping controls"
+                    })
+                    .action(move || steps_visible.update(|show| *show = !*show)),
+                ),
+            )
+            .entry(MenuItem::new("Modify Run Configuration…").action(move || {
+                edit.send(SparrowWorkbenchCommand::EditRunConfigurations)
+            }))
+            .separator()
+            .entry(MenuItem::new("Close All").action(move || {
+                for (id, p) in close.run_debug_process(false) {
+                    if p.mode == RunDebugMode::Debug {
+                        close.close_run_debug_session(id);
                     }
-                }))
-                .entry(
-                    MenuItem::new("Maximize / Restore")
-                        .action(move || maximize.toggle_maximize(&PanelKind::Debug)),
-                );
-            let mut docking = Menu::new("Move to");
-            for (title, position) in [
-                ("Left", PanelPosition::LeftTop),
-                ("Right", PanelPosition::RightTop),
-                ("Bottom", PanelPosition::BottomLeft),
-            ] {
-                let panel = menu_window.panel.clone();
-                docking = docking.entry(MenuItem::new(title).action(move || {
-                    panel.move_panel_to_position(PanelKind::Debug, &position)
-                }));
-            }
-            menu = menu.entry(docking);
-            menu
-        });
+                }
+            }))
+            .entry(
+                MenuItem::new("Maximize / Restore")
+                    .action(move || maximize.toggle_maximize(&PanelKind::Debug)),
+            );
+        let mut docking = Menu::new("Move to");
+        for (title, position) in [
+            ("Left", PanelPosition::LeftTop),
+            ("Right", PanelPosition::RightTop),
+            ("Bottom", PanelPosition::BottomLeft),
+        ] {
+            let panel = menu_window.panel.clone();
+            docking = docking.entry(MenuItem::new(title).action(move || {
+                panel.move_panel_to_position(PanelKind::Debug, &position)
+            }));
+        }
+        menu = menu.entry(docking);
+        menu
+    });
     let header = crate::widgets::panel_title_bar(
-        "Debug", None, tabs, Some(header_actions.into_any()),
+        "Debug",
+        None,
+        tabs,
+        Some(header_actions.into_any()),
         move || hide.hide_panel(&PanelKind::Debug),
         config,
     );

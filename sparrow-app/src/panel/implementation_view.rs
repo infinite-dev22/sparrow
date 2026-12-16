@@ -3,10 +3,8 @@ use std::{ops::AddAssign, path::PathBuf, rc::Rc};
 use floem::{
     IntoView, View, ViewId,
     reactive::{RwSignal, Scope, SignalGet, SignalUpdate},
-    style::CursorStyle,
     views::{
-        Decorators, VirtualVector, container, label, stack, svg,
-        virtual_stack,
+        Decorators, VirtualVector, container, label, stack, svg, virtual_stack,
     },
 };
 use im::HashMap;
@@ -15,13 +13,14 @@ use lsp_types::{Location, SymbolKind, request::GotoImplementationResponse};
 use sparrow_rpc::file_line::FileLine;
 
 use super::position::PanelPosition;
+use crate::widgets::sparrow_scroll;
 use crate::{
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
     editor::location::EditorLocation,
+    widgets::selectable_row_style,
     window_tab::WindowTabData,
 };
-use crate::widgets::sparrow_scroll;
 
 pub fn implementation_panel(
     window_tab_data: Rc<WindowTabData>,
@@ -105,14 +104,6 @@ pub fn common_reference_panel(
                             .height(ui_line_height.get())
                             .padding_left((level * 10) as f32)
                             .items_center()
-                            .hover(|s| {
-                                s.background(
-                                    config
-                                        .get()
-                                        .color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                                )
-                                .cursor(CursorStyle::Pointer)
-                            })
                     }),
                     ReferenceLocation::Line { file_line, .. } => stack((container(
                         label(move || format!("{} {}", file_line.position.line + 1, file_line.content))
@@ -128,14 +119,6 @@ pub fn common_reference_panel(
                             .height(ui_line_height.get())
                             .padding_left((level * 20) as f32)
                             .items_center()
-                            .hover(|s| {
-                                s.background(
-                                    config
-                                        .get()
-                                        .color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                                )
-                                .cursor(CursorStyle::Pointer)
-                            })
                     }),))
                     .on_click_stop({
                         let window_tab_data = window_tab_data.clone();
@@ -160,18 +143,14 @@ pub fn common_reference_panel(
                     }),
                 }
                 .style(move |s| {
-                    s.padding_right(5.0)
-                        .height(ui_line_height.get())
-                        .padding_left((level * 10) as f32)
-                        .items_center()
-                        .hover(|s| {
-                            s.background(
-                                config
-                                    .get()
-                                    .color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                            )
-                            .cursor(CursorStyle::Pointer)
-                        })
+                    selectable_row_style(
+                        s.padding_right(5.0)
+                            .height(ui_line_height.get())
+                            .padding_left((level * 10) as f32)
+                            .items_center(),
+                        &config.get(),
+                        false,
+                    )
                 })
             },
         ).item_size_fixed(move || ui_line_height.get())

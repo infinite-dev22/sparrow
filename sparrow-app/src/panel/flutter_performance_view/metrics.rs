@@ -8,8 +8,7 @@ use floem::{
 
 use super::{Config, card, charts::plot, heading, secondary};
 use crate::{
-    config::color::SparrowColor,
-    dart::performance::PerformanceData,
+    config::color::SparrowColor, dart::performance::PerformanceData,
     widgets::ButtonKind,
 };
 

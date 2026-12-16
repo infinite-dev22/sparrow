@@ -14,7 +14,8 @@ use crate::{
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     dart::vm_service::{FlutterInspectorData, InspectorState},
     widgets::{
-        IconButtonStyle, M3Button, icon_button, m3_from_config,
+        IconButtonStyle, M3Button, icon_button, interactive_row_style,
+        m3_from_config,
         popup_menu::{Menu, MenuItem, PopupMenuExt},
         tooltip_label,
     },
@@ -282,25 +283,25 @@ fn toolbar_button(
             .into_view()
             .style(move |s| {
                 let c = config.get();
-                s.size(26.0, 24.0)
-                    .padding(0.0)
-                    .flex_shrink(0.0_f32)
-                    .items_center()
-                    .justify_center()
-                    .apply_if(separate, |s| s.border(1.0).border_radius(12.0))
-                    .apply_if(
-                        !separate && icon != SparrowIcons::INSPECTOR_IMAGE,
-                        |s| s.border_right(1.0),
-                    )
-                    .border_color(c.color(SparrowColor::SPARROW_BORDER))
-                    .apply_if(active(), |s| {
-                        s.background(
-                            c.color(SparrowColor::PANEL_SELECTION_BACKGROUND),
+                interactive_row_style(
+                    s.size(26.0, 24.0)
+                        .padding(0.0)
+                        .flex_shrink(0.0_f32)
+                        .items_center()
+                        .justify_center()
+                        .apply_if(separate, |s| s.border(1.0).border_radius(12.0))
+                        .apply_if(
+                            !separate && icon != SparrowIcons::INSPECTOR_IMAGE,
+                            |s| s.border_right(1.0),
                         )
-                    })
-                    .hover(|s| {
-                        s.background(c.color(SparrowColor::PANEL_HOVERED_BACKGROUND))
-                    })
+                        .border_color(c.color(SparrowColor::SPARROW_BORDER))
+                        .apply_if(active(), |s| {
+                            s.background(
+                                c.color(SparrowColor::PANEL_SELECTION_BACKGROUND),
+                            )
+                        }),
+                    &c,
+                )
             })
             .on_click_stop(move |_| {
                 if !disabled() {

@@ -6,6 +6,7 @@ color-theme = "Islands Dark"
 icon-theme = "sparrow Modern"
 custom-titlebar = true
 file-explorer-double-click = true
+always-select-opened-file = false
 
 [ai-commit]
 enabled = true
@@ -34,6 +35,7 @@ wrap-style = "editor-width"
 wrap-column = 80
 wrap-width = 600                                             # px
 sticky-header = true
+show-method-separators = false
 completion-width = 600
 completion-show-documentation = true
 completion-item-show-detail = false

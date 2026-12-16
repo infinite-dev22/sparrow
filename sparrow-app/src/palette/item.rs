@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use lsp_types::{Range, SymbolKind};
 use sparrow_core::line_ending::LineEnding;
@@ -36,6 +36,9 @@ pub enum PaletteItemContent {
     ConfirmFileChooserEntry {
         full_path: PathBuf,
     },
+    Clipboard {
+        text: Arc<str>,
+    },
     Line {
         line: usize,
         content: String,
@@ -46,8 +49,17 @@ pub enum PaletteItemContent {
     Workspace {
         workspace: SparrowWorkspace,
     },
+    Bookmark {
+        path: PathBuf,
+        line: usize,
+        number: Option<u8>,
+        location: EditorLocation,
+    },
     Reference {
         path: PathBuf,
+        location: EditorLocation,
+    },
+    SourceLocation {
         location: EditorLocation,
     },
     DocumentSymbol {

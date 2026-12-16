@@ -276,8 +276,11 @@ impl Projects {
                             move |icon: Option<String>| {
                                 if let Some(icon) = icon {
                                     send_data.change(|prefs| {
-                                        prefs.projects.entry(project.clone()).or_default().icon =
-                                            Some(icon)
+                                        prefs
+                                            .projects
+                                            .entry(project.clone())
+                                            .or_default()
+                                            .icon = Some(icon)
                                     });
                                 }
                             },

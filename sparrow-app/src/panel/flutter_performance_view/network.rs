@@ -120,12 +120,15 @@ pub(super) fn view(
         ),
         stack((
             crate::widgets::M3Button::new(move || {
-                    if data.recording.get() {
-                        "Stop capture"
-                    } else {
-                        "Start capture"
-                    }
-                }).kind(ButtonKind::Outlined).colors(move || crate::widgets::m3_from_config(config)).into_view()
+                if data.recording.get() {
+                    "Stop capture"
+                } else {
+                    "Start capture"
+                }
+            })
+            .kind(ButtonKind::Outlined)
+            .colors(move || crate::widgets::m3_from_config(config))
+            .into_view()
             .on_click_stop(move |_| {
                 if capture.sample_performance(Sample::Recording(
                     !data.recording.get_untracked(),

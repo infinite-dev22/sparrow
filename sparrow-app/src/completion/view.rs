@@ -2,6 +2,7 @@
 
 use std::{ops::Range, rc::Rc};
 
+use crate::widgets::{selectable_row_style_with_selection_color, sparrow_scroll};
 use crate::{
     config::color::SparrowColor, widgets::focus_text::focus_text,
     window_tab::WindowTabData,
@@ -11,15 +12,13 @@ use floem::{
     event::EventListener,
     peniko::kurbo::{Point, Size},
     reactive::{SignalGet, SignalUpdate, SignalWith},
-    style::{AlignItems, CursorStyle, JustifyContent, Position},
+    style::{AlignItems, JustifyContent, Position},
     text::Weight,
     views::{
-        Decorators, VirtualVector, container, label, stack, text,
-        virtual_stack,
+        Decorators, VirtualVector, container, label, stack, text, virtual_stack,
     },
 };
 use lsp_types::CompletionItemKind;
-use crate::widgets::sparrow_scroll;
 
 struct VectorItems<V>(im::Vector<V>);
 
@@ -119,23 +118,15 @@ pub(crate) fn completion(window_tab_data: Rc<WindowTabData>) -> impl View {
                     .on_event_stop(EventListener::PointerDown, |_| {})
                     .style(move |s| {
                         let config = config.get();
-                        s.padding_horiz(5.0)
-                            .min_width(0.0)
-                            .align_items(Some(AlignItems::Center))
-                            .size_full()
-                            .cursor(CursorStyle::Pointer)
-                            .apply_if(active.get() == i, |s| {
-                                s.background(
-                                    config.color(SparrowColor::COMPLETION_CURRENT),
-                                )
-                            })
-                            .hover(move |s| {
-                                s.background(
-                                    config.color(
-                                        SparrowColor::PANEL_HOVERED_BACKGROUND,
-                                    ),
-                                )
-                            })
+                        selectable_row_style_with_selection_color(
+                            s.padding_horiz(5.0)
+                                .min_width(0.0)
+                                .align_items(Some(AlignItems::Center))
+                                .size_full(),
+                            &config,
+                            active.get() == i,
+                            SparrowColor::COMPLETION_CURRENT,
+                        )
                     }),
                     label(move || detail.clone().unwrap_or_default()).style(
                         move |s| {

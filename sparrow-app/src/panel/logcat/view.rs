@@ -85,25 +85,28 @@ pub(super) fn panel(state: State) -> impl View {
         PanelKind::Logcat,
         "Logcat",
         tabs,
-        Some(stack((
-            clickable_icon(
-                || SparrowIcons::ADD,
-                move || add.add(),
-                || false,
-                || false,
-                || "New Logcat tab",
-                config,
-            ),
-            clickable_icon(
-                || SparrowIcons::DIRECTORY,
-                move || open_capture.show_import.set(true),
-                || false,
-                || false,
-                || "Open capture file…",
-                config,
-            ),
-        ))
-        .style(|s| s.items_center().gap(2.0)).into_any()),
+        Some(
+            stack((
+                clickable_icon(
+                    || SparrowIcons::ADD,
+                    move || add.add(),
+                    || false,
+                    || false,
+                    || "New Logcat tab",
+                    config,
+                ),
+                clickable_icon(
+                    || SparrowIcons::DIRECTORY,
+                    move || open_capture.show_import.set(true),
+                    || false,
+                    || false,
+                    || "Open capture file…",
+                    config,
+                ),
+            ))
+            .style(|s| s.items_center().gap(2.0))
+            .into_any(),
+        ),
     );
     let import_state = state.clone();
     let load = state.clone();
@@ -141,10 +144,10 @@ pub(super) fn panel(state: State) -> impl View {
                         .title("Open Logcat capture"),
                     config,
                     move |file| {
-                        if let Some(mut file) = file {
-                            if let Some(path) = file.path.pop() {
-                                state.import(path);
-                            }
+                        if let Some(mut file) = file
+                            && let Some(path) = file.path.pop()
+                        {
+                            state.import(path);
                         }
                     },
                 );
@@ -187,25 +190,23 @@ pub(super) fn panel(state: State) -> impl View {
                     .style(|s| s.padding(16.0))
                     .into_any();
             };
-            if split {
-                if let Some(other) = panes.into_iter().find(|p| p.id != active) {
-                    return stack((
-                        pane_view(body_state.clone(), pane).style(|s| {
-                            s.width_pct(50.0).min_width(0.0).height_full()
-                        }),
-                        Divider::new(config)
-                            .variant(DividerVariant::Vertical)
-                            .into_view(),
-                        pane_view(body_state.clone(), other).style(|s| {
-                            s.flex_grow(1.0_f32)
-                                .flex_basis(0)
-                                .min_width(0.0)
-                                .height_full()
-                        }),
-                    ))
-                    .style(|s| s.size_full())
-                    .into_any();
-                }
+            if split && let Some(other) = panes.into_iter().find(|p| p.id != active)
+            {
+                return stack((
+                    pane_view(body_state.clone(), pane)
+                        .style(|s| s.width_pct(50.0).min_width(0.0).height_full()),
+                    Divider::new(config)
+                        .variant(DividerVariant::Vertical)
+                        .into_view(),
+                    pane_view(body_state.clone(), other).style(|s| {
+                        s.flex_grow(1.0_f32)
+                            .flex_basis(0)
+                            .min_width(0.0)
+                            .height_full()
+                    }),
+                ))
+                .style(|s| s.size_full())
+                .into_any();
             }
             pane_view(body_state.clone(), pane).into_any()
         },

@@ -1,6 +1,8 @@
 //! Appearance-only theme management; no language-extension marketplace.
 use super::{kind::PanelKind, position::PanelPosition};
-use crate::widgets::{TextField, action_group, action_link, m3_from_config, sparrow_scroll};
+use crate::widgets::{
+    TextField, action_group, action_link, m3_from_config, sparrow_scroll,
+};
 use crate::{command::SparrowWorkbenchCommand, window_tab::WindowTabData};
 use floem::{
     View,

@@ -24,7 +24,9 @@ use floem::{
 };
 
 use super::{Browser, Complete, Config, FileDialogOptions};
-use crate::{config::color::SparrowColor, widgets::sparrow_scroll};
+use crate::{
+    config::color::SparrowColor, panel::tree_row::tree_row, widgets::sparrow_scroll,
+};
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 pub(super) struct Entry {
@@ -323,41 +325,53 @@ pub(super) fn view(
             let is_folder = entry.directory;
             let name = entry.name.clone();
             let query = for_rows.query;
-            let row = stack((
-                crate::widgets::tree_chevron(
-                    config,
-                    move || expanded,
-                    move || is_folder && query.with(|value| value.trim().is_empty()),
-                )
-                .style(|s| s.margin_right(4))
-                .on_click_stop(move |_| {
-                    if is_folder && query.with(|value| value.trim().is_empty()) {
-                        toggle(&preview, path.clone());
-                    }
-                }),
+
+            let content = stack((
                 entry_icon(entry.path.clone(), is_folder, config),
                 label(move || name.clone())
                     .style(|s| s.min_width(0).text_ellipsis().selectable(false)),
             ))
+            .style(|s| s.flex_grow(1.0_f32).min_width(0.0).items_center().gap(4))
+            .on_click_stop(move |event| {
+                let extend = matches!(
+                    event,
+                    Event::PointerUp(pointer)
+                        if pointer
+                            .modifiers
+                            .intersects(Modifiers::CONTROL | Modifiers::META)
+                );
+                down.choose(&pointer_entry, extend, &options);
+            });
+
+            let toggle_path = check.clone();
+            let row_selection = check.clone();
+            tree_row(
+                entry.depth,
+                14.0,
+                || 24.0,
+                move || expanded,
+                move || is_folder && query.with(|value| value.trim().is_empty()),
+                false,
+                move || {
+                    if is_folder && query.with(|value| value.trim().is_empty()) {
+                        toggle(&preview, toggle_path.clone());
+                    }
+                },
+                config,
+                create_rw_signal(false),
+                move || selected.with(|paths| paths.contains(&row_selection)),
+                true,
+                content,
+                || {},
+            )
             .style(move |s| {
                 let config = config.get();
                 let selected = selected.with(|paths| paths.contains(&check));
                 let cursor_here =
                     multiple && cursor.with(|path| path.as_ref() == Some(&check));
                 s.width_full()
-                    .min_width(0)
-                    .height(24)
-                    .items_center()
-                    .padding_left(6.0 + entry.depth as f64 * 14.0)
-                    .gap(4)
-                    .border_radius(4)
-                    .apply_if(!selected, |s| {
-                        s.hover(|s| {
-                            s.background(
-                                config.color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                            )
-                        })
-                    })
+                    .min_width(0.0)
+                    .padding_left(6.0)
                     .apply_if(selected, |s| {
                         s.background(
                             config.color(SparrowColor::PANEL_SELECTION_BACKGROUND),
@@ -368,24 +382,13 @@ pub(super) fn view(
                             .outline_color(config.color(SparrowColor::EDITOR_CARET))
                     })
             })
-            .on_click_stop(move |event| {
-                let extend = matches!(
-                    event,
-                    Event::PointerUp(pointer)
-                        if pointer
-                            .modifiers
-                            .intersects(Modifiers::CONTROL | Modifiers::META)
-                );
-                down.choose(&pointer_entry, extend, &options);
-            })
             .on_double_click_stop(move |_| {
-                if entry.directory {
+                if is_folder {
                     open.enter(entry.path.clone());
                 } else {
                     open.submit(&open_options, &finish);
                 }
-            });
-            row
+            })
         },
     )
     .item_size_fixed(|| 24.0)

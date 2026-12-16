@@ -25,6 +25,6 @@ Double-click the `.pkg` installer on macOS and follow its prompts. On Windows, r
 
 ## Open a project
 
-Install the [Dart SDK](https://dart.dev/get-dart) or [Flutter SDK](https://docs.flutter.dev/install). Open the folder that contains `pubspec.yaml`, then use **Settings → Languages & Frameworks** to configure SDK paths if needed. Open **Project → External Libraries** and select **Run Pub Get** if dependencies are unresolved.
+Install the [Dart SDK](https://dart.dev/get-dart) or [Flutter SDK](https://docs.flutter.dev/install). For Jaspr projects, activate the [Jaspr CLI](https://docs.page/schultek/jaspr/get_started/cli) with `dart pub global activate jaspr_cli`. Open the folder that contains `pubspec.yaml`, then use **Settings → Languages & Frameworks** to configure SDK paths if needed. Open **Project → External Libraries** and select **Run Pub Get** if dependencies are unresolved.
 
-For Flutter, select a run configuration and a device in the toolbar. See [run and debug configurations](run-debug-configurations.md) or [Flutter testing](flutter-testing.md) to set up the rest of your workflow. Use **Flutter Preview** for annotated widgets and the Run toolbar to launch the full app.
+For Flutter, select a run configuration and a device in the toolbar. See [run and debug configurations](run-debug-configurations.md) or [Flutter testing](flutter-testing.md) to set up the rest of your workflow. Use **Flutter Preview** for annotated widgets and the Run toolbar to launch the full app. Jaspr projects with the `jaspr` package dependency receive a `Jaspr serve` run configuration, which uses the globally activated CLI; Sparrow currently supports serving through the CLI, not a Jaspr-specific preview or debugger.

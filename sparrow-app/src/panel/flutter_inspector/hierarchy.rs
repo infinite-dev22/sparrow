@@ -6,8 +6,7 @@ use std::{cell::Cell, ops::Range, rc::Rc, sync::Arc};
 use floem::{
     IntoView, Renderer, View,
     event::{Event, EventListener, EventPropagation},
-    kurbo::{BezPath, Line, Stroke},
-    peniko::Color,
+    kurbo::{Line, Stroke},
     reactive::{ReadSignal, RwSignal, SignalGet, SignalUpdate, create_memo},
     style::CursorStyle,
     unit::Px,
@@ -21,6 +20,7 @@ use super::{glyphs::widget_glyph, properties::property_inspector_view};
 use crate::{
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     dart::vm_service::{FlutterInspectorData, InspectorNodeData, InspectorState},
+    panel::tree_row::tree_row,
     widgets::{TextField, clickable_icon, m3_from_config},
 };
 
@@ -300,9 +300,8 @@ fn inspector_row(
         },
     ));
 
-    stack((
+    let content = stack((
         indentation,
-        chevron(open, node, config),
         stack((
             canvas(move |cx, _| {
                 let open_chain =
@@ -339,70 +338,35 @@ fn inspector_row(
                     .translate_y(Px(1.0))
             }),
         ))
-        .style(move |s| {
-            let c = config.get();
-            let background = c.color(SparrowColor::PANEL_BACKGROUND);
+        .style(|s| {
             s.items_center()
                 .height_full()
                 .flex_grow(1.0_f32)
                 .margin_right(12.0)
-                .apply_if(selected_node.get() == Some(node), |s| {
-                    let selection = if background.to_rgba8()
-                        == Color::from_rgb8(25, 26, 28).to_rgba8()
-                    {
-                        Color::from_rgb8(94, 94, 98)
-                    } else {
-                        background.lerp_rect(Color::WHITE, 0.30)
-                    };
-                    s.background(selection)
-                })
-                .hover(|s| {
-                    s.apply_if(selected_node.get() != Some(node), |s| {
-                        s.background(c.color(SparrowColor::PANEL_HOVERED_BACKGROUND))
-                    })
-                })
         }),
     ))
-    .on_click_stop(move |_| {
-        inspector.select_widget(Some(node));
-    })
+    .style(|s| s.flex_grow(1.0_f32).min_width(0.0).items_center());
+
+    tree_row(
+        0,
+        0.0,
+        || 20.0,
+        move || open.get(),
+        move || node.with(|data| !data.children.is_empty()),
+        false,
+        move || open.update(|open| *open = !*open),
+        config,
+        RwSignal::new(false),
+        move || selected_node.get() == Some(node),
+        true,
+        content,
+        move || inspector.select_widget(Some(node)),
+    )
     .style(move |s| {
         s.padding_left(12.0)
-            .height(20.0)
             .font_size(12.0)
-            .items_center()
             .width(viewport_width.get())
-            .cursor(CursorStyle::Pointer)
     })
-}
-
-fn chevron(
-    open: RwSignal<bool>,
-    node: RwSignal<InspectorNodeData>,
-    config: ReadSignal<Arc<SparrowConfig>>,
-) -> impl View {
-    canvas(move |cx, _| {
-        if node.with(|data| data.children.is_empty()) {
-            return;
-        }
-        let mut path = BezPath::new();
-        if open.get() {
-            path.move_to((3.0, 7.0));
-            path.line_to((6.0, 10.0));
-            path.line_to((9.0, 7.0));
-        } else {
-            path.move_to((4.0, 5.0));
-            path.line_to((7.0, 8.0));
-            path.line_to((4.0, 11.0));
-        }
-        cx.stroke(
-            &path,
-            config.get().color(SparrowColor::PANEL_FOREGROUND),
-            &Stroke::new(1.35),
-        );
-    })
-    .on_click_stop(move |_| open.update(|open| *open = !*open))
-    .style(|s| s.size(12.0, 16.0))
 }
 
 fn short_description(s: &str) -> String {

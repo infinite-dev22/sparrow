@@ -1,4 +1,13 @@
+mod block_comment;
+mod complete_statement;
+mod element_move;
+mod join_lines;
 mod lexical;
+mod new_line;
+mod postfix;
+mod statement_move;
+mod todo;
+mod unwrap;
 /*
  * This Source Code Form is subject to the terms of the Mozilla Public
  * License, v. 2.0. If a copy of the MPL was not distributed with this
@@ -12,6 +21,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
     hash::{Hash, Hasher},
     mem,
+    ops::Range,
     path::Path,
     sync::{Arc, atomic::AtomicUsize},
 };
@@ -48,8 +58,25 @@ use crate::{
 pub mod edit;
 pub mod highlight;
 pub mod util;
+pub use block_comment::BlockComment;
+pub use complete_statement::StatementCompletion;
+pub use join_lines::JoinBoundary;
+pub use postfix::{PostfixKind, PostfixTemplate};
+pub use unwrap::UnwrapEdit;
 
 const TREE_SITTER_MATCH_LIMIT: u32 = 256;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MoveDirection {
+    Earlier,
+    Later,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct SyntaxMove {
+    pub earlier: Range<usize>,
+    pub later: Range<usize>,
+}
 
 // Uses significant portions Helix's implementation, and on tree-sitter's highlighter implementation
 
@@ -746,8 +773,11 @@ impl SyntaxLayers {
                                         injections.push((config, ranges));
                                     }
                                 }
-                                Err(highlight::HighlightIssue::NotAvailable) => {},
-                                Err(err) => tracing::debug!("Optional injected grammar unavailable: {:?}",err),
+                                Err(highlight::HighlightIssue::NotAvailable) => {}
+                                Err(err) => tracing::debug!(
+                                    "Optional injected grammar unavailable: {:?}",
+                                    err
+                                ),
                             }
                         }
                     }
@@ -911,6 +941,18 @@ pub struct Syntax {
     pub cancel_flag: Arc<AtomicUsize>,
 }
 
+/// The Dart grammar represents member access and calls as selectors beside the receiver.
+fn dart_selector_receiver(
+    mut node: tree_sitter::Node<'_>,
+) -> Option<tree_sitter::Node<'_>> {
+    loop {
+        node = node.prev_named_sibling()?;
+        if !node.is_extra() && node.kind() != "selector" {
+            return (!node.is_missing()).then_some(node);
+        }
+    }
+}
+
 impl std::fmt::Debug for Syntax {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Syntax")
@@ -926,6 +968,20 @@ impl std::fmt::Debug for Syntax {
 }
 
 impl Syntax {
+    fn dart_syntax_node(&self, selection: &Range<usize>) -> Option<Node<'_>> {
+        if self.language != SparrowLanguage::Dart
+            || selection.start > selection.end
+            || selection.end > self.text.len()
+        {
+            return None;
+        }
+        self.layers
+            .as_ref()?
+            .try_tree()?
+            .root_node()
+            .descendant_for_byte_range(selection.start, selection.end)
+    }
+
     pub fn init(path: &Path) -> Syntax {
         let language = SparrowLanguage::from_path(path);
         Syntax::from_language(language)
@@ -960,11 +1016,15 @@ impl Syntax {
         let layers = match &mut self.layers {
             Some(layers) => layers,
             None => {
-                self.styles = lexical::highlight(self.language, &new_text.to_string());
+                self.styles =
+                    lexical::highlight(self.language, &new_text.to_string());
                 self.rev = new_rev;
                 self.lens = Self::lens_from_normal_lines(
                     new_text.line_of_offset(new_text.len()) + 1,
-                    self.line_height, self.lens_height, &[]);
+                    self.line_height,
+                    self.lens_height,
+                    &[],
+                );
                 self.text = new_text;
                 return;
             }
@@ -1070,6 +1130,33 @@ impl Syntax {
             builder.add_section(total_lines - current_line, lens_height);
         }
         builder.build()
+    }
+
+    /// The smallest named syntax node that strictly encloses this byte range.
+    pub fn expand_selection(&self, range: Range<usize>) -> Option<Range<usize>> {
+        let tree = self.layers.as_ref()?.try_tree()?;
+        let mut node = tree
+            .root_node()
+            .named_descendant_for_byte_range(range.start, range.end)?;
+        loop {
+            let enclosing = node.byte_range();
+            if !node.is_missing()
+                && enclosing.start <= range.start
+                && enclosing.end >= range.end
+                && enclosing != range
+            {
+                return Some(enclosing);
+            }
+            if self.language == SparrowLanguage::Dart
+                && node.kind() == "selector"
+                && let Some(receiver) = dart_selector_receiver(node)
+                && receiver.start_byte() <= range.start
+                && node.end_byte() >= range.end
+            {
+                return Some(receiver.start_byte()..node.end_byte());
+            }
+            node = node.parent()?;
+        }
     }
 
     pub fn find_matching_pair(&self, offset: usize) -> Option<usize> {

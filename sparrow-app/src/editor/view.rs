@@ -25,7 +25,7 @@ use floem::{
         },
     },
 };
-use sparrow_core::buffer::Buffer;
+use sparrow_core::buffer::{Buffer, rope_text::RopeText};
 
 use super::{DocSignal, EditorData};
 use crate::{
@@ -137,8 +137,31 @@ pub fn editor_view(
     let screen_lines = e_data.screen_lines();
     create_effect(move |_| {
         doc.track();
+        doc.with(|doc| doc.folding_ranges.track());
         view_kind.track();
         id.request_layout();
+    });
+
+    let folding_doc = doc;
+    let folding_cursor = e_data.cursor();
+    create_effect(move |_| {
+        let doc = folding_doc.get();
+        let offset = folding_cursor.with(|cursor| cursor.offset());
+        let line = doc
+            .buffer
+            .with(|buffer| buffer.line_of_offset(offset) as u32);
+        let cursor_is_folded = doc.folding_ranges.with(|ranges| {
+            ranges.0.iter().any(|range| {
+                range.status.is_folded()
+                    && range.start.line < line
+                    && range.end.line > line
+            })
+        });
+        if cursor_is_folded {
+            doc.folding_ranges.update(|ranges| {
+                ranges.unfold_containing_line(line);
+            });
+        }
     });
 
     let hide_cursor = e_data.common.window_common.hide_cursor;
@@ -200,13 +223,21 @@ pub fn editor_view(
         let editor_cursor = e_data.cursor();
         move |_| {
             let offset = editor_cursor.get().offset();
-            doc.with(|doc| doc.update_highlights(offset));
+            doc.with(|doc| {
+                doc.buffer.with(|buffer| buffer.rev());
+                doc.loaded.get();
+                doc.update_highlights(offset);
+            });
         }
     });
 
+    let editor_config = e_data.common.config;
     create_effect(move |_| {
         let highlights = doc.with(|doc| doc.highlights);
         highlights.track();
+        if editor_config.with(|config| config.editor.show_method_separators) {
+            doc.with(|doc| doc.method_separators).track();
+        }
         id.request_paint();
     });
 

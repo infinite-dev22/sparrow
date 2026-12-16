@@ -306,10 +306,10 @@ impl AppData {
                     return;
                 }
                 let db: Arc<SparrowDb> = use_context().unwrap();
-                if self.windows.with_untracked(|w| w.len()) == 1 {
-                    if let Err(err) = db.insert_app(self.clone()) {
-                        tracing::error!("{:?}", err);
-                    }
+                if self.windows.with_untracked(|w| w.len()) == 1
+                    && let Err(err) = db.insert_app(self.clone())
+                {
+                    tracing::error!("{:?}", err);
                 }
                 let window_data = self
                     .windows
@@ -368,22 +368,29 @@ impl AppData {
                     workspaces: Vec::new(),
                 },
             });
-            let mut workspace = SparrowWorkspace::default();
-            workspace.path = paths
-                .iter()
-                .find(|path| path.is_dir)
-                .map(|path| path.path.clone());
+            let workspace = SparrowWorkspace {
+                path: paths
+                    .iter()
+                    .find(|path| path.is_dir)
+                    .map(|path| path.path.clone()),
+                ..SparrowWorkspace::default()
+            };
             #[cfg(windows)]
-            if workspace.path.is_some()
+            let workspace = if workspace.path.is_some()
                 && (std::env::var_os("WSL_DISTRO_NAME").is_some()
                     || std::env::var_os("WSL_INTEROP").is_some())
             {
-                workspace.kind = crate::workspace::SparrowWorkspaceType::RemoteWSL(
-                    crate::workspace::WslHost {
-                        host: String::new(),
-                    },
-                );
-            }
+                SparrowWorkspace {
+                    kind: crate::workspace::SparrowWorkspaceType::RemoteWSL(
+                        crate::workspace::WslHost {
+                            host: String::new(),
+                        },
+                    ),
+                    ..workspace
+                }
+            } else {
+                workspace
+            };
             window.tabs = TabsInfo {
                 active_tab: 0,
                 workspaces: vec![workspace],
@@ -461,16 +468,16 @@ impl AppData {
         files: Vec<PathObject>,
     ) -> impl View + use<> {
         let app_view_id = create_rw_signal(floem::ViewId::new());
-        let window_data = WindowData::new(
+        let window_data = WindowData::new(crate::window::WindowInit {
             window_id,
             app_view_id,
             info,
-            self.config.get_untracked(),
-            self.window_scale,
-            self.latest_release.read_only(),
-            self.plugin_paths.clone(),
-            self.app_command,
-        );
+            config: self.config.get_untracked(),
+            window_scale: self.window_scale,
+            latest_release: self.latest_release.read_only(),
+            extra_plugin_paths: self.plugin_paths.clone(),
+            app_command: self.app_command,
+        });
 
         if let Some(workspace) = window_data.initial_workspace.clone() {
             window_data.request_workspace(workspace, files);
@@ -505,7 +512,7 @@ impl AppData {
         });
         let geometry_revision = window_data.common.geometry_revision;
         let save_geometry_revision = geometry_revision;
-        let save_geometry_command = window_data.app_command.clone();
+        let save_geometry_command = window_data.app_command;
         floem::action::debounce_action(
             geometry_revision,
             std::time::Duration::from_millis(500),
@@ -641,64 +648,90 @@ impl AppData {
                 // Floem sends keys directly to the focused field, without
                 // bubbling to its modal. Escape clears text-input focus on
                 // key-down; dismiss the topmost configuration modal on key-up.
-                if let Event::KeyUp(key) = event {
-                    if key.key.logical_key
+                if let Event::KeyUp(key) = event
+                    && key.key.logical_key
                         == floem::keyboard::Key::Named(
-                        floem::keyboard::NamedKey::Escape,
-                    )
+                            floem::keyboard::NamedKey::Escape,
+                        )
+                {
+                    if crate::widgets::modal_focus::consume_popup_escape()
+                        || crate::editor::view::diff_markers::dismiss_hunk_popover(
+                            view_id,
+                        )
+                        || crate::widgets::popup_menu::dismiss_on_escape(view_id)
+                        || crate::widgets::modal_focus::external_dialog_active()
                     {
-                        if crate::widgets::modal_focus::consume_popup_escape()
-                            || crate::editor::view::diff_markers::dismiss_hunk_popover(view_id)
-                            || crate::widgets::popup_menu::dismiss_on_escape(view_id)
-                            || crate::widgets::modal_focus::external_dialog_active()
+                        return EventPropagation::Stop;
+                    }
+                    let active = key_up_window_data.active.get_untracked();
+                    if let Some((_, tab)) = key_up_window_data
+                        .window_tabs
+                        .with_untracked(|tabs| tabs.get(active).cloned())
+                    {
+                        if tab
+                            .file_explorer
+                            .naming
+                            .with_untracked(|naming| naming.state().is_some())
                         {
+                            tab.file_explorer.cancel_naming();
                             return EventPropagation::Stop;
                         }
-                        let active = key_up_window_data.active.get_untracked();
-                        if let Some((_, tab)) = key_up_window_data
-                            .window_tabs
-                            .with_untracked(|tabs| tabs.get(active).cloned())
-                        {
-                            if tab.file_explorer.naming.with_untracked(|naming| naming.state().is_some()) {
-                                tab.file_explorer.cancel_naming();
-                                return EventPropagation::Stop;
-                            }
-                            let modal = if tab.alert_data.active.get_untracked() {
-                                Some(tab.alert_data.active)
-                            } else if tab.log_viewer_visible.get_untracked() {
-                                Some(tab.log_viewer_visible)
-                            } else if tab.settings_modal_visible.get_untracked()
+                        let modal = if tab.alert_data.active.get_untracked() {
+                            Some(tab.alert_data.active)
+                        } else if tab.log_viewer_visible.get_untracked() {
+                            Some(tab.log_viewer_visible)
+                        } else if tab.settings_modal_visible.get_untracked() {
+                            if !tab
+                                .settings_search_query
+                                .with_untracked(String::is_empty)
                             {
-                                if !tab.settings_search_query.with_untracked(String::is_empty) {
-                                    tab.settings_search_query.set(String::new());
-                                    if let Some(input) = tab.settings_search_input.get_untracked() {
-                                        input.request_focus();
-                                    }
-                                    return EventPropagation::Stop;
+                                tab.settings_search_query.set(String::new());
+                                if let Some(input) =
+                                    tab.settings_search_input.get_untracked()
+                                {
+                                    input.request_focus();
                                 }
-                                Some(tab.settings_modal_visible)
-                            } else if tab.run_config_modal_visible.get_untracked() {
-                                Some(tab.run_config_modal_visible)
-                            } else if tab.flutter_project.active.get_untracked()
-                                && !tab.flutter_project.is_busy()
-                            {
-                                Some(tab.flutter_project.active)
-                            } else if tab.file_refactor.active.get_untracked()&&!tab.file_refactor.is_busy(){Some(tab.file_refactor.active)
-                            } else if tab.scaffold.active.get_untracked(){Some(tab.scaffold.active)
-                            } else if tab.formatting.active.get_untracked()&&!tab.formatting.is_busy(){Some(tab.formatting.active)
-                            } else if tab.search_everywhere.active.get_untracked() {
-                                Some(tab.search_everywhere.active)
-                            } else if tab.project_search.active.get_untracked()&&!tab.project_search.is_busy(){Some(tab.project_search.active)
-                            } else if tab.git_actions.active.get_untracked()&&!tab.git_actions.is_busy(){Some(tab.git_actions.active)
-                            } else {
-                                None
-                            };
-                            if modal.is_none()&&tab.git_actions.active.get_untracked(){tab.git_actions.cancel_command();return EventPropagation::Stop;}
-                            if let Some(modal) = modal {
-                                modal.set(false);
-                                view_id.request_focus();
                                 return EventPropagation::Stop;
                             }
+                            Some(tab.settings_modal_visible)
+                        } else if tab.run_config_modal_visible.get_untracked() {
+                            Some(tab.run_config_modal_visible)
+                        } else if tab.flutter_project.active.get_untracked()
+                            && !tab.flutter_project.is_busy()
+                        {
+                            Some(tab.flutter_project.active)
+                        } else if tab.file_refactor.active.get_untracked()
+                            && !tab.file_refactor.is_busy()
+                        {
+                            Some(tab.file_refactor.active)
+                        } else if tab.scaffold.active.get_untracked() {
+                            Some(tab.scaffold.active)
+                        } else if tab.formatting.active.get_untracked()
+                            && !tab.formatting.is_busy()
+                        {
+                            Some(tab.formatting.active)
+                        } else if tab.search_everywhere.active.get_untracked() {
+                            Some(tab.search_everywhere.active)
+                        } else if tab.project_search.active.get_untracked()
+                            && !tab.project_search.is_busy()
+                        {
+                            Some(tab.project_search.active)
+                        } else if tab.git_actions.active.get_untracked()
+                            && !tab.git_actions.is_busy()
+                        {
+                            Some(tab.git_actions.active)
+                        } else {
+                            None
+                        };
+                        if modal.is_none() && tab.git_actions.active.get_untracked()
+                        {
+                            tab.git_actions.cancel_command();
+                            return EventPropagation::Stop;
+                        }
+                        if let Some(modal) = modal {
+                            modal.set(false);
+                            view_id.request_focus();
+                            return EventPropagation::Stop;
                         }
                     }
                 }
@@ -710,7 +743,9 @@ impl AppData {
                 }
                 if let Event::KeyDown(key) = event
                     && key.key.logical_key
-                        == floem::keyboard::Key::Named(floem::keyboard::NamedKey::Escape)
+                        == floem::keyboard::Key::Named(
+                            floem::keyboard::NamedKey::Escape,
+                        )
                     && crate::widgets::popup_menu::dismiss_on_escape(view_id)
                 {
                     crate::widgets::modal_focus::note_popup_escape();
@@ -722,11 +757,14 @@ impl AppData {
                 {
                     // The commit message editor uses Sparrow's keymaps while
                     // retaining Floem focus for Tab navigation to its actions.
-                    if tab.file_explorer.naming.with_untracked(|naming| naming.state().is_none())
+                    if tab
+                        .file_explorer
+                        .naming
+                        .with_untracked(|naming| naming.state().is_none())
                         && tab.common.focus.get_untracked()
-                        != crate::window_tab::Focus::Panel(
-                        crate::panel::kind::PanelKind::SourceControl,
-                    )
+                            != crate::window_tab::Focus::Panel(
+                                crate::panel::kind::PanelKind::SourceControl,
+                            )
                     {
                         view_id.request_focus();
                     }
@@ -747,7 +785,9 @@ impl AppData {
                     }
                 }
             })
-            .on_event_stop(EventListener::WindowLostFocus, move |_| { crate::ui_test_guard::focus(false); })
+            .on_event_stop(EventListener::WindowLostFocus, move |_| {
+                crate::ui_test_guard::focus(false);
+            })
             .on_event_stop(EventListener::WindowResized, move |event| {
                 if let Event::WindowResized(size) = event {
                     window_size.set(*size);
@@ -771,7 +811,9 @@ impl AppData {
             })
             .on_event_stop(EventListener::WindowClosed, move |_| {
                 #[cfg(target_os = "linux")]
-                crate::widgets::file_picker::wayland_activation::detach_owner(window_id);
+                crate::widgets::file_picker::wayland_activation::detach_owner(
+                    window_id,
+                );
                 app_command.send(AppCommand::WindowClosed(window_id));
             })
             .on_event_stop(EventListener::DroppedFile, move |event: &Event| {
@@ -1173,8 +1215,7 @@ pub fn launch() {
             include_bytes!("../../extra/fonts/DevTools/Roboto-Bold.ttf").as_slice(),
             include_bytes!("../../extra/fonts/DevTools/Roboto-Regular.ttf")
                 .as_slice(),
-            include_bytes!("../../extra/fonts/Roboto/Roboto[wdth,wght].ttf")
-                .as_slice(),
+            include_bytes!("../../extra/fonts/Roboto/Roboto.ttf").as_slice(),
             include_bytes!(
                 "../../extra/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf"
             )
@@ -1290,14 +1331,13 @@ pub fn launch() {
                             TraceLevel::TRACE,
                             "no existing Sparrow instance ({err:#})"
                         );
-                        if let Some(path) = Directory::local_socket() {
-                            if path.exists() {
-                                if let Err(rm) = std::fs::remove_file(&path) {
-                                    tracing::warn!(
-                                        "could not remove stale socket {path:?}: {rm}"
-                                    );
-                                }
-                            }
+                        if let Some(path) = Directory::local_socket()
+                            && path.exists()
+                            && let Err(rm) = std::fs::remove_file(&path)
+                        {
+                            tracing::warn!(
+                                "could not remove stale socket {path:?}: {rm}"
+                            );
                         }
                     }
                     _ => {
@@ -1342,25 +1382,25 @@ pub fn launch() {
     let mut watcher = notify::recommended_watcher(ConfigWatcher::new(tx))
         .context("Failed to spawn file watcher")
         .unwrap();
-    if let Some(path) = SparrowConfig::settings_file() {
-        if let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
-            tracing::error!("{:?}", err);
-        }
+    if let Some(path) = SparrowConfig::settings_file()
+        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive)
+    {
+        tracing::error!("{:?}", err);
     }
-    if let Some(path) = Directory::themes_directory() {
-        if let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
-            tracing::error!("{:?}", err);
-        }
+    if let Some(path) = Directory::themes_directory()
+        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive)
+    {
+        tracing::error!("{:?}", err);
     }
-    if let Some(path) = SparrowConfig::keymaps_file() {
-        if let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
-            tracing::error!("{:?}", err);
-        }
+    if let Some(path) = SparrowConfig::keymaps_file()
+        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive)
+    {
+        tracing::error!("{:?}", err);
     }
-    if let Some(path) = Directory::plugins_directory() {
-        if let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive) {
-            tracing::error!("{:?}", err);
-        }
+    if let Some(path) = Directory::plugins_directory()
+        && let Err(err) = watcher.watch(&path, notify::RecursiveMode::Recursive)
+    {
+        tracing::error!("{:?}", err);
     }
 
     let windows = scope.create_rw_signal(im::HashMap::new());
@@ -1489,10 +1529,10 @@ pub fn launch() {
             .name("SparrowUpdater".to_owned())
             .spawn(move || {
                 loop {
-                    if let Ok(release) = crate::update::get_latest_release() {
-                        if let Err(err) = tx.send(release) {
-                            tracing::error!("{:?}", err);
-                        }
+                    if let Ok(release) = crate::update::get_latest_release()
+                        && let Err(err) = tx.send(release)
+                    {
+                        tracing::error!("{:?}", err);
                     }
                     std::thread::sleep(std::time::Duration::from_secs(60 * 60));
                 }
@@ -1505,14 +1545,14 @@ pub fn launch() {
         let notification = create_signal_from_channel(rx);
         let app_data = app_data.clone();
         create_effect(move |_| {
-            if let Some(CoreNotification::OpenPaths { paths }) = notification.get() {
-                if let Some(window) = app_data.active_window() {
-                    window.run_window_command(
-                        crate::command::WindowCommand::OpenPaths(paths),
-                    );
-                    if !crate::widgets::file_picker::focus_existing() {
-                        floem::action::focus_window();
-                    }
+            if let Some(CoreNotification::OpenPaths { paths }) = notification.get()
+                && let Some(window) = app_data.active_window()
+            {
+                window.run_window_command(crate::command::WindowCommand::OpenPaths(
+                    paths,
+                ));
+                if !crate::widgets::file_picker::focus_existing() {
+                    floem::action::focus_window();
                 }
             }
         });
@@ -1588,7 +1628,7 @@ fn read_shell_env() -> String {
     ]);
 
     #[cfg(windows)]
-    command.creation_flags(windows::Win32::System::Threading::CREATE_NO_WINDOW);
+    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
 
     match command.output() {
         Ok(output) => String::from_utf8(output.stdout).unwrap_or_default(),
@@ -1598,7 +1638,7 @@ fn read_shell_env() -> String {
                 TraceLevel::ERROR,
                 "Failed to obtain shell environment: {error}"
             );
-            return String::new();
+            String::new()
         }
     }
 }
@@ -1608,13 +1648,13 @@ fn apply_shell_env(env: String) {
         .filter_map(|line| line.split_once('='))
         .for_each(|(key, value)| unsafe {
             let value = value.trim_matches('\r');
-            if let Ok(v) = std::env::var(key) {
-                if v != value {
-                    tracing::debug!(
-                        variable = key,
-                        "Shell environment overrides an existing variable"
-                    );
-                }
+            if let Ok(v) = std::env::var(key)
+                && v != value
+            {
+                tracing::debug!(
+                    variable = key,
+                    "Shell environment overrides an existing variable"
+                );
             };
             std::env::set_var(key, value);
         })
@@ -1659,10 +1699,10 @@ pub fn try_open_in_existing_process(
 fn listen_local_socket(tx: SyncSender<CoreNotification>) -> Result<()> {
     let local_socket = Directory::local_socket()
         .ok_or_else(|| anyhow!("can't get local socket folder"))?;
-    if local_socket.exists() {
-        if let Err(err) = std::fs::remove_file(&local_socket) {
-            tracing::error!("{:?}", err);
-        }
+    if local_socket.exists()
+        && let Err(err) = std::fs::remove_file(&local_socket)
+    {
+        tracing::error!("{:?}", err);
     }
     let socket =
         interprocess::local_socket::LocalSocketListener::bind(local_socket)?;
@@ -1760,6 +1800,9 @@ pub fn window_menu(
                 workbench_command.send(OpenFolder);
             }))
             .entry(recent_menu)
+            .entry(MenuItem::new("Reopen Closed Tab").action(move || {
+                workbench_command.send(ReopenClosedTab);
+            }))
             .separator()
             .entry(MenuItem::new("Close Project").action(move || {
                 workbench_command.send(CloseFolder);
@@ -1782,6 +1825,16 @@ pub fn window_menu(
     );
 
     // ── EDIT ────────────────────────────────────────────────────────
+    let command_item = |kind: CommandKind| {
+        MenuItem::new(kind.desc().unwrap_or(kind.str())).action(move || {
+            sparrow_command.send(SparrowCommand {
+                kind: kind.clone(),
+                data: None,
+            });
+        })
+    };
+    let selection_item =
+        |command| command_item(CommandKind::MultiSelection(command));
     menu = menu.entry(
         Menu::new("Edit")
             .entry(MenuItem::new("Undo").action(move || {
@@ -1809,12 +1862,21 @@ pub fn window_menu(
                     data: None,
                 });
             }))
+            .entry(
+                MenuItem::new("Copy Reference")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(CopyReference)),
+            )
             .entry(MenuItem::new("Paste").action(move || {
                 sparrow_command.send(SparrowCommand {
                     kind: CommandKind::Edit(EditCommand::ClipboardPaste),
                     data: None,
                 });
             }))
+            .entry(MenuItem::new("Paste from History…").action(move || {
+                workbench_command.send(PasteFromHistory);
+            }))
+            .entry(command_item(CommandKind::Workbench(CompareWithClipboard)))
             .entry(MenuItem::new("Find...").action(move || {
                 sparrow_command.send(SparrowCommand {
                     kind: CommandKind::Focus(FocusCommand::Search),
@@ -1832,20 +1894,47 @@ pub fn window_menu(
             .entry(MenuItem::new("Find Usages").action(move || {
                 workbench_command.send(FindReferences);
             }))
+            .entry(
+                MenuItem::new("Find Usages in File")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(JumpHighlightNext)),
+            )
+            .entry(
+                MenuItem::new("Previous Usage in File")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(JumpHighlightPrev)),
+            )
             .separator()
-            .entry(MenuItem::new("Select All").action(move || {
+            .entry(selection_item(MultiSelectionCommand::SelectAll))
+            .entry(selection_item(MultiSelectionCommand::SelectNextCurrent))
+            .entry(selection_item(MultiSelectionCommand::SelectSkipCurrent))
+            .entry(selection_item(MultiSelectionCommand::SelectUndo))
+            .entry(selection_item(MultiSelectionCommand::SelectAllCurrent))
+            .entry(MenuItem::new("Extend Selection").action(move || {
                 sparrow_command.send(SparrowCommand {
-                    kind: CommandKind::MultiSelection(
-                        MultiSelectionCommand::SelectAllCurrent,
-                    ),
+                    kind: CommandKind::Focus(FocusCommand::SelectNextSyntaxItem),
                     data: None,
                 });
             }))
-            .entry(MenuItem::new("Duplicate Line").action(move || {
+            .entry(MenuItem::new("Shrink Selection").action(move || {
                 sparrow_command.send(SparrowCommand {
-                    kind: CommandKind::Edit(EditCommand::DuplicateLineDown),
+                    kind: CommandKind::Focus(FocusCommand::SelectPreviousSyntaxItem),
                     data: None,
                 });
+            }))
+            .entry(
+                MenuItem::new("Duplicate Line or Selection").action(move || {
+                    workbench_command.send(DuplicateLineOrSelection);
+                }),
+            )
+            .entry(MenuItem::new("Toggle Case").action(move || {
+                workbench_command.send(ToggleCase);
+            }))
+            .entry(MenuItem::new("Sort Lines").action(move || {
+                workbench_command.send(SortLines);
+            }))
+            .entry(MenuItem::new("Reverse Lines").action(move || {
+                workbench_command.send(ReverseLines);
             }))
             .entry(MenuItem::new("Join Lines").action(move || {
                 sparrow_command.send(SparrowCommand {
@@ -1906,8 +1995,29 @@ pub fn window_menu(
                     })),
             )
             .separator()
+            .entry(
+                MenuItem::new("Quick Definition")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(QuickDefinition)),
+            )
+            .entry(
+                MenuItem::new("Context Info")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(ContextInfo)),
+            )
+            .entry(
+                MenuItem::new("Parameter Info")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(ParameterInfo)),
+            )
             .entry(MenuItem::new("Recent Files").action(move || {
-                workbench_command.send(PaletteHelpAndFile);
+                workbench_command.send(RecentFiles);
+            }))
+            .entry(MenuItem::new("Recent Locations").action(move || {
+                workbench_command.send(RecentLocations);
+            }))
+            .entry(MenuItem::new("Recent Edit Locations").action(move || {
+                workbench_command.send(RecentEditLocations);
             }))
             .entry(MenuItem::new("Active Editor").enabled(false)),
     );
@@ -1921,23 +2031,41 @@ pub fn window_menu(
             .entry(MenuItem::new("Forward").action(move || {
                 workbench_command.send(JumpLocationForward);
             }))
+            .entry(MenuItem::new("Last Edit Location").action(move || {
+                workbench_command.send(LastEditLocation);
+            }))
             .separator()
             .entry(MenuItem::new("Search Everywhere").action(move || {
                 workbench_command.send(SearchEverywhere);
             }))
             .entry(MenuItem::new("Class...").action(move || {
-                workbench_command.send(PaletteWorkspaceSymbol);
+                workbench_command.send(PaletteWorkspaceClass);
             }))
             .entry(MenuItem::new("File...").action(move || {
                 workbench_command.send(Palette);
             }))
             .entry(MenuItem::new("Symbol...").action(move || {
-                workbench_command.send(PaletteSymbol);
+                workbench_command.send(PaletteWorkspaceSymbol);
             }))
             .entry(MenuItem::new("Line:Column...").action(move || {
                 workbench_command.send(PaletteLine);
             }))
             .separator()
+            .entry(MenuItem::new("Toggle Bookmark").action(move || {
+                workbench_command.send(ToggleBookmark);
+            }))
+            .entry(MenuItem::new("Show Line Bookmarks…").action(move || {
+                workbench_command.send(ShowBookmarks);
+            }))
+            .entry(MenuItem::new("Next Line Bookmark").action(move || {
+                workbench_command.send(NextLineBookmark);
+            }))
+            .entry(MenuItem::new("Previous Line Bookmark").action(move || {
+                workbench_command.send(PreviousLineBookmark);
+            }))
+            .separator()
+            .entry(command_item(CommandKind::Workbench(NextChange)))
+            .entry(command_item(CommandKind::Workbench(PreviousChange)))
             .entry(MenuItem::new("Next Highlighted Error").action(move || {
                 workbench_command.send(NextError);
             }))
@@ -1957,19 +2085,50 @@ pub fn window_menu(
                     data: None,
                 });
             }))
-            .entry(MenuItem::new("Super Method").enabled(false))
-            .entry(MenuItem::new("Test").enabled(false))
+            .entry(MenuItem::new("Super Declaration").action(move || {
+                workbench_command.send(GoToSuper);
+            }))
+            .entry(MenuItem::new("Test or Test Subject…").action(move || {
+                workbench_command.send(GoToTest);
+            }))
             .entry(MenuItem::new("File Structure").action(move || {
                 workbench_command.send(PaletteSymbol);
             }))
+            .entry(
+                MenuItem::new("Previous Method")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(PreviousMethod)),
+            )
+            .entry(
+                MenuItem::new("Next Method")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(NextMethod)),
+            )
+            .entry(
+                MenuItem::new("Previous TODO")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(PreviousTodo)),
+            )
+            .entry(
+                MenuItem::new("Next TODO")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(NextTodo)),
+            )
             .entry(MenuItem::new("Call Hierarchy").action(move || {
                 workbench_command.send(ShowCallHierarchy);
             }))
-            .entry(MenuItem::new("Type Hierarchy").enabled(false))
+            .entry(MenuItem::new("Type Hierarchy").action(move || {
+                workbench_command.send(ShowTypeHierarchy);
+            }))
             .separator()
             .entry(MenuItem::new("Implementation(s)").action(move || {
                 workbench_command.send(GoToImplementation);
             }))
+            .entry(
+                MenuItem::new("Show Usages")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(ShowUsages)),
+            )
             .entry(MenuItem::new("References").action(move || {
                 workbench_command.send(FindReferences);
             })),
@@ -1978,9 +2137,21 @@ pub fn window_menu(
     // ── CODE ────────────────────────────────────────────────────────
     menu = menu.entry(
         Menu::new("Code")
-            .entry(MenuItem::new("Override Methods...").enabled(false))
-            .entry(MenuItem::new("Implement Methods...").enabled(false))
-            .entry(MenuItem::new("Generate...").enabled(false))
+            .entry(
+                MenuItem::new("Override Methods…")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(OverrideMethods)),
+            )
+            .entry(
+                MenuItem::new("Implement Methods…")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(ImplementMethods)),
+            )
+            .entry(
+                MenuItem::new("Generate…")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(GenerateCode)),
+            )
             .separator()
             .entry(MenuItem::new("Code Completion").action(move || {
                 sparrow_command.send(SparrowCommand {
@@ -1988,6 +2159,15 @@ pub fn window_menu(
                     data: None,
                 });
             }))
+            .entry(
+                MenuItem::new("Cyclic Expand Word")
+                    .action(move || workbench_command.send(CyclicExpandWord)),
+            )
+            .entry(
+                MenuItem::new("Cyclic Expand Word (Backward)").action(move || {
+                    workbench_command.send(CyclicExpandWordBackward)
+                }),
+            )
             .entry(MenuItem::new("Inspect Code…").action(move || {
                 workbench_command.send(InspectCode);
             }))
@@ -1998,6 +2178,11 @@ pub fn window_menu(
                     data: None,
                 });
             }))
+            .entry(
+                MenuItem::new("Comment with Block Comment")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(ToggleBlockComment)),
+            )
             .entry(MenuItem::new("Reformat Code").action(move || {
                 sparrow_command.send(SparrowCommand {
                     kind: CommandKind::Focus(FocusCommand::FormatDocument),
@@ -2013,21 +2198,49 @@ pub fn window_menu(
                     .enabled(context.dart_editor)
                     .action(move || workbench_command.send(OptimizeImports)),
             )
+            .entry(
+                MenuItem::new("Surround With…")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(SurroundWith)),
+            )
+            .entry(
+                MenuItem::new("Unwrap/Remove…")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(UnwrapRemove)),
+            )
+            .entry(
+                MenuItem::new("Complete Current Statement")
+                    .enabled(context.dart_editor)
+                    .action(move || {
+                        workbench_command.send(CompleteCurrentStatement)
+                    }),
+            )
+            .entry(
+                MenuItem::new("Expand Postfix Template")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(ExpandPostfixTemplate)),
+            )
             .separator()
-            .entry(MenuItem::new("Move Statement Down").action(move || {
-                sparrow_command.send(SparrowCommand {
-                    kind: CommandKind::Edit(EditCommand::MoveLineDown),
-                    data: None,
-                });
-            }))
-            .entry(MenuItem::new("Move Statement Up").action(move || {
-                sparrow_command.send(SparrowCommand {
-                    kind: CommandKind::Edit(EditCommand::MoveLineUp),
-                    data: None,
-                });
-            }))
-            .entry(MenuItem::new("Move Element Left").enabled(false))
-            .entry(MenuItem::new("Move Element Right").enabled(false)),
+            .entry(
+                MenuItem::new("Move Statement Down")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(MoveStatementDown)),
+            )
+            .entry(
+                MenuItem::new("Move Statement Up")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(MoveStatementUp)),
+            )
+            .entry(
+                MenuItem::new("Move Element Left")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(MoveElementLeft)),
+            )
+            .entry(
+                MenuItem::new("Move Element Right")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(MoveElementRight)),
+            ),
     );
 
     // ── REFACTOR ────────────────────────────────────────────────────
@@ -2097,6 +2310,9 @@ pub fn window_menu(
     );
 
     // ── RUN ─────────────────────────────────────────────────────────
+    let test_item = |command| {
+        command_item(CommandKind::Workbench(command)).enabled(context.dart_editor)
+    };
     menu = menu.entry(
         Menu::new("Run")
             .entry(
@@ -2116,6 +2332,9 @@ pub fn window_menu(
             .entry(MenuItem::new("Edit Configurations...").action(move || {
                 workbench_command.send(EditRunConfigurations);
             }))
+            .separator()
+            .entry(test_item(FlutterRunTestAtCursor))
+            .entry(test_item(FlutterRunTestFile))
             .separator()
             .entry(MenuItem::new("Stop").enabled(context.can_stop).action(
                 move || {
@@ -2142,6 +2361,11 @@ pub fn window_menu(
                 MenuItem::new("Toggle Breakpoint")
                     .enabled(context.dart_editor)
                     .action(move || workbench_command.send(ToggleBreakpoint)),
+            )
+            .entry(
+                MenuItem::new("Run to Cursor")
+                    .enabled(context.dart_editor)
+                    .action(move || workbench_command.send(RunToCursor)),
             )
             .entry(MenuItem::new("View Breakpoints...").action(move || {
                 sparrow_command.send(SparrowCommand {

@@ -9,18 +9,20 @@ use floem::{
         RwSignal, Scope, SignalGet, SignalUpdate, SignalWith, create_effect,
         create_memo, create_rw_signal,
     },
-    style::CursorStyle,
     views::{Decorators, container, dyn_stack, label, stack},
 };
 use indexmap::IndexMap;
 use sparrow_rpc::plugin::VoltID;
 
-use crate::{
-    config::color::SparrowColor, main_split::Editors, plugin::InstalledVoltData,
-    widgets::text_input::TextInputBuilder, window_tab::CommonData,
-};
-use crate::widgets::{sparrow_scroll, sparrow_scroll_with_callback};
 use super::{SettingsData, setting_row::settings_item_view};
+use crate::widgets::{sparrow_scroll, sparrow_scroll_with_callback};
+use crate::{
+    config::color::SparrowColor,
+    main_split::Editors,
+    plugin::InstalledVoltData,
+    widgets::{interactive_row_style, text_input::TextInputBuilder},
+    window_tab::CommonData,
+};
 
 pub fn settings_view(
     installed_plugins: RwSignal<IndexMap<VoltID, InstalledVoltData>>,
@@ -93,45 +95,44 @@ pub fn settings_view(
         })
     };
 
-    let switcher_item = move |k: String,
-                              pos: Box<dyn Fn() -> Option<RwSignal<Point>>>,
-                              margin: f32| {
-        let kind = k.clone();
-        container(
-            label(move || k.clone())
-                .style(move |s| s.text_ellipsis().padding_left(margin)),
-        )
-        .on_click_stop(move |_| {
-            if let Some(pos) = pos() {
-                ensure_visible.set(
-                    settings_content_size
-                        .get_untracked()
-                        .to_rect()
-                        .with_origin(pos.get_untracked()),
-                );
-            }
-        })
-        .style(move |s| {
-            let config = config.get();
-            s.padding_horiz(20.0)
-                .width_pct(100.0)
-                .apply_if(kind == current_kind.get(), |s| {
-                    s.background(
-                        config.color(SparrowColor::PANEL_CURRENT_BACKGROUND),
-                    )
-                })
-                .hover(|s| {
-                    s.cursor(CursorStyle::Pointer).background(
-                        config.color(SparrowColor::PANEL_HOVERED_BACKGROUND),
-                    )
-                })
-                .active(|s| {
-                    s.background(
-                        config.color(SparrowColor::PANEL_HOVERED_ACTIVE_BACKGROUND),
-                    )
-                })
-        })
-    };
+    let switcher_item =
+        move |k: String,
+              pos: Box<dyn Fn() -> Option<RwSignal<Point>>>,
+              margin: f32| {
+            let kind = k.clone();
+            container(
+                label(move || k.clone())
+                    .style(move |s| s.text_ellipsis().padding_left(margin)),
+            )
+            .on_click_stop(move |_| {
+                if let Some(pos) = pos() {
+                    ensure_visible.set(
+                        settings_content_size
+                            .get_untracked()
+                            .to_rect()
+                            .with_origin(pos.get_untracked()),
+                    );
+                }
+            })
+            .style(move |s| {
+                let config = config.get();
+                interactive_row_style(
+                    s.padding_horiz(20.0)
+                        .width_pct(100.0)
+                        .apply_if(kind == current_kind.get(), |s| {
+                            s.background(
+                                config.color(SparrowColor::PANEL_CURRENT_BACKGROUND),
+                            )
+                        })
+                        .active(|s| {
+                            s.background(config.color(
+                                SparrowColor::PANEL_HOVERED_ACTIVE_BACKGROUND,
+                            ))
+                        }),
+                    &config,
+                )
+            })
+        };
 
     let switcher = || {
         stack((
@@ -205,33 +206,36 @@ pub fn settings_view(
             })
             .style(|s| s.padding_horiz(50.0).padding_vert(20.0)),
             container({
-                sparrow_scroll_with_callback({
-                    dyn_stack(
-                        move || filtered_items_signal.get(),
-                        |item| {
-                            (
-                                item.kind.clone(),
-                                item.name.clone(),
-                                item.serde_value.clone(),
-                            )
-                        },
-                        move |item| {
-                            settings_item_view(
-                                editors,
-                                view_settings_data.clone(),
-                                item,
-                            )
-                        },
-                    )
-                    .style(|s| {
-                        s.flex_col()
-                            .padding_horiz(50.0)
-                            .min_width_pct(100.0)
-                            .max_width(400.0)
-                    })
-                }, move |rect| {
-                    scroll_pos.set(rect.origin());
-                })
+                sparrow_scroll_with_callback(
+                    {
+                        dyn_stack(
+                            move || filtered_items_signal.get(),
+                            |item| {
+                                (
+                                    item.kind.clone(),
+                                    item.name.clone(),
+                                    item.serde_value.clone(),
+                                )
+                            },
+                            move |item| {
+                                settings_item_view(
+                                    editors,
+                                    view_settings_data.clone(),
+                                    item,
+                                )
+                            },
+                        )
+                        .style(|s| {
+                            s.flex_col()
+                                .padding_horiz(50.0)
+                                .min_width_pct(100.0)
+                                .max_width(400.0)
+                        })
+                    },
+                    move |rect| {
+                        scroll_pos.set(rect.origin());
+                    },
+                )
                 .ensure_visible(move || ensure_visible.get())
                 .on_resize(move |rect| {
                     settings_content_size.set(rect.size());

@@ -82,6 +82,36 @@ pub struct EditorTabInfo {
 }
 
 impl EditorTabInfo {
+    // Clipboard comparisons are in-memory snapshots. Restoring them as ordinary
+    // history documents would show the Git HEAD revision instead.
+    fn for_session(
+        active: usize,
+        is_focus: bool,
+        children: impl Iterator<Item = Option<EditorTabChildInfo>>,
+    ) -> Option<Self> {
+        let mut saved = Vec::new();
+        let mut saved_active = 0;
+        for (index, child) in children.enumerate() {
+            let child = child?;
+            if let EditorTabChildInfo::DiffEditor(diff) = &child
+                && [&diff.left_content, &diff.right_content]
+                    .into_iter()
+                    .any(|side| side.clipboard_label().is_some())
+            {
+                continue;
+            }
+            if index <= active {
+                saved_active = saved.len();
+            }
+            saved.push(child);
+        }
+        Some(Self {
+            active: saved_active,
+            is_focus,
+            children: saved,
+        })
+    }
+
     pub fn to_data(
         &self,
         data: MainSplitData,
@@ -227,16 +257,16 @@ impl EditorTabChild {
                                 .unwrap_or_default()
                                 .to_string_lossy()
                                 .into_owned(),
-                        confirmed,
-                    )
-                }
-                None => (
-                    config.ui_svg(SparrowIcons::FILE),
-                    Some(config.color(SparrowColor::SPARROW_ICON_ACTIVE)),
-                    "local".to_string(),
-                    create_rw_signal(true),
-                ),
-            };
+                            confirmed,
+                        )
+                    }
+                    None => (
+                        config.ui_svg(SparrowIcons::FILE),
+                        Some(config.color(SparrowColor::SPARROW_ICON_ACTIVE)),
+                        "local".to_string(),
+                        create_rw_signal(true),
+                    ),
+                };
                 EditorTabChildViewInfo {
                     icon,
                     color,
@@ -254,12 +284,17 @@ impl EditorTabChild {
                 let info = diff_editor_data
                     .map(|diff_editor_data| {
                         [diff_editor_data.left, diff_editor_data.right].map(|data| {
-                            let content = data.doc_signal().with(|doc| doc.content.get());
+                            let content =
+                                data.doc_signal().with(|doc| doc.content.get());
                             match content {
                                 DocContent::File { path, .. } => Some(path),
                                 DocContent::Local => None,
-                                DocContent::History(_) => None,
-                                DocContent::Scratch { name, .. } => Some(PathBuf::from(name)),
+                                DocContent::History(_) => {
+                                    content.clipboard_label().map(PathBuf::from)
+                                }
+                                DocContent::Scratch { name, .. } => {
+                                    Some(PathBuf::from(name))
+                                }
                             }
                         })
                     })
@@ -377,18 +412,18 @@ impl EditorTabData {
         path: &Path,
     ) -> Option<(usize, EditorData)> {
         for (i, child) in self.children.iter().enumerate() {
-            if let (_, _, EditorTabChild::Editor(editor_id)) = child {
-                if let Some(editor) = editors.editor_untracked(*editor_id) {
-                    let is_path = editor.doc().content.with_untracked(|content| {
-                        if let DocContent::File { path: p, .. } = content {
-                            p == path
-                        } else {
-                            false
-                        }
-                    });
-                    if is_path {
-                        return Some((i, editor));
+            if let (_, _, EditorTabChild::Editor(editor_id)) = child
+                && let Some(editor) = editors.editor_untracked(*editor_id)
+            {
+                let is_path = editor.doc().content.with_untracked(|content| {
+                    if let DocContent::File { path: p, .. } = content {
+                        p == path
+                    } else {
+                        false
                     }
+                });
+                if is_path {
+                    return Some((i, editor));
                 }
             }
         }
@@ -425,22 +460,90 @@ impl EditorTabData {
     }
 
     pub fn tab_info(&self, data: &WindowTabData) -> Option<EditorTabInfo> {
-        Some(EditorTabInfo {
-            active: self.active,
-            is_focus: data.main_split.active_editor_tab.get_untracked()
+        let diffs = data.main_split.diff_editors.get_untracked();
+        EditorTabInfo::for_session(
+            self.active,
+            data.main_split.active_editor_tab.get_untracked()
                 == Some(self.editor_tab_id),
-            children: self
-                .children
-                .iter()
-                .map(|(_, _, child)| child.child_info(&data.main_split.editors, &data.main_split.diff_editors.get_untracked()))
-                .collect::<Option<Vec<_>>>()?,
-        })
+            self.children.iter().map(|(_, _, child)| {
+                child.child_info(&data.main_split.editors, &diffs)
+            }),
+        )
     }
 }
 
 #[cfg(test)]
 mod snapshot_tests {
     use super::*;
+
+    fn diff(version: &str, right_content: DocContent) -> EditorTabChildInfo {
+        EditorTabChildInfo::DiffEditor(DiffEditorInfo {
+            left_content: DocContent::History(crate::doc::DocHistory {
+                path: "lib/main.dart".into(),
+                version: version.into(),
+            }),
+            right_content,
+        })
+    }
+
+    #[test]
+    fn transient_diffs_do_not_shift_the_saved_active_tab() {
+        let file = DocContent::File {
+            path: "lib/main.dart".into(),
+            read_only: false,
+        };
+        let children = [
+            EditorTabChildInfo::Settings,
+            diff("clipboard:1", file.clone()),
+            diff("head", file),
+            diff(
+                "clipboard:2",
+                DocContent::History(crate::doc::DocHistory {
+                    path: "lib/main.dart".into(),
+                    version: "selection:2".into(),
+                }),
+            ),
+            EditorTabChildInfo::Keymap,
+        ];
+        for (active, expected) in [0, 0, 1, 1, 2].into_iter().enumerate() {
+            let saved = EditorTabInfo::for_session(
+                active,
+                true,
+                children.iter().cloned().map(Some),
+            )
+            .unwrap();
+            assert_eq!(saved.active, expected);
+            assert!(saved.is_focus);
+            assert!(matches!(
+                saved.children.as_slice(),
+                [
+                    EditorTabChildInfo::Settings,
+                    EditorTabChildInfo::DiffEditor(_),
+                    EditorTabChildInfo::Keymap
+                ]
+            ));
+            let encoded = serde_json::to_string(&saved).unwrap();
+            assert!(encoded.contains("head"));
+            assert!(
+                !encoded.contains("clipboard:") && !encoded.contains("selection:")
+            );
+        }
+    }
+
+    #[test]
+    fn clipboard_only_split_is_empty_but_missing_editors_still_abort_snapshot() {
+        let clipboard = Some(diff("clipboard:3", DocContent::Local));
+        let saved =
+            EditorTabInfo::for_session(0, false, std::iter::once(clipboard.clone()))
+                .unwrap();
+        assert_eq!(saved.active, 0);
+        assert!(saved.children.is_empty());
+        assert!(
+            EditorTabInfo::for_session(0, false, [clipboard, None].into_iter())
+                .is_none()
+        );
+    }
+
     #[test]
     fn missing_editor_aborts_snapshot_instead_of_panicking_or_dropping_tabs() {
         let scope = Scope::new();
@@ -451,7 +554,8 @@ mod snapshot_tests {
         let live = EditorTabChild::Settings(SettingsId::next());
         assert!(closed.child_info(&editors, &diffs).is_none());
         assert!(closed_diff.child_info(&editors, &diffs).is_none());
-        let incomplete = [live.clone(), closed].iter()
+        let incomplete = [live.clone(), closed]
+            .iter()
             .map(|child| child.child_info(&editors, &diffs))
             .collect::<Option<Vec<_>>>();
         assert!(incomplete.is_none());

@@ -64,8 +64,7 @@ static SIMPLE: Lazy<Regex> = Lazy::new(|| {
 
 /// `Foo.named(` — named constructor.
 static NAMED: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?:const\s+)?\b([A-Z]\w*)\.[a-zA-Z_]\w*\s*\(")
-        .expect("named regex")
+    Regex::new(r"(?:const\s+)?\b([A-Z]\w*)\.[a-zA-Z_]\w*\s*\(").expect("named regex")
 });
 
 /// `Foo<T>(` — generic instantiation.
@@ -283,9 +282,15 @@ pub(crate) fn skip_ranges(source: &str) -> Vec<(usize, usize)> {
                     i += 2;
                     let mut depth = 1;
                     while i < bytes.len() && depth > 0 {
-                        if bytes.get(i..i + 2) == Some(b"/*") { depth += 1; i += 2; }
-                        else if bytes.get(i..i + 2) == Some(b"*/") { depth -= 1; i += 2; }
-                        else { i += 1; }
+                        if bytes.get(i..i + 2) == Some(b"/*") {
+                            depth += 1;
+                            i += 2;
+                        } else if bytes.get(i..i + 2) == Some(b"*/") {
+                            depth -= 1;
+                            i += 2;
+                        } else {
+                            i += 1;
+                        }
                     }
                     ranges.push((start, i));
                 }
@@ -312,11 +317,16 @@ fn skip_string_literal_with_raw(bytes: &[u8], start: usize, is_raw: bool) -> usi
         return start;
     }
     let q = bytes[start];
-    let triple = start + 2 < bytes.len() && bytes[start + 1] == q && bytes[start + 2] == q;
+    let triple =
+        start + 2 < bytes.len() && bytes[start + 1] == q && bytes[start + 2] == q;
     let mut i = start + if triple { 3 } else { 1 };
     while i < bytes.len() {
         if triple {
-            if i + 2 < bytes.len() && bytes[i] == q && bytes[i + 1] == q && bytes[i + 2] == q {
+            if i + 2 < bytes.len()
+                && bytes[i] == q
+                && bytes[i + 1] == q
+                && bytes[i + 2] == q
+            {
                 return i + 3;
             }
         } else if bytes[i] == q {
@@ -349,7 +359,8 @@ mod tests {
             }
         "#;
         let a = analyze_dart_file(src);
-        let names: Vec<&str> = a.widgets.iter().map(|w| w.class_name.as_str()).collect();
+        let names: Vec<&str> =
+            a.widgets.iter().map(|w| w.class_name.as_str()).collect();
         assert!(names.contains(&"Text"));
     }
 
@@ -377,7 +388,8 @@ mod tests {
             }
         "#;
         let a = analyze_dart_file(src);
-        let names: Vec<&str> = a.widgets.iter().map(|w| w.class_name.as_str()).collect();
+        let names: Vec<&str> =
+            a.widgets.iter().map(|w| w.class_name.as_str()).collect();
         assert!(!names.contains(&"Container"));
         assert!(!names.contains(&"Row"));
         assert!(names.contains(&"Text"));
@@ -399,9 +411,14 @@ mod tests {
 
     #[test]
     fn class_extending_stateless_is_widget() {
-        let src = "class CartButton extends StatelessWidget { Widget b() => SizedBox(); }";
+        let src =
+            "class CartButton extends StatelessWidget { Widget b() => SizedBox(); }";
         let a = analyze_dart_file(src);
-        assert!(a.widgets.iter().any(|w| w.class_name == "CartButton" || w.class_name == "SizedBox"));
+        assert!(
+            a.widgets
+                .iter()
+                .any(|w| w.class_name == "CartButton" || w.class_name == "SizedBox")
+        );
     }
 
     #[test]
@@ -415,8 +432,11 @@ mod tests {
         }
     "#;
         let a = analyze_dart_file(src);
-        let by_name: std::collections::HashMap<&str, usize> =
-            a.widgets.iter().map(|w| (w.class_name.as_str(), w.depth)).collect();
+        let by_name: std::collections::HashMap<&str, usize> = a
+            .widgets
+            .iter()
+            .map(|w| (w.class_name.as_str(), w.depth))
+            .collect();
         assert_eq!(by_name.get("Column"), Some(&0));
         assert_eq!(by_name.get("Padding"), Some(&1));
         assert_eq!(by_name.get("Text"), Some(&2));
@@ -425,7 +445,8 @@ mod tests {
 
     #[test]
     fn skips_non_widget_calls_but_keeps_depth() {
-        let src = "class X extends StatelessWidget { Widget b() => Dummy(Text('x')); }";
+        let src =
+            "class X extends StatelessWidget { Widget b() => Dummy(Text('x')); }";
         let a = analyze_dart_file(src);
         // `Dummy` is not a widget, so it's dropped from output.
         // But `Text` is still a widget at depth 1 (it was inside Dummy()).
@@ -435,19 +456,49 @@ mod tests {
 }
 /// A runnable Dart library has a top-level main declaration, not a method or text mention.
 pub fn has_entry_point(source: &str) -> bool {
-    static MAIN: Lazy<Regex> = Lazy::new(||Regex::new(r"\bmain\s*\([^)]*\)\s*(?:async\s*)?(?:\{|=>)").unwrap());
-    let mut code=source.as_bytes().to_vec();
-    for (start,end) in skip_ranges(source){for byte in &mut code[start..end]{if *byte!=b'\n'{*byte=b' ';}}}
-    let code=String::from_utf8_lossy(&code);
-    MAIN.find_iter(&code).any(|found|{
-        let mut depth=0usize;for c in code[..found.start()].chars(){match c{'{'=>depth+=1,'}'=>depth=depth.saturating_sub(1),_=>{}}}depth==0
+    static MAIN: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"\bmain\s*\([^)]*\)\s*(?:async\s*)?(?:\{|=>)").unwrap()
+    });
+    let mut code = source.as_bytes().to_vec();
+    for (start, end) in skip_ranges(source) {
+        for byte in &mut code[start..end] {
+            if *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+    }
+    let code = String::from_utf8_lossy(&code);
+    MAIN.find_iter(&code).any(|found| {
+        let mut depth = 0usize;
+        for c in code[..found.start()].chars() {
+            match c {
+                '{' => depth += 1,
+                '}' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+        depth == 0
     })
 }
 #[cfg(test)]
 mod entry_tests {
     #[test]
     fn only_top_level_main_is_runnable() {
-        for text in ["void main() {}","Future<void> main(List<String> args) async {}","main() => runApp(App());"]{assert!(super::has_entry_point(text));}
-        for text in ["// void main() {}","final text = 'main() {}';","class Tool { static void main() {} }","void helper() {void main() {}}",""]{assert!(!super::has_entry_point(text));}
+        for text in [
+            "void main() {}",
+            "Future<void> main(List<String> args) async {}",
+            "main() => runApp(App());",
+        ] {
+            assert!(super::has_entry_point(text));
+        }
+        for text in [
+            "// void main() {}",
+            "final text = 'main() {}';",
+            "class Tool { static void main() {} }",
+            "void helper() {void main() {}}",
+            "",
+        ] {
+            assert!(!super::has_entry_point(text));
+        }
     }
 }

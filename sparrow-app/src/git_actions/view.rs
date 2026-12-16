@@ -1,5 +1,7 @@
 //! Git command review dialog and command output.
 
+use super::menu;
+use crate::widgets::sparrow_scroll;
 use crate::{widgets::popup_menu::PopupMenuExt, window_tab::WindowTabData};
 use floem::{
     View,
@@ -9,13 +11,14 @@ use floem::{
     views::{Decorators, container, label, stack},
 };
 use std::{rc::Rc, sync::atomic::Ordering};
-use crate::widgets::sparrow_scroll;
-use super::menu;
 
 pub fn view(window: Rc<WindowTabData>) -> impl View {
     let state = window.git_actions.clone();
     let active = state.active;
-    crate::widgets::modal_focus::restore_workbench_on_close(active, window.common.clone());
+    crate::widgets::modal_focus::restore_workbench_on_close(
+        active,
+        window.common.clone(),
+    );
     let title = state.title;
     let args = state.args;
     let output = state.output;

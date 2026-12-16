@@ -551,7 +551,7 @@ fn property_row(
                 c.color(SparrowColor::SPARROW_BORDER)
                     .lerp_rect(c.color(SparrowColor::PANEL_FOREGROUND), 0.25),
             )
-            .apply_if(index % 2 == 0, |s| {
+            .apply_if(index.is_multiple_of(2), |s| {
                 s.background(
                     c.color(SparrowColor::PANEL_BACKGROUND)
                         .lerp_rect(Color::WHITE, 0.06),

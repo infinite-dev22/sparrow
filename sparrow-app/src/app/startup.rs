@@ -26,9 +26,10 @@ use super::{
     startup_timing::{self, Stage},
 };
 
-const FRAME_INTERVAL: Duration = Duration::from_millis(30);
+const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 // Give the native surface a frame to present before constructing the workbench.
 const SPLASH_PRESENT_INTERVAL: Duration = Duration::from_millis(34);
+const MINIMUM_SPLASH_DURATION: Duration = Duration::from_millis(1800);
 const SHELL_DEADLINE: Duration = Duration::from_secs(3);
 pub(super) const TRACK_WIDTH: f64 = 160.0;
 pub(super) const SEGMENT_WIDTH: f64 = 48.0;
@@ -41,6 +42,12 @@ pub(super) fn progress_offset(time: f64) -> f64 {
     (TRACK_WIDTH - SEGMENT_WIDTH)
         * (1.0 - (time * std::f64::consts::TAU / 3.2).cos())
         / 2.0
+}
+
+fn splash_handoff_delay(elapsed: Duration) -> Duration {
+    MINIMUM_SPLASH_DURATION
+        .saturating_sub(elapsed)
+        .max(SPLASH_PRESENT_INTERVAL)
 }
 
 fn luminance(color: Color) -> f64 {
@@ -121,19 +128,23 @@ struct Startup {
 
 type SharedStartup = Rc<RefCell<Startup>>;
 
+fn animation_should_continue(state: &Startup) -> bool {
+    !state.closed
+}
+
 fn animate(elapsed: RwSignal<Option<f64>>, started: Instant, state: SharedStartup) {
     let next = Rc::clone(&state);
     let token = exec_after(FRAME_INTERVAL, move |_| {
         let time = started.elapsed().as_secs_f64();
-        let finished = {
+        let should_continue = {
             let mut state = next.borrow_mut();
             state.animation = None;
             if state.closed {
                 return;
             }
-            state.open.is_none() && time >= startup_logo::RESOLVE_END
+            animation_should_continue(&state)
         };
-        if elapsed.try_update(|t| *t = Some(time)).is_some() && !finished {
+        if elapsed.try_update(|t| *t = Some(time)).is_some() && should_continue {
             animate(elapsed, started, next);
         }
     });
@@ -186,6 +197,7 @@ pub(super) fn view(
     inherit_shell: bool,
     open: impl FnOnce() + 'static,
 ) -> impl View {
+    let splash_started = Instant::now();
     let scope = Scope::new();
     let elapsed = scope.create_rw_signal(None::<f64>);
     let ready = scope.create_rw_signal(false);
@@ -265,10 +277,11 @@ pub(super) fn view(
         ready.set(true);
 
         let handoff = Rc::clone(&deliver_state);
-        let timer = exec_after(SPLASH_PRESENT_INTERVAL, move |_| {
-            handoff.borrow_mut().handoff = None;
-            open_workspace(&handoff);
-        });
+        let timer =
+            exec_after(splash_handoff_delay(splash_started.elapsed()), move |_| {
+                handoff.borrow_mut().handoff = None;
+                open_workspace(&handoff);
+            });
         deliver_state.borrow_mut().handoff = Some(timer);
     });
     std::thread::spawn(move || {
@@ -568,9 +581,14 @@ fn layout_covers_surface(
 
 #[cfg(test)]
 mod tests {
-    use super::{layout_covers_surface, startup_motion_enabled};
+    use super::{
+        MINIMUM_SPLASH_DURATION, SPLASH_PRESENT_INTERVAL, Startup,
+        animation_should_continue, layout_covers_surface, splash_handoff_delay,
+        startup_motion_enabled,
+    };
     use floem::kurbo::Size;
     use sparrow_motion::SystemMotionPreference;
+    use std::time::Duration;
 
     mod facets {
         include!(concat!(env!("OUT_DIR"), "/startup_logo_facets.rs"));
@@ -627,6 +645,43 @@ mod tests {
         assert!(!startup_motion_enabled(SystemMotionPreference::Reduce));
         assert!(startup_motion_enabled(SystemMotionPreference::NoPreference));
         assert!(startup_motion_enabled(SystemMotionPreference::Unavailable));
+    }
+
+    #[test]
+    fn splash_handoff_waits_for_the_animation_but_not_for_slow_startups() {
+        assert_eq!(
+            splash_handoff_delay(Duration::ZERO),
+            MINIMUM_SPLASH_DURATION
+        );
+        assert_eq!(
+            splash_handoff_delay(Duration::from_millis(1200)),
+            Duration::from_millis(600)
+        );
+        assert_eq!(
+            splash_handoff_delay(MINIMUM_SPLASH_DURATION),
+            SPLASH_PRESENT_INTERVAL
+        );
+        assert_eq!(
+            splash_handoff_delay(Duration::from_secs(3)),
+            SPLASH_PRESENT_INTERVAL
+        );
+    }
+
+    #[test]
+    fn splash_animation_continues_after_workspace_handoff_until_closed() {
+        let mut state = Startup {
+            open: None,
+            animation: None,
+            deadline: None,
+            handoff: None,
+            slow_notice: None,
+            committed: true,
+            closed: false,
+        };
+
+        assert!(animation_should_continue(&state));
+        state.closed = true;
+        assert!(!animation_should_continue(&state));
     }
 
     #[test]

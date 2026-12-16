@@ -28,13 +28,20 @@ pub(super) fn palette_item(
 ) -> impl View + use<> {
     match &item.content {
         PaletteItemContent::File { path, .. }
-        | PaletteItemContent::Reference { path, .. } => {
-            let file_name = path
+        | PaletteItemContent::Reference { path, .. }
+        | PaletteItemContent::Bookmark { path, .. } => {
+            let mut file_name = path
                 .file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            // let (file_name, _) = create_signal(cx.scope, file_name);
+            if let PaletteItemContent::Bookmark { line, number, .. } = &item.content
+            {
+                if let Some(number) = number {
+                    file_name.push_str(&format!(" [{number}]"));
+                }
+                file_name.push_str(&format!(":{line}"));
+            }
             let folder = path
                 .parent()
                 .unwrap_or("".as_ref())
@@ -96,6 +103,24 @@ pub(super) fn palette_item(
                     }),
                 ))
                 .style(|s| s.align_items(Some(AlignItems::Center)).max_width_full()),
+            )
+        }
+        PaletteItemContent::SourceLocation { .. } => {
+            let text = item.filter_text.clone();
+            let byte_offsets: Vec<_> =
+                text.char_indices().map(|(offset, _)| offset).collect();
+            let indices = item
+                .indices
+                .iter()
+                .filter_map(|i| byte_offsets.get(*i).copied())
+                .collect::<Vec<_>>();
+            container(
+                focus_text(
+                    move || text.clone(),
+                    move || indices.clone(),
+                    move || config.get().color(SparrowColor::EDITOR_FOCUS),
+                )
+                .style(|s| s.max_width_full()),
             )
         }
         PaletteItemContent::DocumentSymbol {
@@ -169,42 +194,20 @@ pub(super) fn palette_item(
             kind,
             name,
             location,
-            ..
+            container_name,
         } => {
             let text = name.to_string();
             let kind = *kind;
 
-            let path = location.path.clone();
-            let full_path = location.path.clone();
-            let path = if let Some(workspace_path) = workspace.path.as_ref() {
-                path.strip_prefix(workspace_path)
-                    .unwrap_or(&full_path)
-                    .to_path_buf()
-            } else {
-                path
+            let path = workspace
+                .path
+                .as_ref()
+                .and_then(|root| location.path.strip_prefix(root).ok())
+                .unwrap_or(&location.path);
+            let hint = match container_name {
+                Some(parent) => format!("{parent} · {}", path.display()),
+                None => path.display().to_string(),
             };
-
-            let hint = path.to_string_lossy().to_string();
-            let text_indices: Vec<usize> = item
-                .indices
-                .iter()
-                .filter_map(|i| {
-                    let i = *i;
-                    if i < text.len() { Some(i) } else { None }
-                })
-                .collect();
-            let hint_indices: Vec<usize> = item
-                .indices
-                .iter()
-                .filter_map(|i| {
-                    let i = *i;
-                    if i >= text.len() {
-                        Some(i - text.len())
-                    } else {
-                        None
-                    }
-                })
-                .collect();
             container(
                 stack((
                     svg(move || {
@@ -221,18 +224,9 @@ pub(super) fn palette_item(
                             .margin_right(5.0)
                             .color(config.color(SparrowColor::SPARROW_ICON_ACTIVE))
                     }),
-                    focus_text(
-                        move || text.clone(),
-                        move || text_indices.clone(),
-                        move || config.get().color(SparrowColor::EDITOR_FOCUS),
-                    )
-                    .style(|s| s.margin_right(6.0).max_width_full()),
-                    focus_text(
-                        move || hint.clone(),
-                        move || hint_indices.clone(),
-                        move || config.get().color(SparrowColor::EDITOR_FOCUS),
-                    )
-                    .style(move |s| {
+                    label(move || text.clone())
+                        .style(|s| s.margin_right(6.0).max_width_full()),
+                    label(move || hint.clone()).style(move |s| {
                         s.color(config.get().color(SparrowColor::EDITOR_DIM))
                             .min_width(0.0)
                             .flex_grow(1.0f32)
@@ -360,6 +354,13 @@ pub(super) fn palette_item(
                     ),)),
                 ))
                 .style(|s| s.width_full().items_center()),
+            )
+        }
+        PaletteItemContent::Clipboard { .. } => {
+            let preview = item.filter_text;
+            container(
+                label(move || preview.clone())
+                    .style(|s| s.max_width_full().text_ellipsis()),
             )
         }
         PaletteItemContent::Line { .. }

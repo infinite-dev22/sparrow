@@ -119,12 +119,11 @@ fn declared(root: &Path, path: &str, resolution_aware: bool) -> Vec<PathBuf> {
                         .file_name()
                         .to_str()
                         .is_some_and(|name| resolution_scale(name).is_some())
+                    && let Ok(variants) = std::fs::read_dir(entry.path())
                 {
-                    if let Ok(variants) = std::fs::read_dir(entry.path()) {
-                        for variant in variants.flatten() {
-                            if variant.file_type().is_ok_and(|kind| kind.is_file()) {
-                                files.push(variant.path());
-                            }
+                    for variant in variants.flatten() {
+                        if variant.file_type().is_ok_and(|kind| kind.is_file()) {
+                            files.push(variant.path());
                         }
                     }
                 }
@@ -134,27 +133,25 @@ fn declared(root: &Path, path: &str, resolution_aware: bool) -> Vec<PathBuf> {
         if path.is_file() {
             files.push(path.clone());
         }
-        if resolution_aware {
-            if let (Some(parent), Some(file_name)) =
+        if resolution_aware
+            && let (Some(parent), Some(file_name)) =
                 (path.parent(), path.file_name())
-            {
-                if let Ok(entries) = std::fs::read_dir(parent) {
-                    for entry in entries.flatten() {
-                        if !entry.file_type().is_ok_and(|kind| kind.is_dir())
-                            || !entry
-                                .file_name()
-                                .to_str()
-                                .is_some_and(|name| resolution_scale(name).is_some())
-                        {
-                            continue;
-                        }
-                        let variant = entry.path().join(file_name);
-                        if std::fs::symlink_metadata(&variant)
-                            .is_ok_and(|metadata| metadata.is_file())
-                        {
-                            files.push(variant);
-                        }
-                    }
+            && let Ok(entries) = std::fs::read_dir(parent)
+        {
+            for entry in entries.flatten() {
+                if !entry.file_type().is_ok_and(|kind| kind.is_dir())
+                    || !entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|name| resolution_scale(name).is_some())
+                {
+                    continue;
+                }
+                let variant = entry.path().join(file_name);
+                if std::fs::symlink_metadata(&variant)
+                    .is_ok_and(|metadata| metadata.is_file())
+                {
+                    files.push(variant);
                 }
             }
         }
@@ -398,20 +395,18 @@ fn drawable_svg(path: &Path, depth: usize) -> Option<String> {
             }
             let res = path.parent()?.parent()?;
             for entry in std::fs::read_dir(res.join("values")).ok()?.flatten() {
-                if let Ok(text) = std::fs::read_to_string(entry.path()) {
-                    if let Ok(doc) = roxmltree::Document::parse(&text) {
-                        if let Some(value) = doc
-                            .descendants()
-                            .find(|n| {
-                                n.has_tag_name("color")
-                                    && n.attribute("name") == Some(name)
-                            })
-                            .and_then(|n| n.text())
-                            .and_then(svg_color)
-                        {
-                            return Some(value);
-                        }
-                    }
+                if let Ok(text) = std::fs::read_to_string(entry.path())
+                    && let Ok(doc) = roxmltree::Document::parse(&text)
+                    && let Some(value) = doc
+                        .descendants()
+                        .find(|n| {
+                            n.has_tag_name("color")
+                                && n.attribute("name") == Some(name)
+                        })
+                        .and_then(|n| n.text())
+                        .and_then(svg_color)
+                {
+                    return Some(value);
                 }
             }
             None
@@ -747,7 +742,7 @@ fn manifest_lines(source: &str) -> Vec<ManifestLine> {
     lines
 }
 
-fn manifest_line_text<'a>(source: &'a str, line: ManifestLine) -> &'a str {
+fn manifest_line_text(source: &str, line: ManifestLine) -> &str {
     &source[line.start..line.content_end]
 }
 
@@ -917,16 +912,15 @@ fn edit_pubspec_asset(
     let lines = manifest_lines(source);
     let flutter_value = doc.get("flutter");
 
-    if let Some(path) = new_path {
-        if path.trim().is_empty()
+    if let Some(path) = new_path
+        && (path.trim().is_empty()
             || path.contains(['\n', '\r'])
             || std::path::Path::new(path).is_absolute()
             || std::path::Path::new(path)
                 .components()
-                .any(|part| matches!(part, std::path::Component::ParentDir))
-        {
-            return Err("Choose a project-relative asset path without parent-directory segments.".into());
-        }
+                .any(|part| matches!(part, std::path::Component::ParentDir)))
+    {
+        return Err("Choose a project-relative asset path without parent-directory segments.".into());
     }
     if old_path == new_path {
         return Ok(source.to_string());
@@ -1068,12 +1062,15 @@ fn edit_pubspec_asset(
             if let Some(new_path) = new_path {
                 let mut updated =
                     String::with_capacity(source.len() + new_path.len());
-                let old_scalar = &source[line.start + scalar_start..line.start + scalar_end];
+                let old_scalar =
+                    &source[line.start + scalar_start..line.start + scalar_end];
                 let new_scalar = if old_scalar.starts_with('"') {
                     serde_json::to_string(new_path).map_err(|err| err.to_string())?
                 } else if !old_scalar.starts_with('\'')
-                    && serde_yaml::from_str::<Vec<String>>(&format!("- {new_path}\n"))
-                        .is_ok_and(|values| values == [new_path])
+                    && serde_yaml::from_str::<Vec<String>>(&format!(
+                        "- {new_path}\n"
+                    ))
+                    .is_ok_and(|values| values == [new_path])
                 {
                     new_path.to_owned()
                 } else {
@@ -1208,7 +1205,7 @@ fn register_font(
     if family.is_empty() || family.contains(['\n', '\r']) {
         return Err("Enter a font family name on one line.".into());
     }
-    if !(100..=900).contains(&weight) || weight % 100 != 0 {
+    if !(100..=900).contains(&weight) || !weight.is_multiple_of(100) {
         return Err("Font weight must be one of 100, 200, …, 900.".into());
     }
     if !matches!(style, "normal" | "italic") {
@@ -1444,8 +1441,7 @@ fn register_font(
         && let Some(existing_fonts) = font_items[family_index]
             .get("fonts")
             .and_then(serde_yaml::Value::as_sequence)
-    {
-        if existing_fonts.iter().any(|font| {
+        && existing_fonts.iter().any(|font| {
             font.get("weight")
                 .and_then(serde_yaml::Value::as_u64)
                 .unwrap_or(400)
@@ -1455,11 +1451,11 @@ fn register_font(
                     .and_then(serde_yaml::Value::as_str)
                     .unwrap_or("normal")
                     == style
-        }) {
-            return Err(format!(
-                "Font family {family:?} already has a {weight} {style} font; choose different metadata."
-            ));
-        }
+        })
+    {
+        return Err(format!(
+            "Font family {family:?} already has a {weight} {style} font; choose different metadata."
+        ));
     }
 
     if let Some(family_index) = matching_items.first().copied() {
@@ -1735,14 +1731,16 @@ impl AssetImportUndo {
         let updated_metadata = serde_json::to_vec_pretty(&updated_record)
             .map_err(|error| error.to_string())?;
         project_changes::revert_project_changes(
-            &self.root,
-            &self.metadata_relative,
-            &self.backup_directory,
-            &self.backup_id,
-            &self.record.files,
-            &self.record.created_directories,
-            &updated_metadata,
-            "asset change",
+            project_changes::ProjectChangeRestore {
+                root: &self.root,
+                metadata_relative: &self.metadata_relative,
+                backup_directory: &self.backup_directory,
+                backup_id: &self.backup_id,
+                entries: &self.record.files,
+                created_directories: &self.record.created_directories,
+                updated_metadata: &updated_metadata,
+                label: "asset change",
+            },
         )?;
         if let Err(error) = project_changes::remove_project_backup_directory(
             &self.root,
@@ -1992,9 +1990,13 @@ impl AssetDeletePlan {
             self.changes_pubspec(),
             || {
                 self.group.verify(&self.root)?;
-                let manifest =
-                    project_changes::safe_project_path(&self.root, Path::new("pubspec.yaml"))?;
-                if std::fs::read_to_string(manifest).ok().as_deref() != Some(&self.manifest_before) {
+                let manifest = project_changes::safe_project_path(
+                    &self.root,
+                    Path::new("pubspec.yaml"),
+                )?;
+                if std::fs::read_to_string(manifest).ok().as_deref()
+                    != Some(&self.manifest_before)
+                {
                     return Err("pubspec.yaml changed after preview. Preview the deletion again.".into());
                 }
                 Ok(())
@@ -2022,22 +2024,31 @@ pub(super) fn preview_asset_delete(
         });
     }
     let asset_paths = group.logical_paths().map(manifest_path).collect::<Vec<_>>();
-    let (reference_count, references) = find_dart_asset_references(&root, &asset_paths);
-    let pubspec_path = project_changes::safe_project_path(&root, Path::new("pubspec.yaml"))?;
+    let (reference_count, references) =
+        find_dart_asset_references(&root, &asset_paths);
+    let pubspec_path =
+        project_changes::safe_project_path(&root, Path::new("pubspec.yaml"))?;
     let original_manifest = std::fs::read_to_string(&pubspec_path)
         .map_err(|error| format!("Could not read pubspec.yaml: {error}"))?;
     let mut details = vec![
         format!("Delete {}", group.base.display()),
         "Dart scan checks literal path matches only; files over 1 MiB may be skipped, and at most 8 lines of up to 300 characters are shown.".into(),
     ];
-    details.extend(group.files.iter().map(|path| format!("Remove {}", path.display())));
+    details.extend(
+        group
+            .files
+            .iter()
+            .map(|path| format!("Remove {}", path.display())),
+    );
     let updated_manifest = match edit_manifest(
         &original_manifest,
         asset_paths.into_iter().map(|path| (path, None)),
     ) {
         Ok(updated) => updated,
         Err(error) if !remove_manifest_entry => {
-            details.push(format!("pubspec.yaml entries require manual review. {error}"));
+            details.push(format!(
+                "pubspec.yaml entries require manual review. {error}"
+            ));
             None
         }
         Err(error) => return Err(error),
@@ -2579,19 +2590,26 @@ pub(super) fn preview_asset_group_duplicate(
     }
     let (root, group) = AssetGroup::from_source(root, &source.path)?;
     for variant in variants {
-        let absolute = variant
-            .path
-            .canonicalize()
-            .map_err(|_| "The selected asset group changed. Refresh and preview again.")?;
+        let absolute = variant.path.canonicalize().map_err(
+            |_| "The selected asset group changed. Refresh and preview again.",
+        )?;
         if !absolute
             .strip_prefix(&root)
             .is_ok_and(|path| group.files.iter().any(|file| file == path))
         {
-            return Err("The selected files do not belong to one resolution group.".into());
+            return Err(
+                "The selected files do not belong to one resolution group.".into()
+            );
         }
     }
-    let base_parent = group.base.parent().ok_or("The base asset has no parent directory.")?;
-    let stem = group.base.file_stem().ok_or("The base asset has no filename stem.")?;
+    let base_parent = group
+        .base
+        .parent()
+        .ok_or("The base asset has no parent directory.")?;
+    let stem = group
+        .base
+        .file_stem()
+        .ok_or("The base asset has no filename stem.")?;
     let extension = group.base.extension();
 
     let mut base_target = None;
@@ -2608,8 +2626,8 @@ pub(super) fn preview_asset_group_duplicate(
             break;
         }
     }
-    let base_target =
-        base_target.ok_or("No available filename suffix was found for this asset group.")?;
+    let base_target = base_target
+        .ok_or("No available filename suffix was found for this asset group.")?;
     let pubspec =
         project_changes::safe_project_path(&root, Path::new("pubspec.yaml"))?;
     let original = std::fs::read_to_string(pubspec)
@@ -2622,10 +2640,13 @@ pub(super) fn preview_asset_group_duplicate(
         group.files.len(),
         manifest_path
     )];
-    let name = base_target.file_name().ok_or("The duplicate has no filename.")?;
+    let name = base_target
+        .file_name()
+        .ok_or("The duplicate has no filename.")?;
     let mut entries = Vec::with_capacity(group.files.len());
     for file in &group.files {
-        let relative = file.strip_prefix(base_parent)
+        let relative = file
+            .strip_prefix(base_parent)
             .map_err(|_| "A variant is outside the base asset directory.")?;
         let source = project_changes::safe_project_path(&root, file)?;
         let snapshot = project_changes::read_regular_file_or_missing(&source)?
@@ -3872,17 +3893,25 @@ mod tests {
         std::fs::write(two.join("icon.png"), b"2x").unwrap();
         let variants = scan(root).unwrap().remove(0).variants;
 
-        let stale = preview_asset_group_duplicate(root, &variants, Path::new("assets")).unwrap();
+        let stale =
+            preview_asset_group_duplicate(root, &variants, Path::new("assets"))
+                .unwrap();
         std::fs::write(three.join("icon.png"), b"3x").unwrap();
         assert!(stale.apply().is_err());
         assert!(!two.join("icon_2.png").exists());
 
-        let plan = preview_asset_group_duplicate(root, &variants, Path::new("assets")).unwrap();
+        let plan =
+            preview_asset_group_duplicate(root, &variants, Path::new("assets"))
+                .unwrap();
         let undo = plan.apply().unwrap().unwrap();
         assert!(!root.join("assets/icon_2.png").exists());
         assert_eq!(std::fs::read(two.join("icon_2.png")).unwrap(), b"2x");
         assert_eq!(std::fs::read(three.join("icon_2.png")).unwrap(), b"3x");
-        assert!(std::fs::read_to_string(&pubspec).unwrap().contains("assets/icon_2.png"));
+        assert!(
+            std::fs::read_to_string(&pubspec)
+                .unwrap()
+                .contains("assets/icon_2.png")
+        );
 
         undo.revert().unwrap();
         assert!(!two.join("icon_2.png").exists());
@@ -3983,10 +4012,17 @@ mod tests {
         }
         std::fs::write(&variant, b"2x").unwrap();
         std::fs::write(&sibling, b"3x").unwrap();
-        std::fs::write(root.join("app.dart"), "const a = 'assets/icon.png';\nconst b = 'assets/3.0x/icon.png';").unwrap();
+        std::fs::write(
+            root.join("app.dart"),
+            "const a = 'assets/icon.png';\nconst b = 'assets/3.0x/icon.png';",
+        )
+        .unwrap();
         let plan = preview_asset_delete(root, &variant, true).unwrap();
         assert_eq!(plan.file_paths().count(), 2);
-        assert!(plan.details().contains("2 possible literal Dart path match"));
+        assert!(
+            plan.details()
+                .contains("2 possible literal Dart path match")
+        );
         assert_eq!(std::fs::read_to_string(&pubspec).unwrap(), manifest);
 
         let undo = plan.apply().unwrap();

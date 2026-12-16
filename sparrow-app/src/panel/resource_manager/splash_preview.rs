@@ -99,7 +99,8 @@ fn draw_web(
             source,
             (
                 width * scale,
-                width * f64::from(source.height()) / f64::from(source.width()) * scale,
+                width * f64::from(source.height()) / f64::from(source.width())
+                    * scale,
             ),
         )
     });

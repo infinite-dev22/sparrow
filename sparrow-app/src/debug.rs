@@ -73,26 +73,35 @@ impl DebugConsole {
         for segment in output.split_inclusive('\n') {
             self.partial.push_str(segment);
             if self.partial.ends_with('\n') {
-                self.lines.push_back(std::mem::take(&mut self.partial)
-                    .trim_end_matches(['\r', '\n']).to_owned());
+                self.lines.push_back(
+                    std::mem::take(&mut self.partial)
+                        .trim_end_matches(['\r', '\n'])
+                        .to_owned(),
+                );
             }
         }
         // Bound both completed lines and output without line breaks.
         if self.partial.len() > 64 * 1024 {
             self.lines.push_back(std::mem::take(&mut self.partial));
         }
-        while self.lines.len() > 5000 { self.lines.pop_front(); }
+        while self.lines.len() > 5000 {
+            self.lines.pop_front();
+        }
     }
 
     pub fn rows(&self) -> im::Vector<String> {
         let mut rows = self.lines.clone();
-        if !self.partial.is_empty() { rows.push_back(self.partial.clone()); }
+        if !self.partial.is_empty() {
+            rows.push_back(self.partial.clone());
+        }
         rows
     }
 
     pub fn text(&self) -> String {
         let mut lines = self.lines.iter().cloned().collect::<Vec<_>>();
-        if !self.partial.is_empty() { lines.push(self.partial.clone()); }
+        if !self.partial.is_empty() {
+            lines.push(self.partial.clone());
+        }
         lines.join("\n")
     }
 }
@@ -139,16 +148,10 @@ impl RunDebugData {
                 (
                     path.to_path_buf(),
                     breakpoints
-                        .iter()
-                        .filter_map(|(_, b)| {
+                        .values()
+                        .filter_map(|b| {
                             if b.active && !self.muted.get_untracked() {
-                                Some(SourceBreakpoint {
-                                    line: b.line + 1,
-                                    column: None,
-                                    condition: None,
-                                    hit_condition: None,
-                                    log_message: None,
-                                })
+                                Some(b.to_source_breakpoint())
                             } else {
                                 None
                             }
@@ -176,6 +179,234 @@ pub struct SparrowBreakpoint {
     pub offset: usize,
     pub dap_line: Option<usize>,
     pub active: bool,
+    #[serde(default)]
+    pub condition: Option<String>,
+    #[serde(default)]
+    pub hit_condition: Option<String>,
+    #[serde(default)]
+    pub log_message: Option<String>,
+    #[serde(skip)]
+    pub temporary: bool,
+}
+
+impl SparrowBreakpoint {
+    pub fn to_source_breakpoint(&self) -> SourceBreakpoint {
+        SourceBreakpoint {
+            line: self.line + 1,
+            column: None,
+            condition: self.condition.clone(),
+            hit_condition: self.hit_condition.clone(),
+            log_message: self.log_message.clone(),
+        }
+    }
+}
+
+pub(crate) fn restore_temporary_breakpoint(
+    all: &mut BTreeMap<PathBuf, BTreeMap<usize, SparrowBreakpoint>>,
+    path: &PathBuf,
+    line: usize,
+    previous_active: Option<bool>,
+) {
+    let Some(items) = all.get_mut(path) else {
+        return;
+    };
+    match previous_active {
+        Some(active) => {
+            if let Some(breakpoint) = items.get_mut(&line)
+                && breakpoint.temporary
+            {
+                breakpoint.active = active;
+                breakpoint.temporary = false;
+            }
+        }
+        None => {
+            if items
+                .get(&line)
+                .is_some_and(|breakpoint| breakpoint.temporary)
+            {
+                items.remove(&line);
+            }
+        }
+    }
+    if items.is_empty() {
+        all.remove(path);
+    }
+}
+
+pub(crate) fn temporary_breakpoint_was_hit(
+    temporary: Option<&(PathBuf, usize, Option<bool>)>,
+    stopped: &Stopped,
+    stack_frames: &HashMap<ThreadId, Vec<StackFrame>>,
+) -> bool {
+    let Some((path, line, _)) = temporary else {
+        return false;
+    };
+    if stopped.reason != "breakpoint" {
+        return false;
+    }
+
+    let matches_target = |frames: &Vec<StackFrame>| {
+        frames.first().is_some_and(|frame| {
+            frame.line.saturating_sub(1) == *line
+                && frame
+                    .source
+                    .as_ref()
+                    .and_then(|source| source.path.as_ref())
+                    == Some(path)
+        })
+    };
+    if let Some(thread_id) = stopped.thread_id {
+        stack_frames.get(&thread_id).is_some_and(matches_target)
+    } else {
+        stack_frames.values().any(matches_target)
+    }
+}
+
+#[cfg(test)]
+mod breakpoint_tests {
+    use super::*;
+
+    #[test]
+    fn breakpoint_options_round_trip_and_convert_to_dap() {
+        let breakpoint = SparrowBreakpoint {
+            id: None,
+            verified: false,
+            message: None,
+            line: 4,
+            offset: 0,
+            dap_line: None,
+            active: true,
+            condition: Some("count > 3".into()),
+            hit_condition: Some("%2".into()),
+            log_message: Some("count={count}".into()),
+            temporary: true,
+        };
+        let encoded = serde_json::to_string(&breakpoint).unwrap();
+        let decoded: SparrowBreakpoint = serde_json::from_str(&encoded).unwrap();
+        assert!(!decoded.temporary);
+        let dap = decoded.to_source_breakpoint();
+        assert_eq!(dap.line, 5);
+        assert_eq!(dap.condition.as_deref(), Some("count > 3"));
+        assert_eq!(dap.hit_condition.as_deref(), Some("%2"));
+        assert_eq!(dap.log_message.as_deref(), Some("count={count}"));
+    }
+
+    #[test]
+    fn old_breakpoint_data_defaults_new_options() {
+        let decoded: SparrowBreakpoint = serde_json::from_str(
+            r#"{"id":null,"verified":false,"message":null,"line":1,"offset":0,"dap_line":null,"active":true}"#,
+        ).unwrap();
+        assert_eq!(decoded.condition, None);
+        assert_eq!(decoded.hit_condition, None);
+        assert_eq!(decoded.log_message, None);
+    }
+
+    #[test]
+    fn temporary_breakpoint_cleanup_removes_inserted_and_restores_disabled() {
+        let path = PathBuf::from("lib/main.dart");
+        let mut all = BTreeMap::from([(
+            path.clone(),
+            BTreeMap::from([
+                (
+                    4,
+                    SparrowBreakpoint {
+                        id: None,
+                        verified: false,
+                        message: None,
+                        line: 4,
+                        offset: 0,
+                        dap_line: None,
+                        active: true,
+                        condition: None,
+                        hit_condition: None,
+                        log_message: None,
+                        temporary: true,
+                    },
+                ),
+                (
+                    8,
+                    SparrowBreakpoint {
+                        id: None,
+                        verified: false,
+                        message: None,
+                        line: 8,
+                        offset: 0,
+                        dap_line: None,
+                        active: true,
+                        condition: None,
+                        hit_condition: None,
+                        log_message: None,
+                        temporary: true,
+                    },
+                ),
+            ]),
+        )]);
+        restore_temporary_breakpoint(&mut all, &path, 4, None);
+        restore_temporary_breakpoint(&mut all, &path, 8, Some(false));
+        assert!(!all[&path].contains_key(&4));
+        assert!(!all[&path][&8].active);
+        assert!(!all[&path][&8].temporary);
+    }
+
+    #[test]
+    fn temporary_breakpoint_only_matches_its_stopped_source_line() {
+        let path = PathBuf::from("lib/main.dart");
+        let thread_id: ThreadId =
+            serde_json::from_value(serde_json::json!(1)).unwrap();
+        let stopped = Stopped {
+            reason: "breakpoint".into(),
+            description: None,
+            thread_id: Some(thread_id),
+            preserve_focus_hint: None,
+            text: None,
+            all_threads_stopped: None,
+            hit_breakpoint_ids: None,
+        };
+        let frame = StackFrame {
+            id: 1,
+            name: "main".into(),
+            source: Some(dap_types::Source {
+                path: Some(path.clone()),
+                ..Default::default()
+            }),
+            line: 5,
+            column: 1,
+            end_line: None,
+            end_column: None,
+            can_restart: None,
+            instruction_pointer_reference: None,
+            module_id: None,
+            presentation_hint: None,
+        };
+        let stack_frames = HashMap::from([(thread_id, vec![frame])]);
+        let temporary = Some((path.clone(), 4, None));
+
+        assert!(temporary_breakpoint_was_hit(
+            temporary.as_ref(),
+            &stopped,
+            &stack_frames
+        ));
+        assert!(!temporary_breakpoint_was_hit(
+            Some(&(path, 8, None)),
+            &stopped,
+            &stack_frames
+        ));
+        let other_path = PathBuf::from("lib/other.dart");
+        assert!(!temporary_breakpoint_was_hit(
+            Some(&(other_path, 4, None)),
+            &stopped,
+            &stack_frames
+        ));
+        let paused = Stopped {
+            reason: "pause".into(),
+            ..stopped.clone()
+        };
+        assert!(!temporary_breakpoint_was_hit(
+            temporary.as_ref(),
+            &paused,
+            &stack_frames
+        ));
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -260,7 +491,9 @@ pub struct DapData {
     pub variables_id: RwSignal<usize>,
     pub(crate) variable_requests: VariableRequests,
     pub variables: RwSignal<DapVariable>,
+    pub supports_set_variable: RwSignal<bool>,
     pub breakline: Memo<Option<(usize, PathBuf)>>,
+    pub temporary_breakpoint: RwSignal<Option<(PathBuf, usize, Option<bool>)>>,
     pub common: Rc<CommonData>,
 }
 
@@ -278,7 +511,9 @@ impl DapData {
             cx.create_rw_signal(BTreeMap::new());
         let breakline = cx.create_memo(move |_| {
             if let Some(frame) = selected_frame.get() {
-                return frame.source.and_then(|source| source.path)
+                return frame
+                    .source
+                    .and_then(|source| source.path)
                     .map(|path| (frame.line.saturating_sub(1), path));
             }
             let thread_id = thread_id.get();
@@ -322,7 +557,9 @@ impl DapData {
                 children: Vec::new(),
                 children_expanded_count: 0,
             }),
+            supports_set_variable: cx.create_rw_signal(false),
             breakline,
+            temporary_breakpoint: cx.create_rw_signal(None),
             common,
         }
     }
@@ -336,7 +573,8 @@ impl DapData {
     ) {
         self.variable_requests.invalidate();
         self.selected_frame.set(None);
-        self.pause_generation.update(|value| *value = value.wrapping_add(1));
+        self.pause_generation
+            .update(|value| *value = value.wrapping_add(1));
         self.stopped.set(true);
         self.thread_id.update(|thread_id| {
             *thread_id = Some(stopped.thread_id.unwrap_or_default());
@@ -347,26 +585,24 @@ impl DapData {
         current_stack_traces.retain(|t, _| stack_traces.contains_key(t));
         for (thread_id, frames) in stack_traces {
             let is_main_thread = main_thread_id.as_ref() == Some(thread_id);
-            if is_main_thread {
-                if let Some(frame) = frames.first() {
-                    if let Some(path) =
-                        frame.source.as_ref().and_then(|source| source.path.clone())
-                    {
-                        self.common.internal_command.send(
-                            InternalCommand::DebugJumpToLocation {
-                                location: EditorLocation {
-                                    path,
-                                    position: Some(EditorPosition::Line(
-                                        frame.line.saturating_sub(1),
-                                    )),
-                                    scroll_offset: None,
-                                    ignore_unconfirmed: false,
-                                    same_editor_tab: false,
-                                },
-                            },
-                        );
-                    }
-                }
+            if is_main_thread
+                && let Some(frame) = frames.first()
+                && let Some(path) =
+                    frame.source.as_ref().and_then(|source| source.path.clone())
+            {
+                self.common.internal_command.send(
+                    InternalCommand::DebugJumpToLocation {
+                        location: EditorLocation {
+                            path,
+                            position: Some(EditorPosition::Line(
+                                frame.line.saturating_sub(1),
+                            )),
+                            scroll_offset: None,
+                            ignore_unconfirmed: false,
+                            same_editor_tab: false,
+                        },
+                    },
+                );
             }
             if let Some(current) = current_stack_traces.get_mut(thread_id) {
                 current.frames.set(frames.into());
@@ -446,6 +682,16 @@ impl DapData {
                 }
             }
         });
+    }
+
+    pub fn refresh_variable_container(&self, parent: Vec<usize>, reference: usize) {
+        self.variables.update(|variables| {
+            if let Some(container) = variables.get_var_mut(&parent, reference) {
+                container.expanded = true;
+                container.read = false;
+            }
+        });
+        self.read_var_children(&parent, reference);
     }
 
     fn read_var_children(&self, parent: &[usize], reference: usize) {
@@ -644,7 +890,6 @@ mod tests {
         assert!(second_reply());
     }
 
-
     #[test]
     fn test_update_count() {
         let variables = [
@@ -765,7 +1010,9 @@ mod tests {
     }
 }
 
-pub fn run_config_modal(window: Rc<crate::window_tab::WindowTabData>) -> impl floem::View {
+pub fn run_config_modal(
+    window: Rc<crate::window_tab::WindowTabData>,
+) -> impl floem::View {
     crate::dart::run_config_view::view(window)
 }
 
@@ -786,7 +1033,9 @@ mod console_tests {
     fn output_is_bounded_and_sessions_are_independent() {
         let mut first = DebugConsole::default();
         let mut second = DebugConsole::default();
-        for i in 0..5010 { first.append(&format!("{i}\n")); }
+        for i in 0..5010 {
+            first.append(&format!("{i}\n"));
+        }
         second.append("other session\n");
         assert_eq!(first.lines.len(), 5000);
         assert_eq!(first.lines.front().map(String::as_str), Some("10"));

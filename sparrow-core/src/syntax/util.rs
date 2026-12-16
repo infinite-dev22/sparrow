@@ -1,5 +1,21 @@
 use lapce_xi_rope::{Rope, rope::ChunkIter};
-use tree_sitter::TextProvider;
+use tree_sitter::{Language, Parser, TextProvider, Tree};
+
+/// Bounds the cost of validating a proposed editor edit on the input thread.
+pub(super) fn parse_trial(language: &Language, text: &Rope) -> Option<Tree> {
+    let mut parser = Parser::new();
+    parser.set_language(language).ok()?;
+    parser.set_timeout_micros(25_000);
+    parser.parse_with(
+        &mut |byte, _| {
+            text.iter_chunks(byte.min(text.len())..)
+                .next()
+                .unwrap_or("")
+                .as_bytes()
+        },
+        None,
+    )
+}
 
 pub struct RopeChunksIterBytes<'a> {
     chunks: ChunkIter<'a>,

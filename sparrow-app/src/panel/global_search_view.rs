@@ -3,26 +3,26 @@ use std::{path::PathBuf, rc::Rc, sync::Arc};
 use floem::{
     View,
     event::EventListener,
-    reactive::{ReadSignal, SignalGet, SignalUpdate},
+    reactive::{ReadSignal, RwSignal, SignalGet, SignalUpdate},
     style::{CursorStyle, Style},
     views::{Decorators, container, label, stack, svg, virtual_stack},
 };
 use lapce_xi_rope::find::CaseMatching;
 
-use super::{kind::PanelKind, position::PanelPosition};
+use super::{kind::PanelKind, position::PanelPosition, tree_row::tree_row};
+use crate::widgets::sparrow_scroll;
 use crate::{
-    widgets::clickable_icon,
     command::InternalCommand,
     config::{SparrowConfig, color::SparrowColor, icon::SparrowIcons},
     editor::location::{EditorLocation, EditorPosition},
-    widgets::focus_text::focus_text,
     global_search::{GlobalSearchData, SearchMatchData},
     listener::Listener,
+    widgets::clickable_icon,
+    widgets::focus_text::focus_text,
     widgets::text_input::TextInputBuilder,
     window_tab::{Focus, WindowTabData},
     workspace::SparrowWorkspace,
 };
-use crate::widgets::sparrow_scroll;
 
 pub fn global_search_panel(
     window_tab_data: Rc<WindowTabData>,
@@ -146,68 +146,54 @@ fn search_result(
 
                     let expanded = match_data.expanded;
 
-                    stack((
-                        stack((
-                            svg(move || {
-                                config.get().ui_svg(if expanded.get() {
-                                    SparrowIcons::ITEM_OPENED
-                                } else {
-                                    SparrowIcons::ITEM_CLOSED
-                                })
-                            })
-                            .style(move |s| {
+                    let content = stack((
+                        svg(move || config.get().file_svg(&path).0).style(
+                            move |s| {
                                 let config = config.get();
                                 let size = config.ui.icon_size() as f32;
-                                s.margin_left(10.0)
-                                    .margin_right(6.0)
+                                let color = config.file_svg(&style_path).1;
+                                s.margin_right(6.0)
                                     .size(size, size)
                                     .min_size(size, size)
-                                    .color(
-                                        config.color(SparrowColor::SPARROW_ICON_ACTIVE),
-                                    )
+                                    .apply_opt(color, Style::color)
+                            },
+                        ),
+                        stack((
+                            label(move || file_name.clone()).style(|s| {
+                                s.margin_right(6.0)
+                                    .max_width_pct(100.0)
+                                    .text_ellipsis()
                             }),
-                            svg(move || config.get().file_svg(&path).0).style(
-                                move |s| {
-                                    let config = config.get();
-                                    let size = config.ui.icon_size() as f32;
-                                    let color = config.file_svg(&style_path).1;
-                                    s.margin_right(6.0)
-                                        .size(size, size)
-                                        .min_size(size, size)
-                                        .apply_opt(color, Style::color)
-                                },
-                            ),
-                            stack((
-                                label(move || file_name.clone()).style(|s| {
-                                    s.margin_right(6.0)
-                                        .max_width_pct(100.0)
-                                        .text_ellipsis()
-                                }),
-                                label(move || folder.clone()).style(move |s| {
-                                    s.color(
-                                        config.get().color(SparrowColor::EDITOR_DIM),
-                                    )
+                            label(move || folder.clone()).style(move |s| {
+                                s.color(config.get().color(SparrowColor::EDITOR_DIM))
                                     .min_width(0.0)
                                     .text_ellipsis()
-                                }),
-                            ))
-                            .style(move |s| s.min_width(0.0).items_center()),
+                            }),
                         ))
-                        .on_click_stop(move |_| {
-                            expanded.update(|expanded| *expanded = !*expanded);
-                        })
-                        .style(move |s| {
-                            s.width_pct(100.0)
-                                .min_width_pct(100.0)
-                                .items_center()
-                                .hover(|s| {
-                                    s.cursor(CursorStyle::Pointer).background(
-                                        config.get().color(
-                                            SparrowColor::PANEL_HOVERED_BACKGROUND,
-                                        ),
-                                    )
-                                })
-                        }),
+                        .style(move |s| s.min_width(0.0).items_center()),
+                    ))
+                    .style(|s| s.min_width(0.0).items_center());
+                    let toggle = Rc::new(move || {
+                        expanded.update(|expanded| *expanded = !*expanded);
+                    });
+                    let on_toggle = toggle.clone();
+                    stack((
+                        tree_row(
+                            1,
+                            5.0,
+                            move || ui_line_height.get() as f32,
+                            move || expanded.get(),
+                            || true,
+                            false,
+                            move || on_toggle(),
+                            config,
+                            RwSignal::new(false),
+                            || false,
+                            true,
+                            content,
+                            move || toggle(),
+                        )
+                        .style(|s| s.min_width_pct(100.0)),
                         virtual_stack(
                             move || {
                                 if expanded.get() {

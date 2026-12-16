@@ -1,5 +1,6 @@
 //! Debugger thread selector and stack frame list.
 
+use crate::widgets::sparrow_scroll;
 use crate::{
     command::InternalCommand,
     config::{color::SparrowColor, icon::SparrowIcons},
@@ -9,12 +10,9 @@ use crate::{
 use floem::{
     IntoView, View,
     reactive::{SignalGet, SignalUpdate, SignalWith, create_rw_signal},
-    views::{
-        Decorators, dyn_container, dyn_stack, empty, label, stack, svg,
-    },
+    views::{Decorators, dyn_container, dyn_stack, empty, label, stack, svg},
 };
 use std::rc::Rc;
-use crate::widgets::sparrow_scroll;
 
 pub(super) fn frames(window: Rc<WindowTabData>) -> impl View {
     let terminal = window.terminal.clone();
@@ -28,8 +26,11 @@ pub(super) fn frames(window: Rc<WindowTabData>) -> impl View {
         },
         move |state| {
             let Some((id, true, _)) = state else {
-                return crate::widgets::empty_state(|| "Frames are not available", config)
-                    .into_any();
+                return crate::widgets::empty_state(
+                    || "Frames are not available",
+                    config,
+                )
+                .into_any();
             };
             let Some(dap) = frame_window
                 .terminal

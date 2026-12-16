@@ -1,6 +1,4 @@
-use std::{
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -288,15 +286,35 @@ mod compound_tests {
     #[test]
     fn explicit_theme_names_precede_suffixes_and_folder_patterns() {
         let mut theme = IconThemeConfig::default();
-        theme.filename.insert("model.g.dart".into(), "custom.svg".into());
-        theme.extension.insert("g.dart".into(), "generated.svg".into());
+        theme
+            .filename
+            .insert("model.g.dart".into(), "custom.svg".into());
+        theme
+            .extension
+            .insert("g.dart".into(), "generated.svg".into());
         theme.extension.insert("dart".into(), "dart.svg".into());
-        assert_eq!(theme.resolve_path_to_icon(&[Path::new("model.g.dart")]), Some("custom.svg".into()));
-        assert_eq!(theme.resolve_path_to_icon(&[Path::new("other.g.dart")]), Some("generated.svg".into()));
-        theme.foldername.insert("Assets.xcassets".into(), "custom-assets.svg".into());
-        theme.foldername.insert(".xcassets".into(), "assets.svg".into());
-        assert_eq!(theme.resolve_folder_to_icon(Path::new("Assets.xcassets")), Some("custom-assets.svg".into()));
-        assert_eq!(theme.resolve_folder_to_icon(Path::new("Other.xcassets")), Some("assets.svg".into()));
+        assert_eq!(
+            theme.resolve_path_to_icon(&[Path::new("model.g.dart")]),
+            Some("custom.svg".into())
+        );
+        assert_eq!(
+            theme.resolve_path_to_icon(&[Path::new("other.g.dart")]),
+            Some("generated.svg".into())
+        );
+        theme
+            .foldername
+            .insert("Assets.xcassets".into(), "custom-assets.svg".into());
+        theme
+            .foldername
+            .insert(".xcassets".into(), "assets.svg".into());
+        assert_eq!(
+            theme.resolve_folder_to_icon(Path::new("Assets.xcassets")),
+            Some("custom-assets.svg".into())
+        );
+        assert_eq!(
+            theme.resolve_folder_to_icon(Path::new("Other.xcassets")),
+            Some("assets.svg".into())
+        );
         assert_eq!(theme.resolve_folder_to_icon(Path::new("ordinary")), None);
     }
 }
